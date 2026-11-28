@@ -100,7 +100,7 @@ export function toolDot(standing: ToolStanding): ToolDot {
   return standing === "delivered" || standing === "connected" ? standing : "problem";
 }
 
-function ToolMark({ id, badge }: { readonly id: string; readonly badge: string }) {
+export function ToolMark({ id, badge }: { readonly id: string; readonly badge: string }) {
   const logo = TOOL_LOGOS[id];
   if (!logo) return <span className="rules-tools-badge" aria-hidden="true">{badge}</span>;
   // The brand colour in a theme where it reads on the chip; the theme's
@@ -230,8 +230,10 @@ function ToolChip({ shown, review, onReview, onSkills = false }: { readonly show
  *  whether this page gives any; without one, each connected tool reads
  *  "connected" and nothing more. Nothing shows until the daemon answers; an
  *  older daemon that cannot answer shows nothing. */
-export function RulesToolsHeader({ delivers, setupOnly = false, reviewCount, skillUpdates, onReview, onSkills = false }: {
+export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, reviewCount, skillUpdates, onReview, onSkills = false }: {
   readonly delivers: boolean;
+  /** The caller already says whether a sync is needed; show only the tools. */
+  readonly quiet?: boolean;
   readonly onSkills?: boolean;
   readonly setupOnly?: boolean;
   readonly reviewCount?: number | null;
@@ -272,7 +274,7 @@ export function RulesToolsHeader({ delivers, setupOnly = false, reviewCount, ski
     ...Object.values(setup?.review_tools ?? {}).map((tool) => tool.id),
     ...(setup?.tools ?? []).filter((tool) => tool.state === "needs_review").map((tool) => tool.id),
   ]);
-  const line = skillUpdates ? t("rulesSetup.skillUpdateCount", { count: skillUpdates })
+  const line = quiet ? undefined : skillUpdates ? t("rulesSetup.skillUpdateCount", { count: skillUpdates })
     : setup?.adopted && !setup.in_sync ? t("rulesSetup.syncNeeded") : undefined;
   return (
     <section className="rules-tools" aria-label={t("howIWork.tools.label")} data-testid="rules-tools">
@@ -287,7 +289,7 @@ export function RulesToolsHeader({ delivers, setupOnly = false, reviewCount, ski
           {showOthers && <><p className="rules-tools-other-note">{t("howIWork.tools.otherConnectionsNote")}</p><ul className="rules-tools-other-list">{others.map(({ tool }) => <li key={tool.id}>{otherConnectionName(tool.id, rulesSetupName(tool.display_name))}</li>)}</ul></>}
         </div>
       ))}
-      {setup?.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
+      {!quiet && setup?.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
       {line && <p className="rules-setup-status" role="status">{line}</p>}
     </section>
   );

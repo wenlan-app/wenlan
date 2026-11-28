@@ -64,6 +64,17 @@ beforeEach(async () => {
   vi.mocked(listSpaceRulesSuggestions).mockReset().mockResolvedValue([]);
 });
 
+/** The tool chips and "Last check" sit behind the status line; open it. */
+async function openToolsLine() {
+  const toggle = await waitFor(() => {
+    const found = document.querySelector<HTMLButtonElement>(".rules-setup-line-toggle");
+    if (!found) throw new Error("status line not shown yet");
+    return found;
+  });
+  if (toggle.getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+  return screen.findByTestId("rules-tools");
+}
+
 describe("personal rules setup in the section lists", () => {
   const synced: RulesSetupStatus = {
     enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {},
@@ -84,9 +95,14 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    expect(await screen.findByText("All 2 tools are up to date")).toBeInTheDocument();
+    const line = await screen.findByRole("button", { name: "Used by 2 tools · up to date" });
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/Last check/)).toBeNull();
+    await userEvent.click(line);
     expect(screen.getByText(/Last check/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("rules-tools")).getByRole("button", { name: "ChatGPT · Codex" })).toBeInTheDocument();
+    // Everything is current, so there is nothing to sync.
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
   });
 
@@ -119,11 +135,12 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    expect(await screen.findByText("Needs review · Open To review")).toBeInTheDocument();
-    const row = screen.getByText("Needs review · Open To review").closest("li")!;
+    expect(await screen.findByText("Needs review · Review the changes below")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 needs attention" })).toBeInTheDocument();
+    const row = screen.getByText("Needs review · Review the changes below").closest("li")!;
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveAttribute("title", "2 rules");
-    expect(screen.queryByText("All 2 tools are up to date")).toBeNull();
+    expect(screen.queryByText(/tools are up to date/)).toBeNull();
     expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
     expect(screen.queryByText("Cursor", { selector: "strong" })).toBeNull();
   });
@@ -139,7 +156,7 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    const header = await screen.findByTestId("rules-tools");
+    const header = await openToolsLine();
     const link = await within(header).findByRole("button", { name: "+1 other connection" });
     expect(within(header).getByRole("button", { name: "ChatGPT · Codex" })).toBeInTheDocument();
     expect(header).not.toHaveTextContent("Used in");
@@ -159,7 +176,7 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    const header = await screen.findByTestId("rules-tools");
+    const header = await openToolsLine();
     await within(header).findByRole("button", { name: "ChatGPT · Codex" });
     expect(within(header).queryByRole("button", { name: /other connection/ })).toBeNull();
   });
@@ -167,7 +184,8 @@ describe("personal rules setup in the section lists", () => {
   it("UX-SKILL-19: keeps a quiet synced line and checks status without running sync", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => command === "rules_setup_status" ? synced : command === "rules_setup_review_list" ? { items: [], review_tools: {} } : undefined);
     setup({ section: "rules" });
-    expect(await screen.findByTestId("rules-tools")).not.toHaveTextContent("Rules setup is in sync.");
+    expect(await openToolsLine()).not.toHaveTextContent("Rules setup is in sync.");
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_sync");
   });
@@ -194,17 +212,20 @@ describe("personal rules setup in the section lists", () => {
     });
     setup({ section: "rules" });
     const user = userEvent.setup();
+    await openToolsLine();
     const chip = await screen.findByRole("button", { name: "Cursor needs review" });
     expect(chip.querySelector('[data-dot="problem"]')).toBeVisible();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     await user.click(chip);
     expect(await screen.findByRole("article", { name: "Cursor changed a rule" })).toBeInTheDocument();
     expect(screen.queryByText("1 change to review")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "To review 1" })).toBeInTheDocument();
+    const banner = screen.getByRole("region", { name: "To review" });
+    expect(banner).toHaveTextContent("1 change is waiting for you");
+    expect(within(banner).getByRole("button", { name: "Hide" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "ChatGPT · Codex" }).querySelector('.rules-tools-dot')).toBeNull();
     cleanup();
     setup({ section: "skills" });
-    expect(await screen.findByTestId("rules-tools")).not.toHaveTextContent("1 change to review");
+    expect(await openToolsLine()).not.toHaveTextContent("1 change to review");
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
@@ -535,22 +556,22 @@ describe("rules every tool gets on the Rules page", () => {
   it("does not show the store list on Skills", async () => {
     mockRules();
     setup({ section: "skills" });
-    await screen.findByTestId("rules-tools");
+    await openToolsLine();
     expect(screen.queryByRole("region", { name: "Rules every tool gets" })).toBeNull();
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
   });
 
-  it("names other connections by their display names and keeps Sync now quiet when all is current", async () => {
+  it("names other connections by their display names and shows no Sync now when all is current", async () => {
     const row = (id: string, display_name = id) => ({ id, display_name, connected: true, method: "mcp", state: "on_request", rule_count: 0 });
     mockRules(overview, [{ ...row("codex", "Codex"), method: "file", state: "delivered", rule_count: 4 }, row("kimi"), row("cursor-vscode")]);
     setup({ section: "rules" });
-    const header = await screen.findByTestId("rules-tools");
+    const header = await openToolsLine();
     await userEvent.click(await within(header).findByRole("button", { name: "+2 other connections" }));
     const others = header.querySelector(".rules-tools-other-list");
     expect(others).toHaveTextContent("Kimi");
     expect(others).toHaveTextContent("Cursor (VS Code)");
     expect(others).not.toHaveTextContent(/kimi|cursor-vscode/);
-    expect(screen.getByRole("button", { name: "Sync now" })).toHaveClass("settings-control-button-sm");
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   });
 });
 

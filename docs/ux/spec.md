@@ -1878,12 +1878,18 @@ and wait for evidence that people need them.
   `rulesync_review_displays_the_selected_plan_before_asking_for_yes` and the
   `rulesync_round4_` and `rulesync_round5_` regression groups.
 
-- **UX-SKILL-19** `shipped` When local rules setup is enabled, Status opens
-  by default and shows each tool’s state and counts, the last background check,
-  and a separate Sync now action below the tool rows. The active panel’s
-  button shows its selected state. Reading Status makes no tool changes. An
-  amber exclamation mark on a tool that needs review opens To review on Rules. Turning setup
-  off hides the setup controls and cards.
+- **UX-SKILL-19** `shipped` When local rules setup is enabled, the Rules and
+  Skills pages have no tabs. Under the title one line shows the logos of the
+  tools that use the rules and says whether they are up to date, have changes
+  to sync, or how many need attention. Pressing the line shows each tool's
+  chip and the last background check. The line counts only managed tools.
+  Only tools that need attention get a row; a tool with a waiting change
+  counts as needing review, as its chip shows. A row offers its next step
+  itself (Review, or Bring in for a tool not managed yet). Sync now appears
+  only when a sync is needed.
+  Reading the page makes no tool changes. An amber exclamation mark on a tool
+  that needs review opens the waiting changes on Rules. Turning setup off
+  hides the setup controls and cards.
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers exactly two choices, Use in all tools first
   and Keep in that tool only second. A conflict card offers the same choices
@@ -1929,14 +1935,18 @@ and wait for evidence that people need them.
   `ux_skill_24_sync_and_watch_ignore_changes_to_the_imported_rules_file`, and
   `ux_skill_24_legacy_source_followers_keep_their_rules_and_get_one_status_notice`.
 
-- **UX-SKILL-25** `shipped` Local rules setup uses the same four action names
-  in the app, CLI help and command hints. In order they are Bring in, Status,
-  To review, and Restore (搬進來、狀態、待確認、還原 in Traditional Chinese and
-  搬进来、状态、待确认、还原 in Simplified Chinese). The CLI verbs are
-  `wenlan rules adopt`, `wenlan rules status`, `wenlan rules review` and
-  `wenlan rules restore`. To review lists tool edits, skill proposals, skill
-  updates and settings changes with the answers each supports. The To review
-  button and the line below the tool chips show the same merged queue count.
+- **UX-SKILL-25** `shipped` Local rules setup uses the same action names in
+  the app, CLI help and command hints: Bring in, Status, To review and Restore
+  (搬進來、狀態、待確認、還原 in Traditional Chinese and 搬进来、状态、待确认、还原
+  in Simplified Chinese). The CLI verbs are `wenlan rules adopt`,
+  `wenlan rules status`, `wenlan rules review` and `wenlan rules restore`. In
+  the app, Bring in is a button only before the first adoption; afterwards
+  it sits with Restore in a "⋯" menu, and Bring in shows there only while a
+  tool is not managed. Status is the line under the title (UX-SKILL-19).
+  When something waits for review, one banner says how many changes wait and
+  opens them; with nothing waiting, nothing shows. The waiting changes list
+  tool edits, skill proposals, skill updates and settings changes with the
+  answers each supports, and the banner counts that whole merged queue.
   Tests `UX-SKILL-25: names and orders the setup actions` and
   `ux_skill_25_rulesync_action_hints_parse_with_the_real_cli`.
 

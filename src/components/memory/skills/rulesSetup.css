@@ -197,3 +197,37 @@
   .rules-store-group > summary { padding: 10px 12px; }
   .rules-store-body { padding: 0 12px 10px 24px; }
 }
+
+/* No tabs: one status line, a review banner only when something waits. */
+.rules-setup-settings { display: grid; gap: 8px; margin: 0 0 16px; }
+.rules-setup-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rules-setup-line-toggle {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 4px 8px; margin-inline-start: -8px; border-radius: var(--mem-radius-sm);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-setup-line-toggle:hover, .rules-setup-line-toggle[aria-expanded="true"] { background: var(--mem-hover); color: var(--mem-text); }
+.rules-setup-line-logos { display: inline-flex; flex: none; gap: 4px; }
+.rules-setup-line-logos .rules-tools-logo, .rules-setup-line-logos .rules-tools-badge { width: 14px; height: 14px; }
+.rules-setup-line .overflow-menu { margin-inline-start: auto; }
+.rules-setup-tools-detail { display: grid; gap: 4px; }
+.rules-setup-tools-detail .rules-tools { margin: 0; }
+.rules-setup-problems { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 12px 16px; border-radius: var(--mem-radius-lg); background: var(--mem-hover);
+}
+.rules-setup-start p { margin: 0; min-width: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start strong { color: var(--mem-text); font-weight: 600; }
+.rules-setup-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; border-radius: var(--mem-radius-lg);
+  background: color-mix(in srgb, var(--mem-accent-amber) 10%, var(--mem-surface));
+}
+.rules-setup-banner p { margin: 0; min-width: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); }
+.rules-setup-line-caret { flex: none; opacity: .6; transition: transform .15s ease; }
+.rules-setup-line-toggle[aria-expanded="true"] .rules-setup-line-caret { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .rules-setup-line-caret { transition: none; } }
+.rules-setup-row-action { padding: 0; color: var(--mem-accent-indigo, var(--mem-text)); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rules-setup-row-action:disabled { opacity: .5; }
+.rules-setup-start p { display: grid; gap: 2px; }
