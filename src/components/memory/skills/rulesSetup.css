@@ -10,8 +10,9 @@
   gap: 8px;
   margin: 0 0 18px;
   padding: 15px 17px;
+  border: 1px solid var(--mem-border);
   border-radius: var(--mem-radius-lg);
-  background: color-mix(in srgb, var(--mem-accent-amber) 9%, var(--mem-surface));
+  background: var(--mem-surface);
 }
 
 .rules-setup-review h2,
@@ -127,6 +128,7 @@
   margin: 4px 0 0;
   list-style: none;
 }
+.rules-setup-status-summary { margin: 4px 0 0; }
 .rules-setup-plan-list li {
   display: flex;
   flex-wrap: wrap;
@@ -154,3 +156,84 @@
 .rules-setup-status-panel > .rules-setup-actions {
   margin-top: 8px;
 }
+
+/* Read-only list of the rules every tool gets (the shared store). */
+.rules-store { display: grid; gap: 6px; margin: 0 0 12px; }
+.rules-store .section-list-label { margin-top: 0; }
+.rules-store-hint { margin: 0 0 4px; word-break: keep-all; overflow-wrap: anywhere; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-store-group { border-radius: var(--mem-r-10); background: var(--mem-hover); }
+.rules-store-group > summary {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 11px 16px; cursor: pointer; list-style: none;
+  color: var(--mem-text); font: 500 14px/1.4 var(--mem-font-body);
+}
+.rules-store-group > summary::-webkit-details-marker { display: none; }
+.rules-store-group > summary::before {
+  content: ""; flex: none; align-self: center; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--mem-text-secondary); border-bottom: 1.5px solid var(--mem-text-secondary);
+  transform: rotate(-45deg); transition: transform 120ms ease;
+}
+.rules-store-group[open] > summary::before { transform: rotate(45deg); }
+.rules-store-group > summary:hover { background: var(--mem-hover-strong); border-radius: var(--mem-r-10); }
+.rules-store-group > summary:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; border-radius: var(--mem-r-10); }
+.rules-store-group-title { min-width: 0; overflow-wrap: anywhere; }
+.rules-store-group-count { flex: none; margin-left: auto; color: var(--mem-text-secondary); font: 13px var(--mem-font-body); font-variant-numeric: tabular-nums; }
+.rules-store-body {
+  padding: 0 16px 12px 32px; color: var(--mem-text); font: 14px/1.6 var(--mem-font-body);
+  overflow-wrap: anywhere;
+}
+.rules-store-body > :first-child { margin-top: 0; }
+.rules-store-body > :last-child { margin-bottom: 0; }
+.rules-store-body ul, .rules-store-body ol { margin: 4px 0; padding-left: 18px; }
+.rules-store-body ul { list-style: disc; }
+.rules-store-body ol { list-style: decimal; }
+.rules-store-body li::marker { color: var(--mem-text-secondary); }
+.rules-store-body li + li { margin-top: 4px; }
+.rules-store-body h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--mem-text-secondary); }
+.rules-store-body p { margin: 6px 0; }
+.rules-store-body code { font-size: 12.5px; padding: 1px 4px; border-radius: var(--mem-r-4); background: var(--mem-hover-strong); }
+.rules-store-body pre { overflow-x: auto; }
+.rules-store-link { text-decoration: underline dotted; }
+@media (max-width: 600px) {
+  .rules-store-group > summary { padding: 10px 12px; }
+  .rules-store-body { padding: 0 12px 10px 24px; }
+}
+
+/* No tabs: one status line, a review banner only when something waits. */
+.rules-setup-settings { display: grid; gap: 8px; margin: 0 0 16px; }
+.rules-setup-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rules-setup-line-toggle {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 4px 8px; margin-inline-start: -8px; border-radius: var(--mem-radius-sm);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-setup-line-toggle:hover, .rules-setup-line-toggle[aria-expanded="true"] { background: var(--mem-hover); color: var(--mem-text); }
+.rules-setup-line-logos { display: inline-flex; flex: none; gap: 4px; }
+.rules-setup-line-logos .rules-tools-logo, .rules-setup-line-logos .rules-tools-badge { width: 14px; height: 14px; }
+.rules-setup-line .overflow-menu { margin-inline-start: auto; }
+.rules-setup-tools-detail { display: grid; gap: 4px; }
+.rules-setup-tools-detail .rules-tools { margin: 0; }
+.rules-setup-problems { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 12px 16px; border-radius: var(--mem-radius-lg); background: var(--mem-hover);
+}
+.rules-setup-start p { margin: 0; min-width: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start strong { color: var(--mem-text); font-weight: 600; }
+.rules-setup-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; border-radius: var(--mem-radius-lg);
+  background: var(--mem-card-surface);
+}
+.rules-setup-banner p { margin: 0; min-width: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); }
+/* The banner's one small amber dot is the only attention colour; the cards below stay neutral. */
+.rules-setup-banner p::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 8px;
+  border-radius: 50%; background: var(--mem-accent-amber); vertical-align: 1px;
+}
+.rules-setup-line-caret { flex: none; opacity: .6; transition: transform .15s ease; }
+.rules-setup-line-toggle[aria-expanded="true"] .rules-setup-line-caret { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .rules-setup-line-caret { transition: none; } }
+.rules-setup-row-action { padding: 0; color: var(--mem-accent-indigo, var(--mem-text)); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rules-setup-row-action:disabled { opacity: .5; }
+.rules-setup-start p { display: grid; gap: 2px; }

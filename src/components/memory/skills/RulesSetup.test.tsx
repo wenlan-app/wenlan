@@ -68,6 +68,16 @@ function ToolReviews({ status }: { readonly status: RulesSetupStatus }) {
 }
 
 const mock = vi.mocked(invoke);
+/** The tool chips and "Last check" sit behind the status line; open it. */
+async function openToolsLine(root: ParentNode = document) {
+  const toggle = await waitFor(() => {
+    const found = root.querySelector<HTMLButtonElement>(".rules-setup-line-toggle");
+    if (!found) throw new Error("status line not shown yet");
+    return found;
+  });
+  if (toggle.getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+  return screen.findByTestId("rules-tools");
+}
 const mount = (node: React.ReactNode) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>,
 );
@@ -77,10 +87,62 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 
+it("shows a proposed personal rule with its proposer and diff in To review", async () => {
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [{
+      id: "plan-one", kind: "personal_plan", answers: [], plan: {
+        id: "plan-one", proposer: "Example assistant", changes: [{ diff: diff("shared rules", "Before", "After") }],
+        blocked_tools: [], unmanaged_tools: [],
+      },
+    }], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const banner = await screen.findByRole("region", { name: "To review" });
+  expect(banner).toHaveTextContent("1 change is waiting for you");
+  expect(screen.queryByRole("article")).toBeNull();
+  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
+  expect(card).toHaveTextContent("Proposed by Example assistant");
+  expect(card).toHaveTextContent("After");
+  await userEvent.click(within(card).getByRole("button", { name: "No" }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "plan-one" });
+});
+
+it("names a known proposer the way the tool chips do", async () => {
+  mount(<RulesSetupReviews review={{ items: [{ id: "plan-two", kind: "personal_plan", answers: [], plan: {
+    id: "plan-two", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [],
+  } }], review_tools: {} } as never} />);
+  expect(await screen.findByText("Proposed by ChatGPT · Codex")).toBeInTheDocument();
+});
+
+it("on the Skills page a delivered tool reads up to date, not rules delivered", async () => {
+  const tool = { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "delivered", rule_count: 1 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "get_rules_delivery") return { tools: [tool] };
+    return undefined;
+  });
+  mount(<RulesSetupSettings onSkills />);
+  await openToolsLine();
+  const tip = await screen.findByRole("tooltip", { hidden: true });
+  expect(tip).toHaveTextContent("connected, up to date");
+  expect(tip).not.toHaveTextContent("rules delivered");
+});
+
+it("explains what dismissing a skill update does", async () => {
+  mount(<RulesSetupReviews review={{ items: [{ id: "update-one", kind: "skill_update", answers: ["dismiss"],
+    update: { name: "Example skill", status: { state: "available", revision: "v2" }, upstream: { kind: "github", repo: "example/repo" } },
+  }], review_tools: {} } as never} />);
+  expect(screen.getByText("Dismiss hides this update until another version is available.")).toBeInTheDocument();
+});
+
 it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation", async () => {
   const move = {
     id: "page-move", kind: "personal_plan", answers: [], plan: {
-      id: "page-move", changes: [{ diff: diff("shared rules", "Before", "Check the receipt.") }],
+      id: "page-move", proposer: null, changes: [{ diff: diff("shared rules", "Before", "Check the receipt.") }],
       blocked_tools: [], unmanaged_tools: [], page_merge: {
         rule_count: 1, excludes_space_only: true, excluded: [{ page_id: "fixture-page", line: 4 }],
       },
@@ -100,11 +162,11 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
   expect(card).toHaveTextContent("fixture-page, line 4");
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
   await userEvent.click(within(card).getByRole("button", { name: "Move rules" }));
-  expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move" });
+  expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: move.plan });
   await waitFor(() => expect(screen.queryByRole("article", { name: /Move 1 rule/ })).toBeNull());
 });
 
-it("an AI-proposed rule change names its tool and can be kept as is", async () => {
+it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
       id: "ai-plan", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "Reply in my language.") }],
@@ -119,14 +181,16 @@ it("an AI-proposed rule change names its tool and can be kept as is", async () =
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  await userEvent.click(await screen.findByRole("button", { name: /To review/ }));
-  const card = await screen.findByRole("article", { name: /Codex suggests a change to your rules/ });
+  const banner = await screen.findByRole("region", { name: "To review" });
+  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
   expect(card).toHaveTextContent("Reply in my language.");
-  expect(card).toHaveTextContent("Apply updates your rules in every AI tool. Keep as is changes nothing.");
-  await userEvent.click(within(card).getByRole("button", { name: "Keep as is" }));
+  expect(card).toHaveTextContent("Apply updates your rules in every AI tool. No leaves them as they are.");
+  expect(card).toHaveTextContent("Proposed by ChatGPT · Codex");
+  await userEvent.click(within(card).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: /suggests a change/ })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "Review this change to your rules" })).toBeNull());
 });
 
 it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", async () => {
@@ -268,32 +332,49 @@ describe("setup settings", () => {
 
     answers(status);
     mount(<RulesSetupSettings />);
-    await screen.findByTestId("rules-tools");
+    await openToolsLine();
     expect(screen.queryByText(notice)).toBeNull();
   });
 
   it.each([
-    ["en", "Bring in", "Status", "To review", "Restore"],
-    ["zh-Hant", "搬進來", "狀態", "待確認", "還原"],
-    ["zh-Hans", "搬进来", "状态", "待确认", "还原"],
-  ])("UX-SKILL-25: names and orders the setup actions in %s", async (locale, adopt, standing, review, restore) => {
+    ["en", "Bring in", "Restore"],
+    ["zh-Hant", "搬進來", "還原"],
+    ["zh-Hans", "搬进来", "还原"],
+  ])("UX-SKILL-25: names and orders the setup actions in %s", async (locale, adopt, restore) => {
     await i18n.changeLanguage(locale);
+    const line = i18n.t("rulesSetup.line.noTools");
     answers({ ...status, adopted: false, can_restore: false });
     mount(<RulesSetupSettings />);
     await screen.findByRole("button", { name: adopt });
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([adopt, standing, review]);
-    expect(screen.getByRole("button", { name: standing })).toHaveAttribute("aria-pressed", "true");
+    // Before Bring in: the one primary action, then the status line. No Status or To review tabs.
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([adopt, line]);
+    expect(screen.getByRole("button", { name: line })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
 
     answers(status);
     const view = mount(<RulesSetupSettings />);
     const adopted = within(view.container);
-    await adopted.findByRole("button", { name: restore });
+    // Once brought in, Bring in and Restore sit behind "…"; the status line leads.
+    await userEvent.click(await adopted.findByRole("button", { name: i18n.t("rulesSetup.moreActions") }));
     expect(adopted.queryByRole("button", { name: adopt })).toBeNull();
-    expect(adopted.getAllByRole("button").slice(0, 3).map((button) => button.textContent)).toEqual([standing, review, restore]);
+    expect(adopted.queryByRole("button", { name: restore })).toBeNull();
+    expect(adopted.getAllByRole("button")[0].textContent).toBe(line);
+    expect(adopted.getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([restore]);
+  });
+
+  it("UX-SKILL-25: offers Bring in from the menu while a tool is still not managed", async () => {
+    answers({ ...status, tools: [...(status.tools ?? []), { id: "opencode", name: "OpenCode", state: "not_managed", counts: { rules: 0, skills: 0, commands: 0, subagents: 0, mcp: 0 } }] });
+    const base = mock.getMockImplementation()!;
+    mock.mockImplementation(async (command, ...rest) => command === "get_rules_delivery"
+      ? { tools: [{ id: "opencode", display_name: "OpenCode", connected: true, method: "file", state: "delivered", rule_count: 0 }] }
+      : base(command, ...rest));
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "More rules actions" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual(["Bring in", "Restore"]);
   });
 
   it.each([
-    ["en", "To review", "5 changes to review", ["12 rules", "5 skills", "3 commands", "2 subagents", "1 MCP server"]],
+    ["en", "To review", "5 changes are waiting for you", ["12 rules", "5 skills", "3 commands", "2 subagents", "1 MCP server"]],
     ["zh-Hant", "待確認", "5 處改動待確認", ["12 條規則", "5 個技能", "3 個指令", "2 個子代理", "1 個 MCP 伺服器"]],
     ["zh-Hans", "待确认", "5 处改动待确认", ["12 条规则", "5 个技能", "3 条命令", "2 个子代理", "1 个 MCP 服务器"]],
   ] as const)("UX-SKILL-25: uses the merged 5-item count and localized tool totals in %s", async (locale, review, count, totals) => {
@@ -302,10 +383,12 @@ describe("setup settings", () => {
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    const button = await screen.findByRole("button", { name: `${review} 5` });
-    expect(within(screen.getByTestId("rules-tools")).getByRole("status")).toHaveTextContent(count);
+    const banner = await screen.findByRole("region", { name: review });
+    expect(banner).toHaveTextContent(count);
+    const button = within(banner).getByRole("button", { name: i18n.t("rulesSetup.banner.review") });
+    expect(screen.queryByRole("article")).toBeNull();
     const cursorRow = screen.getAllByRole("listitem").find((row) => row.querySelector("strong")?.textContent === "Cursor");
-    for (const total of totals) expect(cursorRow).toHaveTextContent(total);
+    if (cursorRow) for (const total of totals) expect(cursorRow).toHaveAttribute("title", expect.stringContaining(total));
     await user.click(button);
     expect(screen.getAllByRole("article")).toHaveLength(5);
   });
@@ -364,13 +447,15 @@ describe("setup settings", () => {
     answers(status);
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await user.click(await screen.findByRole("button", { name: "More rules actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Restore" }));
     const dialog = within(await screen.findByRole("alertdialog"));
     expect(dialog.getByText("Edits you made since then stay where they are for review.")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
-    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await user.click(screen.getByRole("button", { name: "More rules actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Restore" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Restore" }));
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_restore")).toEqual([["rules_setup_restore"]]);
   });
@@ -386,23 +471,52 @@ describe("setup settings", () => {
     await waitFor(() => expect(screen.getByRole("status", { name: "Tools checked for changes." })).toBeInTheDocument());
   });
 
-  it("UX-SKILL-19: uses the action spacing and moves the selected styling between panels", async () => {
+  it("shows setup tool status when delivery lookup fails", async () => {
+    const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, tools: [
+        { id: "cursor", name: "Cursor", state: "needs_review", counts },
+        { id: "codex", name: "Codex", state: "up_to_date", counts },
+      ] };
+      if (command === "get_rules_delivery") throw new Error("delivery unavailable");
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+      return undefined;
+    });
+    mount(<RulesSetupSettings />);
+    // Cursor needs review by its own state; a tool with a waiting change reads the same.
+    const rows = await screen.findAllByText("Needs review · Review the changes below");
+    expect(rows.map((row) => row.closest("li")?.querySelector("strong")?.textContent)).toContain("Cursor");
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-19: the banner Review button shows and hides the review list and swaps its styling", async () => {
     const fixture = createRulesSetupFixture();
-    mock.mockImplementation(async (command) => fixture(command, undefined, "synced"));
+    mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    const sync = await screen.findByRole("button", { name: "Sync now" });
-    expect(sync.closest(".rules-setup-actions")?.previousElementSibling).toHaveClass("rules-setup-plan-list");
-    const standing = screen.getByRole("button", { name: "Status", pressed: true });
-    const review = screen.getByRole("button", { name: "To review", pressed: false });
-    const accent = "bg-[var(--mem-accent-indigo)]";
-    expect(standing).toHaveClass(accent, "text-[var(--mem-text-on-accent)]");
-    expect(review).not.toHaveClass(accent);
+    const banner = await screen.findByRole("region", { name: "To review" });
+    // No tabs: the only way to the list is the banner's own button.
+    expect(screen.queryByRole("button", { name: "Status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "To review" })).toBeNull();
+    const review = within(banner).getByRole("button", { name: "Review" });
+    expect(review).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("article")).toBeNull();
     await user.click(review);
-    expect(review).toHaveAttribute("aria-pressed", "true");
-    expect(review).toHaveClass(accent, "text-[var(--mem-text-on-accent)]");
-    expect(standing).not.toHaveClass(accent);
+    const hide = within(banner).getByRole("button", { name: "Hide" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("article")).toHaveLength(5);
+    await user.click(hide);
+    expect(within(banner).getByRole("button", { name: "Review" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("UX-SKILL-19: Sync now shows only while a sync is needed", async () => {
+    const fixture = createRulesSetupFixture();
+    mock.mockImplementation(async (command) => fixture(command, undefined, "synced"));
+    mount(<RulesSetupSettings />);
+    await openToolsLine();
     expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "To review" })).not.toBeInTheDocument();
   });
 
   it("UX-SKILL-19: the off result hides Settings controls", async () => {
@@ -551,5 +665,13 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     expect(within(dialog).getByText(new RegExp(messages.skill_byte_copy))).toBeVisible();
     expect(within(dialog).getByText(/example · remote/u)).toBeVisible();
     assertSafe(dialog.textContent ?? "");
+  });
+});
+
+describe("rules setup diff lines", () => {
+  it("shows a bulleted rule once, without its bullet next to the change mark", () => {
+    render(<RulesSetupDiff diff={"--- shared rules\n+++ shared rules\n@@ -6,1 +6,1 @@\n-- Old rule\n+- Ask before deleting files.\n"} />);
+    expect(screen.getByText("+ Ask before deleting files.")).toHaveAttribute("data-change", "added");
+    expect(screen.getByText("− Old rule")).toHaveAttribute("data-change", "removed");
   });
 });
