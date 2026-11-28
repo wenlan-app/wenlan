@@ -10,8 +10,9 @@
   gap: 8px;
   margin: 0 0 18px;
   padding: 15px 17px;
+  border: 1px solid var(--mem-border);
   border-radius: var(--mem-radius-lg);
-  background: color-mix(in srgb, var(--mem-accent-amber) 9%, var(--mem-surface));
+  background: var(--mem-surface);
 }
 
 .rules-setup-review h2,
@@ -222,9 +223,14 @@
 .rules-setup-banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   padding: 10px 14px; border-radius: var(--mem-radius-lg);
-  background: color-mix(in srgb, var(--mem-accent-amber) 10%, var(--mem-surface));
+  background: var(--mem-card-surface);
 }
 .rules-setup-banner p { margin: 0; min-width: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); }
+/* The banner's one small amber dot is the only attention colour; the cards below stay neutral. */
+.rules-setup-banner p::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 8px;
+  border-radius: 50%; background: var(--mem-accent-amber); vertical-align: 1px;
+}
 .rules-setup-line-caret { flex: none; opacity: .6; transition: transform .15s ease; }
 .rules-setup-line-toggle[aria-expanded="true"] .rules-setup-line-caret { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .rules-setup-line-caret { transition: none; } }
