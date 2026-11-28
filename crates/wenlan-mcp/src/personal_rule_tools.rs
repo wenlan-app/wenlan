@@ -409,6 +409,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_owners_web_ai_app_can_read_but_not_propose() {
+        let _env = crate::lock_state::ENV_LOCK.lock().await;
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/rules/personal/show"))

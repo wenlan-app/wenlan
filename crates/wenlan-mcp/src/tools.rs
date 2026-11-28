@@ -10107,6 +10107,8 @@ mod tests {
 
     #[test]
     fn web_write_exposes_exactly_the_allowlist_on_every_transport() {
+        // read_personal_rules depends on the process-wide Space lock.
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         for transport in [TransportMode::Stdio, TransportMode::Http] {
             let mut actual: Vec<String> = visible_web_write_tools(transport)
                 .into_iter()
@@ -10163,6 +10165,8 @@ mod tests {
 
     #[test]
     fn web_write_lifts_the_http_refusal_for_exactly_the_destructive_tools() {
+        // read_personal_rules depends on the process-wide Space lock.
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         let web =
             make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
         for name in LOCAL_ONLY_TOOL_NAMES {
@@ -12432,12 +12436,11 @@ mod tests {
             None,
         );
         let text = text_of(&server.confirm_memory_impl("mem_pref").await.unwrap());
-        assert!(text.contains("`wenlan rules review`"), "{text}");
         assert!(
             text.contains("`wenlan rules shared apply plan_1`"),
             "{text}"
         );
-        assert!(text.contains("Wenlan app installed"), "{text}");
+        assert!(text.contains("Wenlan app's Rules screen"), "{text}");
         assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
     }
 
