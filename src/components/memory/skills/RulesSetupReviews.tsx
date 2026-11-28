@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { aiToolName } from "../page/format";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
@@ -169,6 +170,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const move = plan.page_merge;
+  const proposer = aiToolName(t, plan.proposer);
 
   async function answer(apply: boolean) {
     setBusy(true);
@@ -185,7 +187,8 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   }
 
   return <article className="rules-setup-review" aria-labelledby={heading}>
-    <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count }) : t("rulesSetup.reviewPersonalRule")}</h2>
+    <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count })
+      : proposer ? t("rulesSetup.reviewPersonalRuleFrom", { tool: proposer }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
     {plan.changes.map(({ diff }, index) => diff && <RulesSetupDiff key={index} diff={diff} />)}
     {!!move?.excluded.length && <>
@@ -194,12 +197,13 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
+    {!move && <p>{t("rulesSetup.personalRuleEffect")}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
         {t(move ? "rulesSetup.moveRules" : "rulesSetup.applyPersonalRule")}
       </Button>
-      {move && <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t("rulesSetup.keepPageRules")}</Button>}
+      <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t("rulesSetup.keepPageRules")}</Button>
     </div>
     {failed && <p className="rules-setup-note" role="alert">{t("rulesSetup.changeFailed")}</p>}
   </article>;

@@ -1323,6 +1323,8 @@ export interface RulesSkillProposal {
 
 export interface PersonalRulePlan {
   id: string;
+  /** The AI tool that proposed it, when known. */
+  proposer?: string | null;
   changes: { diff: string }[];
   blocked_tools: string[];
   page_merge?: {

@@ -28,7 +28,9 @@ use wenlan_types::personal_rules::{
 
 use super::*;
 
-const PLAN_LIFETIME: Duration = Duration::from_secs(5 * 60);
+/// Long enough for the person to see an AI-proposed change in the app and
+/// answer it there; applying still refuses a plan whose rules changed since.
+const PLAN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_PLANS: usize = 32;
 const HISTORY_DIRECTORY: &str = "rule-history";
 const TEAM_RULES_MOVED_CAUSE: &str = "team-rules-moved";
@@ -803,7 +805,8 @@ impl Setup {
         let _lock = self.lock()?;
         let held = find_plan(self, id, true)?;
         let Some(PagePlan::Merge(previous)) = held.pages else {
-            bail!("This is not a page rule move.")
+            // Any other plan: "Keep as is" just drops it. Nothing was written.
+            return Ok(());
         };
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         settled(&manifest)?;
@@ -818,7 +821,9 @@ impl Setup {
     }
 }
 
-pub(super) fn pending_page_plans(setup: &Setup) -> Vec<PersonalRulePlan> {
+/// Plans waiting for the person, shown in the app's review list. The page
+/// rule move is offered separately, from its own preview.
+pub(super) fn pending_review_plans(setup: &Setup) -> Vec<PersonalRulePlan> {
     let mut plans = PLANS.lock().unwrap_or_else(|error| error.into_inner());
     plans.retain(|_, plan| plan.created.elapsed() < PLAN_LIFETIME);
     plans
@@ -826,7 +831,7 @@ pub(super) fn pending_page_plans(setup: &Setup) -> Vec<PersonalRulePlan> {
         .filter(|plan| {
             plan.data == setup.data
                 && plan.home == setup.home
-                && matches!(plan.pages, Some(PagePlan::Change { .. }))
+                && !matches!(plan.pages, Some(PagePlan::Merge(_)))
         })
         .map(|plan| plan.response.clone())
         .collect()

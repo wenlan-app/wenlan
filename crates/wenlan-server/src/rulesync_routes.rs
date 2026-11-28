@@ -1122,7 +1122,7 @@ impl Setup {
             manifest.team_rules_moved_notice_pending = false;
             self.save(&manifest)?;
         }
-        status.waiting_plans = personal_rules::pending_page_plans(self)
+        status.waiting_plans = personal_rules::pending_review_plans(self)
             .into_iter()
             .map(|plan| wenlan_types::rulesync::WaitingRulePlan {
                 id: plan.id,

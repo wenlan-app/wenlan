@@ -1689,3 +1689,35 @@ fn confirmed_personal_tool_rule_survives_setup_restore() {
     assert!(restored.master.unenrolled_overlays.contains(CLAUDE_RULES));
     assert!(restored.personal_rule_journal.is_none());
 }
+
+#[test]
+fn an_ai_proposed_rule_change_waits_in_the_app_and_keep_as_is_drops_it() {
+    let fixture = adopted_fixture();
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!("{}Reply in the language I write in.\n", master.shared),
+        }],
+    );
+    // The person sees it in the app's review list, for about a day.
+    assert!(pending_review_plans(&fixture.setup)
+        .iter()
+        .any(|waiting| waiting.id == plan.id));
+    assert!(plan.expires_at - chrono::Utc::now().timestamp() > 23 * 60 * 60);
+    // "Keep as is" drops the plan and writes nothing.
+    let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    fixture
+        .setup
+        .decline_page_plan(&plan.id, &PageRuleSnapshot::default())
+        .unwrap();
+    assert!(!pending_review_plans(&fixture.setup)
+        .iter()
+        .any(|waiting| waiting.id == plan.id));
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        before
+    );
+    assert!(apply(&fixture, &plan).is_err());
+}

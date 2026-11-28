@@ -1977,7 +1977,7 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
         };
         writeln!(
             out,
-            "Waiting for your yes: plan {} (expires {}). Confirm with `{confirm}`, or see `wenlan rules review`.",
+            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{confirm}`.",
             one_line(&plan.id),
             local_time(plan.expires_at)
         )

@@ -4903,10 +4903,9 @@ impl WenlanMcpServer {
                     format!(
                         "Memory {memory_id} is not confirmed: a preference is the person's to \
                          confirm. It was proposed as a rule instead (plan {plan}), which waits \
-                         for the person. In a terminal they run `wenlan rules review`, then \
-                         `wenlan rules shared apply {plan}` and type yes themselves; with the \
-                         Wenlan app installed they can confirm it there. The plan expires in \
-                         about five minutes; confirming the memory again makes a new one."
+                         for the person. They confirm it in the Wenlan app's Rules screen, or \
+                         in a terminal with `wenlan rules shared apply {plan}` and a typed yes. \
+                         The plan waits for about a day; confirming the memory again makes a new one."
                     )
                 } else if resp.updated {
                     format!("Memory {} confirmed.", memory_id)

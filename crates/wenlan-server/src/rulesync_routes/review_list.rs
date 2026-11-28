@@ -133,7 +133,7 @@ fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         })
         .collect::<Vec<_>>();
     items.extend(
-        super::personal_rules::pending_page_plans(setup)
+        super::personal_rules::pending_review_plans(setup)
             .into_iter()
             .map(page_plan_item),
     );
