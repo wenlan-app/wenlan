@@ -42,6 +42,12 @@ pub enum RulesSetupCode {
     UnverifiedRule,
     /// A read-when-needed rule's file was edited by hand.
     ReadWhenNeededEdit,
+    /// A rules file Wenlan delivered was removed outside Wenlan. The card's
+    /// answers are `revert` (put it back) and `tool_only` (keep it removed).
+    RuleFileRemoved,
+    /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
+    /// the link and its target alone until a regular file is back.
+    RuleFileLinked,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -516,6 +522,10 @@ pub struct RulesToolStatus {
     pub tool: RulesSetupTool,
     pub state: RulesToolState,
     pub counts: RulesToolCounts,
+    /// Why the tool needs review when no answer alone explains it, such as a
+    /// delivered rules file removed outside Wenlan or replaced with a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<RulesSetupCode>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

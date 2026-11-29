@@ -1289,6 +1289,15 @@ pub const TOOL_RULES_END: &str = "<!-- WENLAN:RULES:END -->";
 /// The heading of what the person told their tools in conversation and
 /// confirmed (UX-CHAT-5): lines with no page behind them.
 pub const PREFERENCES_HEADING: &str = "What you told your tools";
+/// The older heading over page rules (UX-SKILL-31). Wenlan no longer writes
+/// it for new lines; it stays only in the generated block a person has not
+/// answered the move card for, and Wenlan finds it to offer the one card that
+/// removes it from shared rules.
+pub const HOW_I_WORK_HEADING: &str = "How I work";
+/// The heading over the rules Wenlan keeps in its own part of a tool file and
+/// in its own rules files (UX-SKILL-31), so those lines never sit under the
+/// last heading of the person's file.
+pub const TOOL_RULES_HEADING: &str = "My rules";
 /// Most of those a tool's file carries, apart from the cap on page rules.
 pub const PERSON_PREFERENCES_MAX: usize = 30;
 
@@ -1349,7 +1358,7 @@ pub fn tool_rules_block(lines: &[SkillLine]) -> Option<String> {
     let mut block = format!("{TOOL_RULES_START}\n");
     if !rules.is_empty() {
         block.push_str(&format!(
-            "## How I work\n\n{TOOL_RULES_INTRO} Wenlan rewrites this part; \
+            "## {TOOL_RULES_HEADING}\n\n{TOOL_RULES_INTRO} Wenlan rewrites this part; \
              change the pages, not these lines.\n\n"
         ));
         for rule in rules {
@@ -1372,7 +1381,7 @@ pub fn tool_rules_owned_file(lines: &[SkillLine], front_matter: Option<&str>) ->
         return None;
     }
     let mut file = format!(
-        "{}{RULES_FILE_MARK}\n# How I work\n\n",
+        "{}{RULES_FILE_MARK}\n# {TOOL_RULES_HEADING}\n\n",
         front_matter.unwrap_or_default()
     );
     if !rules.is_empty() {
@@ -1669,7 +1678,7 @@ pub fn rules_layer_files(space: Option<&str>, lines: &[SkillLine]) -> Vec<(&'sta
             );
         }
         None => {
-            main.push_str("# How I work\n\n");
+            main.push_str(&format!("# {TOOL_RULES_HEADING}\n\n"));
             main.push_str(
                 "Rules that hold in any project, each with the page it comes from \
                  (what you told your tools comes from your conversations). \

@@ -11,6 +11,8 @@ export const rulesSetupStates = [
   { id: "merged", label: "All review items" },
   { id: "personal", label: "AI-proposed rule change" },
   { id: "readwhenneeded", label: "Read-when-needed rule" },
+  { id: "heading", label: "Old How I work heading" },
+  { id: "removed", label: "Rule file removed or linked" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "restore", label: "Restore" },
@@ -114,6 +116,21 @@ export function createRulesSetupFixture() {
           "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- For Chinese-language work, use Traditional Chinese unless asked otherwise.\n+- Reply in the language I write in; for Chinese, match the script I use.\n+- Say the one thing that matters first, in a few short lines.\n" }],
       } });
     }
+    if (state === "heading" && !resolved.has("preview-heading")) {
+      items.push({ id: "preview-heading", kind: "personal_plan", answers: [], plan: {
+        id: "preview-heading", proposer: null, blocked_tools: [], removes_heading: true, changes: [{ diff:
+          "--- shared\n+++ shared\n@@ -2,0 +3,1 @@\n+- Run the tests before calling a change done.\n@@ -5,2 +6,0 @@\n-## How I work\n-- Run the tests before calling a change done.\n" }],
+      } });
+    }
+    if (state === "removed") {
+      const removed: PullbackCard = { id: "preview-removed", kind: "conflict", files: [".codex/AGENTS.md"],
+        reason: "This file was removed outside Wenlan.", reason_code: "rule_file_removed",
+        diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -1,2 +0,0 @@\n-- Act on a clear request and carry it through.\n-- Read the source before claiming how it works.\n" };
+      if (!resolved.has(removed.id)) {
+        reviewTools[removed.files[0]] = codex;
+        items.push({ id: removed.id, kind: "tool_edit", card: removed, answers: ["tool_only", "revert"] });
+      }
+    }
     if (state === "readwhenneeded") {
       const doc = "When: Before opening a pull request\nOnly: codexcli, cursor\n\nShow the test run and a screenshot of the changed screen.\n";
       const lines = doc.trimEnd().split("\n");
@@ -144,15 +161,21 @@ export function createRulesSetupFixture() {
           adopted,
           can_adopt: true,
           can_restore: adopted,
-          in_sync: adopted && cards.length === 0 && state !== "merged",
+          in_sync: adopted && cards.length === 0 && state !== "merged" && state !== "removed",
           proposals: cards,
           review_tools: reviewTools,
           last_checked_at: adopted ? 1795266000 : undefined,
-          tools: tools.map((tool) => ({ id: tool.id, name: tool.display_name,
-            state: !adopted || tool.id === "opencode" ? "not_managed"
-              : cards.length && tool.id === "cursor" ? "needs_review" : "up_to_date",
-            counts: { rules: 12, skills: 5, commands: 3, subagents: 2, mcp: 1 },
-          })),
+          tools: tools.map((tool) => {
+            const reason = state !== "removed" ? undefined
+              : tool.id === "codex" && !resolved.has("preview-removed") ? "rule_file_removed" as const
+              : tool.id === "gemini-cli" ? "rule_file_linked" as const : undefined;
+            return { id: tool.id, name: tool.display_name,
+              state: !adopted || tool.id === "opencode" ? "not_managed"
+                : reason || (cards.length && tool.id === "cursor") ? "needs_review" : "up_to_date",
+              counts: { rules: 12, skills: 5, commands: 3, subagents: 2, mcp: 1 },
+              ...(reason ? { reason_code: reason } : {}),
+            };
+          }),
         };
         return status;
       }

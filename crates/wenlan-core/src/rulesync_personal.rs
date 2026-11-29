@@ -1866,7 +1866,7 @@ impl PersonalMaster {
             base = join_text(&base, &addition);
         }
         if !generated.is_empty() {
-            let mut addition = String::from("\n## How I work\n\n");
+            let mut addition = format!("\n## {}\n\n", crate::skill_grow::HOW_I_WORK_HEADING);
             for line in generated {
                 addition.push_str("- ");
                 addition.push_str(line);

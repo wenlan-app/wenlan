@@ -192,6 +192,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
 
   return <article className="rules-setup-review" aria-labelledby={heading}>
     <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count })
+      : plan.removes_heading ? t("rulesSetup.removeHeadingTitle")
       : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
@@ -202,13 +203,14 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!move && <p>{t(onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
+    {!move && <p>{t(plan.removes_heading ? "rulesSetup.removeHeadingEffect"
+      : onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
-        {t(move ? "rulesSetup.moveRules" : single === "add" ? "rulesSetup.addRule" : single === "remove" ? "rulesSetup.removeRule" : "rulesSetup.applyPersonalRule")}
+        {t(move ? "rulesSetup.moveRules" : plan.removes_heading ? "rulesSetup.removeHeading" : single === "add" ? "rulesSetup.addRule" : single === "remove" ? "rulesSetup.removeRule" : "rulesSetup.applyPersonalRule")}
       </Button>
-      <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t(move ? "rulesSetup.keepPageRules" : "rulesSetup.no")}</Button>
+      <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t(move ? "rulesSetup.keepPageRules" : plan.removes_heading ? "rulesSetup.keepHeading" : "rulesSetup.no")}</Button>
     </div>
     {failed && <p className="rules-setup-note" role="alert">{t("rulesSetup.changeFailed")}</p>}
   </article>;
@@ -268,17 +270,19 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
   const scope = card.kind === "scope";
   const edited = card.reason_code === "read_when_needed_edit";
+  // A delivered rules file deleted by hand: put it back, or keep it removed (UX-SKILL-30).
+  const removed = card.reason_code === "rule_file_removed";
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
-  const only = t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : t("rulesSetup.no");
+  const only = removed ? t("rulesSetup.keepRemoved") : t("rulesSetup.toolOnly", { tool });
+  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : t("rulesSetup.no");
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label);
 
   return (
     <article className="rules-setup-review" aria-labelledby={headingId}>
-      <h2 id={headingId}>{edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
+      <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
         ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
@@ -292,14 +296,16 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
             {card.files.map((file) => <option key={file} value={file}>{rulesSetupFileLabel(t, tools[file], file)}</option>)}
           </select>
         </label>
-      ) : fileLabel && fileLabel !== names[0] && <p className="rules-setup-files">{fileLabel}</p>}
+      ) : !removed && fileLabel && fileLabel !== names[0] && <p className="rules-setup-files">{fileLabel}</p>}
+      {removed && <p className="rules-setup-files">{t("rulesSetup.fileRemovedLines")}</p>}
       <RulesSetupDiff diff={card.diff} codes={card.diff_codes} />
       <div className="rules-setup-actions">
         {answers.includes("all_tools") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("all_tools", all)}>{all}</Button>}
+        {removed && answers.includes("revert") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
-        {!scope && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
+        {!removed && !scope && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !scope && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !scope && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>

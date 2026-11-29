@@ -2156,6 +2156,44 @@ and wait for evidence that people need them.
   `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
   `SectionListPage.test.tsx`.
+- **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then
+  deleted by hand is never reported as up to date. Wenlan leaves it absent,
+  the tool reads Needs review, and one card says the file was removed outside
+  Wenlan with two answers: Put it back, or Keep it removed for that tool only.
+  A delivered rules file replaced by a link is left alone, the link and the
+  file it points to included; the tool reads Needs review and the Rules page
+  and `wenlan rules status` say why. Tests
+  `a_rule_file_removed_by_hand_is_not_up_to_date_and_put_it_back_restores_it`,
+  `a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed`,
+  `a_shared_rule_file_removed_by_hand_gets_the_removal_card`,
+  `a_rule_file_replaced_by_a_link_is_left_alone_with_a_reason`, and the
+  "UX-SKILL-30:" Rules page tests.
+- **UX-SKILL-31** `shipped` Wenlan writes no "How I work" text into any tool
+  file or into the shared rules, as a block or as a heading. A rule from a page
+  or a confirmed preference reaches a tool's file once, as an ordinary shared
+  rule line: page rules go at the end of the opening section, before the first
+  "## " heading, so they never sit under one of the person's headings;
+  preferences go under "What you told your tools". Wenlan's own part of a
+  tool file and its own rules files are headed "My rules". A person who still
+  has the older generated "How I work" block keeps it, unchanged, until they
+  answer the one card that moves those lines into their shared rules; once
+  moved, no heading comes with them. A person who said no to that card before
+  is asked once more, and a second no keeps the block for good. When shared
+  rules already hold a "## How I work" heading, one card shows the change
+  first: the heading goes and every line under it moves, word for word, to the
+  opening section; "Keep it" leaves the file as it is and the card does not
+  come back. No rule line leaves a file without a card that says so.
+  Tests `how_i_work_a_new_user_with_nothing_to_merge_gets_no_heading_anywhere`,
+  `how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once`,
+  `how_i_work_old_heading_in_shared_rules_goes_only_after_its_card`,
+  `how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again`,
+  `how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line`,
+  `how_i_work_a_new_shared_line_goes_before_the_first_heading`,
+  `personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_files`,
+  `personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery`,
+  `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
+  "UX-SKILL-31: the old heading card says what it removes and Keep it
+  declines" (en and zh-Hant).
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in

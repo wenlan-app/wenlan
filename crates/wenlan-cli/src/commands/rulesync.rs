@@ -2708,6 +2708,7 @@ mod tests {
                         subagents: 1,
                         mcp: 1,
                     },
+                    reason_code: None,
                 },
                 RulesToolStatus {
                     tool: RulesSetupTool {
@@ -2722,6 +2723,7 @@ mod tests {
                         subagents: 2,
                         mcp: 2,
                     },
+                    reason_code: None,
                 },
             ],
             ..Default::default()

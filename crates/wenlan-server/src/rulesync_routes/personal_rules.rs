@@ -627,6 +627,7 @@ impl Setup {
                 blocked_tools: blocked,
                 unmanaged_tools: unmanaged,
                 page_merge: request.pages.and_then(PagePlan::preview),
+                removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
             },
             operations,
             next_master,
@@ -864,7 +865,7 @@ pub(super) async fn merge_preview(
         .load_if_present()
         .map_err(server_error)?
         .unwrap_or_else(empty_manifest);
-    if !manifest.page_rules.is_unanswered() {
+    if !pages::merge_offered(&manifest) {
         return Ok(None);
     }
     let snapshot = crate::skill_grow::page_rules::merge_snapshot(state).await?;
@@ -898,6 +899,44 @@ pub(super) async fn merge_preview(
     .map_err(server_error)
 }
 
+/// The card that only takes the older "How I work" heading out of shared
+/// rules, for a person whose rules still carry it (UX-SKILL-31).
+pub(super) async fn heading_drop_preview(
+    state: &SharedState,
+) -> Result<Option<PersonalRulePlan>, ServerError> {
+    let setup = pages_setup().map_err(server_error)?;
+    let Some(manifest) = setup.load_if_present().map_err(server_error)? else {
+        return Ok(None);
+    };
+    if !pages::heading_drop_offered(&manifest) {
+        return Ok(None);
+    }
+    let generated = crate::skill_grow::general_tool_rules(state).await?;
+    tokio::task::spawn_blocking(move || {
+        let _lock = setup.lock()?;
+        let page_plan = PagePlan::heading_drop();
+        let session = RenderSession::new(&setup.binary);
+        let prepared = setup.prepare_page_plan(
+            &manifest,
+            &page_plan,
+            &generated,
+            Some(PAGES_PROPOSER.into()),
+            &|tool, text| setup.render_member_rule(&session, tool, text),
+        )?;
+        Ok(Some(remember_plan(
+            &setup,
+            prepared,
+            Vec::new(),
+            None,
+            Some(page_plan),
+            false,
+        )?))
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
+}
+
 pub(super) async fn decline_merge_pages(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -907,6 +946,15 @@ pub(super) async fn decline_merge_pages(
     let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
     let setup = pages_setup().map_err(server_error)?;
     let held = find_plan(&setup, &request.plan_id, false).map_err(server_error)?;
+    if held.pages.as_ref().is_some_and(PagePlan::is_heading_drop) {
+        return tokio::task::spawn_blocking(move || {
+            pages_setup()?.keep_how_i_work_heading(&request.plan_id)
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json)
+        .map_err(server_error);
+    }
     if !held.pages.as_ref().is_some_and(PagePlan::is_merge) {
         find_plan(&setup, &request.plan_id, true).map_err(server_error)?;
         return Ok(Json(()));
@@ -954,12 +1002,27 @@ impl Setup {
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         settled(&manifest)?;
         ensure!(
-            manifest.page_rules.is_unanswered() && fingerprint(&previous)? == fingerprint(current)?,
+            pages::merge_offered(&manifest) && fingerprint(&previous)? == fingerprint(current)?,
             "The page rules changed after the preview. Preview the move again."
         );
         // Declining changes only the offer. Existing tool-file edits need no
-        // resolution for the person to keep their current delivery.
+        // resolution for the person to keep their current delivery. A second
+        // no, after Wenlan stopped writing the heading, is final.
+        if manifest.page_rules == PageRulesState::Declined {
+            manifest.how_i_work_heading_kept = true;
+        }
         manifest.page_rules = PageRulesState::Declined;
+        self.save(&manifest)
+    }
+
+    /// "Keep it" on the card that takes out the older heading: nothing in any
+    /// file changes, and the card is not offered again.
+    fn keep_how_i_work_heading(&self, id: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        find_plan(self, id, true)?;
+        let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        settled(&manifest)?;
+        manifest.how_i_work_heading_kept = true;
         self.save(&manifest)
     }
 }
@@ -1239,16 +1302,25 @@ fn remember_plan(
     let response = prepared.plan;
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    if pages.as_ref().is_some_and(PagePlan::is_merge) {
+    // Wenlan's own offers (the page move, the heading removal) are made each
+    // time the review list is read; the same offer keeps one plan.
+    let offer = |pages: &PagePlan| pages.is_merge() || pages.is_heading_drop();
+    if pages.as_ref().is_some_and(offer) {
         if let Some(plan) = plans
             .values()
             .find(|plan| plan.signature == prepared.signature)
         {
             return Ok(plan.response.clone());
         }
-        // Only the newest page move can still apply: an older offer was made
-        // from page text that has since changed, so it must not linger.
-        plans.retain(|_, plan| !plan.pages.as_ref().is_some_and(PagePlan::is_merge));
+        // Only the newest offer can still apply: an older one was made from
+        // text that has since changed, so it must not linger.
+        let kind = pages.as_ref().map(PagePlan::is_merge);
+        plans.retain(|_, plan| {
+            !plan
+                .pages
+                .as_ref()
+                .is_some_and(|held| offer(held) && Some(held.is_merge()) == kind)
+        });
     }
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.

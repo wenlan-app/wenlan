@@ -466,7 +466,7 @@ fn ux_skill_6_rules_layer_files_keep_the_main_file_short_and_point_to_the_rest()
 
     let general = rules_layer_files(None, &lines[..1]);
     assert_eq!(general.len(), 1);
-    assert!(general[0].1.contains("# How I work\n"));
+    assert!(general[0].1.contains("# My rules\n") && !general[0].1.contains("How I work"));
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn ux_skill_8_a_whole_file_of_wenlans_keeps_its_mark_after_the_tools_front_matte
     ];
     let file = tool_rules_owned_file(&rules, Some(front)).unwrap();
     assert!(
-        file.starts_with(&format!("{front}{RULES_FILE_MARK}\n# How I work\n")),
+        file.starts_with(&format!("{front}{RULES_FILE_MARK}\n# My rules\n")),
         "the tool's front matter comes first, then Wenlan's mark"
     );
     assert!(file.ends_with("- Discuss first.\n"));
@@ -1553,7 +1553,10 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         lines.push(told);
     }
     let block = tool_rules_block(&lines).unwrap();
-    assert!(block.contains("## How I work"), "{block}");
+    assert!(
+        block.contains("## My rules") && !block.contains("How I work"),
+        "{block}"
+    );
     assert!(
         block.contains(&format!("## {PREFERENCES_HEADING}")),
         "{block}"
@@ -1585,7 +1588,7 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         .collect();
     let block = tool_rules_block(&only).unwrap();
     assert!(
-        !block.contains("## How I work") && block.contains(PREFERENCES_HEADING),
+        !block.contains("## My rules") && block.contains(PREFERENCES_HEADING),
         "{block}"
     );
 }

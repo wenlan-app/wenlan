@@ -194,6 +194,69 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
   await waitFor(() => expect(screen.queryByRole("article", { name: "Review this change to your rules" })).toBeNull());
 });
 
+it.each([
+  ["en", "Remove the “How I work” heading from your rules", "Remove heading", "Keep it"],
+  ["zh-Hant", "從你的規則中移除「How I work」標題", "移除標題", "保留"],
+])("UX-SKILL-31: the old heading card says what it removes and Keep it declines in %s", async (locale, title, remove, keep) => {
+  await i18n.changeLanguage(locale);
+  const heading = {
+    id: "heading-drop", kind: "personal_plan" as const, answers: [], plan: {
+      id: "heading-drop", proposer: null, removes_heading: true,
+      changes: [{ diff: diff("shared rules", "## How I work", "Check the receipt.") }],
+      blocked_tools: [], unmanaged_tools: [],
+    },
+  };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_decline_page_merge") return;
+    return undefined;
+  });
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [heading] }} />);
+  const card = screen.getByRole("article");
+  expect(within(card).getByRole("heading", { level: 2 })).toHaveTextContent(title);
+  expect(card).toHaveTextContent("Check the receipt.");
+  expect(within(card).getByRole("button", { name: remove })).toBeInTheDocument();
+  await userEvent.click(within(card).getByRole("button", { name: keep }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "heading-drop" });
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+});
+
+it.each([
+  ["en", "The Codex rules file was removed outside Wenlan", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
+  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」；其他工具不受影響。"],
+])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
+  await i18n.changeLanguage(locale);
+  const removed = ".codex/AGENTS.md";
+  const card: PullbackCard = { id: "gone", kind: "conflict", files: [removed], reason: raw, reason_code: "rule_file_removed",
+    diff: `--- ${removed}\n+++ ${removed}\n@@ -1,1 +0,0 @@\n-One rule.\n` };
+  mock.mockImplementation(async (command) => command === "rules_setup_review_preview" ? { diff: card.diff, plan: "" } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: { [removed]: codex }, items: [{ id: "gone", kind: "tool_edit", card, answers: ["tool_only", "revert"] }] }} />);
+  const article = await screen.findByRole("article", { name: title });
+  expect(within(article).getAllByRole("button").map((button) => button.textContent)).toEqual([back, keep]);
+  expect(article).toHaveTextContent(message);
+  expect(article).not.toHaveTextContent(/No puts|choose No|選「不要」/);
+  await userEvent.click(within(article).getByRole("button", { name: back }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_review_preview", { decision: { id: "gone", action: "revert" } });
+});
+
+it.each([
+  ["en", "Needs review · This file was replaced with a link, so Wenlan left it alone. Put a regular file back, or delete the link."],
+  ["zh-Hant", "待確認 · 這個檔案被換成了連結，Wenlan 沒有動它。請放回一般檔案，或刪除這個連結。"],
+])("UX-SKILL-30: a tool whose rules file became a link says why in its row in %s", async (locale, row) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, tools: [
+      { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: "rule_file_linked" },
+    ] };
+    if (command === "get_rules_delivery") return [];
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const shown = await screen.findByText(row);
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
+});
+
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
   diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
   layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,
