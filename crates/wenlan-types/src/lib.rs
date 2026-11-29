@@ -19,6 +19,7 @@ pub mod conversations;
 pub mod entities;
 pub mod events;
 pub mod folder_space;
+pub mod held_skills;
 pub mod import;
 pub mod lint;
 pub mod member_view;

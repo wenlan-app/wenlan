@@ -1430,7 +1430,9 @@ and wait for evidence that people need them.
   whether it carries the person's additions) and the search of skills.sh are
   in the app (the desktop app, and Wenlan opened in a browser on this
   computer), in the terminal (`wenlan skills list`, `wenlan skills search`)
-  and in an AI tool on this computer (`list_skills`, `search_skills`). The
+  and in an AI tool on this computer (`list_skills`, `search_skills`). An AI
+  tool reads a skill the person holds with `read_skill`, on this computer and
+  from the person's own web AI app (UX-SKILL-35). The
   terminal also shows everything in one skill before it is installed
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
@@ -2206,6 +2208,25 @@ and wait for evidence that people need them.
   `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
   "UX-SKILL-31: the old heading card says what it removes and Keep it
   declines" (en and zh-Hant).
+- **UX-SKILL-35** `shipped` An AI tool reads the skills the person holds when a
+  task needs one, including the person's own web AI app (ChatGPT, claude.ai,
+  Muse) connected to their whole library. With no name it lists them: name,
+  one-line description, where it is used and the file names. With a name it
+  returns that skill's SKILL.md and file list; naming a file returns that file.
+  The list holds the person's own skills, the ones they saved, and skills from
+  skills.sh that passed every check; one name shows once, the person's own
+  first. A skill that has not passed its checks, or holds a key or password,
+  is never listed. Only text files of at most 64 KiB that cannot run are
+  returned; a script is listed by name only. Reading changes nothing. A
+  teammate's AI tool, a web connection limited to one Space and the query-only
+  connection never see or reach them. The web app is told to look at the list
+  before a task and read the skill that fits.
+  Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_other_remote_connections_never_read_held_skills`,
+  `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
+  `skills are read only through a whole-library write grant` (relay), and the
+  daemon tests named `held_skill*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
 
 ## From the terminal
 
