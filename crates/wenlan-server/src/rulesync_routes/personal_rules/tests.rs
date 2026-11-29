@@ -2706,7 +2706,8 @@ fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once()
         fixture.setup.load().unwrap().unwrap().page_rules,
         PageRulesState::Unanswered
     );
-    assert!(before.contains("## How I work\n"), "{before}");
+    assert!(before.contains("## My rules\n"), "{before}");
+    assert!(!before.contains("How I work"), "{before}");
     assert_eq!(before.matches(&generated[0]).count(), 1);
     let snapshot = PageRuleSnapshot {
         rules: vec![page_rule(&generated[0], "page", 2)],
@@ -2737,6 +2738,102 @@ fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once()
     assert_eq!(after.matches(&generated[0]).count(), 1, "{after}");
     assert!(!after.contains("How I work"), "{after}");
     assert!(!manifest.master.shared.contains("How I work"));
+}
+
+/// Turns the page-rule block of every delivered tool file back into the one
+/// an older version wrote, under "How I work", as a 0.22.9 home has it.
+fn as_older_how_i_work_delivery(fixture: &Fixture, first_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let new = format!("## My rules\n\n- {first_line}");
+    let old = format!("## How I work\n\n- {first_line}");
+    let mut changed = 0;
+    for (path, delivery) in manifest.delivered.iter_mut() {
+        let Kind::Rule { base, .. } = &mut delivery.kind else {
+            continue;
+        };
+        if !base.contains(&new) {
+            continue;
+        }
+        *base = base.replace(&new, &old);
+        let older = |snapshot: &mut Snapshot| {
+            if let Snapshot::File { bytes, .. } = snapshot {
+                *bytes = String::from_utf8(bytes.clone())
+                    .unwrap()
+                    .replace(&new, &old)
+                    .into_bytes();
+            }
+        };
+        older(&mut delivery.delivered);
+        if let Some(observed) = delivery.observed.as_mut() {
+            older(observed);
+        }
+        let file = fixture.setup.home.join(path);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace(&new, &old)).unwrap();
+        changed += 1;
+    }
+    assert!(changed > 0, "no tool file held the page rules");
+    fixture.setup.save(&manifest).unwrap();
+}
+
+/// UX-SKILL-31: a home that never answered the move card or declined it,
+/// including one an older version gave a "How I work" block, ends its next
+/// sync with no "How I work" text in any tool file and every page rule still
+/// there once, now under "My rules".
+#[test]
+fn how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line() {
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule("Read the decision log.", "page", 2),
+            page_rule("Name the risk first.", "page", 3),
+        ],
+        ..Default::default()
+    };
+    let generated: Vec<String> = snapshot
+        .rules
+        .iter()
+        .map(|rule| rule.text.clone())
+        .collect();
+    for (declines, older_block) in [(0, false), (0, true), (1, true), (2, true)] {
+        let fixture = adopted_fixture();
+        assert!(fixture.sync_generated(&generated).blocked.is_empty());
+        if older_block {
+            as_older_how_i_work_delivery(&fixture, &generated[0]);
+        }
+        for _ in 0..declines {
+            let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+            fixture
+                .setup
+                .decline_page_plan(&plan.id, &snapshot)
+                .unwrap();
+        }
+        let report = fixture.sync_generated(&generated);
+        assert!(report.blocked.is_empty(), "{report:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_ne!(manifest.page_rules, PageRulesState::Merged);
+        assert_eq!(manifest.how_i_work_heading_kept, declines == 2);
+        let mut tool_files = 0;
+        for (path, delivery) in &manifest.delivered {
+            if !matches!(delivery.kind, Kind::Rule { .. }) {
+                continue;
+            }
+            let text = std::fs::read_to_string(fixture.setup.home.join(path)).unwrap();
+            let case = format!(
+                "declines {declines}, older {older_block}, {}",
+                path.display()
+            );
+            assert!(!text.contains("How I work"), "{case}: {text}");
+            assert!(text.contains("## My rules\n"), "{case}: {text}");
+            for line in &generated {
+                assert_eq!(text.matches(line.as_str()).count(), 1, "{case}: {text}");
+            }
+            tool_files += 1;
+        }
+        assert!(tool_files > 0);
+        for (path, text) in every_text_file(&fixture.setup.home) {
+            assert!(!text.contains("How I work"), "{} holds it", path.display());
+        }
+    }
 }
 
 /// A person whose shared rules got the older heading from the 0.22.9 move,

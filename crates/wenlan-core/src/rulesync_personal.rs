@@ -1853,7 +1853,9 @@ impl PersonalMaster {
             .collect()
     }
 
-    /// Authored text, then the generated sections: pointers, then "How I work".
+    /// Authored text, then the generated sections: pointers, then the page
+    /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
+    /// only ever read, never written).
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
         let mut base = self.authored_rule_text(target);
         let pointers = self.read_when_needed_pointers(target, home);
@@ -1866,7 +1868,7 @@ impl PersonalMaster {
             base = join_text(&base, &addition);
         }
         if !generated.is_empty() {
-            let mut addition = format!("\n## {}\n\n", crate::skill_grow::HOW_I_WORK_HEADING);
+            let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
             for line in generated {
                 addition.push_str("- ");
                 addition.push_str(line);
@@ -1879,7 +1881,7 @@ impl PersonalMaster {
 
     /// Strip the delivered shared and generated layers by occurrence, while
     /// retaining authored changes and their surrounding Markdown. Pointers
-    /// and "How I work" are generated, so neither is part of the authored base.
+    /// and the page rules are generated, so neither is part of the authored base.
     pub fn authored_overlay(&self, target: &str, delivered_base: &str, live: &str) -> String {
         let shared = self.shared_rule_text(target);
         let overlay = rulesync_adopt::without_shared(&shared, live);
@@ -2309,7 +2311,8 @@ mod tests {
         let base = master.base_rule_text("codexcli", &generated, home);
         let pointer = "- Before a PR, read /home/person/.wenlan/rules/pr-proof.md\n";
         assert!(base.contains(&format!("## Read when needed\n\n{pointer}")));
-        assert!(base.find("Read when needed") < base.find("How I work"));
+        assert!(base.find("Read when needed") < base.find("## My rules\n\n- Prefer tests."));
+        assert!(!base.contains("How I work"), "{base}");
         assert!(base.starts_with(&master.authored_rule_text("codexcli")));
         // A tool the item is not for gets no section.
         master.read_when_needed.get_mut("pr-proof").unwrap().only =

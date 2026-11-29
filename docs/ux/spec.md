@@ -2174,11 +2174,15 @@ and wait for evidence that people need them.
   rule line: page rules go at the end of the opening section, before the first
   "## " heading, so they never sit under one of the person's headings;
   preferences go under "What you told your tools". Wenlan's own part of a
-  tool file and its own rules files are headed "My rules". A person who still
-  has the older generated "How I work" block keeps it, unchanged, until they
-  answer the one card that moves those lines into their shared rules; once
-  moved, no heading comes with them. A person who said no to that card before
-  is asked once more, and a second no keeps the block for good. When shared
+  tool file and its own rules files are headed "My rules". Until a person
+  answers the one card that moves page rules into their shared rules, Wenlan
+  keeps delivering those lines in its own generated part of each tool file,
+  headed "My rules": a block an older version wrote under "How I work" is
+  rewritten on the next sync under "My rules", every line still there once,
+  with no card, because that part is Wenlan's and holds no line the person
+  wrote. Once moved, no heading comes with the lines. A person who said no to
+  that card before is asked once more, and a second no keeps the generated
+  block, still headed "My rules", for good. When shared
   rules hold a "## How I work" heading that Wenlan added (its lines came from
   pages), one card shows the change first: the heading goes and every line
   under it moves, word for word, to the opening section; "Keep it" leaves the
@@ -2190,6 +2194,7 @@ and wait for evidence that people need them.
   `how_i_work_old_heading_in_shared_rules_goes_only_after_its_card`,
   `how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again`,
   `how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line`,
+  `how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line`,
   `how_i_work_a_new_shared_line_goes_before_the_first_heading`,
   `how_i_work_heading_the_person_wrote_gets_no_card`,
   `heading_card_can_be_kept_from_the_terminal`,

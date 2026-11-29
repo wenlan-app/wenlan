@@ -8022,7 +8022,7 @@ mod tests {
         );
         assert_eq!(
             fixture.text(CLAUDE),
-            "\n## How I work\n\n- Generated later.\n"
+            "\n## My rules\n\n- Generated later.\n"
         );
 
         let restored = fixture.setup.restore().unwrap();

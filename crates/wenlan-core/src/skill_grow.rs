@@ -1289,10 +1289,9 @@ pub const TOOL_RULES_END: &str = "<!-- WENLAN:RULES:END -->";
 /// The heading of what the person told their tools in conversation and
 /// confirmed (UX-CHAT-5): lines with no page behind them.
 pub const PREFERENCES_HEADING: &str = "What you told your tools";
-/// The older heading over page rules (UX-SKILL-31). Wenlan no longer writes
-/// it for new lines; it stays only in the generated block a person has not
-/// answered the move card for, and Wenlan finds it to offer the one card that
-/// removes it from shared rules.
+/// The older heading over page rules (UX-SKILL-31). Wenlan never writes it;
+/// it is only read, to strip a block an earlier version delivered and to
+/// offer the one card that removes it from the person's shared rules.
 pub const HOW_I_WORK_HEADING: &str = "How I work";
 /// The heading over the rules Wenlan keeps in its own part of a tool file and
 /// in its own rules files (UX-SKILL-31), so those lines never sit under the
