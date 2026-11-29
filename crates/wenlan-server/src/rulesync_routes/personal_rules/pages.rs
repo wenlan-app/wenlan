@@ -218,7 +218,10 @@ impl PagePlan {
     }
 }
 
-fn page_origin(page: Option<&PersonalRulePageOrigin>, kept_shared: bool) -> PersonalRuleOrigin {
+pub(super) fn page_origin(
+    page: Option<&PersonalRulePageOrigin>,
+    kept_shared: bool,
+) -> PersonalRuleOrigin {
     PersonalRuleOrigin {
         author: page.and_then(|page| page.author.clone()),
         proposer: page.map(|page| page.proposer.clone()),
@@ -344,17 +347,37 @@ pub(super) fn merge_offered(manifest: &Manifest) -> bool {
         || (manifest.page_rules == PageRulesState::Declined && !manifest.how_i_work_heading_kept)
 }
 
-/// Whether the card that only takes out the older heading is offered.
+/// Whether the card that only takes out the older heading is offered: only
+/// when Wenlan wrote that heading, which shows as a line under it that came
+/// from a page. A person's own "How I work" heading is theirs and gets no card.
 pub(super) fn heading_drop_offered(manifest: &Manifest) -> bool {
     manifest.page_rules == PageRulesState::Merged
         && !manifest.how_i_work_heading_kept
-        && has_how_i_work_heading(&manifest.master.shared)
+        && how_i_work_heading_from_pages(manifest)
 }
 
-/// Whether shared rules still carry the older `## How I work` heading.
-pub(crate) fn has_how_i_work_heading(shared: &str) -> bool {
+fn how_i_work_heading_from_pages(manifest: &Manifest) -> bool {
+    let shared = &manifest.master.shared;
     let heading = format!("## {}", wenlan_core::skill_grow::HOW_I_WORK_HEADING);
-    shared.lines().any(|line| line.trim() == heading)
+    let lines: Vec<&str> = shared.split_inclusive('\n').collect();
+    let Some(start) = lines.iter().position(|line| line.trim() == heading) else {
+        return false;
+    };
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, line)| is_heading(line))
+        .map_or(lines.len(), |(at, _)| at);
+    let Ok(origins) = super::origin_lines(manifest, &PersonalRuleLayer::Shared, shared) else {
+        return false;
+    };
+    origins.get(start + 1..end).is_some_and(|section| {
+        section
+            .iter()
+            .flatten()
+            .any(|origin| !origin.pages.is_empty())
+    })
 }
 
 fn shared_line_matches(line: &str, sentence: &str) -> bool {

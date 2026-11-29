@@ -2739,19 +2739,62 @@ fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once()
     assert!(!manifest.master.shared.contains("How I work"));
 }
 
-/// A person whose shared rules got the older heading from the 0.22.9 move.
-fn merged_with_old_heading() -> (Fixture, String) {
+/// A person whose shared rules got the older heading from the 0.22.9 move,
+/// which recorded each moved line's page; `from_pages: false` is a person who
+/// wrote a "How I work" heading of their own.
+fn shared_with_how_i_work_heading(from_pages: bool) -> (Fixture, String) {
     let fixture = adopted_fixture();
     let line = "- Read the decision log.\n".to_owned();
     {
         let _lock = fixture.setup.lock().unwrap();
         let mut manifest = fixture.setup.load().unwrap().unwrap();
         manifest.page_rules = PageRulesState::Merged;
-        manifest.master.shared = format!("{}\n## How I work\n\n{line}", manifest.master.shared);
+        let shared = format!("{}\n## How I work\n\n{line}", manifest.master.shared);
+        let layer = PersonalRuleLayer::Shared;
+        let mut lines = vec![None; shared.split_inclusive('\n').count()];
+        if from_pages {
+            let rule = page_rule(line.trim_start_matches("- ").trim(), "page", 2);
+            let mut origin = pages::page_origin(None, false);
+            origin
+                .pages
+                .push(wenlan_types::personal_rules::PersonalRulePageOrigin {
+                    location: rule.location,
+                    rule_id: rule.rule_id,
+                    author: None,
+                    proposer: PAGES_PROPOSER.into(),
+                    confirmer: "person".into(),
+                });
+            *lines.last_mut().unwrap() = Some(origin);
+        }
+        manifest
+            .personal_rule_origins
+            .retain(|record| record.layer != layer);
+        manifest.personal_rule_origins.push(
+            wenlan_types::personal_rules::PersonalRuleLayerOrigins {
+                content_digest: personal_rule_content_digest(&layer, &shared).unwrap(),
+                layer,
+                lines,
+            },
+        );
+        manifest.master.shared = shared;
         fixture.setup.save(&manifest).unwrap();
     }
     assert!(fixture.sync_generated(&[]).blocked.is_empty());
     (fixture, line)
+}
+
+fn merged_with_old_heading() -> (Fixture, String) {
+    shared_with_how_i_work_heading(true)
+}
+
+/// UX-SKILL-31: a "How I work" heading the person wrote is theirs: no card
+/// offers to take it out, and nothing claims Wenlan added it.
+#[test]
+fn how_i_work_heading_the_person_wrote_gets_no_card() {
+    let (fixture, _) = shared_with_how_i_work_heading(false);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains("## How I work\n"));
+    assert!(!pages::heading_drop_offered(&manifest));
 }
 
 fn heading_drop_plan(fixture: &Fixture) -> PersonalRulePlan {
