@@ -269,6 +269,23 @@ describe("personal rules setup in the section lists", () => {
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
   });
+  it("UX-SKILL-12: the Skills page lists the skills Wenlan holds and the ones the AI tools already have", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return synced;
+      if (command === "skills_installed") return [{ name: "pr-review", source: "local", scope: { kind: "all" }, additions: "", updatedAt: "1" }];
+      if (command === "skills_scan_local") return [{ name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null }];
+      if (command === "skills_refresh") return [];
+      return undefined;
+    });
+    setup({ section: "skills" });
+    expect(await screen.findByText("pr-review")).toBeInTheDocument();
+    expect(await screen.findByText("deploy-notes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take all into Wenlan" })).toBeInTheDocument();
+    // Additions are edited in Find skills; this page only lists.
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
+  });
 });
 
 describe("section list page", () => {

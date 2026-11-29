@@ -1435,7 +1435,12 @@ and wait for evidence that people need them.
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
   failed a safety check, and lists one with warnings only when asked.
-  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。
+  In the app, the Skills page itself lists the skills Wenlan holds and the
+  skills the AI tools already have that Wenlan does not hold yet (with one
+  press to take them all in), and the sidebar count includes the held
+  skills, so the page never reads 0 while the person has skills. A skill that
+  cannot be taken in because a file is too large says so in a plain line.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
 - **UX-SKILL-13** `shipped` Only the person installs, takes in or removes a
   skill, because that puts files into every AI tool's folder or takes them
   away. They do it in the app, or in their own terminal: `wenlan skills

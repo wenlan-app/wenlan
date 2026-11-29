@@ -283,7 +283,7 @@ function DetailPane({ row, onBack }: { readonly row: SkillSearchRow; readonly on
   );
 }
 
-function InstalledRow({ skill }: { readonly skill: InstalledSkill }) {
+function InstalledRow({ skill, compact = false }: { readonly skill: InstalledSkill; readonly compact?: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [text, setText] = useState(skill.additions);
@@ -316,13 +316,13 @@ function InstalledRow({ skill }: { readonly skill: InstalledSkill }) {
       {remove.isError && <p role="alert" className="find-skills-note">{t("findSkills.removeFailed", { message: refusalText(remove.error, t) })}</p>}
       {/* The person's additions are changed in the desktop app only: the
           browser has nowhere to save them, so it shows them and offers no box. */}
-      {isWebBuild() && skill.additions.trim() !== "" && (
+      {!compact && isWebBuild() && skill.additions.trim() !== "" && (
         <div className="find-skills-additions">
           <span>{t("findSkills.additions")}</span>
           <p className="find-skills-muted find-skills-additions-text">{skill.additions}</p>
         </div>
       )}
-      {!isWebBuild() && (
+      {!compact && !isWebBuild() && (
         <>
           <label className="find-skills-additions">
             <span>{t("findSkills.additions")}</span>
@@ -339,15 +339,21 @@ function InstalledRow({ skill }: { readonly skill: InstalledSkill }) {
   );
 }
 
-function LocalPane() {
+/** The daemon's reason names a file or folder that is over the size limit.
+ * Only that fact is shown: the reason itself carries paths and limits. */
+function isTooLarge(reason: string | undefined): boolean {
+  return /(is too large to take in|is too long to show in full)/.test(reason ?? "");
+}
+
+export function LocalPane() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
-  const [result, setResult] = useState<{ imported: number; failed: string[] } | null>(null);
+  const [result, setResult] = useState<{ imported: number; failed: { name: string; tooLarge: boolean }[] } | null>(null);
   const take = useMutation({
     mutationFn: (names: string[]) => importLocalSkills(names),
     onSuccess: (outcome) => {
-      setResult({ imported: outcome.imported.length, failed: outcome.failed.map(([name]) => name) });
+      setResult({ imported: outcome.imported.length, failed: outcome.failed.map(([name, reason]) => ({ name, tooLarge: isTooLarge(reason) })) });
       void queryClient.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
       void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
     },
@@ -369,13 +375,14 @@ function LocalPane() {
         </>
       )}
       {result && result.imported > 0 && <p role="status" className="find-skills-muted">{t("findSkills.localImported", { count: result.imported })}</p>}
-      {result?.failed.map((name) => <p key={name} className="find-skills-note">{t("findSkills.localFailed", { name })}</p>)}
+      {result?.failed.map(({ name, tooLarge }) => <p key={name} className="find-skills-note">{t(tooLarge ? "findSkills.localTooLarge" : "findSkills.localFailed", { name })}</p>)}
       {take.isError && <p role="alert">{t("findSkills.localImportFailed", { message: refusalText(take.error, t) })}</p>}
     </section>
   );
 }
 
-function InstalledPane() {
+/** `compact` lists the skills only (the Skills page); additions are edited in Find skills. */
+export function InstalledPane({ compact = false }: { readonly compact?: boolean } = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const installed = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills });
@@ -387,7 +394,8 @@ function InstalledPane() {
       if (outcomes.some((o) => o.outcome === "updated")) void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
       return outcomes;
     },
-    enabled: (installed.data?.length ?? 0) > 0,
+    // Author updates are fetched in Find skills only, never by the plain list.
+    enabled: !compact && (installed.data?.length ?? 0) > 0,
     staleTime: 10 * 60_000,
     retry: false,
   });
@@ -399,7 +407,7 @@ function InstalledPane() {
       <h2>{t("findSkills.yourSkills")}</h2>
       {updated > 0 && <p role="status" className="find-skills-muted">{t("findSkills.updated", { count: updated })}</p>}
       {needsLook.map((o) => <p key={o.name} className="find-skills-note">{t("findSkills.needsLook", { name: o.name })}</p>)}
-      <ul>{installed.data.map((skill) => <InstalledRow key={`${skill.name}:${skill.updatedAt}`} skill={skill} />)}</ul>
+      <ul>{installed.data.map((skill) => <InstalledRow key={`${skill.name}:${skill.updatedAt}`} skill={skill} compact={compact} />)}</ul>
     </section>
   );
 }

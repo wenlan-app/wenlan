@@ -2,6 +2,7 @@
 import { forwardRef, useEffect, useMemo, useRef } from "react";
 import { GearSix, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED } from "./navigation/PrimaryNavigation";
 import { sectionCounts, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
@@ -10,7 +11,9 @@ import { storeRuleCount, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import type { RegisteredSource } from "../../lib/tauri";
+import { listInstalledSkills, type RegisteredSource } from "../../lib/tauri";
+import { INSTALLED_SKILLS_KEY } from "./skills/FindSkillsView";
+import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
 import { movePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
@@ -112,6 +115,14 @@ export default function Sidebar({
   const storeRules = storeRuleCount(useRulesOverview(!teamMember).data);
   const counts = sectionCounts(sections);
   if (counts.rules !== undefined) counts.rules += storeRules;
+  // Skills the person took in or installed live in the skill store, not pages.
+  // A held skill that also has a Skills page counts once.
+  const exampleWiki = useExampleWikiActive();
+  const heldSkills = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
+  if (counts.skills !== undefined && !exampleWiki) {
+    const pageTitles = new Set(sections.bySection.skills.map((page) => page.title));
+    counts.skills += heldSkills.filter((skill) => !pageTitles.has(skill.name)).length;
+  }
   const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)
     .map((recent) => ({ ...recent, title: howIWorkPageTitle(recent.page, t) }));
   const asideRef = useRef<HTMLElement>(null);

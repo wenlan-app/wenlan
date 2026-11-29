@@ -52,15 +52,22 @@ describe("FindSkillsView", () => {
     tauri.scanLocalSkills.mockResolvedValueOnce([
       { name: "my-review", path: "/h/.claude/skills/my-review", description: "How I review." },
       { name: "deploy", path: "/h/.claude/skills/deploy", description: null },
+      { name: "odd", path: "/h/.claude/skills/odd", description: null },
     ]).mockResolvedValue([]);
-    tauri.importLocalSkills.mockResolvedValue({ imported: ["my-review"], failed: [["deploy", "too large"]] });
+    tauri.importLocalSkills.mockResolvedValue({ imported: ["my-review"], failed: [
+      ["deploy", "SKILL.md is too long to show in full (65536 characters at most), so Wenlan refuses this skill"],
+      ["odd", "something else went wrong"],
+    ] });
     render(wrap(<FindSkillsView />));
     expect(await screen.findByText("my-review")).toBeTruthy();
     expect(screen.getByText(/The originals stay as they are/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Take all into Wenlan" }));
-    await waitFor(() => expect(tauri.importLocalSkills).toHaveBeenCalledWith(["my-review", "deploy"]));
+    await waitFor(() => expect(tauri.importLocalSkills).toHaveBeenCalledWith(["my-review", "deploy", "odd"]));
     expect(await screen.findByText("Took in 1 skill.")).toBeTruthy();
-    expect(screen.getByText("Couldn't take in deploy.")).toBeTruthy();
+    // A size refusal says why, without the daemon's paths or limits.
+    expect(screen.getByText("deploy is too large to take in, so it stays only in your AI tool.")).toBeTruthy();
+    expect(screen.queryByText(/65536/)).toBeNull();
+    expect(screen.getByText("Couldn't take in odd.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Take all into Wenlan" })).toBeNull();
   });
 
