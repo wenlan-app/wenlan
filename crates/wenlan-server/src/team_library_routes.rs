@@ -976,7 +976,11 @@ pub(super) async fn sent(
     Query(query): Query<DraftQuery>,
 ) -> Response {
     if person_allowed(&headers) && !team::team_path().exists() {
-        return Json(TeamSent::default()).into_response();
+        let mut response = Json(TeamSent::default()).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return response;
     }
     person_read(
         &shared,
@@ -1013,13 +1017,19 @@ pub(super) fn sent_places(
         if item.team_id != info.team.id {
             continue;
         }
+        // A copy in a Space this reader no longer sees is left out rather
+        // than shown as sent to the whole team.
+        let space = match item.space_id.as_ref() {
+            None => None,
+            Some(id) => match info.spaces.iter().find(|space| &space.id == id) {
+                Some(space) => Some(space.clone()),
+                None => continue,
+            },
+        };
         places.push(TeamSentPlace {
             item_id: item.item_id,
             team: info.team.clone(),
-            space: item
-                .space_id
-                .as_ref()
-                .and_then(|id| info.spaces.iter().find(|space| &space.id == id).cloned()),
+            space,
             published_at: item.published_at,
         });
     }
