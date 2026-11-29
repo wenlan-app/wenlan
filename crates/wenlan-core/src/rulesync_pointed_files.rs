@@ -62,9 +62,13 @@ pub(super) struct PointedFiles<'a> {
     /// Skill folders: refused.
     skill_folders: BTreeSet<String>,
     pub items: BTreeMap<String, ReadWhenNeeded>,
-    /// Followed path, with its item name and the "when" it was followed with.
-    followed: BTreeMap<PathBuf, (String, String)>,
+    /// Followed path's [`key`], with its item name and the "when" it was
+    /// followed with.
+    followed: BTreeMap<String, (String, String)>,
     pub skipped: BTreeMap<PathBuf, AdoptionSkip>,
+    /// The [`key`] of each skipped path: on macOS and Windows `PR.md` and
+    /// `pr.md` are one file and get one row.
+    skipped_keys: BTreeSet<String>,
 }
 
 enum Outcome {
@@ -136,6 +140,10 @@ const EXISTS: Refusal = Refusal(
     Code::PointedFileExists,
     "a file is already where Wenlan would put this one",
 );
+const WHEN_CONTROL: Refusal = Refusal(
+    Code::PointedFileWhenControl,
+    "the text before the colon holds a tab or another control character",
+);
 const WHEN_TOO_LONG: Refusal = Refusal(
     Code::PointedFileWhenTooLong,
     "the text before the colon is longer than 200 characters",
@@ -185,6 +193,7 @@ impl<'a> PointedFiles<'a> {
             items: BTreeMap::new(),
             followed: BTreeMap::new(),
             skipped: BTreeMap::new(),
+            skipped_keys: BTreeSet::new(),
         }
     }
 
@@ -223,7 +232,7 @@ impl<'a> PointedFiles<'a> {
             Resolved::Refused(path, refusal) => return self.refuse(path, &refusal),
             Resolved::Path(path) => path,
         };
-        if let Some((name, followed_when)) = self.followed.get(&path) {
+        if let Some((name, followed_when)) = self.followed.get(&key(&path)) {
             // Another "when" for a file already brought in stays a valid line.
             if followed_when != when {
                 return Outcome::Text;
@@ -237,7 +246,7 @@ impl<'a> PointedFiles<'a> {
             }
             return Outcome::Followed;
         }
-        if self.skipped.contains_key(&path) {
+        if self.skipped_keys.contains(&key(&path)) {
             return Outcome::Refused;
         }
         // A bare file name that is not next to the rules file most likely
@@ -248,7 +257,8 @@ impl<'a> PointedFiles<'a> {
         match self.load(&path, when) {
             Ok((name, mut item)) => {
                 item.only = tool.map(str::to_owned).into_iter().collect();
-                self.followed.insert(path, (name.clone(), when.to_owned()));
+                self.followed
+                    .insert(key(&path), (name.clone(), when.to_owned()));
                 self.items.insert(name, item);
                 Outcome::Followed
             }
@@ -258,7 +268,9 @@ impl<'a> PointedFiles<'a> {
 
     /// Rows are keyed by the home-relative path the pointer resolved to.
     fn refuse(&mut self, path: PathBuf, refusal: &Refusal) -> Outcome {
-        self.skipped.entry(path).or_insert_with(|| refusal.skip());
+        if self.skipped_keys.insert(key(&path)) {
+            self.skipped.insert(path, refusal.skip());
+        }
         Outcome::Refused
     }
 
@@ -354,7 +366,10 @@ impl<'a> PointedFiles<'a> {
             return Err(TOO_LARGE);
         }
         let when = self.scrub(when);
-        if when.chars().count() > WHEN_MAX || when.chars().any(char::is_control) {
+        if when.chars().any(char::is_control) {
+            return Err(WHEN_CONTROL);
+        }
+        if when.chars().count() > WHEN_MAX {
             return Err(WHEN_TOO_LONG);
         }
         let name = item_name(path).ok_or(NAME_UNUSABLE)?;
@@ -470,16 +485,24 @@ fn url_len(rest: &str) -> Option<usize> {
     (valid && !name.eq_ignore_ascii_case("file")).then_some(end)
 }
 
+/// Written in place of a home folder that is not this person's, so a path
+/// in another account's home never reads as one in theirs.
+const OTHER_HOME: &str = "[another home folder]";
+
 /// How many bytes at the start of `rest` are a home folder (without what
-/// follows it), or None. `token` says whether a path can start here.
-fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
+/// follows it), and whether it is this person's, or None. `token` says
+/// whether a path can start here. A home is this person's when it is one of
+/// `homes`, or its account name is one of `names` (the same account on
+/// another computer: `/Users/ada` for `/home/ada`).
+fn home_len(rest: &str, homes: &[&str], names: &[&str], token: bool) -> Option<(usize, bool)> {
     let ends_name = |after: &str| name_len(after) == 0;
+    let own = |name: &str| names.iter().any(|own| own.eq_ignore_ascii_case(name));
     if let Some(inner) = rest.strip_prefix("file://") {
-        return home_len(inner, homes, true).map(|len| len + 7);
+        return home_len(inner, homes, names, true).map(|(len, mine)| (len + 7, mine));
     }
     for home in homes.iter().filter(|home| home.len() > 1) {
         if rest.starts_with(home) && ends_name(&rest[home.len()..]) {
-            return Some(home.len());
+            return Some((home.len(), true));
         }
     }
     // `<users folder><sep><name>`, in every separator spelling.
@@ -490,7 +513,8 @@ fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
             };
             if head.eq_ignore_ascii_case(users) {
                 let name = name_len(&rest[users.len()..]);
-                return (name > 0).then_some(users.len() + name);
+                let account = &rest[users.len()..users.len() + name];
+                return (name > 0).then(|| (users.len() + name, own(account)));
             }
         }
         None
@@ -499,8 +523,8 @@ fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
         let bytes = rest.as_bytes();
         // A drive letter: `C:\Users\ada`, `C:/Users/ada`, `C:\\Users\\ada`.
         if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            if let Some(len) = users(&rest[2..]) {
-                return Some(len + 2);
+            if let Some((len, mine)) = users(&rest[2..]) {
+                return Some((len + 2, mine));
             }
         }
         // WSL: `/mnt/c/Users/ada`.
@@ -510,8 +534,8 @@ fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
                 .first()
                 .is_some_and(u8::is_ascii_alphabetic)
             {
-                if let Some(len) = users(&drive[1..]) {
-                    return Some(len + 6);
+                if let Some((len, mine)) = users(&drive[1..]) {
+                    return Some((len + 6, mine));
                 }
             }
         }
@@ -519,29 +543,35 @@ fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
         if let Some(user) = rest.strip_prefix('~') {
             let name = name_len(user);
             if name > 0 && user[name..].starts_with(['/', '\\']) {
-                return Some(name + 1);
+                return Some((name + 1, own(&user[..name])));
             }
         }
     }
-    if let Some(len) = users(rest) {
-        return Some(len);
+    if let Some(found) = users(rest) {
+        return Some(found);
     }
     if let Some(user) = rest.strip_prefix("/home/") {
         let name = name_len(user);
         if name > 0 {
-            return Some(name + 6);
+            return Some((name + 6, own(&user[..name])));
         }
     }
     if rest.starts_with("/root") && ends_name(&rest[5..]) {
-        return Some(5);
+        return Some((5, own("root")));
     }
     None
 }
 
-/// Replace the home folder at the start of each home path with `~`, so
-/// brought-in text names no person's folders: `/Users/ada/bin/check` becomes
-/// `~/bin/check`. Each of `homes` counts too; web addresses are left alone.
+/// Replace the home folder at the start of each home path, so brought-in
+/// text names no person's folders: this person's home becomes `~`
+/// (`/Users/ada/bin/check` is `~/bin/check`) and anyone else's becomes
+/// [`OTHER_HOME`]. Each of `homes` counts as this person's; web addresses are
+/// left alone.
 fn scrub_paths(text: &str, homes: &[&str]) -> String {
+    let names: Vec<&str> = homes
+        .iter()
+        .filter_map(|home| home.rsplit(['/', '\\']).find(|part| !part.is_empty()))
+        .collect();
     let mut out = String::with_capacity(text.len());
     let mut previous: Option<char> = None;
     let mut index = 0;
@@ -556,9 +586,9 @@ fn scrub_paths(text: &str, homes: &[&str]) -> String {
                 continue;
             }
         }
-        if let Some(len) = home_len(rest, homes, token) {
-            out.push('~');
-            previous = Some('~');
+        if let Some((len, mine)) = home_len(rest, homes, &names, token) {
+            out.push_str(if mine { "~" } else { OTHER_HOME });
+            previous = Some(if mine { '~' } else { ']' });
             index += len;
             continue;
         }
@@ -636,10 +666,20 @@ mod tests {
             ("WSL /mnt/c/Users/ada/w here", "WSL ~/w here"),
             ("Open file:///Users/ada/z.md now", "Open ~/z.md now"),
             ("cc -I/home/ada/include", "cc -I~/include"),
-            ("Keys in /root/.ssh", "Keys in ~/.ssh"),
+            ("Keys in /root/.ssh", "Keys in [another home folder]/.ssh"),
             ("Ask ~ada/notes and ~/notes", "Ask ~/notes and ~/notes"),
             ("The home /home/ada alone.", "The home ~ alone."),
-            ("Also /home/adam/x", "Also ~/x"),
+            ("Also /home/adam/x", "Also [another home folder]/x"),
+            (
+                "Build in /home/build/out",
+                "Build in [another home folder]/out",
+            ),
+            (
+                "Bob's /Users/bob/shared",
+                "Bob's [another home folder]/shared",
+            ),
+            ("Ask ~bob/notes", "Ask [another home folder]/notes"),
+            ("Use C:\\Users\\Bob\\y", "Use [another home folder]\\y"),
             (
                 "Keep $HOME/a, /homework/x, /rooted and notes~v2.md",
                 "Keep $HOME/a, /homework/x, /rooted and notes~v2.md",
@@ -655,6 +695,11 @@ mod tests {
         assert_eq!(
             scrub_paths("Use /data/ada/x and /data/adam/y.", &["/data/ada"]),
             "Use ~/x and /data/adam/y."
+        );
+        // A home at /root is this person's own.
+        assert_eq!(
+            scrub_paths("Keys in /root/.ssh", &["/root"]),
+            "Keys in ~/.ssh"
         );
     }
 

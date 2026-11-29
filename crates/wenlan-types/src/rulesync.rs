@@ -131,6 +131,7 @@ pub enum RulesSetupCode {
     PointedFileNameTaken,
     PointedFileExists,
     PointedFileWhenTooLong,
+    PointedFileWhenControl,
     RestoreBlocked,
     ChangedSinceDelivery,
     ChangedDuringRestore,

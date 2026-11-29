@@ -921,29 +921,37 @@ describe("setup settings", () => {
   });
 
   it.each([
-    ["en", "Bring in", "File your rules point to · pr-proof.md", "The file this line points to is missing, so the line stays as written."],
-    ["zh-Hans", "搬进来", "规则指向的文件 · pr-proof.md", "这一行指向的文件不存在，这一行保持原样。"],
-    ["zh-Hant", "搬進來", "規則指向的檔案 · pr-proof.md", "這一行指向的檔案不存在，這一行維持原樣。"],
-  ] as const)("UX-SKILL-29: names a pointed file that is not brought in and why in %s", async (locale, bringIn, label, reason) => {
+    ["en", "Bring in", "Left as they are: files your rules point to", "The lines that point to them stay as written.",
+      ["pr-proof.md · missing", "deploy.md · a link", "api.md · looks like it holds a key"], "Left as they are"],
+    ["zh-Hans", "搬进来", "这些先不动：规则指向的文件", "规则里指向它们的那几行保持原样。",
+      ["pr-proof.md · 不存在", "deploy.md · 是链接", "api.md · 里面疑似有密钥"], "这些先不动"],
+    ["zh-Hant", "搬進來", "這些先不動：規則指向的檔案", "規則裡指向它們的那幾行維持原樣。",
+      ["pr-proof.md · 不存在", "deploy.md · 是連結", "api.md · 裡面疑似有金鑰"], "這些先不動"],
+  ] as const)("UX-SKILL-29: lists pointed files not brought in with a short reason in %s", async (locale, bringIn, heading, note, rows, otherHeading) => {
     await i18n.changeLanguage(locale);
-    const pointed = { path: ".agents/rules/pr-proof.md", added: 0, removed: 0,
-      diff: "Not brought in: the pointed file is missing.\n", notice_codes: ["pointed_file_missing"] };
+    const skip = (path: string, code: string) => ({ path, added: 0, removed: 0, notice_codes: [code],
+      diff: "Not brought in: the pointed file is missing, so the line pointing to it stays as written.\n" });
+    const pointed = [skip(".agents/rules/pr-proof.md", "pointed_file_missing"), skip(".agents/rules/deploy.md", "pointed_file_link"),
+      skip(".agents/rules/api.md", "pointed_file_key")];
     answers({ ...status, adopted: false, can_restore: false },
-      { ...plan, files: [...plan.files, pointed], skipped_files: [...(plan.skipped_files ?? []), pointed.path] });
+      { ...plan, files: [...plan.files, ...pointed], skipped_files: [...(plan.skipped_files ?? []), ...pointed.map(({ path }) => path)] });
     mount(<RulesSetupSettings />);
     await userEvent.click(await screen.findByRole("button", { name: bringIn }));
     const dialog = within(await screen.findByRole("alertdialog"));
-    const row = dialog.getByText(label).closest("li");
-    expect(row).toHaveTextContent(reason);
-    expect(row).not.toHaveTextContent("Not brought in");
-    expect(dialog.queryByText(/\.agents\/rules/u)).toBeNull();
+    const section = within(dialog.getByRole("heading", { name: heading }).closest("section")!);
+    // The note is said once, under the heading, not on every row.
+    expect(section.getByText(note)).toBeInTheDocument();
+    expect(section.getAllByRole("listitem").map((row) => row.textContent)).toEqual(rows);
+    // Other skipped items keep their own section.
+    expect(dialog.getByRole("heading", { name: otherHeading })).toBeInTheDocument();
+    expect(dialog.queryByText(/Not brought in|\.agents\/rules/u)).toBeNull();
   });
 
   it.each([
-    ["en", "Bring in", "Brought in as rules read when needed", "Rule text", "Rule read when needed · pr-proof"],
-    ["zh-Hans", "搬进来", "带进来，需要时才读的规则", "规则内容", "需要时才读的规则 · pr-proof"],
-    ["zh-Hant", "搬進來", "帶進來，需要時才讀的規則", "規則內容", "需要時才讀的規則 · pr-proof"],
-  ] as const)("UX-SKILL-29: names each rule read when needed before Bring in in %s", async (locale, bringIn, heading, textLabel, fileLabel) => {
+    ["en", "Bring in", "Brought in as rules read when needed", "Rule text"],
+    ["zh-Hans", "搬进来", "搬进来后成为需要时才读的规则", "规则内容"],
+    ["zh-Hant", "搬進來", "搬進來後成為需要時才讀的規則", "規則內容"],
+  ] as const)("UX-SKILL-29: names each rule read when needed before Bring in in %s", async (locale, bringIn, heading, textLabel) => {
     await i18n.changeLanguage(locale);
     const claudeFile = ".claude/CLAUDE.md";
     const rule = { path: ".wenlan/rules/pr-proof.md", added: 3, removed: 0, text_diff: { kind: "file_text" as const },
@@ -952,10 +960,10 @@ describe("setup settings", () => {
       text_diff: { kind: "file_text" as const },
       diff: `--- ${claudeFile}\n+++ ${claudeFile}\n@@ -1,1 +1,4 @@\n-Before opening a pull request: read \`rules/pr-proof.md\`\n+\n+## Read when needed\n+\n`
         + "+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n@@ -9,0 +9,3 @@\n"
-        + "+Notes: read ~/notes/private.md\n+Also /Users/ada/.wenlan/rules/pr-proof.md\n+And ~/.wenlan/rules/../secrets.md\n" };
+        + "+Notes: read ~/notes/private.txt\n+Also /Users/ada/.wenlan/rules/pr-proof.md\n+And ~/.wenlan/rules/../secrets.md\n" };
     answers({ ...status, adopted: false, can_restore: false }, { ...plan, files: [pointers, rule], skipped_files: [],
       read_when_needed: [{ name: "pr-proof", when: "Before opening a pull request", path: rule.path,
-        text: "Show the test output.\n\nSee /Users/ada/notes.md\nLine 3\nLine 4\nLine 5\nLine 6 is past the preview\n" }] });
+        text: "Show the test output.\n\nSee /Users/ada/notes.txt\nLine 3\nLine 4\nLine 5\nLine 6 is past the preview\n" }] });
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
     await user.click(await screen.findByRole("button", { name: bringIn }));
@@ -970,21 +978,44 @@ describe("setup settings", () => {
     expect(text).not.toHaveTextContent("Line 6");
     expect(text).not.toHaveTextContent("/Users/ada");
     await user.click(dialog.getByText(resources[locale].translation.rulesSetup.fileChanges));
-    expect(dialog.getByRole("heading", { name: fileLabel })).toBeInTheDocument();
-    expect(dialog.queryByRole("heading", { name: resources[locale].translation.rulesSetup.previewFile })).toBeNull();
+    // The rule's own file is not listed again: its text is in the section above.
+    expect(dialog.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).not.toContain(
+      resources[locale].translation.rulesSetup.previewFile);
+    expect(dialog.queryByText(/managed by Wenlan/u)).toBeNull();
+    // The removed line names its file; the added pointer shows the file from home.
+    expect(dialog.getByText("− Before opening a pull request: read `…pr-proof.md`")).toBeInTheDocument();
     expect(dialog.getByText("+ Before opening a pull request, read ~/.wenlan/rules/pr-proof.md")).toBeInTheDocument();
-    expect(dialog.queryByText(/notes\/private|\/Users\/ada|secrets/u)).toBeNull();
+    expect(dialog.getByText("+ Also …pr-proof.md")).toBeInTheDocument();
+    expect(dialog.queryByText(/notes\/|private|\/Users\/|\.\.\//u)).toBeNull();
   });
 
-  it("UX-SKILL-29: a preview shows Wenlan's own rule path and hides every other path", () => {
+  it("UX-SKILL-29: a preview shows Wenlan's own rule path, a Markdown file's name, and hides every other path", () => {
+    // A hidden path is drawn as a token; "[hidden]" stands in for it here.
+    const masked = (line: string, fileNames = false) =>
+      rulesSetupDiffParts(line, fileNames).map((part) => part.hidden ? "[hidden]" : part.text).join("");
     const line = "- Before a PR, read ~/.wenlan/rules/pr-proof.md";
     expect(rulesSetupDiffParts(line)).toEqual([{ text: line, hidden: false }]);
+    for (const [path, shown] of [
+      ["`rules/pr-proof.md`", "`…pr-proof.md`"], ["/Users/ada/.wenlan/rules/pr-proof.md", "…pr-proof.md"],
+      ["C:\\Users\\ada\\notes\\Team.MD.", "…Team.MD."], ["[notes](rules/review.md)", "[notes](…review.md)"], ["notes](rules/review.md).", "notes](…review.md)."],
+      ["~/.wenlan/rules/../secrets.md", "…secrets.md"],
+    ]) {
+      expect(masked(`read ${path}`, true), path).toBe(`read ${shown}`);
+      // Anywhere else (review cards) the whole path stays hidden.
+      expect(masked(`read ${path}`), path).toBe("read [hidden]");
+    }
     for (const path of [
-      "~/.wenlan/rules/../secrets.md", "~/.wenlan/rules/team/notes.md", "~/.wenlan/rules/PR.md",
-      "~/.wenlan/rules/pr-proof.md.bak", "~/notes/pr-proof.md", "/Users/ada/.wenlan/rules/pr-proof.md",
-      "~\\.wenlan\\rules\\pr-proof.md", "C:\\Users\\ada\\.wenlan\\rules\\pr-proof.md", "~user/.wenlan/rules/pr-proof.md",
-      `~/.wenlan/rules/${"a".repeat(65)}.md`,
-    ]) expect(rulesSetupDiffParts(`read ${path}`), path).toEqual([{ text: "read ", hidden: false }, { text: "", hidden: true }]);
+      "~/.wenlan/rules/team/notes.txt", "~/notes/x", "/Users/ada", "/Users/ada/", "~/.wenlan/rules/pr-proof.md.bak",
+      "~\\.wenlan\\rules\\pr-proof", "~user/.ssh/id", "/Users/ada/.md", "/Users/ada](x)/y.md.txt",
+    ]) expect(masked(`read ${path}`, true), path).toBe("read [hidden]");
+  });
+
+  it("UX-SKILL-29: a preview leaves out the header Wenlan writes in a file it manages", () => {
+    render(<RulesSetupDiff diff={"--- a\n+++ a\n@@ -0,0 +1,4 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n+Show the output.\n+\n"} />);
+    expect(screen.queryByText(/managed by Wenlan/u)).toBeNull();
+    expect(screen.getByText("+ Show the output.")).toBeInTheDocument();
+    // Only the blank line under the header is left out; a later one stays.
+    expect(document.querySelectorAll("[data-change]")).toHaveLength(2);
   });
 
   it("UX-SKILL-22: restore explains later edits and requires a second press", async () => {

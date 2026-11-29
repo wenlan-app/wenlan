@@ -164,6 +164,7 @@
   column-gap: 8px;
   overflow-wrap: anywhere;
 }
+.rules-setup-adoption .rules-setup-section-note { margin-top: 2px; color: var(--mem-text-secondary); font-size: 13px; }
 /* A brought-in rule's text, collapsed under its name and "when". */
 .rules-setup-item-text { flex-basis: 100%; margin-top: 2px; }
 .rules-setup-item-text > summary { color: var(--mem-text-secondary); font-size: 13px; }

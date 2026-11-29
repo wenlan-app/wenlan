@@ -123,6 +123,9 @@ const pointedAdoption: RulesAdoptionPlan = {
     { path: ".claude/CLAUDE.md", added: 4, removed: 1, tool: claude, text_diff: { kind: "file_text" },
       diff: "--- .claude/CLAUDE.md\n+++ .claude/CLAUDE.md\n@@ -3,1 +3,0 @@\n-Before opening a pull request: read `rules/pr-proof.md`\n"
         + "@@ -9,0 +9,4 @@\n+\n+## Read when needed\n+\n+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n" },
+    { path: ".codex/AGENTS.md", added: 4, removed: 1, tool: codex, text_diff: { kind: "file_text" },
+      diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -3,1 +3,0 @@\n-Before opening a pull request: read `rules/pr-proof.md`\n"
+        + "@@ -7,0 +7,4 @@\n+\n+## Read when needed\n+\n+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n" },
     { path: ".wenlan/rules/pr-proof.md", added: 6, removed: 0, text_diff: { kind: "file_text" },
       diff: `--- .wenlan/rules/pr-proof.md\n+++ .wenlan/rules/pr-proof.md\n@@ -0,0 +1,6 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n${
         pointedText.trimEnd().split("\n").map((line) => `+${line}`).join("\n")}\n` },

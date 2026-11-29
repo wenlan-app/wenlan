@@ -13,7 +13,7 @@ import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFileLabel, rulesSetupSkillSource } from "./rulesSetupText";
+import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import "./rulesSetup.css";
 
@@ -267,9 +267,13 @@ function isPageMove(item: RulesReviewItem): boolean {
 function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
   const { t, i18n } = useTranslation();
   const skippedPaths = new Set(plan.skipped_files);
-  const skipped = plan.files.filter((file) => skippedPaths.has(file.path));
+  const skippedRows = plan.files.filter((file) => skippedPaths.has(file.path));
+  const pointed = skippedRows.filter((file) => isPointedFileCode(file.notice_codes?.[0]));
+  const skipped = skippedRows.filter((file) => !isPointedFileCode(file.notice_codes?.[0]));
   const planned = plan.files.filter((file) => !skippedPaths.has(file.path));
-  const readWhenNeededFiles = new Map(plan.read_when_needed?.map((item) => [item.path, item.name]));
+  // A rule read when needed shows its text in its own section above.
+  const readWhenNeededFiles = new Set(plan.read_when_needed?.map((item) => item.path));
+  const changed = planned.filter((file) => !readWhenNeededFiles.has(file.path));
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
   const notes = plan.notes?.flatMap((note, index) =>
     plan.skipped_tools?.includes(note) ? [] : [plan.note_codes?.[index]]) ?? [];
@@ -312,24 +316,30 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
             ))}
             {skipped.map((file) => (
               <li key={file.path}>
-                <strong>{rulesSetupPointedFileLabel(t, file.notice_codes?.[0], file.path)
-                  ?? rulesSetupFileLabel(t, file.tool, file.path)}</strong>
+                <strong>{rulesSetupFileLabel(t, file.tool, file.path)}</strong>
                 <span>{rulesSetupMessage(t, file.notice_codes?.[0])}</span>
               </li>
             ))}</ul>
         </section>}
+      {pointed.length > 0 &&
+        <section>
+          <h3>{t("rulesSetup.skippedPointed")}</h3>
+          <p className="rules-setup-section-note">{t("rulesSetup.skippedPointedNote")}</p>
+          <ul className="rules-setup-plan-list">{pointed.map((file) => {
+            const { name, reason } = rulesSetupPointedFile(t, file.notice_codes![0], file.path);
+            return <li key={file.path}><span>{name ? <><strong>{name}</strong> · {reason}</> : reason}</span></li>;
+          })}</ul>
+        </section>}
       {planned.length === 0 && !plan.settings?.files.length && <p>{t("rulesSetup.nothingToAdopt")}</p>}
       {plan.rule_sources?.map((path) => <p className="break-all" key={path}>{t("rulesSetup.sharedUntouched", { path })}</p>)}
-      {planned.length > 0 && <details>
+      {changed.length > 0 && <details>
         <summary>{t("rulesSetup.fileChanges")}</summary>
-        {planned.map((file) => (
+        {changed.map((file) => (
           <section key={file.path}>
-            <h3>{readWhenNeededFiles.has(file.path)
-              ? t("rulesSetup.adoptReadWhenNeededFile", { name: readWhenNeededFiles.get(file.path) })
-              : rulesSetupFileLabel(t, file.tool, file.path)}</h3>
+            <h3>{rulesSetupFileLabel(t, file.tool, file.path)}</h3>
             {file.text_diff === undefined ? <p>{rulesSetupMessage(t)}</p> :
               <RulesSetupDiff diff={file.text_diff.kind === "extracted" ? file.text_diff.diff : file.diff}
-                codes={file.notice_codes} />}
+                codes={file.notice_codes} fileNames />}
           </section>
         ))}
       </details>}

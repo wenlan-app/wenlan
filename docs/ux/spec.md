@@ -2065,8 +2065,7 @@ and wait for evidence that people need them.
   already names the tool. Skills, commands and subagents add the item name to
   the tool or shared setup label. Previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
-  paths in the changed text, except a rule read when needed at its Wenlan
-  path (UX-SKILL-29). Localized notes explain other changes. The
+  paths in the changed text, except in the Bring in preview (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
@@ -2300,27 +2299,34 @@ and wait for evidence that people need them.
   relative to the folder of the file holding the line, or starts at `~/`.
   Each pointed file that exists becomes an item: its name comes from the file
   name, its "when" sentence from the line before the colon, and its text from
-  the file, with each home folder at the start of a path written as `~`. The
-  pointing line is dropped, since the item's own pointer replaces it. Only
-  `.md` files inside the folders of the tool rule files and the shared rules
-  are followed. A web address, a file outside those folders, a rule file or
-  a command or subagent Bring in already takes, a bare file name that is not
-  there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot tell,
-  and another line pointing to a file already brought in with another "when"
-  stay as text with no row. A pointed file's own pointers stay as text, and a
-  tool added later keeps its lines as written. Each other refusal is a row in
-  the preview naming the file and its own reason, without the file's text, and
-  its line stays as written: missing, unreadable, a folder, not plain text, a
-  link or linked folder, over 64 KiB, empty, text that looks like a key, a
-  hidden folder, a skill, a path Wenlan cannot follow (`~` in a part), a name
-  Wenlan cannot use or another item already has, a file already at the item's
-  Wenlan path, or a "when" over 200 characters. Above those rows the preview
+  the file. A home folder at the start of a path is written as `~` when it is
+  the person's own (their home, or the same account name elsewhere, such as
+  `/Users/ada` for `/home/ada`) and as "[another home folder]" when it is
+  anyone else's. The pointing line is dropped, since the item's own pointer
+  replaces it. Only `.md` files inside the folders of the tool rule files and
+  the shared rules are followed; on macOS and Windows two spellings of one
+  file are one file. A web address, a file outside those folders, a rule file
+  or a command or subagent Bring in already takes, a bare file name that is
+  not there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot
+  tell, and another line pointing to a file already brought in with another
+  "when" stay as text with no row. A pointed file's own pointers stay as
+  text, and a tool added later keeps its lines as written. Each other refusal
+  is a row under "Left as they are: files your rules point to", which says
+  once that the lines pointing to them stay as written. A row is the file name
+  and a short reason, without the file's text: missing, unreadable, a folder,
+  not plain text, a link or linked folder, over 64 KiB, empty, looks like it
+  holds a key, a hidden folder, a skill, a path Wenlan cannot follow (`~` in
+  a part), a name Wenlan cannot use or another item already has, a file
+  already at the item's Wenlan path, a "when" over 200 characters, or a
+  "when" with a tab or other control character. Above those rows the preview
   lists each item brought in as its name and "when", with the first lines of
-  its text collapsed under it. Its file in "File changes" is labeled as a
-  rule read when needed with its name, and the pointer line each tool gets
-  shows its file as `~/.wenlan/rules/<name>.md`: the only path a preview
-  shows. All of it is in the one Bring in preview and is written only after
-  the person approves it.
+  its text collapsed under it; "File changes" does not list the item's file
+  again. In "File changes" the pointer line each tool gets shows its file as
+  `~/.wenlan/rules/<name>.md`, the only whole path a preview shows; another
+  path to a Markdown file shows its file name alone after "…", so the line it
+  replaces still says which file it read; the header Wenlan writes at the
+  top of a file it manages is left out. All of it is in the one Bring in
+  preview and is written only after the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2359,6 +2365,9 @@ and wait for evidence that people need them.
   `ux_skill_29_import_follows_markdown_links_and_see_lines`,
   `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
   `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
+  `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
+  `ux_skill_29_import_treats_two_spellings_of_one_file_as_one` (macOS and Windows),
+  `rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs`,
   `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
   `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and

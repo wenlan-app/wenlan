@@ -1904,7 +1904,8 @@ pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
 }
 
 /// The Bring in preview names each brought-in rule's file from home, as
-/// `~/.wenlan/rules/<name>.md`, in the pointer lines Wenlan writes. The tool
+/// `~/.wenlan/rules/<name>.md`, in the pointer lines Wenlan writes: in the
+/// diff and in the text diff the app shows for a linked rule file. The tool
 /// file keeps the absolute path; only lines ending in that exact pointer change.
 pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
     for item in &plan.read_when_needed {
@@ -1913,9 +1914,8 @@ pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
             home.join(read_when_needed_path(&item.name)).display()
         );
         let short = format!(", read ~/.wenlan/rules/{}.md", item.name);
-        for file in &mut plan.files {
-            file.diff = file
-                .diff
+        let shorten = |diff: &mut String| {
+            *diff = diff
                 .split_inclusive('\n')
                 .map(|line| {
                     let (text, end) = line
@@ -1925,6 +1925,12 @@ pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
                         .map_or_else(|| line.to_owned(), |start| format!("{start}{short}{end}"))
                 })
                 .collect();
+        };
+        for file in &mut plan.files {
+            shorten(&mut file.diff);
+            if let Some(AdoptionTextDiff::Extracted { diff }) = &mut file.text_diff {
+                shorten(diff);
+            }
         }
     }
 }
@@ -2538,6 +2544,49 @@ mod tests {
         assert!(!master
             .authored_overlay("codexcli", &base, &appended)
             .contains("pr-proof"));
+    }
+
+    #[test]
+    fn rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs() {
+        let home = Path::new("/home/ada");
+        let pointer = read_when_needed_pointer(
+            "Before a pull request",
+            &home.join(read_when_needed_path("pr-proof")),
+        );
+        let diff = format!(
+            "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+{pointer}\n+{pointer}.bak\n"
+        );
+        let change = |text_diff| AdoptionChange {
+            path: ".claude/CLAUDE.md".into(),
+            added: 2,
+            removed: 1,
+            diff: diff.clone(),
+            tool: None,
+            notice_codes: Vec::new(),
+            text_diff,
+        };
+        let mut plan = AdoptionPlan {
+            files: vec![
+                change(Some(AdoptionTextDiff::FileText)),
+                // A linked rule file: the app shows the extracted text diff.
+                change(Some(AdoptionTextDiff::Extracted { diff: diff.clone() })),
+            ],
+            read_when_needed: vec![AdoptionReadWhenNeeded {
+                name: "pr-proof".into(),
+                when: "Before a pull request".into(),
+                text: "Show the proof.\n".into(),
+                path: ".wenlan/rules/pr-proof.md".into(),
+            }],
+            ..serde_json::from_str(r#"{"token":"t","files":[]}"#).unwrap()
+        };
+        shorten_read_when_needed_pointers(&mut plan, home);
+        let shown = "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+- Before a pull request, read /home/ada/.wenlan/rules/pr-proof.md.bak\n";
+        assert_eq!(plan.files[0].diff, shown);
+        assert_eq!(plan.files[1].diff, shown);
+        assert_eq!(
+            plan.files[1].text_diff,
+            Some(AdoptionTextDiff::Extracted { diff: shown.into() })
+        );
     }
 
     #[test]

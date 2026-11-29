@@ -7,7 +7,7 @@ use super::super::tests::{
 };
 use super::*;
 use wenlan_core::rulesync_personal::read_when_needed_pointer;
-use wenlan_types::rulesync::{AdoptionPlan, AdoptionReadWhenNeeded};
+use wenlan_types::rulesync::{AdoptionPlan, AdoptionReadWhenNeeded, AdoptionTextDiff};
 
 const PR_POINTER: &str = "Before opening a pull request: read `rules/pr-proof.md`";
 const DEPLOY_POINTER: &str = "- When deploying: read ~/.claude/rules/deploy.md";
@@ -222,6 +222,48 @@ fn ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file() {
+    let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[PR_PROOF]);
+    let home = &f.setup.home;
+    fs::rename(home.join(CLAUDE), home.join(".agents/claude.md")).unwrap();
+    std::os::unix::fs::symlink("../.agents/claude.md", home.join(CLAUDE)).unwrap();
+    let plan = preview(&f);
+    let row = plan.files.iter().find(|file| file.path == CLAUDE).unwrap();
+    let Some(AdoptionTextDiff::Extracted { diff }) = &row.text_diff else {
+        panic!("a linked rule file shows its text diff: {row:?}");
+    };
+    let shown = "+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md";
+    let home = home.display().to_string();
+    for diff in [diff, &row.diff] {
+        assert!(diff.lines().any(|line| line == shown), "{diff}");
+        assert!(!diff.contains(&home), "{diff}");
+    }
+}
+
+/// macOS and Windows homes ignore case: two spellings are one file.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn ux_skill_29_import_treats_two_spellings_of_one_file_as_one() {
+    let f = pointing_fixture(
+        &lines(&[PR_POINTER, "Before a release: read `rules/Release.md`"]),
+        &lines(&[
+            "Before opening a pull request: read ~/.agents/rules/PR-Proof.md",
+            "Before a release: read ~/.agents/rules/release.md",
+        ]),
+        &[PR_PROOF],
+    );
+    let (plan, manifest) = bring_in(&f);
+    assert_eq!(
+        manifest.master.read_when_needed.keys().collect::<Vec<_>>(),
+        ["pr-proof"]
+    );
+    let rows = pointer_rows(&plan);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].notice_codes, [Code::PointedFileMissing], "{rows:?}");
+}
+
 #[test]
 fn ux_skill_29_import_follows_markdown_links_and_see_lines() {
     let pointers = [
@@ -405,6 +447,11 @@ fn ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item() {
             Code::PointedFileWhenTooLong,
         ),
         (
+            "Before\ta tab: read `rules/tab.md`",
+            ".agents/rules/tab.md",
+            Code::PointedFileWhenControl,
+        ),
+        (
             "Before bytes: read `rules/binary.md`",
             ".agents/rules/binary.md",
             Code::PointedFileNotText,
@@ -427,6 +474,7 @@ fn ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item() {
             (".agents/rules/empty.md", ""),
             (".agents/rules/blank.md", "\n\n  \n"),
             (".agents/rules/long.md", "Long when.\n"),
+            (".agents/rules/tab.md", "Tab when.\n"),
             (".agents/rules/笔记.md", "Notes.\n"),
         ],
     );
@@ -630,15 +678,19 @@ fn ux_skill_29_import_leaves_no_home_path_in_item_text() {
     let item = &manifest.master.read_when_needed["pr-proof"];
     let delivered = f.text(".wenlan/rules/pr-proof.md");
     let home = f.setup.home.display().to_string();
-    assert_eq!(item.when, "Before a pull request in ~/work");
+    // The fixture home is `<temp>/home`: ada's folders are someone else's.
+    assert_eq!(
+        item.when,
+        "Before a pull request in [another home folder]/work"
+    );
     for text in [&item.body, &delivered] {
         for leaked in ["/Users/", "/home/ada/x", "/root", home.as_str()] {
             assert!(!text.contains(leaked), "{leaked} in {text}");
         }
         for kept in [
             "Run ~/bin/check first.",
-            "~/notes.md",
-            "WSL: ~/y and ~/z.md, -I~/include.",
+            "Notes live in [another home folder]/notes.md and `[another home folder]/x.md`.",
+            "WSL: [another home folder]/y and [another home folder]/z.md, -I[another home folder]/include.",
             "The proof script is ~/bin/proof.",
             "https://example.com/home/ada/guide",
         ] {

@@ -43,11 +43,25 @@ export function rulesSetupFileLabel(
   return item ? `${name} · ${item}` : name;
 }
 
-/** A skipped file a rule line points to, named by its file name alone. */
-export function rulesSetupPointedFileLabel(t: TFunction, code: string | undefined, path: string): string | undefined {
-  if (!code?.startsWith("pointed_file_")) return undefined;
-  const name = path.split(/[\\/]/u).pop() ?? "";
-  return name && !/[\r\n]/u.test(name) ? t("rulesSetup.pointedFile", { name }) : undefined;
+const pointedReasons = resources.en.translation.rulesSetup.pointedReasons;
+
+export function isPointedFileCode(code: string | undefined): boolean {
+  return !!code?.startsWith("pointed_file_");
+}
+
+/** A skipped file a rule line points to: its file name alone, when it is a
+ *  plain one, and a short reason. */
+export function rulesSetupPointedFile(t: TFunction, code: string, path: string): { name?: string; reason: string } {
+  const name = path.split(/[\\/]/u).pop();
+  const reason = code.slice("pointed_file_".length);
+  return {
+    name: name && !/[\r\n]/u.test(name) ? name : undefined,
+    reason: isPointedReason(reason) ? t(`rulesSetup.pointedReasons.${reason}`) : rulesSetupMessage(t, code),
+  };
+}
+
+function isPointedReason(reason: string): reason is keyof typeof pointedReasons {
+  return Object.prototype.hasOwnProperty.call(pointedReasons, reason);
 }
 
 export function rulesSetupSkillSource(source: string): string {
@@ -58,20 +72,26 @@ export function rulesSetupSkillSource(source: string): string {
 // Path tokens in authored lines as well as labels. A space can be
 // escaped inside a path or included in quotes around the whole path.
 const pathToken = /"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\S*/gu;
-/** The one path a preview shows: a rule read when needed, which Wenlan keeps
- *  in its own folder under home and names with lowercase letters, digits and dashes. */
+/** The one path a preview shows whole: a rule read when needed, which Wenlan
+ *  keeps in its own folder under home and names with lowercase letters, digits and dashes. */
 const readWhenNeededPath = /^~\/\.wenlan\/rules\/[a-z0-9-]{1,64}\.md$/u;
 const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token);
+/** In the Bring in preview, a path to a Markdown file shows its file name
+ *  alone, after "…", so a changed pointer line still says which file it reads. Quotes, backticks
+ *  and a Markdown link's text and brackets around it stay; none holds a slash. */
+const markdownFile = /^((?:[^\\/\s]*\]\()?[`'"([]*)[^\r\n]*[\\/]([\w-][\w.-]{0,99}\.md)([`'")\].,;:!?]*)$/iu;
 
 /** A diff line split into its own text and the paths Wenlan hides, so the
- *  hidden parts can be drawn as a marked token instead of bracketed text. */
-export function rulesSetupDiffParts(line: string): { text: string; hidden: boolean }[] {
+ *  hidden parts can be drawn as a marked token instead of bracketed text.
+ *  With `fileNames`, a path to a Markdown file shows as its file name instead. */
+export function rulesSetupDiffParts(line: string, fileNames = false): { text: string; hidden: boolean }[] {
   const parts: { text: string; hidden: boolean }[] = [];
   let last = 0;
   for (const match of line.matchAll(pathToken)) {
     if (!isPath(match[0])) continue;
     if (match.index > last) parts.push({ text: line.slice(last, match.index), hidden: false });
-    parts.push({ text: "", hidden: true });
+    const file = fileNames ? markdownFile.exec(match[0]) : null;
+    parts.push(file ? { text: `${file[1]}…${file[2]}${file[3]}`, hidden: false } : { text: "", hidden: true });
     last = match.index + match[0].length;
   }
   if (last < line.length) parts.push({ text: line.slice(last), hidden: false });
