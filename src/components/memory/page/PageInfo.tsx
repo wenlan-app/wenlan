@@ -20,6 +20,7 @@ import PageInfoCode from "./PageInfoCode";
 import PageInfoNotes from "./PageInfoNotes";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
 import { PutBackButton } from "./PutBackButton";
+import { TeamSentLine } from "./TeamSentLine";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { entryForItem, historyItemLabel, historyItemQuote, historyRows } from "./historyItems";
 import "./NoteInfo.css";
@@ -248,6 +249,7 @@ export default function PageInfo({
         </span>
       </summary>}
       <div className={embedded ? "flex flex-col gap-4" : "flex flex-col gap-4 px-4 pb-4"}>
+      {currentPageId ? <TeamSentLine pageId={currentPageId} /> : null}
       {selectionImpacts && selectionImpacts.length > 0 && <section aria-label={t("noteReview.selectionImpactTitle")}>
         <h3 style={groupHeading}>{t("noteReview.selectionImpactTitle")}</h3>
         {selectionImpacts.map((impact, index) => <div key={index}>

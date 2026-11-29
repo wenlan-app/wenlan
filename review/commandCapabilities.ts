@@ -61,6 +61,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "list_shares",
     // Spaces lists the pages of teams this person joined; the fixture joined none.
     "team_joined_library",
+    // Page Info asks where the page was sent; the fixture sent nothing.
+    "team_library_sent",
     // Home asks once about AI changes to a newly linked Obsidian vault; the
     // fixture links none, so no question shows.
     "list_linked_vaults",

@@ -1791,6 +1791,7 @@ pub fn run() {
             search::team_joined_page,
             search::team_library_draft,
             search::team_library_spaces,
+            search::team_library_sent,
             search::team_library_preview,
             search::team_library_publish,
             search::team_library_create_space,

@@ -384,7 +384,12 @@ async fn team_library_draft_and_spaces_are_routed_person_only() {
             .status()
     }
     let draft_path = format!("/api/team/library/draft?kind=page&id={}", page.id);
-    for path in [draft_path.as_str(), "/api/team/library/spaces"] {
+    let sent_path = format!("/api/team/library/sent?kind=page&id={}", page.id);
+    for path in [
+        draft_path.as_str(),
+        "/api/team/library/spaces",
+        sent_path.as_str(),
+    ] {
         assert_eq!(
             get(&app, path, Some(key), true).await,
             StatusCode::FORBIDDEN,
@@ -426,6 +431,7 @@ async fn team_library_person_only_routes_refuse_an_external_bind() {
     for path in [
         "/api/team/library/draft?kind=page&id=page-1",
         "/api/team/library/spaces",
+        "/api/team/library/sent?kind=page&id=page-1",
     ] {
         let request = HttpRequest::builder()
             .method("GET")
