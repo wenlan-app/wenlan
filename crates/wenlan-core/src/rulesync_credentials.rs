@@ -37,9 +37,9 @@ static PACKAGE_VERSION: LazyLock<Regex> = LazyLock::new(|| {
 
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?i)\b(?:[a-z0-9_]*[_-])?(?:api[_-]?key|secret|token|password|access[_-]?key)\b["'\x60]?"#,
-        r#"[ \t]*[:=][ \t]*(?:"((?:\\[^\r\n]|[^"\\\r\n])*)"|'((?:\\[^\r\n]|[^'\\\r\n])*)'|\x60((?:\\[^\r\n]|[^\x60\\\r\n])*)\x60"#,
-        r#"|(<[^>\r\n]*>|\$\{[^}\r\n]*\}|\{env:[^}\r\n]*\}|[^\s"'\x60,;()\[\]}]+))"#,
+        r#"(?i)\b(?P<key>(?:[a-z0-9_]*[_-])?(?:api[_-]?key|secret|token|password|passwd|passphrase|access[_-]?key|[a-z0-9_]+[_-]pwd))\b["'\x60]?"#,
+        r#"[ \t]*[:=][ \t]*(?:"(?P<double>(?:\\[^\r\n]|[^"\\\r\n])*)"|'(?P<single>(?:\\[^\r\n]|[^'\\\r\n])*)'|\x60(?P<tick>(?:\\[^\r\n]|[^\x60\\\r\n])*)\x60"#,
+        r#"|(?P<bare><[^>\r\n]*>|\$\{[^}\r\n]*\}|\{env:[^}\r\n]*\}|[^\s"'\x60,;()\[\]}]+))"#,
     ))
     .expect("credential assignment pattern")
 });
@@ -57,9 +57,12 @@ static PRIVATE_KEY_MARKER: LazyLock<Regex> = LazyLock::new(|| {
         .expect("private key boundary pattern")
 });
 
-fn assignment_literal(value: &str, quoted: bool) -> bool {
+fn assignment_literal(value: &str, quoted: bool, password_key: bool) -> bool {
     let value = value.trim();
-    if value.chars().count() < 8
+    if ["password", "passwd", "passphrase", "changeme"]
+        .iter()
+        .any(|placeholder| value.eq_ignore_ascii_case(placeholder))
+        || value.chars().count() < 8
         || ENV_REFERENCE.is_match(value)
         || value.starts_with('<') && value.ends_with('>')
         || value.get(..5).is_some_and(|prefix| {
@@ -75,8 +78,9 @@ fn assignment_literal(value: &str, quoted: bool) -> bool {
         return false;
     }
     if value.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        // Bare identifiers and quoted plain words occur in rule examples.
-        return quoted && value.bytes().any(|byte| byte.is_ascii_uppercase());
+        // Bare identifiers and quoted plain words occur in rule examples, but a
+        // quoted word after a password key is how real passwords are written.
+        return quoted && (password_key || value.bytes().any(|byte| byte.is_ascii_uppercase()));
     }
     quoted || !property_reference(value)
 }
@@ -117,11 +121,21 @@ fn has_literal(line: &str) -> bool {
                 .is_ok_and(|bytes| bytes.contains(&b':'))
         })
         || ASSIGNMENT.captures_iter(line).any(|capture| {
-            let quoted = capture.iter().skip(1).take(3).flatten().next();
-            let value = quoted.or_else(|| capture.get(4)).expect("assignment value");
+            let key = capture.name("key").expect("assignment key").as_str();
+            let quoted = ["double", "single", "tick"]
+                .iter()
+                .find_map(|name| capture.name(name));
+            let value = quoted
+                .or_else(|| capture.name("bare"))
+                .expect("assignment value");
+            let key = key.to_ascii_lowercase();
+            let password_key = matches!(
+                key.rsplit(['_', '-']).next(),
+                Some("password" | "passwd" | "passphrase" | "pwd")
+            );
             let tail = line[capture.get(0).expect("assignment").end()..].trim_start();
             (quoted.is_some() || !tail.starts_with(['(', '[', '.']))
-                && assignment_literal(value.as_str(), quoted.is_some())
+                && assignment_literal(value.as_str(), quoted.is_some(), password_key)
         })
 }
 
@@ -211,6 +225,10 @@ mod tests {
             "DB_PASSWORD=Summer2024.",
             r#"PASSWORD="Pass\"word42!""#,
             "TOKEN=${TOKEN:-fallback-password}",
+            "password: \"sunshinemeadow\"",
+            "DB_PASSWORD='correcthorsebattery'",
+            "passphrase = \"lowercaseonlywords\"",
+            "db_pwd: \"meadowlarksong\"",
         ];
         assert_eq!(
             credential_line_numbers(&fixtures.join("\n")),
@@ -241,6 +259,11 @@ mod tests {
             "api_key: '........'\n",
             "Authorization: Bearer ${AUTH_TOKEN}\n",
             "https://fixture.invalid/?token=$TOKEN\n",
+            "password = userpassword\n",
+            "password: 'password'\n",
+            "password = \"changeme\"\n",
+            "PWD=/home/example\n",
+            "pwd = \"somewhere\"\n",
         );
         assert!(credential_line_numbers(text).is_empty());
     }
