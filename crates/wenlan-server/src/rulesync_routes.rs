@@ -18193,6 +18193,7 @@ mod tests {
             include_str!("rulesync_checkout.rs"),
             include_str!("rulesync_skill_routes.rs"),
             include_str!("../../wenlan-core/src/rulesync_adopt.rs"),
+            include_str!("../../wenlan-core/src/rulesync_pointed_files.rs"),
             include_str!("../../wenlan-core/src/rulesync_personal.rs"),
             include_str!("../../wenlan-core/src/rulesync_delivery_worktrees.rs"),
         ];

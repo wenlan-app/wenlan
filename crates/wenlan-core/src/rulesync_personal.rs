@@ -1392,6 +1392,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
         fingerprint(&(
             &adoption.skipped,
             &adoption.skipped_rules,
+            &adoption.skipped_pointers,
             &adoption.skipped_tools,
             &adoption.added_tools,
             &adoption.credentials,
@@ -1603,6 +1604,18 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             removed: 0,
             diff,
             tool: skipped_tool(path, reason.code),
+            notice_codes: vec![reason.code],
+            text_diff: None,
+        });
+    }
+    for (path, reason) in &adoption.skipped_pointers {
+        skipped_files.push(plan_path(path));
+        files.push(AdoptionChange {
+            path: plan_path(path),
+            added: 0,
+            removed: 0,
+            diff: format!("Not brought in: {}.\n", reason.reason),
+            tool: adoption_tool(path),
             notice_codes: vec![reason.code],
             text_diff: None,
         });

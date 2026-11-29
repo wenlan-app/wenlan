@@ -115,6 +115,8 @@ pub enum RulesSetupCode {
     RecoveryNeeded,
     NameConflict,
     SharedReadOnly,
+    /// A file a rule line points to is not brought in; the line stays.
+    PointedFileKept,
     RestoreBlocked,
     ChangedSinceDelivery,
     ChangedDuringRestore,

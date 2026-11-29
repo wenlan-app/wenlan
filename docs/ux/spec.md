@@ -2295,18 +2295,23 @@ and wait for evidence that people need them.
   own lines next to it still work. Team sharing leaves these items out.
   Bringing rules in for the first time follows a rule line that points to a
   Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
-  with the path relative to that rules file's folder or starting at `~/`).
-  Each pointed file that exists becomes an item: its name comes from the file
-  name, its "when" sentence from the line before the colon, and its text from
-  the file, with home folder paths replaced by "[home path]". The pointing line
-  is dropped, since the item's own pointer replaces it. Only `.md` files inside
-  the folders the rules come from are followed, never a dot folder inside them, a skill
-  folder or an `@path` import, and a pointed file's own pointers stay as text.
-  A missing or unreadable file, a link, a file over 64 KiB, a file with text
-  that looks like a key, and a file outside those folders are refused with a
-  reason in the preview, without showing the file's text, and their line stays
-  as written. All of it is in the one Bring in preview and is written only
-  after the person approves it.
+  with the path relative to the folder of the file holding the line, or
+  starting at `~/`). Each pointed file that exists becomes an item: its name
+  comes from the file name, its "when" sentence from the line before the
+  colon, and its text from the file, with every home folder path replaced by
+  "[home path]". The pointing line is dropped, since the item's own pointer
+  replaces it. Only `.md` files inside the folders of the tool rule files and
+  the shared rules are followed; a web address, a file outside those folders, a bare
+  file name that is not there ("Tip: read CONTRIBUTING.md") and a line whose
+  file Wenlan cannot tell stay as text. A pointed file's own pointers stay as
+  text, and a tool added later keeps its lines as written. A missing or
+  unreadable file, a link or linked folder, a file over 64 KiB, a file with
+  text that looks like a key, a hidden or skill folder, a name another item
+  already has, a file already at the item's Wenlan path, and a second line
+  pointing to the same file with another "when" are each listed in the
+  preview as not brought in, with a reason and without the file's text, and
+  their line stays as written. All of it is in the one Bring in preview and
+  is written only after the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2335,6 +2340,13 @@ and wait for evidence that people need them.
   `ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason`,
   `ux_skill_29_import_leaves_no_home_path_in_item_text`,
   `ux_skill_29_import_follows_pointed_files_one_level_deep`,
+  `ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text`,
+  `ux_skill_29_import_does_not_open_the_folder_of_a_claude_import`,
+  `ux_skill_29_import_resolves_an_imported_files_pointer_from_that_files_folder`,
+  `ux_skill_29_import_brings_in_a_file_pointed_from_shared_and_a_tool_once`,
+  `ux_skill_29_import_keeps_a_second_pointer_with_a_different_when`,
+  `ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk`,
+  `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
   `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
   `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
