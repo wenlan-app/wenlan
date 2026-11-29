@@ -51,8 +51,9 @@ selected explicitly with `-p wenlan-app`.
 
 ## Writing changes
 
-- Everything a person or an AI tool does through the CLI or MCP works fully without the
-  desktop app or web UI. The app may offer the same change, but it is never the only way.
+- Everything a person or AI does through an AI tool (MCP) or the CLI works fully without
+  the app or web UI. The app may offer the same step, but it is never the only way;
+  person-only confirms appear inside the AI tool where it can prove the person answered.
 - A rare case the change cannot handle safely (a crash mid-write, an unusual permission,
   a concurrent edit) is refused with a clear reason and left untouched, with one test for
   the refusal. Add handling for it only when real use shows people hit it.
@@ -107,6 +108,10 @@ claim hooks are active without checking the current worktree.
   treat one platform's pass as evidence for another, and report untested paths.
 
 ## Git and release
+
+GitHub steps with no API or CLI (a social preview image, some repo settings) are done
+by the agent through the maintainer's signed-in local browser, not handed to the
+maintainer. Before saying a step needs a person, try the API, the CLI and that browser.
 
 Coding agents do not open GitHub issues on their own. Put flaky tests, follow-ups,
 and ideas in the PR description or the task's handoff instead. Open an issue only
