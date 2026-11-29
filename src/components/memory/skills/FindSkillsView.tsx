@@ -293,7 +293,7 @@ function InstalledRow({ skill, compact = false }: { readonly skill: InstalledSki
   const [saved, setSaved] = useState(false);
   const save = useMutation({
     mutationFn: () => setSkillAdditions(skill.name, text),
-    onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); },
+    onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); },
   });
   const remove = useMutation({
     mutationFn: () => removeSkill(skill.name),
@@ -400,7 +400,7 @@ export function InstalledPane({ compact = false }: { readonly compact?: boolean 
     queryKey: ["installed-skills-refresh"],
     queryFn: async () => {
       const outcomes = await refreshInstalledSkills();
-      if (outcomes.some((o) => o.outcome === "updated")) void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      if (outcomes.some((o) => o.outcome === "updated")) { void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); }
       return outcomes;
     },
     // Author updates are fetched in Find skills only, never by the plain list.
