@@ -1638,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_space_the_heading_and_the_empty_line_name_no_space() {
+    fn ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space() {
         let response = SpaceRulesResponse {
             space_id: String::new(),
             space_name: String::new(),

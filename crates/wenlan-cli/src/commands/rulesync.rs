@@ -3127,7 +3127,7 @@ mod tests {
     }
 
     #[test]
-    fn adopt_asks_when_it_only_writes_new_tool_files() {
+    fn ux_cli_10_adopt_asks_when_it_only_writes_new_tool_files() {
         let mut plan = AdoptionPlan {
             plan_id: "p".into(),
             token: "t".into(),

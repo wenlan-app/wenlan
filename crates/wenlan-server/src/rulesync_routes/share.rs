@@ -1396,7 +1396,7 @@ mod tests {
     }
 
     #[test]
-    fn share_keeps_the_persons_heading_and_spacing() {
+    fn ux_skill_34_share_keeps_the_persons_heading_and_spacing() {
         let f = Fixture::new();
         write(
             &f,

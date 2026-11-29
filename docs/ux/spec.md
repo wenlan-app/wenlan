@@ -2179,11 +2179,15 @@ and wait for evidence that people need them.
   rule line: page rules go at the end of the opening section, before the first
   "## " heading, so they never sit under one of the person's headings;
   preferences go under "What you told your tools". Wenlan's own part of a
-  tool file and its own rules files are headed "My rules". A person who still
-  has the older generated "How I work" block keeps it, unchanged, until they
-  answer the one card that moves those lines into their shared rules; once
-  moved, no heading comes with them. A person who said no to that card before
-  is asked once more, and a second no keeps the block for good. When shared
+  tool file and its own rules files are headed "My rules". Until a person
+  answers the one card that moves page rules into their shared rules, Wenlan
+  keeps delivering those lines in its own generated part of each tool file,
+  headed "My rules": a block an older version wrote under "How I work" is
+  rewritten on the next sync under "My rules", every line still there once,
+  with no card, because that part is Wenlan's and holds no line the person
+  wrote. Once moved, no heading comes with the lines. A person who said no to
+  that card before is asked once more, and a second no keeps the generated
+  block, still headed "My rules", for good. When shared
   rules hold a "## How I work" heading that Wenlan added (its lines came from
   pages), one card shows the change first: the heading goes and every line
   under it moves, word for word, to the opening section; "Keep it" leaves the
@@ -2195,6 +2199,7 @@ and wait for evidence that people need them.
   `how_i_work_old_heading_in_shared_rules_goes_only_after_its_card`,
   `how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again`,
   `how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line`,
+  `how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line`,
   `how_i_work_a_new_shared_line_goes_before_the_first_heading`,
   `how_i_work_heading_the_person_wrote_gets_no_card`,
   `heading_card_can_be_kept_from_the_terminal`,
@@ -2224,15 +2229,15 @@ and wait for evidence that people need them.
   one sentence that names the tool and says how to clear it (put the shared
   wording back, run `wenlan rules status --sync`, answer "Keep in <tool>
   only"), and changes nothing. Tests
-  `tool_only_answer_keeps_added_lines_as_the_tools_layer` and
-  `a_tool_wording_of_a_shared_rule_says_how_to_clear_it`.
+  `ux_skill_33_tool_only_answer_keeps_added_lines_as_the_tools_layer` and
+  `ux_skill_33_a_tool_wording_of_a_shared_rule_says_how_to_clear_it`.
 - **UX-SKILL-34** `shipped` Sharing rules leaves the person's own file as they
   wrote it: when every line it shares is already in that file, the file does
   not change at all, and no run of blank lines is left where lines moved out.
   Rules the person separated with blank lines stay separated in the other
   tools, and a tool's own lines stay set off by one blank line. A heading
   shares together with its section. Test
-  `share_keeps_the_persons_heading_and_spacing`.
+  `ux_skill_34_share_keeps_the_persons_heading_and_spacing`.
 
 ## From the terminal
 
@@ -2352,8 +2357,8 @@ and wait for evidence that people need them.
   rule. After bringing tools in, it says to run `wenlan rules share` when
   there are rules or skills to share. `wenlan rules` with no rules from pages
   says the rules in the tools' own files are under `wenlan rules status`.
-  Tests `adopt_asks_when_it_only_writes_new_tool_files` and
-  `with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
+  Tests `ux_cli_10_adopt_asks_when_it_only_writes_new_tool_files` and
+  `ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
   hint is checked by the new-user walk.
 
 ## Adding to Wenlan
