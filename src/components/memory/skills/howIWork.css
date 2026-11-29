@@ -551,7 +551,7 @@
 }
 
 .rules-tools-dot[data-dot="delivered"] { color: var(--mem-accent-sage); }
-.rules-tools-dot[data-dot="connected"] { color: var(--mem-text-tertiary); }
+.rules-tools-dot[data-dot="connected"] { color: var(--mem-accent-sage); }
 .rules-tools-dot[data-dot="problem"] { color: var(--mem-accent-amber); }
 .rules-tools-dot-glyph { stroke: var(--mem-surface); }
 
