@@ -68,6 +68,17 @@ describe("FindSkillsView", () => {
     expect(screen.getByText("deploy is too large to take in, so it stays only in your AI tool.")).toBeTruthy();
     expect(screen.queryByText(/65536/)).toBeNull();
     expect(screen.getByText("Couldn't take in odd.")).toBeTruthy();
+  });
+
+  it("UX-SKILL-12: offers no second take-in for skills refused only for size", async () => {
+    const big = { name: "deploy", path: "/h/.claude/skills/deploy", description: null };
+    tauri.scanLocalSkills.mockResolvedValue([big]);
+    tauri.importLocalSkills.mockResolvedValue({ imported: [], failed: [["deploy", "/h/.claude/skills/deploy is too large to take in"]] });
+    render(wrap(<FindSkillsView />));
+    fireEvent.click(await screen.findByRole("button", { name: "Take all into Wenlan" }));
+    expect(await screen.findByText("deploy is too large to take in, so it stays only in your AI tool.")).toBeTruthy();
+    expect(screen.getByText("deploy")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Take all into Wenlan" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Take all into Wenlan" })).toBeNull();
   });
 

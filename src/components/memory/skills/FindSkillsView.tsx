@@ -359,6 +359,9 @@ export function LocalPane() {
     },
   });
   const found = local.data ?? [];
+  // Skills refused for size never go in, so no button offers them again.
+  const tooLarge = new Set(result?.failed.filter((failure) => failure.tooLarge).map((failure) => failure.name) ?? []);
+  const takeable = found.filter((skill) => !tooLarge.has(skill.name));
   if (found.length === 0 && !result) return null;
   return (
     <section className="find-skills-local" aria-label={t("findSkills.localTitle")}>
@@ -369,9 +372,9 @@ export function LocalPane() {
           <ul className="find-skills-local-names">
             {found.map((skill) => <li key={skill.name} className="find-skills-badge" title={skill.description ?? undefined}>{skill.name}</li>)}
           </ul>
-          <button type="button" className="find-skills-install find-skills-local-button" disabled={take.isPending} onClick={() => take.mutate(found.map((skill) => skill.name))}>
+          {takeable.length > 0 && <button type="button" className="find-skills-install find-skills-local-button" disabled={take.isPending} onClick={() => take.mutate(takeable.map((skill) => skill.name))}>
             {take.isPending ? t("findSkills.localImporting") : t("findSkills.localImport")}
-          </button>
+          </button>}
         </>
       )}
       {result && result.imported > 0 && <p role="status" className="find-skills-muted">{t("findSkills.localImported", { count: result.imported })}</p>}
