@@ -2114,12 +2114,14 @@ and wait for evidence that people need them.
   Every enrolled tool's always-loaded rules get one line per item: "Before X,
   read <path>". An item can be only for some tools; only those tools get its
   line, and a tool that is not set up gets nothing. The AI proposes an item and
-  the person confirms it through the same one plan as other rules, with the
-  card named "Read when needed" plus its "when" sentence and a removal named
-  "Remove". The Rules page lists the items read-only after the other groups,
-  each by its "when" sentence, with the full text when opened. Editing the file
-  by hand becomes a proposal the person answers: keep the edit as the item's
-  text, or put Wenlan's text back. If the item was changed in Wenlan and its
+  the person confirms it through the same one plan as other rules. The card is
+  titled by what it does with the "when" sentence (Add "…", Remove "…", Change
+  "…"), says once which tools it reaches, and its diff shows only the rule's
+  text; the main button says the same verb (Add rule, Remove rule). The Rules
+  page lists the items read-only after the other groups, each by its "when"
+  sentence, with the full text when opened. Editing the file by hand becomes a
+  proposal titled '"…" was changed outside Wenlan' that the person answers:
+  Keep new wording, or Go back. If the item was changed in Wenlan and its
   file was edited meanwhile, Wenlan refuses to deliver it and keeps the file;
   other items still deliver. Wenlan never overwrites a file at that path it did
   not deliver. A line points to its file only while that file is in place as

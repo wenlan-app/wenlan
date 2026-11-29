@@ -35,7 +35,7 @@ export { RULES_DELIVERY_QUERY_KEY } from "./useRulesSetup";
 const MANAGED_ORDER = ["claude-code", "codex", "copilot-cli", "cursor", "gemini-cli", "antigravity", "opencode", "muse-code"];
 const MANAGED_TOOLS = new Set(MANAGED_ORDER);
 const MANAGED_NAMES: Readonly<Record<string, string>> = {
-  "claude-code": "Claude Code", codex: "ChatGPT · Codex", cursor: "Cursor", opencode: "OpenCode",
+  "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode",
   antigravity: "Antigravity", "gemini-cli": "Gemini CLI", "copilot-cli": "GitHub Copilot CLI", "muse-code": "Muse Code",
 };
 /** The name the header shows for a tool id; an unknown id stays as it is. */
