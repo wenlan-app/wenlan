@@ -152,6 +152,10 @@ pub struct PersonalRulePlan {
     pub unmanaged_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_merge: Option<PageRuleMergePreview>,
+    /// The plan only takes out the older "How I work" heading Wenlan wrote;
+    /// every rule under it stays word for word (UX-SKILL-31).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removes_heading: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

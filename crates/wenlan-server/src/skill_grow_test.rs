@@ -4904,6 +4904,14 @@ async fn skill_grow_person_page_accept_applies_with_history_and_ai_accept_waits(
     )
     .await;
     assert!(!after_stop["text"].as_str().unwrap().contains(GENERAL_QUOTE));
+    // Page rules sit in the opening section with no heading of their own, so
+    // stopping the page leaves the shared rules exactly as they began: going
+    // back to the starting version has nothing left to change.
+    assert_eq!(
+        after_stop["text"].as_str().unwrap().trim(),
+        "",
+        "{after_stop}"
+    );
     let baseline = history[0]["id"].as_str().unwrap();
     let (_, undo) = page_rule_api(
         &scratch,
@@ -4913,16 +4921,10 @@ async fn skill_grow_person_page_accept_applies_with_history_and_ai_accept_waits(
         None,
     )
     .await;
-    let (status, restored) = page_rule_api(
-        &scratch,
-        "POST",
-        "/api/rules/personal/apply",
-        serde_json::json!({"plan_id":undo["id"]}),
-        None,
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{restored}");
-    assert_eq!(restored["rules"][0]["text"], "");
+    assert_eq!(
+        undo["error"], "There are no rule changes to propose.",
+        "{undo}"
+    );
     let (_, rules) = page_rule_api(
         &scratch,
         "GET",
