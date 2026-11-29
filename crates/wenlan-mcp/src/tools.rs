@@ -2726,10 +2726,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. In a terminal they run \
-             `wenlan memories confirm {}`; if that shows a plan, `wenlan rules review`, then \
-             `wenlan rules shared apply <plan id>`, typing yes themselves. With the Wenlan app \
-             installed they can confirm it there.",
+             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
+             app; you cannot confirm it for them. Once their rules live in Wenlan, a terminal \
+             also works: `wenlan memories confirm {}` shows a rule plan, and they apply it \
+             with `wenlan rules shared apply <plan id>`, typing yes themselves.",
             resp.source_id
         ));
     }
@@ -12467,13 +12467,17 @@ mod tests {
         };
         let msg = format_capture_success(&resp);
         assert!(msg.contains("waiting_for_person"), "{msg}");
+        // The app card always works; the terminal only once rules live in
+        // Wenlan, and the receipt says so instead of promising a command
+        // that is refused.
+        assert!(msg.contains("on its card in the Wenlan app"), "{msg}");
+        assert!(msg.contains("you cannot confirm it for them"), "{msg}");
+        assert!(msg.contains("Once their rules live in Wenlan"), "{msg}");
         assert!(msg.contains("`wenlan memories confirm mem_pref`"), "{msg}");
-        assert!(msg.contains("`wenlan rules review`"), "{msg}");
         assert!(
             msg.contains("`wenlan rules shared apply <plan id>`"),
             "{msg}"
         );
-        assert!(msg.contains("With the Wenlan app installed"), "{msg}");
         resp.memory_type = "fact".into();
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
         resp.memory_type = "preference".into();
@@ -12506,6 +12510,63 @@ mod tests {
         );
         assert!(text.contains("Wenlan app's Rules screen"), "{text}");
         assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
+    }
+
+    #[tokio::test]
+    async fn ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/confirm/mem_pref"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "code": "confirm_needs_person",
+                "error": "confirm_needs_person: only the person can confirm this, on its card \
+                          in the Wenlan app."
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let result = server.confirm_memory_impl("mem_pref").await.unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let text = text_of(&result);
+        assert!(text.contains("only the person can confirm this"), "{text}");
+        assert!(text.contains("Wenlan app"), "{text}");
+    }
+
+    /// A running daemon with a large library can take more than a second to
+    /// list the rules; the session start still gets them.
+    #[tokio::test]
+    async fn startup_rules_wait_for_a_slow_daemon() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/skills/rules"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(1_500))
+                    .set_body_json(serde_json::json!({
+                        "space_id": "", "space_name": "",
+                        "lines": [{"id": "preference:mem_pnpm", "kind": "rule",
+                            "text": "Use pnpm, not npm.", "source_page_id": "",
+                            "source_page_title": "", "source_revision": 0,
+                            "source_revision_at": 0, "source_quote": "",
+                            "person_edited": false, "general": true}]
+                    })),
+            )
+            .mount(&mock)
+            .await;
+        let rules = WenlanClient::new(mock.uri())
+            .startup_rules(None)
+            .await
+            .expect("the rules arrive");
+        assert_eq!(rules.lines[0].text, "Use pnpm, not npm.");
     }
 
     #[test]

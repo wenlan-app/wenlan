@@ -1530,7 +1530,11 @@ pub(crate) async fn preference_rule_on_confirm(
     };
     let person = crate::rulesync_routes::require_local_person(headers).is_ok();
     if person && memory.confirmed && memory.memory_type.as_deref() == Some("preference") {
-        if let Some(space_name) = memory.space.as_deref().filter(|space| !space.is_empty()) {
+        if let Some(space_name) = memory
+            .space
+            .as_deref()
+            .filter(|_| !in_no_space(&memory.space))
+        {
             let Some(space) = db.get_space(space_name).await? else {
                 return Ok(None);
             };
@@ -3004,14 +3008,25 @@ pub(crate) fn request_rules_sync(db: Arc<MemoryDB>, page_root: Option<PathBuf>) 
     });
 }
 
+/// A memory saved with no Space: no Space at all, or the "unfiled" Space
+/// rows are stored with (the MCP startup rules already read both as the
+/// person's).
+fn in_no_space(space: &Option<String>) -> bool {
+    space
+        .as_deref()
+        .is_none_or(|space| space.is_empty() || space == UNFILED_SPACE_ID)
+}
+
+/// The id `wenlan-core` keeps unfiled rows under (its own constant is private to it).
+const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
+
 /// Whether the memory is a preference kept in no Space: what the person's
 /// own tools are given as rules (UX-CHAT-5). A change to one (confirmed,
 /// unconfirmed, forgotten, restored, edited, replaced) changes the rules files.
 pub(crate) async fn is_person_preference(db: &MemoryDB, source_id: &str) -> bool {
     match db.get_memory_detail(source_id).await {
         Ok(Some(memory)) => {
-            memory.memory_type.as_deref() == Some("preference")
-                && memory.space.as_deref().is_none_or(str::is_empty)
+            memory.memory_type.as_deref() == Some("preference") && in_no_space(&memory.space)
         }
         _ => false,
     }

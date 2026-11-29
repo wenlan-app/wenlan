@@ -4747,6 +4747,102 @@ async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_p
     assert_eq!(shared().matches(LATER).count(), 1);
 }
 
+/// A preference saved with no Space is stored in the "unfiled" Space. It is
+/// still the person's: before the move an AI tool's confirm is refused with
+/// where the person confirms it, and after the move it proposes a rule plan.
+#[tokio::test]
+async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    const UNFILED: &str = "00000000-0000-4000-8000-000000000001";
+    seed_memory_for_preferences(
+        &scratch.db,
+        "pnpm",
+        "Use pnpm, not npm.",
+        "preference",
+        Some(UNFILED),
+        false,
+    )
+    .await;
+    assert!(crate::skill_grow::is_person_preference(&scratch.db, "pnpm").await);
+    let ai = || {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-agent-name", HeaderValue::from_static("claude-code"));
+        headers
+    };
+    let refusal = match crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        ai(),
+        axum::extract::Path("pnpm".to_string()),
+        None,
+    )
+    .await
+    {
+        Err(ServerError::Structured { status, body }) => {
+            assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+            assert_eq!(body["code"], "confirm_needs_person");
+            body["error"].as_str().unwrap().to_string()
+        }
+        other => panic!("expected a refusal, got {:?}", other.map(|reply| reply.0)),
+    };
+    assert!(
+        refusal.contains("only the person can confirm this"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("card in the Wenlan app"), "{refusal}");
+    let memory = scratch.db.get_memory_detail("pnpm").await.unwrap().unwrap();
+    assert!(!memory.confirmed);
+
+    // An earlier confirmed preference gives the move something to carry.
+    seed_memory_for_preferences(
+        &scratch.db,
+        "commits",
+        SMALL_COMMITS,
+        "preference",
+        Some(UNFILED),
+        true,
+    )
+    .await;
+
+    let (status, preview) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/merge-pages",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{preview}");
+    assert!(!preview.is_null(), "{preview}");
+    let (status, version) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id": preview["id"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{version}");
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let shared = std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
+    assert!(shared.contains(SMALL_COMMITS), "{shared}");
+    let reply = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        ai(),
+        axum::extract::Path("pnpm".to_string()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(!reply.confirmed);
+    assert!(reply.rule_plan.is_some());
+}
+
 /// A new person with no rules pages and no preferences has nothing to move,
 /// and confirming their first preference still works.
 #[tokio::test]

@@ -616,14 +616,20 @@ and wait for evidence that people need them.
 
 - **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
   no Space, its receipt says in one line that the preference reaches other AI
-  tools only after the person says yes, and names the step: in a terminal
-  `wenlan memories confirm <id>`, then `wenlan rules review` and
-  `wenlan rules shared apply <plan id>`; the Wenlan app is named only as
-  another way, never as required. The refusal an AI tool gets from
-  `confirm_memory` and the hint under `wenlan memories pending` say the same.
-  Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how` and
-  `confirm_memory_of_a_preference_names_the_terminal_step`.
-  原文：UX 稽核 2026-11（judge-top10 第 1 項）。
+  tools only after the person says yes, and names where they say it: on the
+  preference's card in the Wenlan app, which always works. Once their rules
+  live in Wenlan a terminal also works (`wenlan memories confirm <id>` shows a
+  rule plan, then `wenlan rules shared apply <plan id>`), and the receipt says
+  so with that condition; it never offers a command that would be refused. An
+  AI tool can never confirm for the person: the refusal it gets from
+  `confirm_memory` reaches the tool and the terminal in plain words and names
+  the app card. A preference saved with no Space counts as the person's
+  whether it is stored with no Space or in the unfiled one.
+  Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
+  `confirm_memory_of_a_preference_names_the_terminal_step`,
+  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason` and
+  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`.
+  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。
 
 - **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
   search asks whether other Spaces hold something. If so, the reply says only
@@ -651,9 +657,12 @@ and wait for evidence that people need them.
   instructions, as of that start, with each rule and the whole list capped;
   the instructions also say to call read_space_rules before the first task
   for the current list. Each rule stays on one line. Team and read-only
-  connections get none. Test
-  `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`.
+  connections get none. A running daemon with a large library still gets
+  its rules in. Tests
+  `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`,
+  `startup_rules_wait_for_a_slow_daemon`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
+  2026-11-29 實機：真實資料副本上規則讀取要半秒多，原本一秒上限約每八次漏掉一次，放寬到五秒。
 
 ## The big map
 

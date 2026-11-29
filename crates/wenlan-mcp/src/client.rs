@@ -130,6 +130,8 @@ const MAX_RETRIES: u32 = 3;
 /// Backoff per retry: attempt 1 = 1s, attempt 2 = 2s, attempt 3 = 3s.
 /// Total worst-case wait: ~6s, covering a typical daemon restart.
 const BACKOFF_BASE: Duration = Duration::from_secs(1);
+/// How long a session start waits for the person's working rules.
+const STARTUP_RULES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl WenlanClient {
     /// The AI session this clone writes for, if one resolved.
@@ -249,8 +251,11 @@ impl WenlanClient {
     }
 
     /// The working rules for `space` (or the every-Space ones), asked once
-    /// at start with a short timeout and no retry, so a stopped daemon
-    /// delays nothing. `None` when the daemon did not answer.
+    /// at start with no retry, so a stopped daemon delays nothing: a closed
+    /// loopback port is refused at once. A running daemon with a large library
+    /// can take most of a second to answer, and a one-second limit dropped the
+    /// rules from about one start in eight, so it gets
+    /// [`STARTUP_RULES_TIMEOUT`]. `None` when the daemon did not answer.
     pub async fn startup_rules(
         &self,
         space: Option<&str>,
@@ -263,7 +268,7 @@ impl WenlanClient {
         }
         let response = self
             .attach_common_headers(request)
-            .timeout(Duration::from_secs(1))
+            .timeout(STARTUP_RULES_TIMEOUT)
             .send()
             .await
             .ok()?;
@@ -702,6 +707,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_empty"
             | "page_is_the_persons"
             | "permanent_delete_needs_person"
+            | "confirm_needs_person"
             | "personal_rule_credential"
             | "attachment_not_a_file"
             | "attachment_path_not_absolute"
@@ -787,6 +793,9 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         // Saving or removing a rule: a fixed sentence from the daemon that
         // holds no page text, and tells the agent what to ask the person.
         || code == "rule_save_refused"
+        // A confirm only the person can give: a fixed sentence saying where
+        // they give it, so the tool can tell them.
+        || code == "confirm_needs_person"
     {
         if let Some((_, detail)) = reason.split_once(':') {
             let detail: String = detail
