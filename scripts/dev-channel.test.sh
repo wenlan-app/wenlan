@@ -148,7 +148,9 @@ case "\\\$1 \\\$2" in
       if [ -f "$st/damage" ]; then
         echo damaged >"$root/home/Library/Application Support/wenlan/memory.db"
         mkdir -p "$root/home/Library/Application Support/wenlan/outbox"
-        echo queued >"$root/home/Library/Application Support/wenlan/outbox/q1"
+        echo queued >"$root/home/Library/Application Support/wenlan/outbox/q1.json"
+        mkdir -p "$root/home/Library/Application Support/wenlan/outbox/failed"
+        echo rejected >"$root/home/Library/Application Support/wenlan/outbox/failed/r1.json"
         rm -f "$st/damage"
       fi
       exit 1
@@ -239,7 +241,7 @@ rc=0; run "$root" update --force >/dev/null 2>&1 || rc=$?
 check "double failure exits non-zero" '[ "$rc" -ne 0 ]'
 check "double failure restores the data from before the swap" '[ "$(db "$root")" = "written by main" ]'
 check "double failure carries over writes queued while the daemon was down" \
-  '[ -f "$root/home/Library/Application Support/wenlan/outbox/q1" ]'
+  '[ -f "$root/home/Library/Application Support/wenlan/outbox/q1.json" ] && [ ! -e "$root/home/Library/Application Support/wenlan/outbox/r1.json" ]'
 check "double failure keeps the damaged data aside" 'grep -q damaged "$(dev "$root")"/broken-*/data/memory.db'
 
 # 6. The live build itself fails when taken back: falls back to previous.

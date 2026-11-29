@@ -310,10 +310,13 @@ restore_backup() {
   # Carry over queued writes newer than the backup.
   if [[ -d $aside/data/outbox && -d $src/data ]]; then
     mkdir -p "$DATA_ROOT/outbox"
-    find "$aside/data/outbox" -type f -newer "$src/data" -exec cp -p {} "$DATA_ROOT/outbox/" \; 2>/dev/null \
+    # Only queued requests at the top level: not rejected ones (failed/),
+    # receipts, or half-written temp files.
+    find "$aside/data/outbox" -maxdepth 1 -type f -name '*.json' ! -name '.tmp-*' \
+      ! -name '*.receipt.json' -newer "$src/data" -exec cp -p {} "$DATA_ROOT/outbox/" \; 2>/dev/null \
       || say "could not carry over queued writes; they are in $aside"
   fi
-  say "restored data from $src (broken data kept in $aside)"
+  say "restored data from $src; anything the failed build wrote is only in $aside"
 }
 
 # Points ~/.wenlan/bin at build dir $1 and registers the service from it.
@@ -400,11 +403,18 @@ cmd_update() {
     notify "Now on main: $what"
     prune_builds "$short" "$(link_name previous)"
     # The watcher runs an installed copy of this script; keep it on main's.
+    # Only a copy that the system bash can parse replaces it; the old one is
+    # kept as .prev.
     if [[ -f $SRC/scripts/dev-channel.sh && -f $DEV_ROOT/dev-channel.sh ]] \
       && ! cmp -s "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh"; then
-      cp -f "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.new" \
-        && mv -f "$DEV_ROOT/dev-channel.sh.new" "$DEV_ROOT/dev-channel.sh" \
-        && say "watcher script updated from main"
+      if /bin/bash -n "$SRC/scripts/dev-channel.sh" 2>>"$LOG"; then
+        cp -f "$DEV_ROOT/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.prev"
+        cp -f "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.new" \
+          && mv -f "$DEV_ROOT/dev-channel.sh.new" "$DEV_ROOT/dev-channel.sh" \
+          && say "watcher script updated from main"
+      else
+        notify "main's dev-channel script does not parse; the watcher keeps its current copy"
+      fi
     fi
     return 0
   fi
@@ -446,7 +456,7 @@ cmd_update() {
     rm -f "$BUILDS/current"
     stable_restore_files
   fi
-  die "main $short failed its health check; data restored from the backup taken just before"
+  die "main $short failed its health check; data restored from the backup taken just before (see $LOG for where the failed build's writes are)"
 }
 
 # Old builds: keep $1, $2, and the three newest others. Only real
