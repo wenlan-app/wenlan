@@ -526,7 +526,7 @@ wenlan rules shared show [OPTIONS]
 
 ##### `wenlan rules shared propose`
 
-Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared` or `tool:NAME`. Every layer must be named explicitly.
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
 
 ```text
 wenlan rules shared propose [OPTIONS] --edit <LAYER=FILE>
@@ -534,7 +534,7 @@ wenlan rules shared propose [OPTIONS] --edit <LAYER=FILE>
 
 Options:
 
-- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md` or `tool:claude=claude.md`. Repeat to make one multi-layer plan.
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
 
 ##### `wenlan rules shared apply`
 
@@ -570,7 +570,7 @@ wenlan rules tool <NAME> show [OPTIONS]
 
 ##### `wenlan rules tool propose`
 
-Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared` or `tool:NAME`. Every layer must be named explicitly.
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
 
 ```text
 wenlan rules tool <NAME> propose [OPTIONS] --edit <LAYER=FILE>
@@ -578,7 +578,7 @@ wenlan rules tool <NAME> propose [OPTIONS] --edit <LAYER=FILE>
 
 Options:
 
-- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md` or `tool:claude=claude.md`. Repeat to make one multi-layer plan.
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
 
 ##### `wenlan rules tool apply`
 
@@ -586,6 +586,74 @@ Review a fresh copy of the full plan and apply it after typing `yes`.
 
 ```text
 wenlan rules tool <NAME> apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules read-when-needed`
+
+Long rules the AI reads only when their `When:` applies.
+
+```text
+wenlan rules read-when-needed [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules read-when-needed list`
+
+List the rules: name, when, tools and where the text is delivered.
+
+```text
+wenlan rules read-when-needed list [OPTIONS]
+```
+
+##### `wenlan rules read-when-needed item`
+
+One rule by name.
+
+```text
+wenlan rules read-when-needed item [OPTIONS] <NAME> <COMMAND>
+```
+
+Arguments:
+
+- `<NAME>`: Lowercase letters, digits and dashes, for example `pr-proof`.
+
+###### `wenlan rules read-when-needed item show`
+
+Show the rule as a `When:` line, optional `Only:` line and text.
+
+```text
+wenlan rules read-when-needed item <NAME> show [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item propose`
+
+Propose adding or replacing the rule from a UTF-8 file in that shape.
+
+```text
+wenlan rules read-when-needed item <NAME> propose [OPTIONS] --file <FILE>
+```
+
+Options:
+
+- `--file <FILE>`
+
+###### `wenlan rules read-when-needed item remove`
+
+Propose deleting the rule.
+
+```text
+wenlan rules read-when-needed item <NAME> remove [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules read-when-needed item <NAME> apply [OPTIONS] <PLAN_ID>
 ```
 
 Arguments:
