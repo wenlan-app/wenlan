@@ -194,9 +194,14 @@
 .rules-store-body code { font-size: 12.5px; padding: 1px 4px; border-radius: var(--mem-r-4); background: var(--mem-hover-strong); }
 .rules-store-body pre { overflow-x: auto; }
 .rules-store-link { text-decoration: underline dotted; }
+.rules-store-section { display: grid; gap: 6px; }
+.rules-store .rules-store-subhead { margin: 14px 0 0; }
 @media (max-width: 600px) {
   .rules-store-group > summary { padding: 10px 12px; }
   .rules-store-body { padding: 0 12px 10px 24px; }
+  /* A long "Only for ..." note goes under the title instead of squeezing it. */
+  .rules-store-group > summary:has(.rules-store-group-note) { flex-wrap: wrap; }
+  .rules-store-group-note { flex-basis: 100%; margin-left: 0; padding-left: 16px; }
 }
 
 /* No tabs: one status line, a review banner only when something waits. */

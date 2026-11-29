@@ -2288,6 +2288,7 @@ mod tests {
             when: "Before a PR".into(),
             only: vec!["codexcli".into()],
             path: "/h/.wenlan/rules/pr-proof.md".into(),
+            body: String::new(),
         }];
         let listed = read_when_needed_list(&items);
         assert!(

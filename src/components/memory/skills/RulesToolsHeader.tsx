@@ -42,6 +42,14 @@ const MANAGED_NAMES: Readonly<Record<string, string>> = {
 export function toolDisplayName(id: string): string {
   return MANAGED_NAMES[id] ?? id;
 }
+/** Rules name tools by their personal target id; the header names them by agent id. */
+const TARGET_AGENTS: Readonly<Record<string, string>> = {
+  claudecode: "claude-code", codexcli: "codex", geminicli: "gemini-cli", "antigravity-ide": "antigravity",
+  copilotcli: "copilot-cli", musecode: "muse-code",
+};
+export function targetDisplayName(id: string): string {
+  return toolDisplayName(TARGET_AGENTS[id] ?? id);
+}
 /** Tools Wenlan connects to but doesn't write into; some report only a raw id. */
 const OTHER_NAMES: Readonly<Record<string, string>> = { kimi: "Kimi", "cursor-vscode": "Cursor (VS Code)", "claude-desktop": "Claude Desktop" };
 function otherConnectionName(id: string, shown: string): string {

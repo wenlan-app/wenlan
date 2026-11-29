@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 import { getPersonalRulesOverview, type PersonalRulesOverview } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
-import { toolDisplayName } from "./RulesToolsHeader";
+import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { RULES_OVERVIEW_QUERY_KEY } from "./useRulesSetup";
 import "./rulesSetup.css";
 
@@ -60,17 +60,18 @@ export function useRulesOverview(enabled = true) {
 export function storeRuleCount(overview: PersonalRulesOverview | undefined): number {
   if (!overview) return 0;
   return [overview.shared, ...overview.tools.map((tool) => tool.text)]
-    .flatMap(ruleGroups).reduce((sum, group) => sum + group.rules, 0);
+    .flatMap(ruleGroups).reduce((sum, group) => sum + group.rules, 0) + (overview.read_when_needed?.length ?? 0);
 }
 
 /** True once the overview has loaded and holds at least one readable rule. */
 export function overviewHasRules(overview: PersonalRulesOverview | undefined): boolean {
   if (!overview) return false;
+  if (overview.read_when_needed?.length) return true;
   return ruleGroups(overview.shared).length > 0 || overview.tools.some((tool) => ruleGroups(tool.text).length > 0);
 }
 
 export function RulesStoreList() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const overview = useRulesOverview();
   if (overview.isError) return <p className="section-list-state" role="alert">{t("rulesSetup.store.loadFailed")}</p>;
   if (!overview.isSuccess) return null;
@@ -78,7 +79,8 @@ export function RulesStoreList() {
   const tools = overview.data.tools
     .map((tool) => ({ name: toolDisplayName(tool.tool), groups: ruleGroups(tool.text) }))
     .filter((tool) => tool.groups.length > 0);
-  if (shared.length + tools.length === 0) return null;
+  const readWhenNeeded = overview.data.read_when_needed ?? [];
+  if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
   return (
     <section className="rules-store" aria-labelledby="rules-store-title">
       <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.title")}</h2>
@@ -88,17 +90,28 @@ export function RulesStoreList() {
         <RuleGroupView key={tool.name} label={t("rulesSetup.store.onlyFor", { tool: tool.name })}
           group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }} />
       ))}
+      {readWhenNeeded.length > 0 && (
+        <div className="rules-store-section" role="group" aria-labelledby="rules-store-read-when-needed">
+          <h3 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeeded")}</h3>
+          <p className="rules-store-hint">{t("rulesSetup.store.readWhenNeededHint")}</p>
+          {readWhenNeeded.map((item) => (
+            <RuleGroupView key={item.name} label={item.when} group={{ heading: null, body: item.body, rules: 0 }}
+              note={item.only.length ? t("rulesSetup.store.onlyFor", { tool: new Intl.ListFormat(i18n.resolvedLanguage).format(item.only.map(targetDisplayName)) }) : undefined} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
-function RuleGroupView({ group, label }: { readonly group: RuleGroup; readonly label: string }) {
+function RuleGroupView({ group, label, note }: { readonly group: RuleGroup; readonly label: string; readonly note?: string }) {
   const { t } = useTranslation();
   return (
     <details className="rules-store-group">
       <summary>
         <span className="rules-store-group-title">{label}</span>
-        {group.rules > 0 && <span className="rules-store-group-count">{t("rulesSetup.store.count", { count: group.rules })}</span>}
+        {note ? <span className="rules-store-group-count rules-store-group-note">{note}</span>
+          : group.rules > 0 && <span className="rules-store-group-count">{t("rulesSetup.store.count", { count: group.rules })}</span>}
       </summary>
       <div className="rules-store-body">
         {/* Read-only text: links show where they point but never navigate the app. */}

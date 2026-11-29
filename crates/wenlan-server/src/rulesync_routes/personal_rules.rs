@@ -734,6 +734,7 @@ fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
                 when: item.when.clone(),
                 only: item.only.iter().cloned().collect(),
                 path: home.join(read_when_needed_path(name)).display().to_string(),
+                body: item.body.clone(),
             })
             .collect(),
     }

@@ -18,7 +18,7 @@ use wenlan_core::{
 use wenlan_types::{
     rulesync::{
         AdoptedSkillUpdate, DismissSkillUpdate, PullbackAction, PullbackKind, RulesReviewContent,
-        RulesReviewItem, RulesReviewList, SkillUpdateStatus,
+        RulesReviewItem, RulesReviewList, RulesSetupCode, SkillUpdateStatus,
     },
     rulesync_skill::{SavedSkillScope, SkillProposal, SkillProposalOrigin},
 };
@@ -124,7 +124,12 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         .proposals
         .into_iter()
         .map(|card| {
-            let mut answers = vec![PullbackAction::ToolOnly, PullbackAction::AllTools];
+            // A read-when-needed rule has one text for every tool.
+            let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
+                vec![PullbackAction::AllTools]
+            } else {
+                vec![PullbackAction::ToolOnly, PullbackAction::AllTools]
+            };
             if card.kind == PullbackKind::Conflict {
                 answers.push(PullbackAction::Revert);
             }

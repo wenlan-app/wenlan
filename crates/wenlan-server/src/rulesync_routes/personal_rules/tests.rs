@@ -2056,6 +2056,8 @@ fn read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore
         overview.read_when_needed[0].path,
         body.display().to_string()
     );
+    assert!(!overview.read_when_needed[0].body.is_empty());
+    assert!(PR_PROOF.contains(&overview.read_when_needed[0].body));
     // The generated pointer section is not the person's own tool text.
     assert!(!overview
         .tools
@@ -2340,6 +2342,21 @@ fn an_edited_body_file_waits_for_the_person_and_accepting_stores_it() {
     );
     let again = fixture.sync_with("");
     assert_eq!(again.proposals.len(), 1, "{again:?}");
+    // The card has its own label, and one text for every tool means no
+    // "only this tool" answer.
+    assert_eq!(
+        card.reason_code,
+        Some(wenlan_types::rulesync::RulesSetupCode::ReadWhenNeededEdit)
+    );
+    let queue = super::super::review_list::local_queue(&fixture.setup).unwrap();
+    let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+    assert_eq!(
+        item.answers,
+        vec![
+            wenlan_types::rulesync::PullbackAction::AllTools,
+            wenlan_types::rulesync::PullbackAction::Revert
+        ]
+    );
 
     let accepted = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
     assert!(accepted.blocked.is_empty(), "{accepted:?}");

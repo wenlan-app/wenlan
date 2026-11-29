@@ -100,6 +100,9 @@ pub struct PersonalRuleReadWhenNeeded {
     #[serde(default)]
     pub only: Vec<String>,
     pub path: String,
+    /// The full text, so the Rules page can show it read-only.
+    #[serde(default)]
+    pub body: String,
 }
 
 /// One tool's own lines. `tool` is the tool's agent id (for example

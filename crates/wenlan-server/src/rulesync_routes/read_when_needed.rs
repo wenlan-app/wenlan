@@ -273,7 +273,7 @@ pub(super) fn edit_card(
             files: vec![path.display().to_string()],
             diff: diff.clone(),
             reason: "This rule's text was edited in its file. Keep the edit as the new text, or put Wenlan's text back.".into(),
-            reason_code: Some(Code::UnverifiedRule),
+            reason_code: Some(Code::ReadWhenNeededEdit),
             diff_codes: Vec::new(),
             kind: PullbackKind::Conflict,
         },

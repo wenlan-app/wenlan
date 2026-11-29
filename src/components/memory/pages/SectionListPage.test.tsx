@@ -521,6 +521,47 @@ describe("rules every tool gets on the Rules page", () => {
     expect(screen.queryByText("Rules on pages")).toBeNull();
   });
 
+  const readWhenNeeded = [
+    { name: "pr-proof", when: "Before opening a pull request", only: [], path: "/home/test/.wenlan/rules/pr-proof.md", body: "Show the evidence.\n\n- Link the test run.\n" },
+    { name: "codex-notes", when: "Before editing Codex config", only: ["codexcli", "cursor"], path: "/home/test/.wenlan/rules/codex-notes.md", body: "Keep the config small.\n" },
+  ];
+
+  it("UX-SKILL-29: lists read-when-needed rules after the other groups, with the tool-only count slot and the body when opened", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ ...overview, read_when_needed: readWhenNeeded });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
+    expect(groups).toEqual([
+      "Working together2 rules", "Evidence1 rule", "Only for Claude Code1 rule",
+      "Before opening a pull request", "Before editing Codex configOnly for ChatGPT · Codex and Cursor",
+    ]);
+    const section = within(store).getByRole("group", { name: "Read when needed" });
+    expect(section).toHaveTextContent("Your AI tools always see the first line. They open the rest only when it applies.");
+    // The text is in the page for the reader to open; nothing is editable.
+    expect(section).toHaveTextContent("Show the evidence.");
+    expect(within(store).queryByRole("textbox")).toBeNull();
+    expect(within(store).queryByRole("button")).toBeNull();
+    expect(store).not.toHaveTextContent("/home/test");
+  });
+
+  it("UX-SKILL-29: read-when-needed rules alone are enough to show the list, and an older daemon without them is unchanged", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ shared: "<!-- generated -->\n", tools: [], read_when_needed: readWhenNeeded.slice(0, 1) });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    expect(store.querySelectorAll("details")).toHaveLength(1);
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-SKILL-29: does not show the generated pointer section as a rule group", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ ...overview, read_when_needed: readWhenNeeded.slice(0, 1) });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    expect(store).not.toHaveTextContent(/read .*pr-proof\.md/);
+  });
+
   it("labels page rules separately when the store and pages both hold rules", async () => {
     mockRules();
     setup({ section: "rules" });

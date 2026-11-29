@@ -2107,6 +2107,43 @@ and wait for evidence that people need them.
   Tests `ux_skill_28_plan_applies_shared_and_overlay_with_origins`,
   `personal_rule_plan_expiry_requires_a_fresh_preview`, and
   `personal_rule_history_restore_applies_as_one_new_history_entry`.
+
+- **UX-SKILL-29** `shipped` Long guidance that applies only in some situations
+  lives in one Wenlan file per item, not in every session's rules. Each item has
+  a name, a "when" sentence ("Before opening a pull request") and its full text.
+  Every enrolled tool's always-loaded rules get one line per item: "Before X,
+  read <path>". An item can be only for some tools; only those tools get its
+  line, and a tool that is not set up gets nothing. The AI proposes an item and
+  the person confirms it through the same one plan as other rules, with the
+  card named "Read when needed" plus its "when" sentence and a removal named
+  "Remove". The Rules page lists the items read-only after the other groups,
+  each by its "when" sentence, with the full text when opened. Editing the file
+  by hand becomes a proposal the person answers: keep the edit as the item's
+  text, or put Wenlan's text back. If the item was changed in Wenlan and its
+  file was edited meanwhile, Wenlan refuses to deliver it and keeps the file;
+  other items still deliver. Wenlan never overwrites a file at that path it did
+  not deliver. Team sharing leaves these items out. Following referenced files
+  when bringing rules in comes in a later PR.
+  Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
+  `read_when_needed_for_one_tool_reaches_only_that_tool`,
+  `read_when_needed_waits_for_a_tool_to_be_enrolled`,
+  `read_when_needed_never_replaces_a_file_wenlan_did_not_deliver`,
+  `read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers`,
+  `read_when_needed_is_not_offered_to_a_team_share`,
+  `an_edited_body_file_waits_for_the_person_and_accepting_stores_it`,
+  `declining_an_edited_body_file_puts_wenlans_text_back`,
+  `an_edited_body_file_is_refused_new_text_but_other_items_still_deliver`,
+  `a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file`,
+  `rulesync_read_when_needed_defaults_and_round_trips`,
+  `rulesync_read_when_needed_document_round_trips_and_is_bounded`,
+  `rulesync_read_when_needed_pointers_are_generated_not_authored`,
+  `rulesync_read_when_needed_pointer_uses_the_native_path_form`,
+  `read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document`,
+  `proposal_sends_read_when_needed_adds_and_removals_as_typed_edits`,
+  `credential_refusal_names_a_read_when_needed_rule_without_echoing_text`,
+  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`, and
+  the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
+  `SectionListPage.test.tsx`.
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
