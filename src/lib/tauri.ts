@@ -1424,7 +1424,7 @@ export async function listHeldSkills(): Promise<HeldSkill[]> {
       scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
     });
   }
-  return held;
+  return held.sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
