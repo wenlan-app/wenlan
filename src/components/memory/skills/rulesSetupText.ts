@@ -43,6 +43,13 @@ export function rulesSetupFileLabel(
   return item ? `${name} · ${item}` : name;
 }
 
+/** A skipped file a rule line points to, named by its file name alone. */
+export function rulesSetupPointedFileLabel(t: TFunction, code: string | undefined, path: string): string | undefined {
+  if (!code?.startsWith("pointed_file_")) return undefined;
+  const name = path.split(/[\\/]/u).pop() ?? "";
+  return name && !/[\r\n]/u.test(name) ? t("rulesSetup.pointedFile", { name }) : undefined;
+}
+
 export function rulesSetupSkillSource(source: string): string {
   // GitHub and scoped npm identifiers are labels with two parts.
   return /^@?[\w.-]+(?:\/[\w.-]+)?$/u.test(source) ? source.replace("/", " · ") : "";

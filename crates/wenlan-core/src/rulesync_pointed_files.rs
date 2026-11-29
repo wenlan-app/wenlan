@@ -19,12 +19,10 @@ use crate::rulesync_personal::credentials::credential_line_numbers;
 use crate::rulesync_personal::{
     check_read_when_needed_name, read_when_needed_path, ReadWhenNeeded, READ_WHEN_NEEDED_BODY_MAX,
 };
+use crate::rulesync_personal_files::LOCATIONS;
 
-/// What a home path inside brought-in item text becomes.
-pub const SCRUBBED_HOME_PATH: &str = "[home path]";
-
-/// Kept lines say why, in the plan's skipped list, without echoing the text.
-const KEPT: &str = "so the line pointing to it stays in your rules as written";
+/// The longest "when" sentence a read-when-needed item takes.
+const WHEN_MAX: usize = 200;
 
 /// Where the lines of one rules text came from: the file it was read from,
 /// then the files it imported, so a relative pointer resolves against the
@@ -56,11 +54,12 @@ impl Origin<'_> {
 
 pub(super) struct PointedFiles<'a> {
     home: &'a Home,
-    /// Folders of the tool rule files and the shared source, lower case.
+    /// Folders of the tool rule files and the shared source.
     folders: BTreeSet<String>,
-    /// Rule files Wenlan already reads, lower case: never a pointer.
-    rule_files: BTreeSet<String>,
-    /// Skill folders, lower case: never followed.
+    /// Rule files Wenlan already reads, and the command and subagent folders
+    /// Bring in already adopts: never a pointer.
+    brought_in: BTreeSet<String>,
+    /// Skill folders: refused.
     skill_folders: BTreeSet<String>,
     pub items: BTreeMap<String, ReadWhenNeeded>,
     /// Followed path, with its item name and the "when" it was followed with.
@@ -77,13 +76,84 @@ enum Outcome {
     Refused,
 }
 
-/// A home-relative path in one spelling for comparison: `/` between parts,
-/// lower case, since macOS and Windows homes ignore case.
+/// Why a pointed file is not brought in. The code names the reason for the
+/// app; the sentence is the terminal's.
+struct Refusal(Code, &'static str);
+
+impl Refusal {
+    fn skip(&self) -> AdoptionSkip {
+        AdoptionSkip::new(
+            self.0,
+            format!("{}, so the line pointing to it stays as written", self.1),
+        )
+    }
+}
+
+const MISSING: Refusal = Refusal(Code::PointedFileMissing, "the pointed file is missing");
+const UNREADABLE: Refusal = Refusal(
+    Code::PointedFileUnreadable,
+    "the pointed file cannot be read safely",
+);
+const NOT_A_FILE: Refusal = Refusal(Code::PointedFileNotFile, "the pointed path is a folder");
+const NOT_TEXT: Refusal = Refusal(
+    Code::PointedFileNotText,
+    "the pointed file is not plain text",
+);
+const LINK: Refusal = Refusal(
+    Code::PointedFileLink,
+    "the pointed file is a link or sits in a linked folder",
+);
+const TOO_LARGE: Refusal = Refusal(
+    Code::PointedFileTooLarge,
+    "the pointed file is larger than 64 KiB",
+);
+const EMPTY: Refusal = Refusal(Code::PointedFileEmpty, "the pointed file is empty");
+const KEY: Refusal = Refusal(
+    Code::PointedFileKey,
+    "the pointed file holds text that looks like a key",
+);
+const HIDDEN: Refusal = Refusal(
+    Code::PointedFileHidden,
+    "the pointed file is in a hidden folder",
+);
+const SKILL: Refusal = Refusal(
+    Code::PointedFileSkill,
+    "the pointed file belongs to a skill",
+);
+const UNSUPPORTED: Refusal = Refusal(
+    Code::PointedFilePathUnsupported,
+    "Wenlan can't follow this path",
+);
+const NAME_UNUSABLE: Refusal = Refusal(
+    Code::PointedFileNameUnusable,
+    "Wenlan can't make a rule name from the pointed file's name",
+);
+const NAME_TAKEN: Refusal = Refusal(
+    Code::PointedFileNameTaken,
+    "another pointed file has the same name",
+);
+const EXISTS: Refusal = Refusal(
+    Code::PointedFileExists,
+    "a file is already where Wenlan would put this one",
+);
+const WHEN_TOO_LONG: Refusal = Refusal(
+    Code::PointedFileWhenTooLong,
+    "the text before the colon is longer than 200 characters",
+);
+
+/// A home-relative path in one spelling for comparison, `/` between parts.
+/// macOS and Windows homes ignore case, so there it is lower case too.
 fn key(path: &Path) -> String {
-    path.components()
-        .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+    let joined = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    if cfg!(any(target_os = "macos", windows)) {
+        joined.to_lowercase()
+    } else {
+        joined
+    }
 }
 
 fn within(path: &str, folder: &str) -> bool {
@@ -104,10 +174,13 @@ impl<'a> PointedFiles<'a> {
                 .filter(|path| !path.is_empty())
                 .collect::<BTreeSet<_>>()
         };
+        let personal = LOCATIONS
+            .iter()
+            .map(|location| PathBuf::from(location.directory));
         Self {
             home,
             folders: keys(&mut folders.into_iter()),
-            rule_files: keys(&mut rule_files.into_iter()),
+            brought_in: keys(&mut rule_files.into_iter().chain(personal)),
             skill_folders: keys(&mut skill_folders.into_iter()),
             items: BTreeMap::new(),
             followed: BTreeMap::new(),
@@ -146,20 +219,14 @@ impl<'a> PointedFiles<'a> {
 
     fn take(&mut self, source: &Path, when: &str, target: &str, tool: Option<&str>) -> Outcome {
         let path = match self.resolve(source, target) {
-            Ok(Some(path)) => path,
-            Ok(None) => return Outcome::Text,
-            Err(reason) => {
-                self.refuse(PathBuf::from(target), &reason);
-                return Outcome::Refused;
-            }
+            Resolved::Text => return Outcome::Text,
+            Resolved::Refused(path, refusal) => return self.refuse(path, &refusal),
+            Resolved::Path(path) => path,
         };
         if let Some((name, followed_when)) = self.followed.get(&path) {
+            // Another "when" for a file already brought in stays a valid line.
             if followed_when != when {
-                let reason = format!(
-                    "another line already points to this file with a different \"when\" sentence, {KEPT}"
-                );
-                self.refuse(path, &reason);
-                return Outcome::Refused;
+                return Outcome::Text;
             }
             let item = self.items.get_mut(name).expect("followed item");
             match tool {
@@ -185,27 +252,22 @@ impl<'a> PointedFiles<'a> {
                 self.items.insert(name, item);
                 Outcome::Followed
             }
-            Err(reason) => {
-                self.refuse(path, &reason);
-                Outcome::Refused
-            }
+            Err(refusal) => self.refuse(path, &refusal),
         }
     }
 
-    fn refuse(&mut self, path: PathBuf, reason: &str) {
-        self.skipped
-            .entry(path)
-            .or_insert_with(|| AdoptionSkip::new(Code::PointedFileKept, reason.to_owned()));
+    /// Rows are keyed by the home-relative path the pointer resolved to.
+    fn refuse(&mut self, path: PathBuf, refusal: &Refusal) -> Outcome {
+        self.skipped.entry(path).or_insert_with(|| refusal.skip());
+        Outcome::Refused
     }
 
-    /// The home-relative path a pointer names. `Ok(None)` is not a pointer
-    /// Wenlan follows: outside the rule folders, or a rule file itself.
-    fn resolve(&self, source: &Path, target: &str) -> Result<Option<PathBuf>, String> {
+    fn resolve(&self, source: &Path, target: &str) -> Resolved {
         let named = Path::new(target);
         let joined = if named.is_absolute() {
             match self.home.relative_target(named) {
                 Ok(path) => path.to_path_buf(),
-                Err(_) => return Ok(None),
+                Err(_) => return Resolved::Text,
             }
         } else {
             import_path(source, target)
@@ -216,76 +278,97 @@ impl<'a> PointedFiles<'a> {
                 Component::Normal(part) => path.push(part),
                 Component::CurDir => {}
                 Component::ParentDir if path.pop() => {}
-                _ => return Ok(None),
+                _ => return Resolved::Text,
             }
         }
-        let lower = key(&path);
-        let Some(folder) = self.folders.iter().find(|folder| within(&lower, folder)) else {
-            return Ok(None);
+        let spelled = key(&path);
+        let Some(folder) = self.folders.iter().find(|folder| within(&spelled, folder)) else {
+            return Resolved::Text;
         };
-        if self.rule_files.contains(&lower) {
-            return Ok(None);
+        if self.brought_in.contains(&spelled)
+            || self
+                .brought_in
+                .iter()
+                .any(|brought| within(&spelled, brought))
+        {
+            return Resolved::Text;
         }
-        // A dot folder or dotfile (a Git checkout, tool state) and a Windows
-        // short name (HIDDEN~1) are never followed, nor is a skill.
-        let hidden = lower[folder.len() + 1..]
-            .split('/')
-            .any(|part| part.starts_with('.') || part.contains('~'));
-        if hidden {
-            return Err(format!(
-                "the pointed file is in a hidden folder or is a hidden file, {KEPT}"
-            ));
+        let parts: Vec<_> = spelled[folder.len() + 1..].split('/').collect();
+        // A dot folder or dotfile (a Git checkout, tool state) is never
+        // followed. A `~` in a part can be a Windows short name (HIDDEN~1).
+        if parts.iter().any(|part| part.starts_with('.')) {
+            return Resolved::Refused(path, HIDDEN);
+        }
+        if parts.iter().any(|part| part.contains('~')) {
+            return Resolved::Refused(path, UNSUPPORTED);
         }
         if self
             .skill_folders
             .iter()
-            .any(|skills| within(&lower, skills))
+            .any(|skills| within(&spelled, skills))
         {
-            return Err(format!("the pointed file belongs to a skill, {KEPT}"));
+            return Resolved::Refused(path, SKILL);
         }
-        Ok(Some(path))
+        Resolved::Path(path)
     }
 
-    fn load(&self, path: &Path, when: &str) -> Result<(String, ReadWhenNeeded), String> {
-        let refused = |what: &str| format!("the pointed file {what}, {KEPT}");
+    fn load(&self, path: &Path, when: &str) -> Result<(String, ReadWhenNeeded), Refusal> {
         let node = match self.home.resolve(path) {
             Ok(Some(node)) => node,
-            Ok(None) => return Err(refused("is missing")),
-            Err(_) => return Err(refused("cannot be read")),
+            Ok(None) => return Err(MISSING),
+            Err(_) => return Err(UNREADABLE),
         };
         if node.symlink_hops != 0 {
-            return Err(refused("is a link or is inside a linked folder"));
+            return Err(LINK);
+        }
+        if node.metadata.is_dir() {
+            return Err(NOT_A_FILE);
         }
         if !node.metadata.is_file() {
-            return Err(refused("cannot be read"));
+            return Err(UNREADABLE);
         }
         let limit = READ_WHEN_NEEDED_BODY_MAX as u64;
         if node.metadata.len() > limit {
-            return Err(refused("is larger than 64 KiB"));
+            return Err(TOO_LARGE);
         }
-        let text = self
+        let bytes = self
             .home
             .bytes(&node, limit, "the read-when-needed size limit")
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or_else(|| refused("cannot be read"))?;
+            .map_err(|_| UNREADABLE)?;
+        let text = String::from_utf8(bytes).map_err(|_| NOT_TEXT)?;
+        if text.contains('\0') {
+            return Err(NOT_TEXT);
+        }
         if !credential_line_numbers(&text).is_empty() {
             // Like a rule file with a key: the text itself is never shown.
-            return Err(refused("holds text that looks like a key"));
+            return Err(KEY);
         }
-        let name = item_name(path).ok_or_else(|| refused("has a name Wenlan cannot use"))?;
+        let body = self.scrub(&text);
+        let body = body.replace("\r\n", "\n");
+        let body = body.trim_start_matches('\n').trim_end();
+        if body.is_empty() {
+            return Err(EMPTY);
+        }
+        let body = format!("{body}\n");
+        if body.len() > READ_WHEN_NEEDED_BODY_MAX {
+            return Err(TOO_LARGE);
+        }
+        let when = self.scrub(when);
+        if when.chars().count() > WHEN_MAX || when.chars().any(char::is_control) {
+            return Err(WHEN_TOO_LONG);
+        }
+        let name = item_name(path).ok_or(NAME_UNUSABLE)?;
         if self.items.contains_key(&name) {
-            return Err(refused("has the same name as another pointed file"));
+            return Err(NAME_TAKEN);
         }
         if !matches!(
             self.home.dir.symlink_metadata(read_when_needed_path(&name)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
         ) {
-            return Err(refused("would replace a file already at its Wenlan path"));
+            return Err(EXISTS);
         }
-        let document = format!("When: {}\n\n{}", self.scrub(when), self.scrub(&text));
-        let item = ReadWhenNeeded::parse_document(&document)
-            .map_err(|error| format!("{error:#} The line pointing to it stays as written."))?;
+        let item = ReadWhenNeeded::parse_document(&format!("When: {when}\n\n{body}"))
+            .map_err(|_| UNREADABLE)?;
         Ok((name, item))
     }
 
@@ -299,9 +382,16 @@ impl<'a> PointedFiles<'a> {
     }
 }
 
-/// "<when>: read <path>", optionally as a list item, with the path in
-/// backticks or bare. An `@path` is a Claude import and a URL is a link;
-/// neither is a pointer.
+enum Resolved {
+    Text,
+    Refused(PathBuf, Refusal),
+    Path(PathBuf),
+}
+
+/// "<when>: read <path>" or "<when>: see <path>", optionally as a list item,
+/// with the path bare, in backticks or as a Markdown link, and any words
+/// after it. An `@path` is a Claude import and a URL is a link; neither is a
+/// pointer.
 fn pointer_line(line: &str) -> Option<(&str, &str)> {
     let line = line.trim();
     let line = ["- ", "* ", "+ "]
@@ -311,16 +401,22 @@ fn pointer_line(line: &str) -> Option<(&str, &str)> {
         .trim_start();
     let (colon, rest) = line.match_indices(':').find_map(|(at, _)| {
         let rest = line[at + 1..].trim_start();
-        let verb = rest.get(..5)?;
-        verb.eq_ignore_ascii_case("read ")
-            .then(|| (at, rest[5..].trim()))
+        ["read ", "see "].iter().find_map(|verb| {
+            rest.get(..verb.len())
+                .filter(|start| start.eq_ignore_ascii_case(verb))
+                .map(|_| (at, rest[verb.len()..].trim_start()))
+        })
     })?;
     let when = line[..colon].trim();
-    let target = rest.strip_suffix('.').unwrap_or(rest).trim_end();
-    let target = target
-        .strip_prefix('`')
-        .and_then(|target| target.strip_suffix('`'))
-        .unwrap_or(target);
+    let target = if let Some(link) = rest.strip_prefix('[') {
+        let (_, after) = link.split_once("](")?;
+        after.split_once(')')?.0
+    } else if let Some(code) = rest.strip_prefix('`') {
+        code.split_once('`')?.0
+    } else {
+        let word = rest.split_whitespace().next()?;
+        word.trim_end_matches(['.', ',', ';', ':', '!', '?'])
+    };
     let markdown = Path::new(target)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -349,65 +445,126 @@ fn item_name(path: &Path) -> Option<String> {
 }
 
 fn name_char(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '-' | '_')
+    character.is_alphanumeric() || matches!(character, '-' | '_' | '.')
 }
 
-/// How many bytes of `rest` start a home path, or None.
-fn home_path_start(rest: &str, homes: &[&str]) -> Option<usize> {
-    let ends_name = |after: &str| after.chars().next().is_none_or(|c| !name_char(c));
+/// The length of a user name at the start of `rest`; a trailing `.` ends a
+/// sentence, not a name.
+fn name_len(rest: &str) -> usize {
+    let end = rest.find(|c: char| !name_char(c)).unwrap_or(rest.len());
+    rest[..end].trim_end_matches('.').len()
+}
+
+/// The length of a web address at the start of `rest`: `scheme://…` other
+/// than `file://`, up to the next space or quote.
+fn url_len(rest: &str) -> Option<usize> {
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '<' | '>'))
+        .unwrap_or(rest.len());
+    let scheme = rest[..end].find("://")?;
+    let name = &rest[..scheme];
+    let valid = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    (valid && !name.eq_ignore_ascii_case("file")).then_some(end)
+}
+
+/// How many bytes at the start of `rest` are a home folder (without what
+/// follows it), or None. `token` says whether a path can start here.
+fn home_len(rest: &str, homes: &[&str], token: bool) -> Option<usize> {
+    let ends_name = |after: &str| name_len(after) == 0;
+    if let Some(inner) = rest.strip_prefix("file://") {
+        return home_len(inner, homes, true).map(|len| len + 7);
+    }
     for home in homes.iter().filter(|home| home.len() > 1) {
         if rest.starts_with(home) && ends_name(&rest[home.len()..]) {
             return Some(home.len());
         }
     }
-    for prefix in ["~/", "~\\", "$HOME/", "$HOME\\", "${HOME}"] {
-        if rest.starts_with(prefix) {
-            return Some(prefix.len());
+    // `<users folder><sep><name>`, in every separator spelling.
+    let users = |rest: &str| {
+        for users in ["/Users/", "\\Users\\", "\\\\Users\\\\"] {
+            let Some(head) = rest.get(..users.len()) else {
+                continue;
+            };
+            if head.eq_ignore_ascii_case(users) {
+                let name = name_len(&rest[users.len()..]);
+                return (name > 0).then_some(users.len() + name);
+            }
+        }
+        None
+    };
+    if token {
+        let bytes = rest.as_bytes();
+        // A drive letter: `C:\Users\ada`, `C:/Users/ada`, `C:\\Users\\ada`.
+        if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            if let Some(len) = users(&rest[2..]) {
+                return Some(len + 2);
+            }
+        }
+        // WSL: `/mnt/c/Users/ada`.
+        if let Some(drive) = rest.strip_prefix("/mnt/") {
+            if drive
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic)
+            {
+                if let Some(len) = users(&drive[1..]) {
+                    return Some(len + 6);
+                }
+            }
+        }
+        // `~ada/` is ada's home; `~/` already names no one.
+        if let Some(user) = rest.strip_prefix('~') {
+            let name = name_len(user);
+            if name > 0 && user[name..].starts_with(['/', '\\']) {
+                return Some(name + 1);
+            }
+        }
+    }
+    if let Some(len) = users(rest) {
+        return Some(len);
+    }
+    if let Some(user) = rest.strip_prefix("/home/") {
+        let name = name_len(user);
+        if name > 0 {
+            return Some(name + 6);
         }
     }
     if rest.starts_with("/root") && ends_name(&rest[5..]) {
         return Some(5);
     }
-    let lower = rest.get(..7).map(str::to_ascii_lowercase);
-    let named = |prefix: usize| rest[prefix..].chars().next().is_some_and(name_char);
-    if (rest.starts_with("/Users/") || matches!(lower.as_deref(), Some("\\users\\"))) && named(7) {
-        return Some(7);
-    }
-    if rest.starts_with("/home/") && named(6) {
-        return Some(6);
-    }
     None
 }
 
-/// Replace each home path (`~/…`, `$HOME/…`, `/Users/<name>…`,
-/// `/home/<name>…`, `/root…`, `C:\Users\<name>…`, and each of `homes`)
-/// with a placeholder, wherever it appears, so brought-in text names no
-/// person's folders.
+/// Replace the home folder at the start of each home path with `~`, so
+/// brought-in text names no person's folders: `/Users/ada/bin/check` becomes
+/// `~/bin/check`. Each of `homes` counts too; web addresses are left alone.
 fn scrub_paths(text: &str, homes: &[&str]) -> String {
-    const ENDS: &[char] = &['`', '"', '\'', ')', '>', ']', ',', ';'];
     let mut out = String::with_capacity(text.len());
+    let mut previous: Option<char> = None;
     let mut index = 0;
     while index < text.len() {
         let rest = &text[index..];
-        if home_path_start(rest, homes).is_some() {
-            // A drive letter belongs to the path: `C:\Users\…`, `C:/Users/…`.
-            let bytes = out.as_bytes();
-            if bytes.len() >= 2
-                && bytes[bytes.len() - 1] == b':'
-                && bytes[bytes.len() - 2].is_ascii_alphabetic()
-                && (bytes.len() == 2 || !bytes[bytes.len() - 3].is_ascii_alphanumeric())
-            {
-                out.truncate(out.len() - 2);
+        let token = previous.is_none_or(|c| !(name_char(c) || matches!(c, '/' | '\\' | ':' | '~')));
+        if token {
+            if let Some(len) = url_len(rest) {
+                out.push_str(&rest[..len]);
+                previous = rest[..len].chars().next_back();
+                index += len;
+                continue;
             }
-            let end = rest
-                .find(|c: char| c.is_whitespace() || ENDS.contains(&c))
-                .unwrap_or(rest.len());
-            out.push_str(SCRUBBED_HOME_PATH);
-            index += end.max(1);
+        }
+        if let Some(len) = home_len(rest, homes, token) {
+            out.push('~');
+            previous = Some('~');
+            index += len;
             continue;
         }
         let character = rest.chars().next().expect("non-empty rest");
         out.push(character);
+        previous = Some(character);
         index += character.len_utf8();
     }
     out
@@ -419,14 +576,35 @@ mod tests {
 
     #[test]
     fn rulesync_pointer_lines_name_a_when_and_a_markdown_file() {
-        assert_eq!(
-            pointer_line("Before opening a pull request: read `rules/pr-proof.md`"),
-            Some(("Before opening a pull request", "rules/pr-proof.md"))
-        );
-        assert_eq!(
-            pointer_line("- When deploying: Read ~/.claude/deploy.md."),
-            Some(("When deploying", "~/.claude/deploy.md"))
-        );
+        for (text, when, target) in [
+            (
+                "Before opening a pull request: read `rules/pr-proof.md`",
+                "Before opening a pull request",
+                "rules/pr-proof.md",
+            ),
+            (
+                "- When deploying: Read ~/.claude/deploy.md.",
+                "When deploying",
+                "~/.claude/deploy.md",
+            ),
+            (
+                "Before a review: read [the review notes](rules/review.md)",
+                "Before a review",
+                "rules/review.md",
+            ),
+            (
+                "Before a release: see `rules/release.md` first.",
+                "Before a release",
+                "rules/release.md",
+            ),
+            (
+                "Before a merge: read rules/merge.md before anything else",
+                "Before a merge",
+                "rules/merge.md",
+            ),
+        ] {
+            assert_eq!(pointer_line(text), Some((when, target)), "{text}");
+        }
         for text in [
             "@rules/pr-proof.md",
             "Before a PR: read @rules/pr-proof.md",
@@ -434,6 +612,7 @@ mod tests {
             "Before a PR: read rules/pr-proof.txt",
             "Before a PR: read the proof notes in rules/pr-proof.md",
             "Before a PR: read https://example.com/guide.md",
+            "Before a PR: read [guide](https://example.com/guide.md)",
             "Before a PR: read `file:///tmp/guide.md`",
             ": read rules/pr-proof.md",
         ] {
@@ -444,34 +623,39 @@ mod tests {
     #[test]
     fn rulesync_scrub_replaces_every_home_path_form() {
         let home = "/home/ada";
-        let text = concat!(
-            "Run ~/bin/check, see /Users/ada/notes.md and `/home/ada/x` or C:\\Users\\ada\\y.\n",
-            "WSL /mnt/c/Users/ada/w, file:///Users/ada/z.md, -I/home/ada/include, /root/.ssh.\n",
-            "Also $HOME/a, ${HOME}/b and C:/Users/ada/c.\n",
-            "The real home/home/ada/q and /home/ada alone.\n",
-        );
-        let scrubbed = scrub_paths(text, &[home]);
-        for leaked in [
-            "~/",
-            "/Users/",
-            "\\Users\\",
-            "/home/",
-            "ada",
-            "/root",
-            "HOME",
-            "C:",
+        for (text, scrubbed) in [
+            ("Run ~/bin/check first.", "Run ~/bin/check first."),
+            ("See /Users/ada/notes.md.", "See ~/notes.md."),
+            ("See /users/ada/notes.md.", "See ~/notes.md."),
+            ("Open `/home/ada/x`.", "Open `~/x`."),
+            (
+                "Use C:\\Users\\ada\\y or C:/Users/ada/z.",
+                "Use ~\\y or ~/z.",
+            ),
+            ("JSON: \"C:\\\\Users\\\\ada\\\\w\"", "JSON: \"~\\\\w\""),
+            ("WSL /mnt/c/Users/ada/w here", "WSL ~/w here"),
+            ("Open file:///Users/ada/z.md now", "Open ~/z.md now"),
+            ("cc -I/home/ada/include", "cc -I~/include"),
+            ("Keys in /root/.ssh", "Keys in ~/.ssh"),
+            ("Ask ~ada/notes and ~/notes", "Ask ~/notes and ~/notes"),
+            ("The home /home/ada alone.", "The home ~ alone."),
+            ("Also /home/adam/x", "Also ~/x"),
+            (
+                "Keep $HOME/a, /homework/x, /rooted and notes~v2.md",
+                "Keep $HOME/a, /homework/x, /rooted and notes~v2.md",
+            ),
+            (
+                "Read https://example.com/Users/ada/page and https://x.io/home/ada",
+                "Read https://example.com/Users/ada/page and https://x.io/home/ada",
+            ),
         ] {
-            assert!(!scrubbed.contains(leaked), "{leaked} in {scrubbed}");
+            assert_eq!(scrub_paths(text, &[home]), scrubbed, "{text}");
         }
-        assert!(scrubbed.contains("WSL /mnt/c[home path],"), "{scrubbed}");
-        assert!(scrubbed.contains("file://[home path],"), "{scrubbed}");
-        assert!(scrubbed.contains("-I[home path],"), "{scrubbed}");
-        // A different person's folder next to this home is still a home path,
-        // but the boundary keeps this home's own path from eating its name.
-        let other = scrub_paths("Ask /home/adam and /homework/x and /rooted.", &[home]);
-        assert_eq!(other, "Ask [home path] and /homework/x and /rooted.");
-        let real = scrub_paths("Use /data/ada/x and /data/adam/y.", &["/data/ada"]);
-        assert_eq!(real, "Use [home path] and /data/adam/y.");
+        // This home's own path ends at a name boundary.
+        assert_eq!(
+            scrub_paths("Use /data/ada/x and /data/adam/y.", &["/data/ada"]),
+            "Use ~/x and /data/adam/y."
+        );
     }
 
     #[test]
@@ -481,5 +665,6 @@ mod tests {
             Some("pr-proof")
         );
         assert_eq!(item_name(Path::new(".claude/rules/__.md")), None);
+        assert_eq!(item_name(Path::new(".claude/rules/笔记.md")), None);
     }
 }

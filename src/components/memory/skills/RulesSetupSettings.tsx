@@ -13,7 +13,7 @@ import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff } from "./RulesSetupDiff";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupSkillSource } from "./rulesSetupText";
+import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFileLabel, rulesSetupSkillSource } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import "./rulesSetup.css";
 
@@ -295,7 +295,8 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
             ))}
             {skipped.map((file) => (
               <li key={file.path}>
-                <strong>{rulesSetupFileLabel(t, file.tool, file.path)}</strong>
+                <strong>{rulesSetupPointedFileLabel(t, file.notice_codes?.[0], file.path)
+                  ?? rulesSetupFileLabel(t, file.tool, file.path)}</strong>
                 <span>{rulesSetupMessage(t, file.notice_codes?.[0])}</span>
               </li>
             ))}</ul>

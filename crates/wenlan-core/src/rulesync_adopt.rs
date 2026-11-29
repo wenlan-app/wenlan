@@ -27,7 +27,6 @@ use crate::skill_locations::AGENT_SKILLS_DIR;
 mod pointed_files;
 #[path = "rulesync_skill_origin.rs"]
 mod skill_origin;
-pub use pointed_files::SCRUBBED_HOME_PATH;
 pub(crate) use skill_origin::checkout_update;
 pub(crate) use skill_origin::git_repository_name;
 

@@ -920,6 +920,25 @@ describe("setup settings", () => {
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_adopt", expect.anything());
   });
 
+  it.each([
+    ["en", "Bring in", "File your rules point to · pr-proof.md", "The file this line points to is missing, so the line stays as written."],
+    ["zh-Hans", "搬进来", "规则指向的文件 · pr-proof.md", "这一行指向的文件不存在，这一行保持原样。"],
+    ["zh-Hant", "搬進來", "規則指向的檔案 · pr-proof.md", "這一行指向的檔案不存在，這一行維持原樣。"],
+  ] as const)("UX-SKILL-29: names a pointed file that is not brought in and why in %s", async (locale, bringIn, label, reason) => {
+    await i18n.changeLanguage(locale);
+    const pointed = { path: ".agents/rules/pr-proof.md", added: 0, removed: 0,
+      diff: "Not brought in: the pointed file is missing.\n", notice_codes: ["pointed_file_missing"] };
+    answers({ ...status, adopted: false, can_restore: false },
+      { ...plan, files: [...plan.files, pointed], skipped_files: [...(plan.skipped_files ?? []), pointed.path] });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: bringIn }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    const row = dialog.getByText(label).closest("li");
+    expect(row).toHaveTextContent(reason);
+    expect(row).not.toHaveTextContent("Not brought in");
+    expect(dialog.queryByText(/\.agents\/rules/u)).toBeNull();
+  });
+
   it("UX-SKILL-22: restore explains later edits and requires a second press", async () => {
     answers(status);
     const user = userEvent.setup();

@@ -25,15 +25,15 @@ fn pointing_fixture(shared: &str, claude: &str, files: &[(&str, &str)]) -> Fixtu
     );
     f.write(CODEX, &format!("{shared}Codex only.\n"));
     for (path, text) in files {
-        put(&f, path, text);
+        put(&f, path, text.as_bytes());
     }
     f
 }
 
-fn put(f: &Fixture, path: &str, text: &str) {
+fn put(f: &Fixture, path: &str, bytes: &[u8]) {
     let path = f.setup.home.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    fs::write(path, bytes).unwrap();
 }
 
 fn lines(lines: &[&str]) -> String {
@@ -55,29 +55,40 @@ fn bring_in(f: &Fixture) -> (AdoptionPlan, Manifest) {
     (plan, f.setup.load().unwrap().unwrap())
 }
 
-/// The skip row for a pointed file: its reason, with the line kept.
-fn skipped<'a>(plan: &'a AdoptionPlan, path: &str) -> &'a str {
+fn pointer_code(code: &Code) -> bool {
+    serde_json::to_string(code)
+        .unwrap()
+        .starts_with("\"pointed_file_")
+}
+
+/// The skip row for a pointed file: keyed by its home-relative path, with
+/// the reason's own code and the line kept.
+fn skipped<'a>(plan: &'a AdoptionPlan, path: &str, code: Code) -> &'a str {
     assert!(
         plan.skipped_files.iter().any(|file| file == path),
-        "{plan:?}"
+        "{path} in {plan:?}"
     );
     let row = plan
         .files
         .iter()
         .find(|file| file.path == path)
         .unwrap_or_else(|| panic!("{path} not in {plan:?}"));
-    assert_eq!(row.notice_codes, [Code::PointedFileKept], "{row:?}");
+    assert_eq!(row.notice_codes, [code], "{row:?}");
     assert!(row.diff.starts_with("Not brought in: "), "{}", row.diff);
+    assert!(row.diff.contains("stays as written"), "{}", row.diff);
     assert!(!row.diff.contains("not managed"), "{}", row.diff);
     &row.diff
 }
 
-fn no_pointer_rows(plan: &AdoptionPlan) {
-    let rows: Vec<_> = plan
-        .files
+fn pointer_rows(plan: &AdoptionPlan) -> Vec<&wenlan_types::rulesync::AdoptionChange> {
+    plan.files
         .iter()
-        .filter(|file| file.notice_codes.contains(&Code::PointedFileKept))
-        .collect();
+        .filter(|file| file.notice_codes.iter().any(pointer_code))
+        .collect()
+}
+
+fn no_pointer_rows(plan: &AdoptionPlan) {
+    let rows = pointer_rows(plan);
     assert!(rows.is_empty(), "{rows:?}");
 }
 
@@ -174,65 +185,125 @@ fn ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items() {
 }
 
 #[test]
+fn ux_skill_29_import_follows_markdown_links_and_see_lines() {
+    let pointers = [
+        "Before a review: read [the review notes](rules/review.md)",
+        "Before a release: see `rules/release.md` first.",
+    ];
+    let f = pointing_fixture(
+        &lines(&pointers),
+        "",
+        &[
+            (".agents/rules/review.md", "Check the diff.\n"),
+            (".agents/rules/release.md", "Tag it.\n"),
+        ],
+    );
+    let (plan, manifest) = bring_in(&f);
+    no_pointer_rows(&plan);
+    let items = &manifest.master.read_when_needed;
+    assert_eq!(items.keys().collect::<Vec<_>>(), ["release", "review"]);
+    assert_eq!(items["review"].when, "Before a review");
+    assert_eq!(items["release"].when, "Before a release");
+    for line in pointers {
+        assert!(!f.text(CODEX).contains(line), "{}", f.text(CODEX));
+    }
+}
+
+#[test]
 fn ux_skill_29_import_flags_a_missing_pointed_file_and_keeps_its_line() {
     let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[]);
+    // An absolute pointer is still listed by its home-relative path.
+    let absolute = format!(
+        "Before a release: read {}",
+        f.setup.home.join(".claude/rules/release.md").display()
+    );
+    f.write(
+        CLAUDE,
+        &format!("@~/.agents/AGENTS.md\nClaude only.\n{absolute}\n"),
+    );
     let (plan, manifest) = bring_in(&f);
-    let diff = skipped(&plan, ".agents/rules/pr-proof.md");
+    let diff = skipped(&plan, ".agents/rules/pr-proof.md", Code::PointedFileMissing);
     assert!(diff.contains("the pointed file is missing"), "{diff}");
+    skipped(&plan, ".claude/rules/release.md", Code::PointedFileMissing);
+    let home = f.setup.home.display().to_string();
+    for row in pointer_rows(&plan) {
+        assert!(
+            !row.path.starts_with('/') && !row.path.contains(&home),
+            "{row:?}"
+        );
+        assert!(!row.diff.contains(&home), "{row:?}");
+    }
     assert_no_items(&f, &manifest);
     assert_kept(&f, &manifest, PR_POINTER, &[CLAUDE, CODEX]);
+    assert_kept(&f, &manifest, &absolute, &[CLAUDE]);
 }
 
 #[test]
 fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason() {
     let (key_line, key) = RULE_CREDENTIALS[1];
+    let skills = if cfg!(any(target_os = "macos", windows)) {
+        Code::PointedFileSkill
+    } else {
+        // Linux homes tell case apart: `SKILLS` is no skill folder.
+        Code::PointedFileMissing
+    };
     let mut cases = vec![
         (
             "Before a large change: read `rules/big.md`",
             ".agents/rules/big.md",
-            "is larger than 64 KiB",
+            Code::PointedFileTooLarge,
         ),
         (
             "Before calling the API: read `rules/api.md`",
             ".agents/rules/api.md",
-            "looks like a key",
+            Code::PointedFileKey,
         ),
         (
             "Before a dotfile: read `.hidden/notes.md`",
-            ".hidden/notes.md",
-            "hidden",
+            ".agents/.hidden/notes.md",
+            Code::PointedFileHidden,
         ),
         (
             "Before a dot folder: read `.Hidden/notes.md`",
-            ".Hidden/notes.md",
-            "hidden",
+            ".agents/.Hidden/notes.md",
+            Code::PointedFileHidden,
         ),
         (
             "Before a short name: read `HIDDEN~1/notes.md`",
-            "HIDDEN~1/notes.md",
-            "hidden",
+            ".agents/HIDDEN~1/notes.md",
+            Code::PointedFilePathUnsupported,
+        ),
+        (
+            "Before v2: read `rules/notes~v2.md`",
+            ".agents/rules/notes~v2.md",
+            Code::PointedFilePathUnsupported,
+        ),
+        (
+            "Before a user: read ~user/x.md",
+            ".agents/~user/x.md",
+            Code::PointedFilePathUnsupported,
         ),
         (
             "Before a skill: read `SKILLS/review/notes.md`",
-            "SKILLS/review/notes.md",
-            "belongs to a skill",
+            ".agents/SKILLS/review/notes.md",
+            skills,
         ),
         (
             "Before a Claude skill: read ~/.claude/skills/review/notes.md",
-            "~/.claude/skills/review/notes.md",
-            "belongs to a skill",
+            ".claude/skills/review/notes.md",
+            Code::PointedFileSkill,
         ),
     ];
     if cfg!(unix) {
         cases.push((
             "Before a release: read `rules/linked.md`",
             ".agents/rules/linked.md",
-            "is a link",
+            Code::PointedFileLink,
         ));
         cases.push((
             "Before a review: read `linked/real.md`",
             ".agents/linked/real.md",
-            "inside a linked folder",
+            Code::PointedFileLink,
         ));
     }
     let shared = lines(&cases.iter().map(|(line, _, _)| *line).collect::<Vec<_>>());
@@ -245,6 +316,8 @@ fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason()
             (".agents/rules/big.md", &big),
             (".agents/rules/api.md", &api),
             (".agents/.hidden/notes.md", "Hidden.\n"),
+            (".agents/HIDDEN~1/notes.md", "Short.\n"),
+            (".agents/rules/notes~v2.md", "Version two.\n"),
             (".agents/notes/real.md", "Linked text.\n"),
             (".claude/skills/review/notes.md", "Skill notes.\n"),
         ],
@@ -264,17 +337,70 @@ fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason()
     let (plan, manifest) = bring_in(&f);
     let preview = serde_json::to_string(&plan).unwrap();
     assert!(!preview.contains(key), "the preview echoes a key");
-    for (line, path, reason) in &cases {
-        let diff = skipped(&plan, path);
-        assert!(
-            diff.contains(reason) && diff.contains("stays in your rules"),
-            "{diff}"
-        );
+    for (line, path, code) in &cases {
+        skipped(&plan, path, *code);
         assert_kept(&f, &manifest, line, &[CLAUDE, CODEX]);
     }
     assert_no_items(&f, &manifest);
     let stored = fs::read_to_string(f.setup.data.join(storage::MANIFEST)).unwrap();
     assert!(!stored.contains(key), "the store holds a key");
+}
+
+#[test]
+fn ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item() {
+    let long_when = "x".repeat(201);
+    let long = format!("{long_when}: read `rules/long.md`");
+    let cases = [
+        (
+            "Before nothing: read `rules/empty.md`",
+            ".agents/rules/empty.md",
+            Code::PointedFileEmpty,
+        ),
+        (
+            "Before blank lines: read `rules/blank.md`",
+            ".agents/rules/blank.md",
+            Code::PointedFileEmpty,
+        ),
+        (
+            long.as_str(),
+            ".agents/rules/long.md",
+            Code::PointedFileWhenTooLong,
+        ),
+        (
+            "Before bytes: read `rules/binary.md`",
+            ".agents/rules/binary.md",
+            Code::PointedFileNotText,
+        ),
+        (
+            "Before a folder: read `rules/folder.md`",
+            ".agents/rules/folder.md",
+            Code::PointedFileNotFile,
+        ),
+        (
+            "Before notes: read `rules/笔记.md`",
+            ".agents/rules/笔记.md",
+            Code::PointedFileNameUnusable,
+        ),
+    ];
+    let f = pointing_fixture(
+        &lines(&cases.iter().map(|(line, _, _)| *line).collect::<Vec<_>>()),
+        "",
+        &[
+            (".agents/rules/empty.md", ""),
+            (".agents/rules/blank.md", "\n\n  \n"),
+            (".agents/rules/long.md", "Long when.\n"),
+            (".agents/rules/笔记.md", "Notes.\n"),
+        ],
+    );
+    put(&f, ".agents/rules/binary.md", b"\xff\xfe not text\n");
+    fs::create_dir_all(f.setup.home.join(".agents/rules/folder.md")).unwrap();
+    let (plan, manifest) = bring_in(&f);
+    for (line, path, code) in cases {
+        let diff = skipped(&plan, path, code);
+        assert!(!diff.contains("`When:`") && !diff.contains(".."), "{diff}");
+        assert_kept(&f, &manifest, line, &[CLAUDE, CODEX]);
+    }
+    assert_no_items(&f, &manifest);
 }
 
 #[test]
@@ -285,7 +411,9 @@ fn ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text() {
         "Before coding: read ~/code/repo/docs/style.md",
         "Before notes: read `../../Documents/notes.md`",
         "Before more notes: read `rules/../../Documents/notes.md`",
-        "Before the tool file: read ~/.CLAUDE/claude.md",
+        "Before the tool file: read ~/.claude/CLAUDE.md",
+        "Before a release: read ~/.claude/commands/release.md",
+        "Before a review: read ~/.claude/agents/reviewer.md",
     ];
     let f = pointing_fixture(
         &lines(&text_lines),
@@ -293,6 +421,11 @@ fn ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text() {
         &[
             ("code/repo/docs/style.md", "Repo style.\n"),
             ("Documents/notes.md", "Private notes.\n"),
+            (".claude/commands/release.md", "Release steps.\n"),
+            (
+                ".claude/agents/reviewer.md",
+                "---\nname: reviewer\n---\nReview.\n",
+            ),
         ],
     );
     let (plan, manifest) = bring_in(&f);
@@ -314,7 +447,7 @@ fn ux_skill_29_import_does_not_open_the_folder_of_a_claude_import() {
     put(
         &f,
         "Documents/notes.md",
-        &lines(&["Imported rule.", pointers[0]]),
+        lines(&["Imported rule.", pointers[0]]).as_bytes(),
     );
     f.write(
         CLAUDE,
@@ -380,8 +513,8 @@ fn ux_skill_29_import_keeps_a_second_pointer_with_a_different_when() {
     let other = "Before a release: read ~/.agents/rules/pr-proof.md";
     let f = pointing_fixture(&lines(&[PR_POINTER]), &lines(&[other]), &[PR_PROOF]);
     let (plan, manifest) = bring_in(&f);
-    let diff = skipped(&plan, ".agents/rules/pr-proof.md");
-    assert!(diff.contains("different \"when\""), "{diff}");
+    // The file is brought in under the first line; the second stays valid.
+    no_pointer_rows(&plan);
     let items = &manifest.master.read_when_needed;
     assert_eq!(items["pr-proof"].when, "Before opening a pull request");
     assert_kept(&f, &manifest, other, &[CLAUDE]);
@@ -405,10 +538,8 @@ fn ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk() 
         ],
     );
     let (plan, manifest) = bring_in(&f);
-    let diff = skipped(&plan, ".claude/notes.md");
-    assert!(diff.contains("same name as another pointed file"), "{diff}");
-    let diff = skipped(&plan, ".agents/rules/pr-proof.md");
-    assert!(diff.contains("already at its Wenlan path"), "{diff}");
+    skipped(&plan, ".claude/notes.md", Code::PointedFileNameTaken);
+    skipped(&plan, ".agents/rules/pr-proof.md", Code::PointedFileExists);
     let items = &manifest.master.read_when_needed;
     assert_eq!(items.keys().collect::<Vec<_>>(), ["notes"]);
     assert_eq!(items["notes"].body, "Shared notes.\n");
@@ -426,8 +557,8 @@ fn ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines() {
     bring_in(&f);
     let gemini = personal_target("geminicli").unwrap().rules.destination;
     let pointer = "Before a review: read `rules/review.md`";
-    put(&f, gemini, &lines(&["Gemini only.", pointer]));
-    put(&f, ".gemini/rules/review.md", "Review notes.\n");
+    put(&f, gemini, lines(&["Gemini only.", pointer]).as_bytes());
+    put(&f, ".gemini/rules/review.md", b"Review notes.\n");
     let plan = preview(&f);
     assert!(
         !plan
@@ -448,33 +579,34 @@ fn ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines() {
 #[test]
 fn ux_skill_29_import_leaves_no_home_path_in_item_text() {
     let f = pointing_fixture(
-        "Before a pull request in ~/work: read `rules/pr-proof.md`\n",
+        "Before a pull request in /Users/ada/work: read `rules/pr-proof.md`\n",
         "",
         &[],
     );
     let body = format!(
-        "Run ~/bin/check first.\nNotes live in /Users/ada/notes.md and `/home/ada/x.md`.\nWSL: /mnt/c/Users/ada/y and file:///Users/ada/z.md, -I/root/include.\nThe proof script is {}/bin/proof.\n",
+        "Run ~/bin/check first.\nNotes live in /Users/ada/notes.md and `/home/ada/x.md`.\nWSL: /mnt/c/Users/ada/y and file:///Users/ada/z.md, -I/root/include.\nThe proof script is {}/bin/proof.\nThe guide is https://example.com/home/ada/guide.\n",
         f.setup.home.display()
     );
-    put(&f, ".agents/rules/pr-proof.md", &body);
+    put(&f, ".agents/rules/pr-proof.md", body.as_bytes());
     let (_, manifest) = bring_in(&f);
     let item = &manifest.master.read_when_needed["pr-proof"];
     let delivered = f.text(".wenlan/rules/pr-proof.md");
     let home = f.setup.home.display().to_string();
-    for text in [&item.when, &item.body, &delivered] {
-        for leaked in ["~/", "/Users/", "/home/", "/root", "ada", home.as_str()] {
+    assert_eq!(item.when, "Before a pull request in ~/work");
+    for text in [&item.body, &delivered] {
+        for leaked in ["/Users/", "/home/ada/x", "/root", home.as_str()] {
             assert!(!text.contains(leaked), "{leaked} in {text}");
         }
-        assert!(
-            text.contains(wenlan_core::rulesync_adopt::SCRUBBED_HOME_PATH),
-            "{text}"
-        );
+        for kept in [
+            "Run ~/bin/check first.",
+            "~/notes.md",
+            "WSL: ~/y and ~/z.md, -I~/include.",
+            "The proof script is ~/bin/proof.",
+            "https://example.com/home/ada/guide",
+        ] {
+            assert!(text.contains(kept), "{kept} in {text}");
+        }
     }
-    assert!(
-        item.body.contains("Run [home path] first."),
-        "{}",
-        item.body
-    );
 }
 
 #[test]
