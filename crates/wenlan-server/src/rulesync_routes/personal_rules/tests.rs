@@ -204,9 +204,9 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
     );
     assert_eq!(duplicate.pages[0].location.line, 4);
     assert_eq!(duplicate.pages[0].author, None);
-    assert!(shared
-        .text
-        .contains("## How I work\n\n- Check the original receipt."));
+    // Page rules join the opening section with no heading of their own.
+    assert!(shared.text.contains("- Check the original receipt."));
+    assert!(!shared.text.contains("How I work"));
     assert!(shared
         .text
         .contains("## What you told your tools\n\n- Keep meeting notes short."));
@@ -350,7 +350,9 @@ fn personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery() {
     fixture.setup.mark_empty_page_rules().unwrap();
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert_eq!(manifest.page_rules, PageRulesState::Declined);
-    assert!(PagePlan::Merge(snapshot).prepare(&manifest).is_err());
+    // Declined before Wenlan stopped writing the heading: asked once more
+    // (UX-SKILL-31); the block stays in the files until then.
+    assert!(PagePlan::Merge(snapshot).prepare(&manifest).is_ok());
     assert!(!manifest.master.shared.contains(&generated[0]));
     assert!(fixture.sync_generated(&generated).blocked.is_empty());
     assert!(std::fs::read_to_string(fixture.setup.home.join(CODEX))
@@ -2639,4 +2641,409 @@ fn editing_an_authored_line_right_above_the_pointer_section_still_works() {
     assert!(manifest.master.overlays["codexcli"].contains("Codex only, twice."));
     let text = fixture.text(CODEX);
     assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+}
+
+/// Every file under `dir`, read as text, so a test can say what no file holds.
+fn every_text_file(dir: &std::path::Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(every_text_file(&path));
+        } else if let Ok(text) = std::fs::read_to_string(&path) {
+            found.push((path, text));
+        }
+    }
+    found
+}
+
+/// UX-SKILL-31: a new user ends with no "How I work" text in any file.
+#[test]
+fn how_i_work_a_new_user_with_nothing_to_merge_gets_no_heading_anywhere() {
+    use super::super::tests::CODEX;
+    let heading = wenlan_core::skill_grow::HOW_I_WORK_HEADING;
+    for one_tool in [false, true] {
+        let fixture = Fixture::plain();
+        if one_tool {
+            std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+            fixture.write(CODEX, "An existing local rule.\n");
+        }
+        fixture.setup.mark_empty_page_rules().unwrap();
+        if one_tool {
+            fixture.adopt_from_plan();
+            // No page rule exists, and generated lines would come from page
+            // rules only, so the sync delivers none.
+            assert!(fixture.sync_generated(&[]).blocked.is_empty());
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.page_rules, PageRulesState::Merged);
+        assert!(!manifest.master.shared.contains(heading));
+        for root in [&fixture.setup.home, &fixture.setup.data] {
+            for (path, text) in every_text_file(root) {
+                assert!(
+                    !text.contains(heading),
+                    "{} holds {heading}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+/// UX-SKILL-31: no line leaves a tool file without the merge card.
+#[test]
+fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = ["Read the decision log.".to_owned()];
+    fixture.sync_generated(&generated);
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    // Not answered yet: the tool file keeps the old block and its line.
+    assert_eq!(
+        fixture.setup.load().unwrap().unwrap().page_rules,
+        PageRulesState::Unanswered
+    );
+    assert!(before.contains("## My rules\n"), "{before}");
+    assert!(!before.contains("How I work"), "{before}");
+    assert_eq!(before.matches(&generated[0]).count(), 1);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "page", 2)],
+        ..Default::default()
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+    // The card names what moves before anything is written.
+    assert_eq!(plan.page_merge.as_ref().unwrap().rule_count, 1);
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &generated,
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    assert_eq!(manifest.master.shared.matches(&generated[0]).count(), 1);
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert_eq!(after.matches(&generated[0]).count(), 1, "{after}");
+    assert!(!after.contains("How I work"), "{after}");
+    assert!(!manifest.master.shared.contains("How I work"));
+}
+
+/// Turns the page-rule block of every delivered tool file back into the one
+/// an older version wrote, under "How I work", as a 0.22.9 home has it.
+fn as_older_how_i_work_delivery(fixture: &Fixture, first_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let new = format!("## My rules\n\n- {first_line}");
+    let old = format!("## How I work\n\n- {first_line}");
+    let mut changed = 0;
+    for (path, delivery) in manifest.delivered.iter_mut() {
+        let Kind::Rule { base, .. } = &mut delivery.kind else {
+            continue;
+        };
+        if !base.contains(&new) {
+            continue;
+        }
+        *base = base.replace(&new, &old);
+        let older = |snapshot: &mut Snapshot| {
+            if let Snapshot::File { bytes, .. } = snapshot {
+                *bytes = String::from_utf8(bytes.clone())
+                    .unwrap()
+                    .replace(&new, &old)
+                    .into_bytes();
+            }
+        };
+        older(&mut delivery.delivered);
+        if let Some(observed) = delivery.observed.as_mut() {
+            older(observed);
+        }
+        let file = fixture.setup.home.join(path);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace(&new, &old)).unwrap();
+        changed += 1;
+    }
+    assert!(changed > 0, "no tool file held the page rules");
+    fixture.setup.save(&manifest).unwrap();
+}
+
+/// UX-SKILL-31: a home that never answered the move card or declined it,
+/// including one an older version gave a "How I work" block, ends its next
+/// sync with no "How I work" text in any tool file and every page rule still
+/// there once, now under "My rules".
+#[test]
+fn how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line() {
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule("Read the decision log.", "page", 2),
+            page_rule("Name the risk first.", "page", 3),
+        ],
+        ..Default::default()
+    };
+    let generated: Vec<String> = snapshot
+        .rules
+        .iter()
+        .map(|rule| rule.text.clone())
+        .collect();
+    for (declines, older_block) in [(0, false), (0, true), (1, true), (2, true)] {
+        let fixture = adopted_fixture();
+        assert!(fixture.sync_generated(&generated).blocked.is_empty());
+        if older_block {
+            as_older_how_i_work_delivery(&fixture, &generated[0]);
+        }
+        for _ in 0..declines {
+            let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+            fixture
+                .setup
+                .decline_page_plan(&plan.id, &snapshot)
+                .unwrap();
+        }
+        let report = fixture.sync_generated(&generated);
+        assert!(report.blocked.is_empty(), "{report:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_ne!(manifest.page_rules, PageRulesState::Merged);
+        assert_eq!(manifest.how_i_work_heading_kept, declines == 2);
+        let mut tool_files = 0;
+        for (path, delivery) in &manifest.delivered {
+            if !matches!(delivery.kind, Kind::Rule { .. }) {
+                continue;
+            }
+            let text = std::fs::read_to_string(fixture.setup.home.join(path)).unwrap();
+            let case = format!(
+                "declines {declines}, older {older_block}, {}",
+                path.display()
+            );
+            assert!(!text.contains("How I work"), "{case}: {text}");
+            assert!(text.contains("## My rules\n"), "{case}: {text}");
+            for line in &generated {
+                assert_eq!(text.matches(line.as_str()).count(), 1, "{case}: {text}");
+            }
+            tool_files += 1;
+        }
+        assert!(tool_files > 0);
+        for (path, text) in every_text_file(&fixture.setup.home) {
+            assert!(!text.contains("How I work"), "{} holds it", path.display());
+        }
+    }
+}
+
+/// A person whose shared rules got the older heading from the 0.22.9 move,
+/// which recorded each moved line's page; `from_pages: false` is a person who
+/// wrote a "How I work" heading of their own.
+fn shared_with_how_i_work_heading(from_pages: bool) -> (Fixture, String) {
+    let fixture = adopted_fixture();
+    let line = "- Read the decision log.\n".to_owned();
+    {
+        let _lock = fixture.setup.lock().unwrap();
+        let mut manifest = fixture.setup.load().unwrap().unwrap();
+        manifest.page_rules = PageRulesState::Merged;
+        let shared = format!("{}\n## How I work\n\n{line}", manifest.master.shared);
+        let layer = PersonalRuleLayer::Shared;
+        let mut lines = vec![None; shared.split_inclusive('\n').count()];
+        if from_pages {
+            let rule = page_rule(line.trim_start_matches("- ").trim(), "page", 2);
+            let mut origin = pages::page_origin(None, false);
+            origin
+                .pages
+                .push(wenlan_types::personal_rules::PersonalRulePageOrigin {
+                    location: rule.location,
+                    rule_id: rule.rule_id,
+                    author: None,
+                    proposer: PAGES_PROPOSER.into(),
+                    confirmer: "person".into(),
+                });
+            *lines.last_mut().unwrap() = Some(origin);
+        }
+        manifest
+            .personal_rule_origins
+            .retain(|record| record.layer != layer);
+        manifest.personal_rule_origins.push(
+            wenlan_types::personal_rules::PersonalRuleLayerOrigins {
+                content_digest: personal_rule_content_digest(&layer, &shared).unwrap(),
+                layer,
+                lines,
+            },
+        );
+        manifest.master.shared = shared;
+        fixture.setup.save(&manifest).unwrap();
+    }
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    (fixture, line)
+}
+
+fn merged_with_old_heading() -> (Fixture, String) {
+    shared_with_how_i_work_heading(true)
+}
+
+/// UX-SKILL-31: a "How I work" heading the person wrote is theirs: no card
+/// offers to take it out, and nothing claims Wenlan added it.
+#[test]
+fn how_i_work_heading_the_person_wrote_gets_no_card() {
+    let (fixture, _) = shared_with_how_i_work_heading(false);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains("## How I work\n"));
+    assert!(!pages::heading_drop_offered(&manifest));
+}
+
+fn heading_drop_plan(fixture: &Fixture) -> PersonalRulePlan {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(pages::heading_drop_offered(&manifest));
+    let pages = PagePlan::heading_drop();
+    let prepared = fixture
+        .setup
+        .prepare_page_plan(
+            &manifest,
+            &pages,
+            &[],
+            Some(PAGES_PROPOSER.into()),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    remember_plan(
+        &fixture.setup,
+        prepared,
+        Vec::new(),
+        None,
+        Some(pages),
+        false,
+    )
+    .unwrap()
+}
+
+/// UX-SKILL-31: the old heading leaves only through a card; every line stays.
+#[test]
+fn how_i_work_old_heading_in_shared_rules_goes_only_after_its_card() {
+    use super::super::tests::CODEX;
+    let (fixture, line) = merged_with_old_heading();
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(before.contains("## How I work\n"), "{before}");
+    let plan = heading_drop_plan(&fixture);
+    assert!(plan.removes_heading);
+    assert!(plan.page_merge.is_none());
+    let diff = &plan.changes[0].diff;
+    assert!(diff.contains("-## How I work"), "{diff}");
+    // Showing the card writes nothing.
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+    fixture
+        .setup
+        .apply_plan(&plan.id, None, &[], None, &fixture_rule_renderer)
+        .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(!manifest.master.shared.contains("How I work"));
+    assert_eq!(manifest.master.shared.matches(line.as_str()).count(), 1);
+    assert!(!pages::heading_drop_offered(&manifest));
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(!after.contains("How I work"), "{after}");
+    assert_eq!(after.matches(line.as_str()).count(), 1, "{after}");
+    // Every other line of the tool file is still there, word for word.
+    for kept in before.lines().filter(|text| !text.contains("How I work")) {
+        assert!(after.contains(kept), "{kept:?} went missing: {after}");
+    }
+}
+
+/// UX-SKILL-31: "Keep it" changes no file and the card is not offered again.
+#[test]
+fn how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again() {
+    use super::super::tests::CODEX;
+    let (fixture, _) = merged_with_old_heading();
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let plan = heading_drop_plan(&fixture);
+    fixture.setup.keep_how_i_work_heading(&plan.id).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.how_i_work_heading_kept);
+    assert!(!pages::heading_drop_offered(&manifest));
+    assert_eq!(manifest.master.shared, shared);
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+}
+
+/// UX-SKILL-31: a person who declined the 0.22.9 move is asked once more;
+/// a yes moves the lines with no heading, a second no keeps the block.
+#[test]
+fn how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line() {
+    use super::super::tests::CODEX;
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Read the decision log.", "page", 2)],
+        ..Default::default()
+    };
+    let generated = [snapshot.rules[0].text.clone()];
+    for accept in [false, true] {
+        let fixture = adopted_fixture();
+        fixture.sync_generated(&generated);
+        let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+        fixture
+            .setup
+            .decline_page_plan(&plan.id, &snapshot)
+            .unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.page_rules, PageRulesState::Declined);
+        assert!(pages::merge_offered(&manifest));
+        let block = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+        assert_eq!(block.matches(&generated[0]).count(), 1, "{block}");
+        let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+        if accept {
+            fixture
+                .setup
+                .apply_plan(
+                    &plan.id,
+                    None,
+                    &generated,
+                    Some(snapshot.clone()),
+                    &fixture_rule_renderer,
+                )
+                .unwrap();
+            assert!(fixture.sync_generated(&generated).blocked.is_empty());
+            let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+            assert!(!after.contains("How I work"), "{after}");
+            assert_eq!(after.matches(&generated[0]).count(), 1, "{after}");
+        } else {
+            fixture
+                .setup
+                .decline_page_plan(&plan.id, &snapshot)
+                .unwrap();
+            let manifest = fixture.setup.load().unwrap().unwrap();
+            assert!(manifest.how_i_work_heading_kept);
+            assert!(!pages::merge_offered(&manifest));
+            assert!(fixture.sync_generated(&generated).blocked.is_empty());
+            assert_eq!(
+                std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+                block
+            );
+        }
+    }
+}
+
+/// UX-SKILL-31: a new rule goes in the opening section, never under a
+/// heading it has nothing to do with.
+#[test]
+fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
+    let shared = "Opening rule.\n\n## Writing\n\n- Short sentences.\n";
+    assert_eq!(
+        pages::with_shared_line(shared, "Check the receipt."),
+        "Opening rule.\n- Check the receipt.\n\n## Writing\n\n- Short sentences.\n"
+    );
+    assert_eq!(
+        pages::with_shared_line("## Writing\n\n- Short.\n", "Check the receipt."),
+        "- Check the receipt.\n\n## Writing\n\n- Short.\n"
+    );
+    assert_eq!(
+        pages::with_shared_line("", "Check the receipt."),
+        "- Check the receipt.\n"
+    );
 }

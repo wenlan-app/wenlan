@@ -105,6 +105,13 @@ pub(super) async fn list(
             Ok(None) => (),
             Err(error) => tracing::debug!(%error, "Page-rule move preview is unavailable"),
         }
+        match super::personal_rules::heading_drop_preview(&state).await {
+            Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
+                queue.items.insert(0, page_plan_item(plan))
+            }
+            Ok(_) => (),
+            Err(error) => tracing::debug!(%error, "Heading removal preview is unavailable"),
+        }
     }
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
@@ -127,6 +134,9 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             // A read-when-needed rule has one text for every tool.
             let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
                 vec![PullbackAction::AllTools]
+            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved) {
+                // Keep it removed for this tool; `revert` below puts it back.
+                vec![PullbackAction::ToolOnly]
             } else {
                 vec![PullbackAction::ToolOnly, PullbackAction::AllTools]
             };

@@ -888,6 +888,7 @@ impl Setup {
                     tool: tool_label(target),
                     state: RulesToolState::NotManaged,
                     counts: RulesToolCounts::default(),
+                    reason_code: None,
                 })
                 .collect(),
             ..Default::default()
@@ -995,6 +996,46 @@ impl Setup {
             let note = format!(
                 "Shared rules are saved in Wenlan but are not delivered to every managed tool. Run `{SYNC_COMMAND}` and resolve any delivery problems."
             );
+            if !status.notes.contains(&note) {
+                status.notes.push(note);
+            }
+        }
+        // A tool that needs review says why, also where no card can answer it.
+        let reasons: Vec<(PathBuf, Code)> = cards
+            .iter()
+            .filter(|card| card.wire.reason_code == Some(Code::RuleFileRemoved))
+            .flat_map(|card| {
+                card.paths
+                    .iter()
+                    .map(|path| (path.clone(), Code::RuleFileRemoved))
+            })
+            .chain(
+                blocked
+                    .iter()
+                    .filter(|(_, (code, _))| *code == Code::RuleFileLinked)
+                    .map(|(path, _)| (path.clone(), Code::RuleFileLinked)),
+            )
+            .collect();
+        let removed = cards
+            .iter()
+            .filter(|card| card.wire.reason_code == Some(Code::RuleFileRemoved))
+            .flat_map(|card| &card.paths)
+            .map(|path| {
+                format!(
+                    "{} Answer it with `{TO_REVIEW_COMMAND}`.",
+                    removed_rule_file_reason(path)
+                )
+            });
+        let unreadable = blocked
+            .iter()
+            .filter(|(_, (code, _))| {
+                matches!(
+                    code,
+                    Code::RuleFileLinked | Code::ReadFailed | Code::RuleEncoding
+                )
+            })
+            .map(|(path, (_, reason))| format!("{}: {reason}", path.display()));
+        for note in removed.chain(unreadable).collect::<Vec<_>>() {
             if !status.notes.contains(&note) {
                 status.notes.push(note);
             }
@@ -1126,6 +1167,16 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
             {
                 row.state = RulesToolState::NeedsReview;
+            }
+        }
+        for (path, code) in reasons {
+            if let Some(row) = tool_for_path(&path).and_then(|target| {
+                status
+                    .tools
+                    .iter_mut()
+                    .find(|row| row.tool.id == target.agent)
+            }) {
+                row.reason_code = Some(code);
             }
         }
         if person && !manifest.key_skills_notice.is_empty() {
@@ -1591,6 +1642,10 @@ struct Manifest<Content = Vec<u8>> {
         skip_serializing_if = "personal_rules::PageRulesState::is_unanswered"
     )]
     page_rules: personal_rules::PageRulesState,
+    /// The person said no to the one card that takes the older "How I work"
+    /// heading out of their rules (UX-SKILL-31), so it is not offered again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    how_i_work_heading_kept: bool,
     /// Old manifests omitted the flag while the external source was followed.
     #[serde(
         rename = "shared_source_following",
@@ -1716,6 +1771,7 @@ impl Manifest {
             personal_rule_history: Vec::new(),
             personal_rule_journal: None,
             page_rules: Default::default(),
+            how_i_work_heading_kept: false,
             legacy_source_following: false,
             rule_import_notice_pending: false,
             team_rules_moved_notice_pending: false,
@@ -4323,6 +4379,10 @@ impl Setup {
         }
         for card in cards {
             for path in card.paths {
+                if card.wire.reason_code == Some(Code::RuleFileRemoved) {
+                    blocked.insert(path, (Code::RuleFileRemoved, format!("This file was removed outside Wenlan and was left removed. Use `{TO_REVIEW_COMMAND}` with the proposal below to put it back or keep it removed.")));
+                    continue;
+                }
                 let change = if matches!(manifest.delivered[&path].kind, Kind::PersonalFile) {
                     "Command or subagent"
                 } else {
@@ -5013,6 +5073,7 @@ impl Setup {
             .find(|card| card.wire.id == request.id)
             .with_context(|| format!("the proposal is no longer current. Run `{SYNC_COMMAND}`"))?;
         let action = rule_answer(card.wire.kind, request.action)?;
+        removed_file_answer(card, action)?;
         let path = card.review_path(request)?;
         let (diff, plan, plan_codes, diff_codes) = if !card.share_plans.is_empty() {
             let worktrees = DeliveryWorktrees::new(&self.home)?;
@@ -5136,6 +5197,7 @@ impl Setup {
             .find(|card| card.wire.id == request.id)
             .with_context(|| format!("the proposal is no longer current. Run `{SYNC_COMMAND}`"))?;
         let action = rule_answer(card.wire.kind, action)?;
+        removed_file_answer(card, action)?;
         if let Some(path) = card.paths.iter().find(|path| {
             matches!(
                 manifest.delivered.get(*path).map(|delivery| &delivery.kind),
@@ -6401,14 +6463,16 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         let current = match current {
             Ok(current) => current,
             Err(error) => {
-                let message = if matches!(delivery.kind, Kind::PersonalFile) {
-                    format!("Left unmanaged: {error:#}")
+                let (code, message) = if matches!(delivery.kind, Kind::PersonalFile) {
+                    (Code::ReadFailed, format!("Left unmanaged: {error:#}"))
+                } else if matches!(root.read(path, true), Ok(Snapshot::Symlink { .. })) {
+                    (Code::RuleFileLinked, LINKED_RULE_FILE_REASON.into())
                 } else {
-                    format!(
+                    (Code::ReadFailed, format!(
                         "Cannot read this file ({error:#}). Check that it is a readable regular file and sync again."
-                    )
+                    ))
                 };
-                blocked.insert(path.clone(), (Code::ReadFailed, message));
+                blocked.insert(path.clone(), (code, message));
                 continue;
             }
         };
@@ -6506,14 +6570,22 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 )
             } else {
                 let (reason, code) = if paths.len() > 1 {
-                    ("Several tools changed the same lines", Code::CompetingRules)
+                    (
+                        "Several tools changed the same lines".into(),
+                        Code::CompetingRules,
+                    )
+                } else if removed_rule_file(&drafts[group[0]]) {
+                    (
+                        removed_rule_file_reason(&drafts[group[0]].path),
+                        Code::RuleFileRemoved,
+                    )
                 } else {
                     (
-                        "These changes do not have a verified author",
+                        "These changes do not have a verified author".into(),
                         Code::UnverifiedRule,
                     )
                 };
-                (fingerprint(&entries)?, reason.into(), code)
+                (fingerprint(&entries)?, reason, code)
             };
         cards.push(Card {
             wire: PullbackCard {
@@ -6550,6 +6622,23 @@ fn inspect_rule(
     let baseline = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
     if *baseline == current {
         return Ok(None);
+    }
+    if current == Snapshot::Absent {
+        if let Ok(before) = text(baseline) {
+            // A delivered rules file that is gone is not an edit that removes
+            // its rules, and Wenlan does not silently write it back: the
+            // person answers a card to put it back or keep it removed.
+            let before = rulesync_layers::only_personal(before).unwrap_or_else(|_| before.into());
+            let (_, _, diff) = describe_change(&path.display().to_string(), &before, "");
+            return Ok(Some(Draft {
+                path: path.to_owned(),
+                current,
+                scope: DraftScope::Rule(Vec::new()),
+                diff,
+                diff_codes: Vec::new(),
+                needs_review: true,
+            }));
+        }
     }
     let (Ok(before), Ok(after)) = (text(baseline), text(&current)) else {
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
@@ -6648,6 +6737,20 @@ fn group_drafts(drafts: &[Draft]) -> Vec<Vec<usize>> {
     grouped
 }
 
+/// A delivered rules file that is no longer there ([`inspect_rule`]).
+fn removed_rule_file(draft: &Draft) -> bool {
+    matches!(draft.scope, DraftScope::Rule(_)) && draft.current == Snapshot::Absent
+}
+
+fn removed_rule_file_reason(path: &Path) -> String {
+    format!(
+        "{} was removed outside Wenlan. Put it back, or keep it removed for this tool.",
+        path.display()
+    )
+}
+
+const LINKED_RULE_FILE_REASON: &str = "This rules file was replaced with a link. Wenlan does not write through a link, so it left the link and the file it points to alone. Put a regular file back here, or delete the link, and sync again.";
+
 fn needs_conflict_card(drafts: &[Draft], group: &[usize]) -> bool {
     group.len() > 1 || drafts[group[0]].needs_review
 }
@@ -6663,6 +6766,15 @@ fn rule_answer(kind: PullbackKind, action: PullbackAction) -> Result<PullbackAct
         }
         _ => Ok(action),
     }
+}
+
+/// A removed file has no rule text to share with the other tools.
+fn removed_file_answer(card: &Card, action: PullbackAction) -> Result<()> {
+    ensure!(
+        card.wire.reason_code != Some(Code::RuleFileRemoved) || action != PullbackAction::AllTools,
+        "This file was removed outside Wenlan. Use `revert` to put it back or `tool-only` to keep it removed."
+    );
+    Ok(())
 }
 
 fn rule_review_code(action: PullbackAction) -> Code {
@@ -7095,6 +7207,174 @@ mod tests {
         );
     }
 
+    const MUSE: &str = ".config/muse/AGENTS.md";
+
+    /// The Rules page row for tool `id`: its state and the reason it shows.
+    fn tool_state(f: &Fixture, id: &str) -> (RulesToolState, Option<Code>) {
+        let row = f
+            .setup
+            .status()
+            .unwrap()
+            .tools
+            .into_iter()
+            .find(|tool| tool.tool.id == id)
+            .unwrap_or_else(|| panic!("no tool {id}"));
+        (row.state, row.reason_code)
+    }
+
+    /// Deletes `path` after delivery and returns the removal card one sync shows.
+    fn remove_delivered_rule_file(f: &Fixture, path: &str) -> PullbackCard {
+        let status = f.setup.status().unwrap();
+        assert!(status.in_sync, "{status:?}");
+        fs::remove_file(f.setup.home.join(path)).unwrap();
+        let report = f.sync_with("");
+        assert!(report.written.is_empty(), "{report:?}");
+        assert!(!f.setup.home.join(path).exists(), "{report:?}");
+        let card = pullback_file(&report, path);
+        assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+        assert!(
+            card.reason.contains("was removed outside Wenlan"),
+            "{card:?}"
+        );
+        card
+    }
+
+    /// UX-SKILL-30: a removed rules file is not up to date, and Put it back restores it.
+    #[test]
+    fn a_rule_file_removed_by_hand_is_not_up_to_date_and_put_it_back_restores_it() {
+        let f = Fixture::with_tool_files(&[(CODEX, "One rule.\nSecond rule.\n")]);
+        f.adopt_from_plan();
+        f.sync_with("");
+        let original = f.text(CODEX);
+        let card = remove_delivered_rule_file(&f, CODEX);
+
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync, "{status:?}");
+        assert!(
+            status
+                .notes
+                .iter()
+                .any(|note| note.contains("was removed outside Wenlan")),
+            "{status:?}"
+        );
+        assert_eq!(
+            tool_state(&f, "codex"),
+            (RulesToolState::NeedsReview, Some(Code::RuleFileRemoved))
+        );
+        let queue = review_list::local_queue(&f.setup).unwrap();
+        let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+        assert_eq!(
+            item.answers,
+            [PullbackAction::ToolOnly, PullbackAction::Revert]
+        );
+        assert!(review_file(&f, &card, PullbackAction::AllTools, None).is_err());
+        assert!(!f.setup.home.join(CODEX).exists());
+
+        let restored = review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(f.text(CODEX), original);
+        assert!(f.setup.status().unwrap().in_sync);
+        assert_eq!(tool_state(&f, "codex"), (RulesToolState::UpToDate, None));
+    }
+
+    /// UX-SKILL-30: Keep it removed leaves the file gone for that tool only.
+    #[test]
+    fn a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed() {
+        let body = "One rule.\nSecond rule.\n";
+        let f = Fixture::with_tool_files(&[(CODEX, body), (MUSE, body)]);
+        f.adopt_from_plan();
+        f.sync_with("");
+        let codex = f.text(CODEX);
+        let card = remove_delivered_rule_file(&f, MUSE);
+        assert_eq!(
+            tool_state(&f, "muse-code"),
+            (RulesToolState::NeedsReview, Some(Code::RuleFileRemoved))
+        );
+
+        let kept = review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        assert!(kept.blocked.is_empty(), "{kept:?}");
+        let settled = f.sync_with("");
+        assert!(
+            settled.written.is_empty() && settled.proposals.is_empty(),
+            "{settled:?}"
+        );
+        assert!(!f.setup.home.join(MUSE).exists());
+        assert_eq!(f.text(CODEX), codex);
+        assert!(f.setup.status().unwrap().in_sync);
+
+        // A rule later added for every tool brings the file back with only
+        // that rule; the lines the person kept removed stay out.
+        f.write(CODEX, &format!("{codex}A rule for every tool.\n"));
+        let card = pullback_file(&f.sync_with(""), CODEX);
+        let shared = review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+        assert!(shared.written.contains(&MUSE.to_owned()), "{shared:?}");
+        assert_eq!(f.text(MUSE), "A rule for every tool.\n");
+        assert_eq!(f.text(CODEX), format!("A rule for every tool.\n{codex}"));
+        assert!(f.setup.status().unwrap().in_sync);
+    }
+
+    /// UX-SKILL-30: a removed file that holds shared rules gets the same card.
+    #[test]
+    fn a_shared_rule_file_removed_by_hand_gets_the_removal_card() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.sync_with("");
+        remove_delivered_rule_file(&f, CODEX);
+        assert!(!f.setup.status().unwrap().in_sync);
+    }
+
+    /// UX-SKILL-30: a rules file replaced by a link is left alone, with a reason.
+    #[cfg(unix)]
+    #[test]
+    fn a_rule_file_replaced_by_a_link_is_left_alone_with_a_reason() {
+        let f = Fixture::with_tool_files(&[
+            (CODEX, "One rule.\n"),
+            ("harness/AGENTS.md", "Harness rules.\n"),
+        ]);
+        f.adopt_from_plan();
+        f.sync_with("");
+        let link = f.setup.home.join(CODEX);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("../harness/AGENTS.md", &link).unwrap();
+        // The Rules page shows the reason before any sync runs.
+        assert_eq!(
+            tool_state(&f, "codex"),
+            (RulesToolState::NeedsReview, Some(Code::RuleFileLinked))
+        );
+
+        let report = f.sync_with("");
+        assert!(
+            report
+                .blocked_codes
+                .iter()
+                .any(|notice| notice.code == Code::RuleFileLinked),
+            "{report:?}"
+        );
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            Path::new("../harness/AGENTS.md")
+        );
+        assert_eq!(f.text("harness/AGENTS.md"), "Harness rules.\n");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync, "{status:?}");
+        assert!(
+            status
+                .notes
+                .iter()
+                .any(|note| note.contains("replaced with a link")),
+            "{status:?}"
+        );
+        assert_eq!(
+            tool_state(&f, "codex"),
+            (RulesToolState::NeedsReview, Some(Code::RuleFileLinked))
+        );
+
+        fs::remove_file(&link).unwrap();
+        let card = pullback_file(&f.sync_with(""), CODEX);
+        assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+    }
+
     pub(super) struct Fixture {
         _temp: tempfile::TempDir,
         pub(super) setup: Setup,
@@ -7121,6 +7401,17 @@ mod tests {
                 },
                 _temp,
             }
+        }
+
+        /// A home holding only `files`, as a new user's tool files would be.
+        pub(super) fn with_tool_files(files: &[(&str, &str)]) -> Self {
+            let fixture = Self::plain();
+            for (path, text) in files {
+                let path = fixture.setup.home.join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            fixture
         }
 
         pub(super) fn new() -> Self {
@@ -7734,7 +8025,7 @@ mod tests {
         );
         assert_eq!(
             fixture.text(CLAUDE),
-            "\n## How I work\n\n- Generated later.\n"
+            "\n## My rules\n\n- Generated later.\n"
         );
 
         let restored = fixture.setup.restore().unwrap();

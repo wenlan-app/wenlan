@@ -83,6 +83,20 @@ impl PagePlan {
         matches!(self, Self::Merge(_))
     }
 
+    /// A plan that changes no page rule: it only takes out the older
+    /// "How I work" heading (UX-SKILL-31).
+    pub(super) fn heading_drop() -> Self {
+        Self::Change {
+            snapshot: PageRuleSnapshot::default(),
+            remove: BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn is_heading_drop(&self) -> bool {
+        matches!(self, Self::Change { snapshot, remove }
+            if !snapshot.has_candidates() && snapshot.revisions.is_empty() && remove.is_empty())
+    }
+
     pub(super) fn preview(&self) -> Option<PageRuleMergePreview> {
         let Self::Merge(snapshot) = self else {
             return None;
@@ -122,7 +136,7 @@ impl PagePlan {
         let snapshot = match self {
             Self::Merge(snapshot) => {
                 ensure!(
-                    manifest.page_rules.is_unanswered() && snapshot.has_candidates(),
+                    merge_offered(manifest) && snapshot.has_candidates(),
                     "There are no page rules waiting to move."
                 );
                 snapshot
@@ -187,19 +201,27 @@ impl PagePlan {
             }
             let mut origin = page_origin(Some(&page), false);
             origin.pages.push(page);
-            let heading = if rule.is_preference() {
-                wenlan_core::skill_grow::PREFERENCES_HEADING
+            if rule.is_preference() {
+                add_under_heading(
+                    &mut lines,
+                    wenlan_core::skill_grow::PREFERENCES_HEADING,
+                    bullet,
+                    origin,
+                );
             } else {
-                "How I work"
-            };
-            add_under_heading(&mut lines, heading, bullet, origin);
+                add_to_opening(&mut lines, format!("{bullet}\n"), Some(origin));
+            }
         }
+        drop_how_i_work_heading(&mut lines);
         let (text, origins): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
         Ok((text.concat(), origins))
     }
 }
 
-fn page_origin(page: Option<&PersonalRulePageOrigin>, kept_shared: bool) -> PersonalRuleOrigin {
+pub(super) fn page_origin(
+    page: Option<&PersonalRulePageOrigin>,
+    kept_shared: bool,
+) -> PersonalRuleOrigin {
     PersonalRuleOrigin {
         author: page.and_then(|page| page.author.clone()),
         proposer: page.map(|page| page.proposer.clone()),
@@ -252,6 +274,112 @@ fn add_under_heading(
     }
 }
 
+/// Whether `line` opens a section: a Markdown heading of any level.
+fn is_heading(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with('#') && line.trim_start_matches('#').starts_with(' ')
+}
+
+/// Put `line` at the end of the opening section, before the first `## `
+/// heading, so a new rule never lands under a heading it has nothing to do
+/// with (UX-SKILL-31). With no such heading it goes at the end.
+fn add_to_opening(
+    lines: &mut Vec<(String, Option<PersonalRuleOrigin>)>,
+    line: String,
+    origin: Option<PersonalRuleOrigin>,
+) {
+    let first = lines
+        .iter()
+        .position(|(line, _)| line.trim_start().starts_with("## "));
+    let mut at = first.unwrap_or(lines.len());
+    while at > 0 && lines[at - 1].0.trim().is_empty() {
+        at -= 1;
+    }
+    if let Some((previous, _)) = lines.get_mut(at.wrapping_sub(1)) {
+        if !previous.ends_with('\n') {
+            previous.push('\n');
+        }
+    }
+    // Right before a heading, keep one blank line between the rule and it.
+    if at == first.unwrap_or(usize::MAX) {
+        lines.insert(at, ("\n".into(), None));
+    }
+    lines.insert(at, (line, origin));
+}
+
+/// Older versions put moved page rules under a `## How I work` heading that
+/// Wenlan, not the person, wrote. Drop that heading and move every line under
+/// it, word for word and with its origin, to the opening section. It runs only
+/// inside a plan, so the person sees the change on its card first.
+fn drop_how_i_work_heading(lines: &mut Vec<(String, Option<PersonalRuleOrigin>)>) {
+    let heading = format!("## {}", wenlan_core::skill_grow::HOW_I_WORK_HEADING);
+    let Some(start) = lines.iter().position(|(line, _)| line.trim() == heading) else {
+        return;
+    };
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, (line, _))| is_heading(line))
+        .map_or(lines.len(), |(at, _)| at);
+    let section: Vec<_> = lines.drain(start..end).skip(1).collect();
+    // The blank line that separated the section from the one before it.
+    if start > 0 && start == lines.len() && lines[start - 1].0.trim().is_empty() {
+        lines.remove(start - 1);
+    }
+    let mut kept: Vec<_> = section
+        .into_iter()
+        .skip_while(|(line, _)| line.trim().is_empty())
+        .collect();
+    while kept.last().is_some_and(|(line, _)| line.trim().is_empty()) {
+        kept.pop();
+    }
+    for (line, origin) in kept {
+        add_to_opening(lines, line, origin);
+    }
+}
+
+/// Whether the card that moves page rules into shared rules is offered. A
+/// person who declined it before Wenlan stopped writing the "How I work"
+/// heading sees it once more; a second no keeps their block for good.
+pub(super) fn merge_offered(manifest: &Manifest) -> bool {
+    manifest.page_rules.is_unanswered()
+        || (manifest.page_rules == PageRulesState::Declined && !manifest.how_i_work_heading_kept)
+}
+
+/// Whether the card that only takes out the older heading is offered: only
+/// when Wenlan wrote that heading, which shows as a line under it that came
+/// from a page. A person's own "How I work" heading is theirs and gets no card.
+pub(super) fn heading_drop_offered(manifest: &Manifest) -> bool {
+    manifest.page_rules == PageRulesState::Merged
+        && !manifest.how_i_work_heading_kept
+        && how_i_work_heading_from_pages(manifest)
+}
+
+fn how_i_work_heading_from_pages(manifest: &Manifest) -> bool {
+    let shared = &manifest.master.shared;
+    let heading = format!("## {}", wenlan_core::skill_grow::HOW_I_WORK_HEADING);
+    let lines: Vec<&str> = shared.split_inclusive('\n').collect();
+    let Some(start) = lines.iter().position(|line| line.trim() == heading) else {
+        return false;
+    };
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, line)| is_heading(line))
+        .map_or(lines.len(), |(at, _)| at);
+    let Ok(origins) = super::origin_lines(manifest, &PersonalRuleLayer::Shared, shared) else {
+        return false;
+    };
+    origins.get(start + 1..end).is_some_and(|section| {
+        section
+            .iter()
+            .flatten()
+            .any(|origin| !origin.pages.is_empty())
+    })
+}
+
 fn shared_line_matches(line: &str, sentence: &str) -> bool {
     let line = line.trim();
     line == sentence
@@ -260,7 +388,7 @@ fn shared_line_matches(line: &str, sentence: &str) -> bool {
             .is_some_and(|rest| rest.trim() == sentence)
 }
 
-/// Shared rules with `sentence` added under "How I work", unless present.
+/// Shared rules with `sentence` added to the opening section, unless present.
 pub(super) fn with_shared_line(shared: &str, sentence: &str) -> String {
     let sentence = sentence.trim();
     if sentence.is_empty()
@@ -274,11 +402,10 @@ pub(super) fn with_shared_line(shared: &str, sentence: &str) -> String {
         .split_inclusive('\n')
         .map(|line| (line.to_owned(), None))
         .collect();
-    add_under_heading(
+    add_to_opening(
         &mut lines,
-        "How I work",
-        format!("- {sentence}"),
-        page_origin(None, false),
+        format!("- {sentence}\n"),
+        Some(page_origin(None, false)),
     );
     lines.into_iter().map(|(line, _)| line).collect()
 }

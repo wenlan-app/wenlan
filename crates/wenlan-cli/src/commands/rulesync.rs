@@ -337,17 +337,25 @@ async fn confirm_and_apply_personal_plan(
         plan_id: plan.id.clone(),
         expected_plan: Some(plan.clone()),
     };
-    let accepted = if plan.page_merge.is_some() {
+    let choice = plan_choice(plan);
+    let accepted = if choice == PlanChoice::Confirm {
+        person_types_yes(&mut io::stdin().lock(), &mut io::stdout(), &plan.id)?
+    } else {
         let answer =
-            person_rule_answer(&mut io::stdin().lock(), &mut io::stdout(), &plan.id, true)?;
+            person_rule_answer(&mut io::stdin().lock(), &mut io::stdout(), &plan.id, choice)?;
         if answer == Some(false) {
             client.decline_merge_page_rules(&request).await?;
-            println!("Kept the current page rules delivery.");
+            println!(
+                "{}",
+                if choice == PlanChoice::DropHeading {
+                    "Kept the \u{201c}How I work\u{201d} heading. Your rules under it are unchanged."
+                } else {
+                    "Kept the current page rules delivery."
+                }
+            );
             return Ok(());
         }
         answer == Some(true)
-    } else {
-        person_types_yes(&mut io::stdin().lock(), &mut io::stdout(), &plan.id)?
     };
     if !accepted {
         println!("Nothing was changed.");
@@ -411,29 +419,53 @@ fn person_types_yes(
     output: &mut dyn io::Write,
     plan_id: &str,
 ) -> Result<bool> {
-    Ok(person_rule_answer(input, output, plan_id, false)? == Some(true))
+    Ok(person_rule_answer(input, output, plan_id, PlanChoice::Confirm)? == Some(true))
+}
+
+/// What a person can answer for a personal rule plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanChoice {
+    /// Only yes goes on.
+    Confirm,
+    /// Yes moves the page rules; no keeps the current delivery.
+    MovePages,
+    /// Yes takes out the older heading; no keeps it (UX-SKILL-31).
+    DropHeading,
+}
+
+fn plan_choice(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> PlanChoice {
+    if plan.removes_heading {
+        PlanChoice::DropHeading
+    } else if plan.page_merge.is_some() {
+        PlanChoice::MovePages
+    } else {
+        PlanChoice::Confirm
+    }
 }
 
 fn person_rule_answer(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
     plan_id: &str,
-    can_decline: bool,
+    choice: PlanChoice,
 ) -> Result<Option<bool>> {
-    if can_decline {
-        write!(
+    match choice {
+        PlanChoice::Confirm => write!(output, "Apply plan {plan_id}? Type yes to go on: ")?,
+        PlanChoice::MovePages => write!(
             output,
             "Apply plan {plan_id}? Type yes to move the rules or no to keep the current delivery: "
-        )?;
-    } else {
-        write!(output, "Apply plan {plan_id}? Type yes to go on: ")?;
+        )?,
+        PlanChoice::DropHeading => write!(
+            output,
+            "Take out the heading? Type yes to take it out or no to keep it: "
+        )?,
     }
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
     Ok(match answer.trim().to_ascii_lowercase().as_str() {
         "yes" => Some(true),
-        "no" if can_decline => Some(false),
+        "no" if choice != PlanChoice::Confirm => Some(false),
         _ => None,
     })
 }
@@ -612,6 +644,14 @@ fn local_time(unix: i64) -> String {
     )
 }
 
+fn personal_plan_command(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
+    if plan.page_merge.is_some() && !plan.removes_heading {
+        "wenlan rules merge-pages".into()
+    } else {
+        format!("wenlan rules shared apply {}", plan.id)
+    }
+}
+
 fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
     let mut output = format!(
         "Plan {} (expires {})\n",
@@ -622,6 +662,11 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
         "Proposed by: {}\n",
         printable(plan.proposer.as_deref().unwrap_or("person or unknown")),
     ));
+    if plan.removes_heading {
+        output.push_str(
+            "Take out the \u{201c}How I work\u{201d} heading Wenlan added. Every rule under it stays word for word.\n",
+        );
+    }
     if let Some(merge) = &plan.page_merge {
         writeln!(
             output,
@@ -1042,6 +1087,12 @@ async fn answer_item(
         }
         (_, action) => action,
     };
+    if let RulesReviewContent::PersonalPlan { plan } = &item.content {
+        bail!(
+            "Answer this in Wenlan, or run `{}` in your own terminal.",
+            personal_plan_command(plan)
+        );
+    }
     if !item.answers.contains(&action) {
         let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
         bail!(
@@ -1117,9 +1168,7 @@ async fn answer_item(
                 })
                 .await?
         }
-        RulesReviewContent::PersonalPlan { .. } => {
-            bail!("Confirm this personal rule plan in Wenlan or from your own terminal.")
-        }
+        RulesReviewContent::PersonalPlan { .. } => unreachable!("answered above"),
     };
     show(format, quiet, &report, |report| {
         report_for_a_person(report, false, &[])
@@ -2039,12 +2088,11 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
             RulesReviewContent::PersonalPlan { plan } => {
                 out.push('\n');
                 out.push_str(&personal_rule_plan(plan));
-                if plan.page_merge.is_some() {
-                    out.push_str("  wenlan rules merge-pages\n");
-                } else {
-                    writeln!(out, "  wenlan rules shared apply {}", plan.id).unwrap();
-                }
+                writeln!(out, "  {}", personal_plan_command(plan)).unwrap();
             }
+        }
+        if item.answers.is_empty() {
+            continue;
         }
         writeln!(
             out,
@@ -2389,10 +2437,63 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(
-                person_rule_answer(&mut typed.as_bytes(), &mut output, "fixture", true).unwrap(),
+                person_rule_answer(
+                    &mut typed.as_bytes(),
+                    &mut output,
+                    "fixture",
+                    PlanChoice::MovePages
+                )
+                .unwrap(),
                 expected
             );
         }
+    }
+
+    #[test]
+    fn heading_card_can_be_kept_from_the_terminal() {
+        let mut output = Vec::new();
+        assert_eq!(
+            person_rule_answer(
+                &mut &b"no\n"[..],
+                &mut output,
+                "p1",
+                PlanChoice::DropHeading
+            )
+            .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "Take out the heading? Type yes to take it out or no to keep it: "
+        );
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: Some("Wenlan pages".into()),
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: true,
+        };
+        assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "p1".into(),
+                answers: Vec::new(),
+                content: RulesReviewContent::PersonalPlan { plan },
+            }],
+            review_tools: BTreeMap::new(),
+        });
+        assert!(listed.contains("heading Wenlan added"), "{listed}");
+        assert!(
+            listed.contains("  wenlan rules shared apply p1\n"),
+            "{listed}"
+        );
+        assert!(
+            !listed.contains("\n  \n"),
+            "an empty answers line: {listed}"
+        );
     }
 
     #[test]
@@ -2708,6 +2809,7 @@ mod tests {
                         subagents: 1,
                         mcp: 1,
                     },
+                    reason_code: None,
                 },
                 RulesToolStatus {
                     tool: RulesSetupTool {
@@ -2722,6 +2824,7 @@ mod tests {
                         subagents: 2,
                         mcp: 2,
                     },
+                    reason_code: None,
                 },
             ],
             ..Default::default()

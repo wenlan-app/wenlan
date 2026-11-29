@@ -136,10 +136,14 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           {(() => {
             const state = shownState(tool);
             const label = state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
+            // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
+            // file's reason lives on its review card, which this row's Review button opens.
+            const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
+            if (reason) return <span>{label}{reason}</span>;
             // The row offers its own next step instead of pointing elsewhere.
-            if (state === "needs_review" && count) return <span>{label} · <button type="button" className="rules-setup-row-action" onClick={() => setShowReview(true)}>{t("rulesSetup.banner.review")}</button></span>;
+            if (state === "needs_review" && count) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => setShowReview(true)}>{t("rulesSetup.banner.review")}</button></span>;
             if (state === "not_managed" && status.can_adopt) return <span>{label} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</button></span>;
-            return <span>{label} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
+            return <span>{label}{reason} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
           })()}
         </li>;
       })}</ul>}
