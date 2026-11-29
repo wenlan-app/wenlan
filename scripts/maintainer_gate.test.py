@@ -41,12 +41,16 @@ class MaintainerGate(unittest.TestCase):
 
     def test_schema_line_in_db_waits_but_other_db_edits_do_not(self):
         path = "crates/wenlan-core/src/db.rs"
-        self.assertIn("data", check([path], {path: ["ALTER TABLE pages ADD COLUMN x"]})[0])
-        self.assertEqual(check([path], {path: ["let rows = query(conn).await?;"]}), [])
+        self.assertIn("data", check([path], {path: ["+ALTER TABLE pages ADD COLUMN x"]})[0])
+        self.assertEqual(check([path], {path: ["+let rows = query(conn).await?;"]}), [])
 
     def test_new_recursive_delete_waits(self):
         path = "crates/wenlan-core/src/pages.rs"
-        self.assertIn("data", check([path], {path: ["std::fs::remove_dir_all(&dir)?;"]})[0])
+        self.assertIn("data", check([path], {path: ["+std::fs::remove_dir_all(&dir)?;"]})[0])
+
+    def test_added_access_check_merges_on_its_own(self):
+        path = "crates/wenlan-server/src/pages.rs"
+        self.assertEqual(check([path], {path: ["+    require_person(&caller)?;"]}), [])
 
     def test_reviewer_label_waits(self):
         self.assertIn("direction", check(["src/App.tsx"], labels=["needs-maintainer"])[0])
@@ -56,7 +60,12 @@ class MaintainerGate(unittest.TestCase):
             "diff --git a/x b/x\n--- a/x\n+++ b/crates/a.rs\n@@ -1 +1 @@\n+one\n"
             "diff --git a/y b/y\n--- a/y\n+++ /dev/null\n@@ -1 +0,0 @@\n"
         )
-        self.assertEqual(gate.added_lines(diff), {"crates/a.rs": ["one"]})
+        self.assertEqual(gate.changed_lines(diff), {"crates/a.rs": ["+one"], "y": []})
+
+    def test_removed_access_check_waits(self):
+        diff = "--- a/crates/wenlan-server/src/pages.rs\n+++ b/crates/wenlan-server/src/pages.rs\n@@ -3 +2,0 @@\n-    require_person(&caller)?;\n"
+        path = "crates/wenlan-server/src/pages.rs"
+        self.assertIn("security", check([path], gate.changed_lines(diff))[0])
 
     def test_bad_rule_is_refused(self):
         with self.assertRaises(ValueError):

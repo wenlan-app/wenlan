@@ -52,8 +52,8 @@ def parse_rules(text: str) -> list[Rule]:
         parts = line.split(None, 3)
         if parts[0] == "path" and len(parts) == 3:
             rules.append(Rule("path", parts[1], parts[2]))
-        elif parts[0] == "line" and len(parts) == 4:
-            rules.append(Rule("line", parts[1], parts[2], re.compile(parts[3])))
+        elif parts[0] in ("added", "removed") and len(parts) == 4:
+            rules.append(Rule(parts[0], parts[1], parts[2], re.compile(parts[3])))
         else:
             raise ValueError(f"{RULES}:{number}: cannot read rule {raw!r}")
         if parts[1] not in REASON_TEXT:
@@ -75,22 +75,29 @@ def matches(glob: str, path: str) -> bool:
     return fnmatch.fnmatchcase(path, glob)
 
 
-def added_lines(diff: str) -> dict[str, list[str]]:
-    """Map each file to its added lines, from a `git diff --unified=0` text."""
+def changed_lines(diff: str) -> dict[str, list[str]]:
+    """Map each file to its changed lines, from `git diff --unified=0`.
+
+    Each line keeps its `+` or `-` sign. A deleted file's lines are filed
+    under its old path.
+    """
     out: dict[str, list[str]] = {}
-    current = None
+    old = current = None
     for line in diff.splitlines():
-        if line.startswith("+++ "):
+        if line.startswith("--- "):
+            source = line[4:]
+            old = source[2:] if source.startswith("a/") else None
+        elif line.startswith("+++ "):
             target = line[4:]
-            current = target[2:] if target.startswith("b/") else None
+            current = target[2:] if target.startswith("b/") else old
             if current is not None:
                 out.setdefault(current, [])
-        elif line.startswith("+") and current is not None:
-            out[current].append(line[1:])
+        elif line.startswith(("+", "-")) and current is not None:
+            out[current].append(line)
     return out
 
 
-def evaluate(rules: list[Rule], files: list[str], added: dict[str, list[str]],
+def evaluate(rules: list[Rule], files: list[str], changed: dict[str, list[str]],
              labels: set[str]) -> list[str]:
     """Return one human line per reason the PR waits; empty means it may merge."""
     hits: dict[str, list[str]] = {}
@@ -104,7 +111,9 @@ def evaluate(rules: list[Rule], files: list[str], added: dict[str, list[str]],
                 hits.setdefault(rule.reason, []).append(path)
             else:
                 assert rule.pattern is not None
-                if any(rule.pattern.search(text) for text in added.get(path, [])):
+                sign = "+" if rule.kind == "added" else "-"
+                if any(text.startswith(sign) and rule.pattern.search(text[1:])
+                       for text in changed.get(path, [])):
                     hits.setdefault(rule.reason, []).append(path)
     if WAIT_LABEL in labels:
         hits.setdefault("label", [])
@@ -130,11 +139,11 @@ def main(argv: list[str]) -> int:
         rules = parse_rules(RULES.read_text())
         span = f"{args.base}...{args.head}"
         files = [f for f in git("diff", "--name-only", span).splitlines() if f]
-        added = added_lines(git("diff", "--unified=0", span))
+        changed = changed_lines(git("diff", "--unified=0", span))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"maintainer gate could not read the change: {error}", file=sys.stderr)
         return 2
-    reasons = evaluate(rules, files, added, labels)
+    reasons = evaluate(rules, files, changed, labels)
     if not reasons:
         verdict = "Merges on its own once CI is green and the independent review is clean."
         code = 0

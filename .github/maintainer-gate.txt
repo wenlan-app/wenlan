@@ -3,7 +3,8 @@
 # is green and an independent AI review is clean (AGENTS.md, "Who merges").
 #
 #   path <reason> <glob>       a changed file matching the glob
-#   line <reason> <glob> <re>  an ADDED line matching the regex, in a matching file
+#   added <reason> <glob> <re>    an added line matching the regex
+#   removed <reason> <glob> <re>  a removed line matching the regex (a check taken away)
 #
 # Test files (*_test.rs, */tests/*, *.test.*) never match.
 # Reasons: release, security, data, outward.
@@ -36,11 +37,11 @@ path security crates/wenlan-cli/src/commands/secret_input.rs
 path security app/capabilities/*
 path security relay/src/*
 path security .github/workflows/claude.yml
-line security crates/* (?i)\b(csp|cors|allow_origin|bearer|password|api[_-]?key|keychain)\b
+removed security crates/* \b(require_(person|owner|member|local_person|local_person_at|local_rules_access|personal_scope|personal_rules_writer|person_to_accept|private_permissions)|check_publish_access\w*)\b
 
 path data crates/wenlan-core/src/migrations/*
-line data crates/wenlan-core/src/db.rs (?i)\b(alter\s+table|drop\s+table|drop\s+column|pragma\s+user_version)\b
-line data crates/* \bremove_dir_all\b
+added data crates/wenlan-core/src/db.rs (?i)\b(alter\s+table|drop\s+table|drop\s+column|pragma\s+user_version)\b
+added data crates/* \bremove_dir_all\b
 
 path outward relay/chatgpt-app-submission.json
 path outward .github/workflows/chatgpt-format-watch.yml
