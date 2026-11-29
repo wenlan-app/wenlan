@@ -2161,8 +2161,12 @@ and wait for evidence that people need them.
   the tool reads Needs review, and one card says the file was removed outside
   Wenlan with two answers: Put it back, or Keep it removed for that tool only.
   A delivered rules file replaced by a link is left alone, the link and the
-  file it points to included; the tool reads Needs review and the Rules page
-  and `wenlan rules status` say why. Put it back restores the file with its
+  file it points to included; the Rules page row says Wenlan is not updating
+  it because the file now points to another file elsewhere on the computer,
+  and offers no review, since there is nothing to review; `wenlan rules
+  status` says the same. The tools line counts tools ("3 tools need
+  attention", one row each below it), so it never reads as a second count of
+  the changes waiting for the person. Put it back restores the file with its
   earlier permissions. A file kept removed counts no rules for that tool. In
   the terminal the answers are `put-back` and `keep-removed`, the same words
   as the buttons. Tests
@@ -2189,8 +2193,9 @@ and wait for evidence that people need them.
   that card before is asked once more, and a second no keeps the generated
   block, still headed "My rules", for good. When shared
   rules hold a "## How I work" heading that Wenlan added (its lines came from
-  pages), one card shows the change first: the heading goes and every line
-  under it moves, word for word, to the opening section; "Keep it" leaves the
+  pages), one card says first that every line under it moves, word for word,
+  to the opening section, then shows the change with only the heading line
+  going, since a moved line has not changed; "Keep it" leaves the
   file as it is and the card does not come back. A "## How I work" heading the
   person wrote themselves gets no card. In the terminal the same card is
   `wenlan rules shared apply <id>`: yes takes the heading out, no keeps it. No rule line leaves a file without a card that says so.

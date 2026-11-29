@@ -147,7 +147,9 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
           {(() => {
             const state = shownState(tool);
-            const label = state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
+            // A linked file has nothing to review: say Wenlan isn't updating it, and why.
+            const label = tool.reason_code === "rule_file_linked" ? t("rulesSetup.statusLinked")
+              : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
             // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
             // file's reason lives on its review card, which this row's Review button opens.
             const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;

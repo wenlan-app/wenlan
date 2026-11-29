@@ -6789,7 +6789,7 @@ fn removed_rule_file_reason(path: &Path) -> String {
     )
 }
 
-const LINKED_RULE_FILE_REASON: &str = "This rules file was replaced with a link. Wenlan does not write through a link, so it left the link and the file it points to alone. Put a regular file back here, or delete the link, and sync again.";
+const LINKED_RULE_FILE_REASON: &str = "This rules file now points to another file elsewhere on your computer. Wenlan does not write through it, so it left both files alone. Put a regular file back here and sync again.";
 
 fn needs_conflict_card(drafts: &[Draft], group: &[usize]) -> bool {
     group.len() > 1 || drafts[group[0]].needs_review
@@ -7440,7 +7440,7 @@ mod tests {
             status
                 .notes
                 .iter()
-                .any(|note| note.contains("replaced with a link")),
+                .any(|note| note.contains("points to another file elsewhere")),
             "{status:?}"
         );
         assert_eq!(
