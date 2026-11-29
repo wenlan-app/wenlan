@@ -2179,21 +2179,26 @@ and wait for evidence that people need them.
   answer the one card that moves those lines into their shared rules; once
   moved, no heading comes with them. A person who said no to that card before
   is asked once more, and a second no keeps the block for good. When shared
-  rules already hold a "## How I work" heading, one card shows the change
-  first: the heading goes and every line under it moves, word for word, to the
-  opening section; "Keep it" leaves the file as it is and the card does not
-  come back. No rule line leaves a file without a card that says so.
+  rules hold a "## How I work" heading that Wenlan added (its lines came from
+  pages), one card shows the change first: the heading goes and every line
+  under it moves, word for word, to the opening section; "Keep it" leaves the
+  file as it is and the card does not come back. A "## How I work" heading the
+  person wrote themselves gets no card. In the terminal the same card is
+  `wenlan rules shared apply <id>`: yes takes the heading out, no keeps it. No rule line leaves a file without a card that says so.
   Tests `how_i_work_a_new_user_with_nothing_to_merge_gets_no_heading_anywhere`,
   `how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once`,
   `how_i_work_old_heading_in_shared_rules_goes_only_after_its_card`,
   `how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again`,
   `how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line`,
   `how_i_work_a_new_shared_line_goes_before_the_first_heading`,
+  `how_i_work_heading_the_person_wrote_gets_no_card`,
+  `heading_card_can_be_kept_from_the_terminal`,
   `personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_files`,
   `personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery`,
   `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
   "UX-SKILL-31: the old heading card says what it removes and Keep it
   declines" (en and zh-Hant).
+
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
