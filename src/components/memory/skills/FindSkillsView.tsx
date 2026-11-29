@@ -183,6 +183,7 @@ function DetailPane({ row, onBack }: { readonly row: SkillSearchRow; readonly on
     onSuccess: (result) => {
       setDone(installedLine(result, t));
       void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
   });
   const data = preview.data;

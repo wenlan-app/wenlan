@@ -120,7 +120,7 @@ export default function Sidebar({
   const exampleWiki = useExampleWikiActive();
   const heldSkills = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
   if (counts.skills !== undefined && !exampleWiki) {
-    const pageTitles = new Set(sections.bySection.skills.map((page) => page.title));
+    const pageTitles = new Set(sections.bySection.skills.filter((page) => page.status === "active").map((page) => page.title));
     counts.skills += heldSkills.filter((skill) => !pageTitles.has(skill.name)).length;
   }
   const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)

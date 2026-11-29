@@ -380,7 +380,7 @@ export function SectionListPage({
       ) : (
         <>
           {showStore && <RulesStoreList />}
-          {ownSkills && <LocalPane hide={heldNames} />}
+          {ownSkills && heldSkills.isSuccess && <LocalPane hide={heldNames} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>
