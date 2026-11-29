@@ -1435,7 +1435,11 @@ mod tests {
                 "{text:?}"
             );
         }
-        assert!(claude.contains("Claude Code only: use the plan mode."));
+        assert!(
+            claude.ends_with("- Keep commits small.\n\nClaude Code only: use the plan mode.\n"),
+            "{claude:?}"
+        );
+        assert!(codex.ends_with("- Keep commits small.\n"), "{codex:?}");
     }
 
     #[test]

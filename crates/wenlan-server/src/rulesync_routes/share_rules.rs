@@ -554,20 +554,27 @@ fn append_rule_lines(original: &str, approved: &[&str], spaced: bool) -> String 
 fn without_moves(text: &str, moving: &BTreeSet<&str>) -> String {
     let mut kept = String::new();
     let mut after_move = false;
+    let mut blank = None;
     for raw in text.split_inclusive('\n') {
         let line = raw.lines().next().unwrap_or(raw);
         if moving.contains(line) {
             after_move = true;
-        } else if !(after_move && line.trim().is_empty()) {
+            continue;
+        }
+        if after_move {
+            if line.trim().is_empty() {
+                blank = blank.or(Some(raw));
+                continue;
+            }
+            // One blank line still sets this part off from what came before.
+            if let Some(blank) = blank.take() {
+                if !kept.ends_with("\n\n") && !kept.ends_with("\n\r\n") {
+                    kept.push_str(blank);
+                }
+            }
             after_move = false;
-            kept.push_str(raw);
         }
-    }
-    if after_move {
-        while kept.ends_with("\n\n") || kept.ends_with("\n\r\n") {
-            kept.truncate(kept.trim_end_matches(['\r', '\n']).len());
-            kept.push('\n');
-        }
+        kept.push_str(raw);
     }
     kept
 }

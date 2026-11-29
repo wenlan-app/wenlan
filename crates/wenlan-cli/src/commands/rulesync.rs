@@ -1066,7 +1066,10 @@ async fn run_inner(
         report_for_a_person(report, show_kept_in_place, &[])
     })?;
     // After bringing tools in, say how to use the same rules in all of them.
-    if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. }) && !quiet {
+    if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. })
+        && !quiet
+        && matches!(format, ResolvedFormat::Table)
+    {
         if let Ok(plan) = client.preview_share_as_person(&share_request(&[])?).await {
             if has_safe_share(&plan) {
                 println!("{SHARE_NEXT}");
