@@ -68,7 +68,8 @@ not what this skill describes, stop and tell the person. Change nothing.
          version; set `suggested: null`.
        - `declined`: the person said no to this exact edit. Write Wenlan's
          current text over this app's copy, the pristine copy and the new
-         version; set `suggested: null`; tell the person.
+         version; set `suggested: null`. Tell the person in one line which
+         edit was replaced. Keep no copy of it anywhere.
      - Otherwise (no suggestion yet, or Wenlan does not know it):
        - Daily run: keep this app's copy and send nothing. Mention it.
        - "Sync Wenlan now": suggest it once. Rules: `propose_personal_rules`
@@ -78,13 +79,19 @@ not what this skill describes, stop and tell the person. Change nothing.
          `base_version` = the state's `version`. Store the returned
          `content_hash` in `suggested`. Keep this app's copy. If Wenlan refuses,
          change nothing and tell the person why.
+       - Send the edited copy as it is, even when Wenlan's `version` differs
+         from the state's. Never copy Wenlan's newer text into it first: Wenlan
+         puts both changes together. When the versions differ, tell the person
+         in one line that Wenlan also changed and the card in the Wenlan app
+         shows both.
 4. A missing or unknown `last_suggestion` is not an answer: never overwrite an
    edited copy because of it, because of an error, or because time passed.
 
 ## Never
 
-- Never change text outside the markers in `~/AGENTS.md`, or a skill folder
-  without `.wenlan`.
+- Never write anything except the block in `~/AGENTS.md`, the rules state and
+  pristine copy, and skill folders with `.wenlan`. Never save a declined edit,
+  a backup or a note anywhere else.
 - Never delete a skill folder. Removing skills is done in the Wenlan app.
 - Never send a suggestion during a daily run.
 - Never send files other than `SKILL.md`, and never put a key, password, token

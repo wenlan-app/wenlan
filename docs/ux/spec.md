@@ -2277,8 +2277,11 @@ and wait for evidence that people need them.
   suggestions, skills are never removed this way, and moving page rules stays
   in the app. The web app reads a built-in skill, `wenlan-sync`, that tells it
   these steps: change only the marked rules block and the skill folders it
-  made, stop when the layout or the markers are not as expected, pull only on
-  a daily run, and suggest only when the person says "sync Wenlan now". A
+  made and write nothing anywhere else, stop when the layout or the markers
+  are not as expected, pull only on a daily run, suggest only when the person
+  says "sync Wenlan now", send its edit as it is without copying Wenlan's
+  newer text into it, say in one line when Wenlan also changed, and say which
+  edit was replaced after a decline. A
   teammate's AI tool, a web connection limited to one Space and the
   query-only connection never read or suggest.
   Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
