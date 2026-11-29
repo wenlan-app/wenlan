@@ -20,7 +20,7 @@ for (const stored of [
     await page.goto("/");
     const nav = page.locator(".notes-rail-nav");
     const railNames = () => nav.locator(".notes-primary-link, .notes-rail-button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")));
-    const all = ["Home", "Spaces", "Docs", "Skills", "Rules", "Graph"];
+    const all = ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"];
     // With labels there is one left column, and it lists no pages (UX-FIND-4).
     await expect.poll(railNames).toEqual(all);
     await expect(nav.locator(".wiki-sidebar-directory")).toHaveCount(0);
