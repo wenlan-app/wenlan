@@ -2065,7 +2065,7 @@ and wait for evidence that people need them.
   already names the tool. Skills, commands and subagents add the item name to
   the tool or shared setup label. Previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
-  paths in the changed text, except in the Bring in preview (UX-SKILL-29). Localized notes explain other changes. The
+  paths in the changed text, except that the Bring in preview shows a Markdown file's name and the rule's Wenlan path (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
