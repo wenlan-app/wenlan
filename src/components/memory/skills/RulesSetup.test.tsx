@@ -229,7 +229,7 @@ it.each([
 
 it.each([
   ["en", "The Codex rules file was removed outside Wenlan", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
-  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」；其他工具不受影響。"],
+  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
 ])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
   await i18n.changeLanguage(locale);
   const removed = ".codex/AGENTS.md";
@@ -246,9 +246,9 @@ it.each([
 });
 
 it.each([
-  ["en", "Not updated by Wenlan · This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file here."],
-  ["zh-Hant", "Wenlan 不更新 · 這個檔案現在指向電腦上別處的另一個檔案，所以 Wenlan 不會改它。想讓 Wenlan 再更新它，請在這裡放回一般檔案。"],
-  ["zh-Hans", "Wenlan 不更新 · 这个文件现在指向电脑上别处的另一个文件，所以 Wenlan 不会改它。想让 Wenlan 再更新它，请在这里放回一般文件。"],
+  ["en", "Not updated by Wenlan · This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file back in its place."],
+  ["zh-Hant", "Wenlan 不更新 · 這個檔案現在指向電腦上別處的另一個檔案，所以 Wenlan 不會改它。想讓 Wenlan 再更新它，請在原處放回一般檔案。"],
+  ["zh-Hans", "Wenlan 不更新 · 这个文件现在指向电脑上别处的另一个文件，所以 Wenlan 不会改它。想让 Wenlan 再更新它，请在原处放回一般文件。"],
 ])("UX-SKILL-30: a tool whose rules file became a link says why in its row in %s", async (locale, row) => {
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
