@@ -1912,6 +1912,7 @@ and wait for evidence that people need them.
   `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
   `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
   `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
+  `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
   `rulesync_scope_review_refuses_revert_and_suggests_tool_only`,
   `rulesync_review_lists_only_applicable_rule_answers`, and
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.

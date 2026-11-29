@@ -670,8 +670,31 @@ fn a_rule_change_touching_the_line_an_open_card_edited_names_the_card() {
         .err()
         .expect("a plan editing the same line as an open card must be refused");
     assert!(
-        error.to_string().contains("waiting for review"),
+        error.to_string().contains("Codex:")
+            && error.to_string().contains("Answer that card first"),
         "{error:#}"
+    );
+}
+
+#[test]
+fn after_sharing_an_open_card_the_next_rule_change_needs_no_card() {
+    use super::super::tests::{review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let card = open_codex_scope_card(&fixture);
+    apply(&fixture, &add_shared_line(&fixture, "First new rule.")).unwrap();
+    review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+    assert!(manifest.master.shared.contains("Pending shared edit."));
+    let plan = add_shared_line(&fixture, "Second new rule.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        codex.contains("Second new rule.") && codex.contains("Pending shared edit."),
+        "{codex}"
     );
 }
 
