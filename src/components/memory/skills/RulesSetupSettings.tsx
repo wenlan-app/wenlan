@@ -94,6 +94,14 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
       ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
   ];
   const reviewOpen = showReview && !!count;
+  // Saved rules that can't be read leave nothing to show or do but start over.
+  if (status.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable")) {
+    return (
+      <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
+        <p className="rules-setup-status" role="alert">{rulesSetupMessage(t, "saved_rules_unreadable")}</p>
+      </section>
+    );
+  }
   return (
     <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
       {/* Before the first Bring in it is the only way to start, so it is a button. */}

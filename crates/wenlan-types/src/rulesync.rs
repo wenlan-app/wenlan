@@ -136,6 +136,8 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// The saved rules name a stored file that is missing or damaged.
+    SavedRulesUnreadable,
     #[serde(other)]
     Unknown,
 }
@@ -493,6 +495,10 @@ pub struct RulesSetupStatus {
     /// different thing: edits found in a tool's own files).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_plans: Vec<WaitingRulePlan>,
+    /// Localizable states of the whole setup, such as saved rules that can't
+    /// be read. `notes` carries the same in plain terminal words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notice_codes: Vec<RulesSetupNotice>,
 }
 
 /// One rule plan waiting for the person to confirm it.

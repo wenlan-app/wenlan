@@ -977,8 +977,8 @@ impl Setup {
 mod tests {
     use super::*;
     use crate::rulesync_routes::tests::{
-        accept_local_rule_additions, fixture_rule_renderer, fixture_skill_renderer, Fixture,
-        SHARED_RULES,
+        accept_local_rule_additions, fixture_rule_renderer, fixture_skill_renderer, tree, Fixture,
+        Tree, SHARED_RULES,
     };
     use std::cell::RefCell;
 
@@ -999,33 +999,6 @@ mod tests {
     const SKILL: &str = "---\nname: codex-only\ndescription: A fixture skill.\n---\nUse it.\n";
     const COMMAND: &str = "---\ndescription: Greet.\n---\nSay hello.\n";
     const CODEX_CONFIG: &str = "# keep comment\n[mcp_servers.safe]\ncommand = 'safe-server'\n\n[mcp_servers.held]\nurl = 'https://example.invalid/mcp'\nhttp_headers = { 'X-Custom' = 'synthetic-sentinel-header' }\n";
-
-    /// Paths with their bytes (none for a folder) and permissions.
-    type Tree = BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>;
-
-    /// Every path under the home with its bytes and permissions.
-    fn tree(home: &Path) -> Tree {
-        fn walk(home: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>) {
-            for entry in fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                let metadata = fs::symlink_metadata(&path).unwrap();
-                #[cfg(unix)]
-                let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
-                #[cfg(not(unix))]
-                let mode = u32::from(metadata.permissions().readonly());
-                let relative = path.strip_prefix(home).unwrap().to_owned();
-                if metadata.is_dir() {
-                    out.insert(relative, (None, mode));
-                    walk(home, &path, out);
-                } else {
-                    out.insert(relative, (Some(fs::read(&path).unwrap()), mode));
-                }
-            }
-        }
-        let mut out = BTreeMap::new();
-        walk(home, home, &mut out);
-        out
-    }
 
     fn write(f: &Fixture, files: &[(&str, &str)]) {
         for (path, text) in files {

@@ -1254,6 +1254,8 @@ export interface RulesSetupStatus {
   last_checked_at?: number;
   tools?: RulesToolStatus[];
   rule_import_finished?: boolean;
+  /** Whole-setup states, such as saved rules that can't be read. */
+  notice_codes?: RulesSetupNotice[];
 }
 
 export interface RulesToolStatus extends RulesSetupTool {

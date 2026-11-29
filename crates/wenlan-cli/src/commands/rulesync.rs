@@ -2066,6 +2066,17 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
         return "WENLAN_RULESYNC is off.\n".into();
     }
     let mut out = String::from("Status\n");
+    if status
+        .notice_codes
+        .iter()
+        .any(|notice| notice.code == RulesSetupCode::SavedRulesUnreadable)
+    {
+        // Nothing else about the setup can be read; the note says what to do.
+        for note in &status.notes {
+            writeln!(out, "{}", one_line(note)).unwrap();
+        }
+        return out;
+    }
     if let Some(at) = status
         .last_checked_at
         .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
@@ -2336,6 +2347,20 @@ mod tests {
             .to_string();
         assert!(!first.contains("1795728968"), "{first}");
         assert!(first.starts_with("Plan plan (expires 2026-"), "{first}");
+    }
+
+    /// UX-SKILL-32: saved rules that can't be read print one plain line and
+    /// no tool rows.
+    #[test]
+    fn ux_skill_32_rules_status_prints_the_unreadable_line_only() {
+        let note = "Wenlan can't read your saved rules, so it is leaving them and your tools' files as they are. To start over, move the rulesync folder out of Wenlan's data folder, then run `wenlan rules adopt`.";
+        let status = RulesSetupStatus {
+            enabled: true,
+            notes: vec![note.into()],
+            notice_codes: vec![RulesSetupCode::SavedRulesUnreadable.into()],
+            ..Default::default()
+        };
+        assert_eq!(status_for_a_person(&status), format!("Status\n{note}\n"));
     }
 
     #[test]

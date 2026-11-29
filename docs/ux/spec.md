@@ -2194,6 +2194,20 @@ and wait for evidence that people need them.
   `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
   "UX-SKILL-31: the old heading card says what it removes and Keep it
   declines" (en and zh-Hant).
+- **UX-SKILL-32** `shipped` When Wenlan's saved rules name a stored file that
+  is missing or damaged, rules status shows one plain state instead of the
+  tools: the saved rules can't be read, and to start over, move the rulesync
+  folder out of Wenlan's data folder and Bring in again. The Rules page shows
+  only that line, with no Bring in, Sync or menu actions; `wenlan rules status`
+  prints only that line. Sync, Bring in, Restore and the background check
+  refuse with the same sentence and change no file. Wenlan never repairs,
+  deletes or rewrites the saved rules itself. The daemon log says it once,
+  and again only when it changes or clears.
+  Tests `ux_skill_32_saved_rules_that_cant_be_read_show_one_state_and_refuse_changes`,
+  `ux_skill_32_log_once_reports_only_changes`,
+  `ux_skill_32_rules_status_prints_the_unreadable_line_only` and
+  "UX-SKILL-32: shows only the unreadable saved rules line".
+
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in

@@ -483,6 +483,23 @@ describe("setup settings", () => {
   });
 
   it.each([
+    ["en", "Wenlan can’t read your saved rules, so it is leaving them and your tools’ files as they are. To start over, move the rulesync folder out of Wenlan’s data folder, then Bring in again."],
+    ["zh-Hant", "Wenlan 讀不到你存的規則，所以先不動它們，也不動各工具的檔案。要重新開始，請把 Wenlan 資料目錄裡的 rulesync 資料夾移到別處，再按「搬進來」。"],
+    ["zh-Hans", "Wenlan 读不到你保存的规则，所以先不动它们，也不动各工具的文件。要重新开始，请把 Wenlan 数据目录里的 rulesync 文件夹移到别处，再按「搬进来」。"],
+  ])("UX-SKILL-32: shows only the unreadable saved rules line in %s", async (locale, line) => {
+    await i18n.changeLanguage(locale);
+    answers({ ...status, adopted: false, can_adopt: false, can_restore: false, in_sync: false,
+      review_tools: {}, notice_codes: [{ code: "saved_rules_unreadable" }] });
+    mount(<RulesSetupSettings />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(line);
+    expect(alert.textContent).toBe(line);
+    const section = screen.getByRole("region", { name: i18n.t("rulesSetup.settingsTitle") });
+    expect(within(section).queryAllByRole("button")).toHaveLength(0);
+    expect(document.querySelector(".rules-setup-line")).toBeNull();
+  });
+
+  it.each([
     ["en", "Bring in", "Restore"],
     ["zh-Hant", "搬進來", "還原"],
     ["zh-Hans", "搬进来", "还原"],

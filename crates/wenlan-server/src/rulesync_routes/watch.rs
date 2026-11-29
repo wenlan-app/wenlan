@@ -14,7 +14,9 @@ use fs2::FileExt;
 
 use super::{
     group_drafts, inspect_rule, needs_conflict_card, record_rule_edit, snapshot_has_credentials,
-    storage::{save_manifest, BlobHash, StoredSetup, MANIFEST},
+    storage::{
+        note_saved_rules, save_manifest, saved_rules_unreadable, BlobHash, StoredSetup, MANIFEST,
+    },
     Code, Kind, Manifest, Setup,
 };
 use crate::rulesync_apply::{FileMode, FileRoot, Snapshot};
@@ -78,6 +80,8 @@ impl RulesWatch {
             match result {
                 Ok(true) => LAST_CHECK.store(chrono::Utc::now().timestamp(), Ordering::Relaxed),
                 Ok(false) => (),
+                // Saved rules that can't be read are logged once where they are read.
+                Err(error) if saved_rules_unreadable(&error) => (),
                 Err(_) => tracing::warn!("rules watch round failed; will retry"),
             }
             self
@@ -144,9 +148,9 @@ impl RulesWatch {
         let home = resolve_home().context("resolve tool home")?;
         let root = FileRoot::open_home(&home).context("open tool home")?;
         let setup = Setup::new(home, data.to_owned());
-        let mut manifest = stored
-            .load_contents(&data_root)
-            .context("load rules setup receipts")?;
+        let loaded = stored.load_contents(&data_root);
+        note_saved_rules(loaded.as_ref().err());
+        let mut manifest = loaded.context("load rules setup receipts")?;
         if setup.finish_legacy_rule_import(&mut manifest)? {
             return Ok(true);
         }

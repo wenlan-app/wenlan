@@ -861,6 +861,14 @@ fn path_blocked(blocked: &BTreeSet<PathBuf>, path: &Path) -> bool {
         .any(|candidate| blocked.contains(candidate))
 }
 
+pub(crate) use storage::saved_rules_unreadable;
+
+/// Whether a daemon error message is the refusal for saved rules that can't
+/// be read. The store logs that condition once itself.
+pub(crate) fn names_unreadable_saved_rules(message: &str) -> bool {
+    message.contains(storage::SAVED_RULES_UNREADABLE)
+}
+
 #[derive(Debug)]
 pub(crate) struct UnsupportedRulesyncState;
 
@@ -897,7 +905,21 @@ impl Setup {
         self.status_for_caller(true)
     }
 
+    /// Saved rules that can't be read give one plain state instead of an
+    /// error. Nothing is read further or written; the person starts over.
     fn status_for_caller(&self, person: bool) -> Result<RulesSetupStatus> {
+        match self.stored_status(person) {
+            Err(error) if storage::saved_rules_unreadable(&error) => Ok(RulesSetupStatus {
+                enabled: true,
+                notes: vec![storage::SAVED_RULES_UNREADABLE.into()],
+                notice_codes: vec![Code::SavedRulesUnreadable.into()],
+                ..Default::default()
+            }),
+            status => status,
+        }
+    }
+
+    fn stored_status(&self, person: bool) -> Result<RulesSetupStatus> {
         let mut status = Self::initial_status();
         if self.load_if_present()?.is_none() {
             return Ok(status);
@@ -7497,6 +7519,33 @@ mod tests {
         pub(super) fn write(&self, path: &str, text: &str) {
             fs::write(self.setup.home.join(path), text).unwrap();
         }
+    }
+
+    /// Paths with their bytes (none for a folder) and permissions.
+    pub(super) type Tree = BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>;
+
+    /// Every path under the home with its bytes and permissions.
+    pub(super) fn tree(home: &Path) -> Tree {
+        fn walk(home: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let metadata = fs::symlink_metadata(&path).unwrap();
+                #[cfg(unix)]
+                let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
+                #[cfg(not(unix))]
+                let mode = u32::from(metadata.permissions().readonly());
+                let relative = path.strip_prefix(home).unwrap().to_owned();
+                if metadata.is_dir() {
+                    out.insert(relative, (None, mode));
+                    walk(home, &path, out);
+                } else {
+                    out.insert(relative, (Some(fs::read(&path).unwrap()), mode));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(home, home, &mut out);
+        out
     }
 
     fn assert_restored_unadopted_store(fixture: &Fixture) {
@@ -16136,9 +16185,80 @@ mod tests {
         fs::write(f.setup.data.join("personal-blobs").join(hash), b"damaged").unwrap();
         let delivered = f.text(CLAUDE);
         let error = f.setup.restore().unwrap_err();
-        assert!(error.to_string().contains("damaged personal rules blob"));
+        assert!(storage::saved_rules_unreadable(&error), "{error:#}");
+        assert_eq!(error.to_string(), storage::SAVED_RULES_UNREADABLE);
         assert_eq!(f.text(CLAUDE), delivered);
         assert_eq!(fs::read(state).unwrap(), before);
+    }
+
+    /// UX-SKILL-32: saved rules that name a missing stored file give one plain
+    /// state, and every change is refused without touching a file.
+    #[test]
+    fn ux_skill_32_saved_rules_that_cant_be_read_show_one_state_and_refuse_changes() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join("personal.json")).unwrap()).unwrap();
+        let hash = stored["state"]["backup"][CLAUDE]["bytes"].as_str().unwrap();
+        fs::remove_file(f.setup.data.join("personal-blobs").join(hash)).unwrap();
+        let before = tree(f._temp.path());
+
+        let status = f.setup.status().unwrap();
+        assert_eq!(
+            status.notice_codes,
+            vec![RulesSetupNotice::from(Code::SavedRulesUnreadable)]
+        );
+        assert_eq!(
+            status.notes,
+            vec![storage::SAVED_RULES_UNREADABLE.to_owned()]
+        );
+        assert!(!status.adopted && !status.can_adopt && !status.can_restore);
+        assert!(status.tools.is_empty());
+
+        let refused = [
+            f.setup.sync_for_caller(&[], SyncCaller::Person).map(drop),
+            f.setup.restore().map(drop),
+            f.setup.adoptable_manifest().map(drop),
+        ];
+        for error in refused {
+            let error = error.unwrap_err();
+            assert!(storage::saved_rules_unreadable(&error), "{error:#}");
+            assert_eq!(error.to_string(), storage::SAVED_RULES_UNREADABLE);
+        }
+        assert_eq!(tree(f._temp.path()), before);
+
+        // The advice works: with the rulesync folder moved aside, Bring in is
+        // offered again and adopts the tools' files as they are now.
+        let aside = f._temp.path().join("rulesync-aside");
+        fs::rename(&f.setup.data, &aside).unwrap();
+        fs::create_dir(&f.setup.data).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&f.setup.data, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let status = f.setup.status().unwrap();
+        assert!(
+            status.notice_codes.is_empty() && status.can_adopt,
+            "{status:?}"
+        );
+        f.adopt_from_plan();
+        assert!(f.setup.status().unwrap().adopted);
+        assert!(aside.join("personal.json").exists());
+    }
+
+    /// UX-SKILL-32: the unreadable state is logged once until it changes or
+    /// clears.
+    #[test]
+    fn ux_skill_32_log_once_reports_only_changes() {
+        use storage::{LogChange, LogOnce};
+        let mut log = LogOnce::new();
+        assert_eq!(log.observe(None), LogChange::Same);
+        assert_eq!(log.observe(Some("a")), LogChange::Started);
+        assert_eq!(log.observe(Some("a")), LogChange::Same);
+        assert_eq!(log.observe(Some("b")), LogChange::Started);
+        assert_eq!(log.observe(None), LogChange::Cleared);
+        assert_eq!(log.observe(None), LogChange::Same);
     }
 
     #[cfg(unix)]
