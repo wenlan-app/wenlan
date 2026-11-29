@@ -393,6 +393,10 @@ pub struct ToolRulesDelivery {
     pub delivered_at: Option<i64>,
     /// How many rules used in every Space Wenlan writes into a tool's file.
     pub rule_count: usize,
+    /// How many rules of one Space Wenlan writes into the tool's file, under
+    /// "Rules for one project" (UX-SKILL-36). Not in `rule_count`.
+    #[serde(default)]
+    pub space_rule_count: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

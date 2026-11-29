@@ -1857,6 +1857,7 @@ impl PersonalMaster {
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
     /// only ever read, never written).
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        let (generated, space_part) = crate::skill_grow::split_space_part(generated);
         let mut base = self.authored_rule_text(target);
         let pointers = self.read_when_needed_pointers(target, home);
         if !pointers.is_empty() {
@@ -1869,12 +1870,15 @@ impl PersonalMaster {
         }
         if !generated.is_empty() {
             let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
-            for line in generated {
+            for line in &generated {
                 addition.push_str("- ");
                 addition.push_str(line);
                 addition.push('\n');
             }
             base = join_text(&base, &addition);
+        }
+        if let Some(part) = space_part {
+            base = join_text(&base, &format!("\n{part}"));
         }
         base
     }

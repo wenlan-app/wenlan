@@ -13,6 +13,7 @@ use axum::response::Json;
 use chrono::{Datelike, TimeZone};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use wenlan_core::db::derived_space::SpaceFacts;
 use wenlan_core::db::skill_grow::{
     NightlySkillBudget, RulesPageUndo, SkillFileCheckpoint, SpaceRulesState, SpaceRulesStatus,
     StoredSkillSuggestion, SuggestionStatus,
@@ -1984,10 +1985,13 @@ fn plan_tool_rules(
     dirs: &SkillDirs,
     connected: &HashSet<&'static str>,
     general: &[SkillLine],
+    space_part: Option<&str>,
 ) -> Vec<ToolRulesPlan> {
     let roots = dirs.rules_roots();
     let records = read_tool_file_records(dirs);
-    let block = skill_grow::tool_rules_block(general);
+    let block = skill_grow::tool_rules_block_with_space(general, space_part);
+    // Under a tool's limit the part of rules for one project goes first.
+    let plain_block = space_part.and_then(|_| skill_grow::tool_rules_block(general));
     let files: Vec<(RulesLocation, PathBuf, Option<PathBuf>)> = GLOBAL_RULES_TOOLS
         .iter()
         .filter_map(|tool| rules_location(tool, roots.windows))
@@ -2052,12 +2056,16 @@ fn plan_tool_rules(
                 location,
                 max_chars,
                 target,
-                block.as_deref().filter(|_| wanted),
+                (block.as_deref().filter(|_| wanted), plain_block.as_deref()),
                 &kept,
                 record.is_some_and(|record| record.created_file),
             ),
             RulesFileKind::OwnedFile => {
-                let file = skill_grow::tool_rules_owned_file(general, location.front_matter);
+                let file = skill_grow::tool_rules_owned_file_with_space(
+                    general,
+                    location.front_matter,
+                    space_part,
+                );
                 plan_owned_file(target, file.filter(|_| wanted))
             }
         };
@@ -2102,7 +2110,7 @@ fn plan_block(
     location: &RulesLocation,
     max_chars: Option<usize>,
     target: &Path,
-    block: Option<&str>,
+    (block, plain_block): (Option<&str>, Option<&str>),
     kept: &HashSet<PathBuf>,
     wenlan_made_the_file: bool,
 ) -> ToolFilePlan {
@@ -2134,10 +2142,19 @@ fn plan_block(
         } else if !exists && !location.create_file {
             ToolRulesOutcome::NoFile
         } else {
+            let too_long = |text: &str| max_chars.is_some_and(|max| text.chars().count() > max);
             match skill_grow::upsert_tool_rules_block(&current, Some(block)) {
                 Err(reason) => return blocked(reason),
-                Ok(text) if max_chars.is_some_and(|max| text.chars().count() > max) => {
-                    ToolRulesOutcome::OverLimit
+                Ok(text) if too_long(&text) => {
+                    match plain_block
+                        .map(|plain| skill_grow::upsert_tool_rules_block(&current, Some(plain)))
+                    {
+                        Some(Ok(text)) if !too_long(&text) => {
+                            wanted = plain_block;
+                            ToolRulesOutcome::Kept
+                        }
+                        _ => ToolRulesOutcome::OverLimit,
+                    }
                 }
                 Ok(_) => {
                     wanted = Some(block);
@@ -2351,7 +2368,12 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
 /// person's file, or a file of Wenlan's own where the tool reads a folder.
 /// [`plan_tool_rules`] decides; [`apply_tool_rules`] only writes what it
 /// decided. The file work runs off the async runtime.
-async fn sync_tool_rules(db: &MemoryDB, dirs: &SkillDirs, general: &[SkillLine]) {
+async fn sync_tool_rules(
+    db: &MemoryDB,
+    dirs: &SkillDirs,
+    general: &[SkillLine],
+    space_part: Option<String>,
+) {
     if !dirs.tool_files {
         return;
     }
@@ -2364,13 +2386,40 @@ async fn sync_tool_rules(db: &MemoryDB, dirs: &SkillDirs, general: &[SkillLine])
     };
     let (dirs, general) = (dirs.clone(), general.to_vec());
     let done = tokio::task::spawn_blocking(move || {
-        let plans = plan_tool_rules(&dirs, &connected, &general);
+        let plans = plan_tool_rules(&dirs, &connected, &general, space_part.as_deref());
         apply_tool_rules(&dirs, plans);
     })
     .await;
     if let Err(error) = done {
         tracing::warn!(%error, "[skills] tool rules sync did not finish");
     }
+}
+
+/// The part of a tool's own file for the rules of one project (UX-SKILL-36):
+/// each Space's own rules with the folders where they apply. A Space shared
+/// with other people, or whose sharing could not be read, is left out.
+fn space_rules_part(
+    layers: &HashMap<String, (String, Vec<SkillLine>)>,
+    facts: &SpaceFacts,
+) -> (Option<String>, usize) {
+    let mut spaces: Vec<_> = layers
+        .values()
+        .filter(|(name, _)| facts.is_shared(name) == Some(false))
+        .map(|(name, lines)| skill_grow::ScopedSpaceRules {
+            space: name.clone(),
+            folders: facts.folders_of(name),
+            rules: lines.iter().filter(|line| !line.general).cloned().collect(),
+        })
+        .collect();
+    spaces.sort_by(|a, b| a.space.cmp(&b.space));
+    let section = skill_grow::space_rules_section(&spaces);
+    let count = section.as_deref().map_or(0, |section| {
+        section
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .count()
+    });
+    (section, count)
 }
 
 /// The rules used in every Space, and each Space folder's own with the
@@ -2431,7 +2480,7 @@ fn rulesync_delivery_row(
     display_name: Option<String>,
     connected: bool,
     file: Option<crate::rulesync_routes::DeliveryStatus>,
-    rule_count: usize,
+    (rule_count, space_rule_count): (usize, usize),
 ) -> ToolRulesDelivery {
     let state = match (connected, &file) {
         (false, _) => RulesDeliveryState::NotConnected,
@@ -2459,6 +2508,11 @@ fn rulesync_delivery_row(
             .map(str::to_owned),
         delivered_at: file.and_then(|file| file.at).filter(|_| connected),
         rule_count,
+        space_rule_count: if state == RulesDeliveryState::Delivered {
+            space_rule_count
+        } else {
+            0
+        },
     }
 }
 
@@ -2470,8 +2524,9 @@ async fn rules_delivery(
     page_root: Option<&Path>,
     dirs: &SkillDirs,
 ) -> Result<RulesDeliveryResponse, ServerError> {
-    let (general, _) = rules_by_layer(db, page_root).await?;
+    let (general, layers) = rules_by_layer(db, page_root).await?;
     let rule_count = skill_grow::tool_rules(&general).len();
+    let (space_part, space_count) = space_rules_part(&layers, &SpaceFacts::here());
     let agents = db.list_agents().await?;
     if wenlan_core::rulesync_personal::enabled() {
         let mut deliveries = tokio::task::spawn_blocking(crate::rulesync_routes::delivery_status)
@@ -2485,7 +2540,7 @@ async fn rules_delivery(
                 agent.display_name,
                 agent.enabled,
                 file,
-                rule_count,
+                (rule_count, space_count),
             ));
         }
         for (agent, file) in deliveries {
@@ -2494,7 +2549,7 @@ async fn rules_delivery(
                 None,
                 true,
                 Some(file),
-                rule_count,
+                (rule_count, space_count),
             ));
         }
         return Ok(RulesDeliveryResponse { tools });
@@ -2511,7 +2566,7 @@ async fn rules_delivery(
             // A run that may not write the tools' files does not read them either.
             let (plans, records) = if dirs.tool_files {
                 (
-                    plan_tool_rules(&dirs, &connected, &general),
+                    plan_tool_rules(&dirs, &connected, &general, space_part.as_deref()),
                     read_tool_file_records(&dirs),
                 )
             } else {
@@ -2554,7 +2609,7 @@ async fn rules_delivery(
         let state = match plan.map(|plan| (plan.outcome, plan.in_line)) {
             _ if !is_connected => RulesDeliveryState::NotConnected,
             _ if !dirs.tool_files => RulesDeliveryState::IsolatedRun,
-            _ if rule_count == 0 => nothing_to_write(),
+            _ if rule_count == 0 && space_count == 0 => nothing_to_write(),
             // No file Wenlan may write: the tool still gets them by asking.
             None | Some((ToolRulesOutcome::NoFile, _)) => RulesDeliveryState::OnRequest,
             Some((ToolRulesOutcome::FolderMissing, _)) => RulesDeliveryState::FolderMissing,
@@ -2601,6 +2656,19 @@ async fn rules_delivery(
             blocked_reason,
             delivered_at,
             rule_count,
+            // Only when the file on disk holds the part: it is the first
+            // thing a tool's limit drops.
+            space_rule_count: match plan {
+                Some(plan)
+                    if state == RulesDeliveryState::Delivered
+                        && plan.seen.as_deref().is_some_and(|text| {
+                            text.contains(&format!("## {}", skill_grow::SPACE_RULES_HEADING))
+                        }) =>
+                {
+                    space_count
+                }
+                _ => 0,
+            },
         });
     }
     // Every other tool Wenlan knows has no file it can write.
@@ -2618,7 +2686,7 @@ async fn rules_delivery(
             path: None,
             state: if !agent.enabled {
                 RulesDeliveryState::NotConnected
-            } else if rule_count == 0 {
+            } else if rule_count == 0 && space_count == 0 {
                 nothing_to_write()
             } else {
                 RulesDeliveryState::OnRequest
@@ -2626,6 +2694,7 @@ async fn rules_delivery(
             blocked_reason: None,
             delivered_at: None,
             rule_count,
+            space_rule_count: 0,
         });
     }
     Ok(RulesDeliveryResponse { tools })
@@ -2674,15 +2743,18 @@ async fn sync_rules_files(
         &home,
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
+    let (space_part, _) = space_rules_part(&layers, &SpaceFacts::here());
     let tool_files = if wenlan_core::rulesync_personal::enabled() {
         // After the move every line reaches tools from shared rules.
-        let rules = match &projected {
+        let mut rules = match &projected {
             Some(_) => Vec::new(),
             None => skill_grow::tool_rules(&general),
         };
         let empty = rules.is_empty()
             && crate::rulesync_routes::personal_rules::page_rules_unanswered()?
             && !page_rules::all(db, page_root).await?.has_candidates();
+        // The part of rules for one project is no page rule: it goes either way.
+        rules.extend(space_part.as_deref().map(skill_grow::space_part_entry));
         use crate::rulesync_routes::PageDelivery;
         match tokio::task::spawn_blocking(move || {
             crate::rulesync_routes::sync_from_pages(&rules, empty)
@@ -2706,7 +2778,7 @@ async fn sync_rules_files(
         }
     } else {
         if projected.is_none() {
-            sync_tool_rules(db, dirs, &general).await;
+            sync_tool_rules(db, dirs, &general, space_part).await;
         }
         ToolFiles::NotUpdated("tool sync is off on this computer".into())
     };

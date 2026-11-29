@@ -2206,6 +2206,30 @@ and wait for evidence that people need them.
   `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
   "UX-SKILL-31: the old heading card says what it removes and Keep it
   declines" (en and zh-Hant).
+- **UX-SKILL-36** `shipped` A Space's own rules (rules only) reach a tool that
+  never asks Wenlan. The first line of Wenlan's connection instructions names
+  the rules, this project's own first, because some tools keep only that line.
+  They also reach each AI tool's own always-read file of UX-SKILL-8, in
+  Wenlan's part under "Rules for one project". Each Space's rules sit under one
+  line naming where they apply: a Git repository whose folder has the Space's
+  name, and each folder the person mapped to it or connected it to; the line
+  says to follow them only there. The line names folders, not the Space.
+  Rules of a Space shared with other people never go there (they reach a
+  checkout only as UX-SKILL-9 says). Saving, removing or stopping a rule
+  changes the part at the next sync. When a tool's limit is too small, this
+  part is left out first. Wenlan's delivery list counts these rules too
+  (`space_rule_count`).
+  Tests `ux_skill_36_first_line_of_the_instructions_carries_the_project_rules`,
+  `ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_repository`,
+  `ux_skill_36_a_home_with_no_tool_folder_gets_nothing`,
+  `ux_skill_36_a_team_shared_space_stays_out_of_home_files`,
+  `ux_skill_36_mapped_folders_and_bound_repositories_are_named`,
+  `ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules`,
+  `ux_skill_36_removing_the_rule_takes_it_out_of_the_file`,
+  `ux_skill_36_delivery_counts_space_rules`,
+  `ux_skill_36_rulesync_home_file_keeps_the_space_part_after_the_move`,
+  `ux_skill_36_an_edit_inside_the_space_part_is_refused_not_lost`, and
+  `ux_skill_36_space_part_is_plain_text`.
 
 ## From the terminal
 

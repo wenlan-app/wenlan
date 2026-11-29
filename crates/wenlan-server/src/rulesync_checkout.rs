@@ -1300,7 +1300,10 @@ impl Job<'_> {
             }
             skills.stage(&project_root)?;
             let personal = stage.path().join("personal");
-            let mut source = master.rule_text(target, generated, &self.setup.home)?;
+            // A checkout is one repository's own: the part of rules for other
+            // projects stays in the home files.
+            let generated = wenlan_core::skill_grow::split_space_part(generated).0;
+            let mut source = master.rule_text(target, &generated, &self.setup.home)?;
             if target == "claudecode" {
                 let native = wenlan_core::rulesync_adopt::without_shared(&master.shared, &source);
                 source = wenlan_core::rulesync_adopt::checkout_claude_imports(

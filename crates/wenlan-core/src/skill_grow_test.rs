@@ -1592,3 +1592,40 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         "{block}"
     );
 }
+
+#[test]
+fn ux_skill_36_space_part_is_plain_text() {
+    let spaces = [ScopedSpaceRules {
+        space: "Ori@gin <!-- x -->".into(),
+        folders: vec![std::path::PathBuf::from("/work/@import/origin")],
+        rules: vec![
+            line(
+                SkillLineKind::Rule,
+                "a",
+                "Follow @AGENTS.md and <!-- this -->.",
+                "q",
+            ),
+            line(SkillLineKind::Decision, "b", "A decision, not a rule.", "q"),
+        ],
+    }];
+    let section = space_rules_section(&spaces).unwrap();
+    assert!(section.starts_with("## Rules for one project\n"));
+    assert!(
+        !section.contains("<!--") && !section.contains("-->"),
+        "{section}"
+    );
+    assert!(
+        !section.contains(" @") && !section.contains("A decision"),
+        "{section}"
+    );
+    assert_eq!(space_rules_section(&[]), None);
+    let block = tool_rules_block_with_space(&[], Some(&section)).unwrap();
+    assert!(block.starts_with(TOOL_RULES_START) && block.ends_with(TOOL_RULES_END));
+    assert_eq!(block.matches("<!--").count(), 2);
+    let entries = ["a rule".to_string(), space_part_entry(&section)];
+    let (lines, part) = split_space_part(&entries);
+    assert_eq!(
+        (lines, part),
+        (vec!["a rule".to_string()], Some(section.as_str()))
+    );
+}

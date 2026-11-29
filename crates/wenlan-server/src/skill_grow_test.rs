@@ -2989,7 +2989,11 @@ async fn ux_skill_10_a_note_put_in_a_spaces_folder_gives_rules_for_that_space_on
         vec!["Answer in plain words"]
     );
     let codex = std::fs::read_to_string(&codex_file).unwrap();
-    assert!(codex.contains("Answer in plain words") && !codex.contains("Stand-up"));
+    assert!(codex.contains("Answer in plain words"));
+    assert!(
+        codex.contains("named Work:\n- Stand-up is at ten\n"),
+        "a Space's rule sits under its own folder line: {codex}"
+    );
     assert!(
         std::fs::read_to_string(scratch.data.join("spaces/Work/AGENTS.md"))
             .unwrap()
@@ -3720,6 +3724,7 @@ async fn ux_skill_8_delivery_reports_each_tool_from_the_files_as_they_are() {
             "state": "delivered",
             "delivered_at": delivered.delivered_at,
             "rule_count": 1,
+            "space_rule_count": 0,
         })
     );
 
@@ -4209,7 +4214,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
     let connected = connected_rules_tools(&scratch.db).await.unwrap();
 
     // The person saves between the plan and the write.
-    let plans = plan_tool_rules(&dirs, &connected, &general);
+    let plans = plan_tool_rules(&dirs, &connected, &general, None);
     std::fs::write(&codex, "# Mine\n\nA line saved just now.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "# Mine\n\nA line saved just now.\n");
@@ -4224,7 +4229,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // The same for a file that appeared where none was, and one that went.
     std::fs::remove_file(&codex).unwrap();
-    let plans = plan_tool_rules(&dirs, &connected, &general);
+    let plans = plan_tool_rules(&dirs, &connected, &general, None);
     std::fs::write(&codex, "Just made.\n").unwrap();
     apply_tool_rules(&dirs, plans);
     assert_eq!(read(&codex), "Just made.\n");
@@ -4236,7 +4241,7 @@ async fn ux_skill_8_a_file_changed_since_it_was_planned_is_left_for_the_next_pas
 
     // Taking the part out is held back the same way.
     turn_off(&scratch, "codex").await;
-    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general);
+    let plans = plan_tool_rules(&dirs, &HashSet::new(), &general, None);
     let edited = format!("{text}\nAdded while Wenlan planned.\n");
     std::fs::write(&codex, &edited).unwrap();
     apply_tool_rules(&dirs, plans);
@@ -5234,7 +5239,10 @@ async fn ux_skill_14_a_saved_rule_counts_at_once_and_names_its_tool() {
     assert!(!own.contains("written by you") && !general.contains("written by you"));
     let codex = std::fs::read_to_string(&codex_file).unwrap();
     assert!(codex.contains("- Answer in plain words.\n"), "{codex}");
-    assert!(!codex.contains("Tuesdays"), "a Space's rule stays out");
+    assert!(
+        codex.contains("named Project:\n- We release on Tuesdays.\n"),
+        "a Space's rule sits under its own folder line: {codex}"
+    );
     assert_eq!(
         project_rules(&scratch.db, Some(&scratch.pages), "Project").await,
         Some(vec!["We release on Tuesdays.".to_string()])
@@ -5593,10 +5601,9 @@ async fn ux_skill_14_remove_takes_it_from_tools_and_files() {
     .await
     .unwrap();
     assert!(!scratch.data.join("AGENTS.md").exists());
-    assert_eq!(
-        std::fs::read_to_string(&codex_file).unwrap(),
-        "My own notes.\n"
-    );
+    assert!(std::fs::read_to_string(&codex_file)
+        .unwrap()
+        .contains("- We release on Tuesdays."));
     remove_rule(
         &scratch,
         &caller(None, None),
@@ -5604,6 +5611,10 @@ async fn ux_skill_14_remove_takes_it_from_tools_and_files() {
     )
     .await
     .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&codex_file).unwrap(),
+        "My own notes.\n"
+    );
     assert!(!scratch.data.join("spaces/Project/AGENTS.md").exists());
     assert!(texts(&read_rules_as_codex(&scratch, Some("Project")).await).is_empty());
 }
@@ -7855,4 +7866,203 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
         wait_for(false).await,
         "forgetting did not reach the rules files"
     );
+}
+
+// ── UX-SKILL-36: a Space's rules reach the tools' own rule files ───────
+
+const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
+const SPACE_HEADING: &str = "## Rules for one project";
+
+/// A Space called `space` whose one rule is `SPACE_RULE`, on a page numbered
+/// `number`; the page's id.
+async fn add_space_rule(scratch: &Scratch, space: &str, number: u32) -> String {
+    scratch.db.create_space(space, None, false).await.unwrap();
+    write_page_in_folder(
+        scratch,
+        number,
+        Some(space),
+        "Rules",
+        &format!("{space} rules"),
+        &format!("- {SPACE_RULE}\n"),
+        "publish",
+    )
+    .await
+}
+
+/// Codex connected and installed, one rule for every Space, and `Origin`'s own.
+async fn scratch_with_space_rule() -> (Scratch, PathBuf, String) {
+    let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
+    let page = add_space_rule(&scratch, "Origin", 2).await;
+    let codex = scratch.home.join(".codex/AGENTS.md");
+    tool_folder_for(&codex);
+    (scratch, codex, page)
+}
+
+#[tokio::test]
+async fn ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_repository() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, codex, _) = scratch_with_space_rule().await;
+    sync_tools(&scratch).await;
+    let text = read(&codex);
+    println!("{text}");
+    let group = format!(
+        "When your working folder is inside a Git repository folder named Origin:\n- {SPACE_RULE}\n"
+    );
+    assert!(text.contains(&group), "{text}");
+    assert!(text.find(OWN_RULE).unwrap() < text.find(SPACE_HEADING).unwrap());
+    assert!(!text.contains('@') && text.matches("<!--").count() == 2);
+    assert_eq!(text.matches(PART_START).count(), 1);
+}
+
+#[tokio::test]
+async fn ux_skill_36_a_home_with_no_tool_folder_gets_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, _) = scratch_with_own_rule(&["codex"]).await;
+    add_space_rule(&scratch, "Origin", 2).await;
+    sync_tools(&scratch).await;
+    assert!(!scratch.home.join(".codex").exists());
+}
+
+#[tokio::test]
+async fn ux_skill_36_a_team_shared_space_stays_out_of_home_files() {
+    use wenlan_core::shared_space::{self, Scope};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, codex, _) = scratch_with_space_rule().await;
+    let settings = shared_space::settings_path();
+    let scope = Scope::Space("Origin".into());
+    shared_space::join_at(&settings, &scope, &scratch.data.join("origin-team"), "me").unwrap();
+    shared_space::update_share(&settings, &scope, |share| share.hosted = true).unwrap();
+    sync_tools(&scratch).await;
+    let text = read(&codex);
+    assert!(text.contains(OWN_RULE), "{text}");
+    assert!(
+        !text.contains(SPACE_RULE) && !text.contains(SPACE_HEADING),
+        "{text}"
+    );
+
+    // Unreadable sharing settings count as shared.
+    std::fs::write(&settings, "{ not json").unwrap();
+    sync_tools(&scratch).await;
+    assert!(!read(&codex).contains(SPACE_RULE));
+}
+
+#[tokio::test]
+async fn ux_skill_36_mapped_folders_and_bound_repositories_are_named() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, codex, _) = scratch_with_space_rule().await;
+    let repo = scratch.home.join("code/origin-app");
+    std::fs::write(
+        scratch.data.join("repo-wiki.json"),
+        serde_json::to_vec(&serde_json::json!({"bindings": [{
+            "space": "Origin",
+            "repo_root": repo,
+            "folder": "wiki",
+            "remote_url": null,
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(scratch.home.join(".wenlan")).unwrap();
+    std::fs::write(
+        scratch.home.join(".wenlan/spaces.toml"),
+        "[[mapping]]\nprefix = \"~/work/origin\"\nspace = \"Origin\"\n\n\
+         [[mapping]]\nprefix = \"~/work/other\"\nspace = \"Other\"\n",
+    )
+    .unwrap();
+    sync_tools(&scratch).await;
+    let text = read(&codex);
+    let line = format!(
+        "When your working folder is inside a Git repository folder named Origin or {} or {}:\n",
+        repo.display(),
+        scratch.home.join("work/origin").display()
+    );
+    assert!(text.contains(&line), "{text}");
+    assert!(!text.contains("other"), "{text}");
+}
+
+#[tokio::test]
+async fn ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, _) = scratch_with_own_rule(&["windsurf"]).await;
+    let file = scratch
+        .home
+        .join(".codeium/windsurf/memories/global_rules.md");
+    std::fs::create_dir_all(scratch.home.join(".codeium/windsurf")).unwrap();
+    sync_tools(&scratch).await;
+    let part = read(&file).trim_end().chars().count();
+    add_space_rule(&scratch, "Origin", 2).await;
+    sync_tools(&scratch).await;
+    assert!(read(&file).contains(SPACE_RULE), "fits at first");
+
+    // The person's text leaves room for the every-Space rules, not for more.
+    std::fs::write(&file, format!("{}\n", "字".repeat(6_000 - part - 3))).unwrap();
+    sync_tools(&scratch).await;
+    let text = read(&file);
+    assert_eq!(text.chars().count(), 6_000);
+    assert!(
+        text.contains(OWN_RULE) && !text.contains(SPACE_RULE),
+        "{text}"
+    );
+    let tools = delivery(&scratch).await;
+    assert_eq!(state_of(&tools, "windsurf"), RulesDeliveryState::Delivered);
+    assert_eq!(row(&tools, "windsurf").space_rule_count, 0);
+}
+
+#[tokio::test]
+async fn ux_skill_36_removing_the_rule_takes_it_out_of_the_file() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, codex, page) = scratch_with_space_rule().await;
+    sync_tools(&scratch).await;
+    assert!(read(&codex).contains(SPACE_RULE));
+    person_saves(&scratch, &page, "Nothing here now.\n").await;
+    sync_tools(&scratch).await;
+    let text = read(&codex);
+    assert!(text.contains(OWN_RULE), "{text}");
+    assert!(
+        !text.contains(SPACE_RULE) && !text.contains(SPACE_HEADING),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn ux_skill_36_delivery_counts_space_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (scratch, _, _) = scratch_with_space_rule().await;
+    sync_tools(&scratch).await;
+    let tools = delivery(&scratch).await;
+    let codex = row(&tools, "codex");
+    assert_eq!(codex.state, RulesDeliveryState::Delivered);
+    assert_eq!((codex.rule_count, codex.space_rule_count), (1, 1));
+
+    // Only a Space's rule: still something to deliver, never "no rules".
+    let alone = Scratch::new(true).await;
+    alone.db.register_trusted_agent("codex").await.unwrap();
+    add_space_rule(&alone, "Origin", 2).await;
+    tool_folder_for(&alone.home.join(".codex/AGENTS.md"));
+    sync_tools(&alone).await;
+    let tools = delivery(&alone).await;
+    let codex = row(&tools, "codex");
+    assert_eq!(codex.state, RulesDeliveryState::Delivered);
+    assert_eq!((codex.rule_count, codex.space_rule_count), (0, 1));
 }

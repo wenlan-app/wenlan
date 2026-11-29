@@ -100,6 +100,27 @@ impl SpaceFacts {
             .map(|shared| shared.contains_key(space))
     }
 
+    /// The folders the person's own setup ties to `space`: each repository
+    /// connected to it, then each `spaces.toml` folder mapped to it.
+    pub fn folders_of(&self, space: &str) -> Vec<PathBuf> {
+        let mut folders: Vec<PathBuf> = self
+            .bindings
+            .iter()
+            .filter(|(_, name)| name == space)
+            .map(|(folder, _)| folder.clone())
+            .collect();
+        let mapped = self
+            .spaces_file
+            .as_deref()
+            .map(|file| wenlan_types::folder_space::mappings(file, self.home.as_deref()));
+        for (folder, name) in mapped.into_iter().flatten() {
+            if name == space && !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+
     /// Whether the person's own setup puts a conversation that ran in `cwd`
     /// in `space`: its repository is tied to the Space, `spaces.toml` maps
     /// its folder to the Space, its repository's folder is named like the

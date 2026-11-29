@@ -3047,3 +3047,76 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
         "- Check the receipt.\n"
     );
 }
+
+/// UX-SKILL-36: the part of rules for one project, as the generated entry
+/// the page sync hands the writer.
+fn space_part_for_tests() -> String {
+    wenlan_core::skill_grow::space_part_entry(
+        "## Rules for one project\n\nWhen your working folder is inside a Git repository \
+         folder named Origin:\n- Run the release checklist before tagging a version.\n",
+    )
+}
+
+#[test]
+fn ux_skill_36_rulesync_home_file_keeps_the_space_part_after_the_move() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = ["Read the decision log.".to_owned(), space_part_for_tests()];
+    fixture.sync_generated(&generated);
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(before.contains("- Read the decision log.\n"), "{before}");
+    assert!(before.contains("## Rules for one project"), "{before}");
+    assert!(!before.contains("wenlan-space-part"), "{before}");
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "page", 2)],
+        ..Default::default()
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &generated,
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert_eq!(
+        after.matches("Read the decision log.").count(),
+        1,
+        "{after}"
+    );
+    assert_eq!(
+        after.matches("## Rules for one project").count(),
+        1,
+        "{after}"
+    );
+    assert!(after.contains("tagging a version."), "{after}");
+    assert!(!manifest.master.shared.contains("tagging a version."));
+}
+
+#[test]
+fn ux_skill_36_an_edit_inside_the_space_part_is_refused_not_lost() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = [space_part_for_tests()];
+    fixture.sync_generated(&generated);
+    let path = fixture.setup.home.join(CODEX);
+    let edited = std::fs::read_to_string(&path).unwrap().replace(
+        "before tagging a version.",
+        "before tagging a version, twice.",
+    );
+    std::fs::write(&path, &edited).unwrap();
+    let report = fixture.sync_generated(&generated);
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        kept.contains("tagging a version, twice."),
+        "{kept}\n{report:?}"
+    );
+    assert!(!report.proposals.is_empty(), "{report:?}");
+}

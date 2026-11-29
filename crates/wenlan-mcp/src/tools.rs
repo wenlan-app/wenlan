@@ -8055,7 +8055,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Save one of the user's own working rules. A Space rule also goes into AGENTS.md, as a project rule, in each repository linked to that Space, unless the Space shares its rules with a team: then the team's approved rules go there instead. Team rules come only from the Rules page or a proposal approved there. Call ONLY when the user explicitly asked, in this conversation, to save a rule (\"save as a rule: we ship on Tuesdays\"), never on your own judgment. Put their words in person_asked. One rule per call, one sentence. It counts at once. Set every_space only if they said every Space. Then tell the user what was saved and where. Local stdio only.",
+        description = "Save one of the user's own working rules. A Space rule also goes into AGENTS.md, as a project rule, in each repository linked to that Space, unless the Space shares its rules with a team: then the team's approved rules go there instead. It also goes into AI tools' own rule files for that Space's folders, team-shared Spaces excepted. Team rules come only from the Rules page or a proposal approved there. Call ONLY when the user explicitly asked, in this conversation, to save a rule, never on your own judgment. Put their words in person_asked. One rule per call. Set every_space only if they said every Space. Then tell the user what was saved.",
         annotations(
             title = "Save a rule",
             read_only_hint = false,

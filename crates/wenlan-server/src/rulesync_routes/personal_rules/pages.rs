@@ -31,7 +31,11 @@ impl PageRulesState {
     /// reaches a tool once, from shared rules.
     pub(crate) fn legacy_rules(&self, _shared: &str, generated: &[String]) -> Vec<String> {
         if *self == Self::Merged {
-            return Vec::new();
+            // The part of rules for one project is not a page rule: it stays.
+            return match wenlan_core::skill_grow::split_space_part(generated).1 {
+                Some(part) => vec![wenlan_core::skill_grow::space_part_entry(part)],
+                None => Vec::new(),
+            };
         }
         generated.to_vec()
     }
