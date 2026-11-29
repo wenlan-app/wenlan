@@ -50,13 +50,14 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
         if (action !== "dismiss") {
           const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
           if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
-          const changed = result.delivery.files;
+          // One entry per destination folder: the same line for each tool reads as a repeat.
+          const lines = [...new Set(result.delivery.files.map(({ before, after }) => {
+            const message = rulesSetupMessage(t, !before ? "create_copy" : !after ? "remove_copy" : "replace_copy");
+            return before?.permissions !== after?.permissions
+              ? `${message} · ${[before?.permissions, after?.permissions].filter(Boolean).join(" → ")}` : message;
+          }))];
           details = <ul className="rules-setup-files">
-            {changed.map(({ before, after }, index) => (
-              <li key={index}>{rulesSetupMessage(t, !before ? "create_copy" : !after ? "remove_copy" : "replace_copy")}
-                {before?.permissions !== after?.permissions && <> · {[before?.permissions, after?.permissions].filter(Boolean).join(" → ")}</>}
-              </li>
-            ))}
+            {lines.map((line) => <li key={line}>{line}</li>)}
             {result.delivery.cleared_overrides?.map((tool) => <li key={tool}>{rulesSetupName(tool)}</li>)}
           </ul>;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });

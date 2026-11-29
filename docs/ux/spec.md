@@ -2285,6 +2285,7 @@ and wait for evidence that people need them.
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
   `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_skill_confirm_names_each_kind_of_change_once`,
   `ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
   `ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged`,
