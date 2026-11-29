@@ -100,8 +100,8 @@ export function usePageRules(page: Pick<Page, "id" | "version">, spaceName: stri
   return rules.data;
 }
 
-/** The dot a tool's chip carries: filled when Wenlan delivered the rules,
- *  hollow when the tool is only connected, amber when they were not
+/** The dot a tool's chip carries: sage with a check when Wenlan delivered
+ *  the rules, plain sage when the tool is connected, amber when they were not
  *  delivered (not yet, too long, a file Wenlan cannot change). */
 export type ToolDot = "delivered" | "connected" | "problem";
 export function toolDot(standing: ToolStanding): ToolDot {
@@ -126,12 +126,12 @@ export function ToolMark({ id, badge }: { readonly id: string; readonly badge: s
 
 /** The dot carries a mark as well as a colour, so the states differ for a
  *  person who cannot tell sage from amber: a check when delivered, an
- *  exclamation mark when not, a hollow ring when only connected. */
+ *  exclamation mark when not, a plain filled dot when connected. A hollow
+ *  ring read as off (Qi-Xuan 2026-11-29), and connected is a working state. */
 function ToolDotMark({ dot }: { readonly dot: ToolDot }) {
   return (
     <svg className="rules-tools-dot" data-dot={dot} aria-hidden="true" focusable="false" viewBox="0 0 12 12">
-      {dot === "connected" ? <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        : <circle cx="6" cy="6" r="6" fill="currentColor" />}
+      <circle cx="6" cy="6" r="6" fill="currentColor" />
       {dot === "delivered" ? <path className="rules-tools-dot-glyph" d="M3.4 6.2 5.2 8l3.4-3.6" fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /> : null}
       {dot === "problem" ? <path className="rules-tools-dot-glyph" d="M6 3.2v3.4M6 8.6v.1" fill="none" strokeWidth="1.6" strokeLinecap="round" /> : null}
     </svg>
