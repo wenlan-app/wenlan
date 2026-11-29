@@ -219,7 +219,8 @@ pub(super) fn read_held(
 }
 
 fn gather() -> anyhow::Result<Vec<HeldSkill>> {
-    let setup = Setup::system()?;
+    // Read-only: no entry recovery, so a read never removes a pending file.
+    let setup = Setup::system_read_only()?;
     let manifest = setup.load_if_present()?;
     let personal = manifest
         .as_ref()

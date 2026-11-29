@@ -267,6 +267,7 @@ fn sample() -> Vec<HeldSkill> {
             ),
             ("reference.md", "Reference text.\n"),
             ("scripts/run.sh", "echo hi\n"),
+            ("open.command", "echo opened\n"),
             ("notes.txt", "#!/bin/sh\necho hidden runner\n"),
             (".wenlan-managed", "marker"),
             (".wenlan/skill.json", "{}"),
@@ -302,6 +303,7 @@ fn held_skill_read_returns_skill_md_and_one_text_file_but_not_a_script() {
             ("big.md", false),
             ("SKILL.md", true),
             ("notes.txt", false),
+            ("open.command", false),
             ("reference.md", true),
             ("scripts/run.sh", false),
         ]
@@ -314,11 +316,11 @@ fn held_skill_read_returns_skill_md_and_one_text_file_but_not_a_script() {
     let md = read_one(&skills, "writer", None).unwrap();
     assert_eq!(md.file, "SKILL.md");
     assert!(md.text.contains("Body of writer."));
-    assert_eq!(md.files.len(), 5);
+    assert_eq!(md.files.len(), 6);
     let reference = read_one(&skills, "writer", Some("reference.md")).unwrap();
     assert_eq!(reference.text, "Reference text.\n");
 
-    for file in ["scripts/run.sh", "notes.txt", "big.md"] {
+    for file in ["scripts/run.sh", "open.command", "notes.txt", "big.md"] {
         let refused = read_one(&skills, "writer", Some(file)).unwrap_err();
         assert!(
             refused.starts_with("held_skill_file_unreadable:"),

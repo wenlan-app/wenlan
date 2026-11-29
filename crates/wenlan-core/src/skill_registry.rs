@@ -607,7 +607,7 @@ pub async fn fetch_skill(
 
 const SCRIPT_EXTENSIONS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "php", "ps1", "psm1",
-    "bat", "cmd", "go", "rs", "lua", "exe", "dll", "so", "dylib", "jar", "wasm",
+    "bat", "cmd", "command", "go", "rs", "lua", "exe", "dll", "so", "dylib", "jar", "wasm",
 ];
 
 /// Files that can run on the person's computer, which Wenlan never runs.
