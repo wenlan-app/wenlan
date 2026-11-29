@@ -115,7 +115,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
         </button>
         {status.adopted && syncNeeded && <Button type="button" size="sm" disabled={busy}
           onClick={() => void run(syncRulesSetup, t("rulesSetup.syncDone"))}>{t("rulesSetup.sync")}</Button>}
-        <OverflowMenu className="rules-setup-more" label={t("rulesSetup.moreActions")} disabled={busy} items={menu} />
+        <OverflowMenu className="rules-setup-more" label={t(onSkills ? "rulesSetup.moreSkillsActions" : "rulesSetup.moreActions")} disabled={busy} items={menu} />
       </div>
       {showTools && <div className="rules-setup-tools-detail">
         <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={count} onReview={() => setShowReview(true)} />

@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
+# Builds nothing: it runs the binaries already in this checkout's target dir.
+#
+#   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
+#   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
+#
+# The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR and CODEX_HOME
+# inside the copy, its own port and WENLAN_NO_AUTOSTART=1. It is
+# stopped again unless /api/health's data root and /api/knowledge/path are both
+# inside the copy. It runs detached, so it outlives the shell that started it.
+#
+# The env file it writes (<copy>/scratch.env) is what any CLI, MCP or AI-tool
+# run against the copy must source. wenlan-mcp ignores the environment for its
+# daemon address: always pass --origin-url "$WENLAN_HOST", or it talks to the
+# real app on 7878.
+set -euo pipefail
+
+COPY="${1:-}"
+[[ -n "$COPY" && -d "$COPY/data" && -d "$COPY/ai-tools/home" ]] || {
+  echo "usage: $0 <copy dir made by real-data-copy.sh> [--port N|--stop]" >&2; exit 2; }
+COPY="$(cd "$COPY" && pwd -P)"
+shift
+PORT=17931
+STOP=0
+while (($#)); do
+  case "$1" in
+    --port) PORT="$2"; shift 2 ;;
+    --stop) STOP=1; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+STATE="$COPY/daemon"
+PIDFILE="$STATE/wenlan-server.pid"
+mkdir -p "$STATE"
+
+pid_alive() { kill -0 "$1" 2>/dev/null; }
+
+if ((STOP)); then
+  [[ -f "$PIDFILE" ]] || { echo "no recorded daemon for $COPY"; exit 0; }
+  pid="$(cat "$PIDFILE")"
+  if pid_alive "$pid"; then
+    kill "$pid"
+    for _ in $(seq 1 60); do pid_alive "$pid" || break; sleep 0.5; done
+    pid_alive "$pid" && { echo "pid $pid did not exit" >&2; exit 1; }
+  fi
+  rm -f "$PIDFILE"; echo "stopped pid $pid"; exit 0
+fi
+
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
+TARGET="${CARGO_TARGET_DIR:-$REPO/target}/debug"
+for bin in wenlan-server wenlan-mcp wenlan; do
+  [[ -x "$TARGET/$bin" ]] || { echo "missing $TARGET/$bin: build first (cargo build -p wenlan-server -p wenlan-mcp -p wenlan)" >&2; exit 1; }
+done
+
+if [[ -f "$PIDFILE" ]] && pid_alive "$(cat "$PIDFILE")"; then
+  echo "a daemon for this copy is already running (pid $(cat "$PIDFILE"))" >&2; exit 1
+fi
+if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
+  echo "port $PORT already answers: pick another with --port" >&2; exit 1
+fi
+
+FAKE_HOME="$COPY/ai-tools/home"
+DATA="$COPY/data"
+HOST="http://127.0.0.1:$PORT"
+cat >"$COPY/scratch.env" <<EOF
+# source this before any CLI, MCP or AI-tool run against the copy
+export HOME="$FAKE_HOME"
+export WENLAN_DATA_DIR="$DATA"
+export WENLAN_DEV_STATE_DIR="$COPY"
+# No CLAUDE_CONFIG_DIR: with it set, Claude Code looks for a login under another
+# keychain name and reports "Not logged in". HOME alone points it at the copy.
+export CODEX_HOME="$FAKE_HOME/.codex"
+export WENLAN_PORT="$PORT"
+export WENLAN_HOST="$HOST"
+export WENLAN_NO_AUTOSTART=1
+export WENLAN_BIN="$TARGET"
+unset WENLAN_SESSION
+EOF
+# An MCP config a Claude run can pass with --mcp-config --strict-mcp-config.
+cat >"$COPY/scratch-mcp.json" <<EOF
+{"mcpServers":{"wenlan":{"command":"$TARGET/wenlan-mcp","args":["--origin-url","$HOST"]}}}
+EOF
+
+LOG="$STATE/wenlan-server.log"
+# Double fork + setsid: the daemon must not die with this shell's session.
+python3 - "$TARGET/wenlan-server" "$LOG" "$PIDFILE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY'
+import os, sys
+server, log, pidfile, home, data, state, port = sys.argv[1:]
+env = {k: v for k, v in os.environ.items() if not k.startswith("WENLAN_")}
+env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
+           CODEX_HOME=os.path.join(home, ".codex"),
+           WENLAN_PORT=port, WENLAN_NO_AUTOSTART="1")
+if os.fork():
+    os.wait(); sys.exit(0)  # first child writes the pid file before exiting
+os.setsid()
+pid = os.fork()
+if pid:
+    open(pidfile, "w").write(str(pid)); os._exit(0)
+fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+os.dup2(fd, 1); os.dup2(fd, 2)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+os.chdir(state)
+os.execve(server, [server], env)
+PY
+
+pid="$(cat "$PIDFILE")"
+echo "started wenlan-server pid $pid on $HOST (log: $LOG)"
+ok=0
+for _ in $(seq 1 240); do
+  pid_alive "$pid" || { echo "daemon exited during start; last log lines:" >&2; tail -20 "$LOG" >&2; rm -f "$PIDFILE"; exit 1; }
+  if curl -fsS -m 2 "$HOST/api/health" >/dev/null 2>&1; then ok=1; break; fi
+  sleep 1
+done
+((ok)) || { echo "no health answer after 240 s; stopping" >&2; kill "$pid"; exit 1; }
+
+refuse() { echo "REFUSING: $1; stopping pid $pid" >&2; kill "$pid"; rm -f "$PIDFILE"; exit 1; }
+inside() { python3 -c 'import os,sys; a,b=map(os.path.realpath,sys.argv[1:]); sys.exit(0 if a==b or a.startswith(b+os.sep) else 1)' "$1" "$2"; }
+health="$(curl -fsS -m 5 "$HOST/api/health")"
+kpath="$(curl -fsS -m 5 "$HOST/api/knowledge/path")"
+root="$(printf '%s' "$health" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("data_root") or "")')"
+pages="$(printf '%s' "$kpath" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")')"
+[[ -n "$root" ]] || refuse "daemon did not report its data root"
+[[ -n "$pages" ]] || refuse "daemon did not report its pages folder"
+inside "$root" "$COPY" || refuse "data root $root is outside the copy"
+inside "$pages" "$COPY" || refuse "pages folder $pages is outside the copy"
+echo "verified: data root $root"
+echo "verified: pages     $pages"
+echo "env file: $COPY/scratch.env   (source it before any CLI or AI-tool run)"
+echo "mcp file: $COPY/scratch-mcp.json"
+echo "stop:     $0 $COPY --stop"
