@@ -4,11 +4,13 @@ import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
-export function RulesSetupDiff({ diff, codes = [], skipBlank = false }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide }: {
   readonly diff: string;
   readonly codes?: string[];
   /** Leave out added or removed lines with no text, which show as a bare + or −. */
   readonly skipBlank?: boolean;
+  /** Leave out changed lines whose text matches, such as fields the card already shows. */
+  readonly hide?: RegExp;
 }) {
   const { t } = useTranslation();
   const lines = diff.split("\n");
@@ -36,7 +38,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false }: {
         newlineMarkers++;
       } else if (remaining > 0 && (next.startsWith("+") || next.startsWith("-"))) {
         remaining--;
-        if (skipBlank && !next.slice(1).trim()) {
+        if ((skipBlank && !next.slice(1).trim()) || hide?.test(next.slice(1))) {
           index++;
           continue;
         }

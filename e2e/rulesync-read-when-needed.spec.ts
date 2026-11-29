@@ -41,11 +41,11 @@ for (const locale of locales) {
     await banner.getByRole("button", { name: t.rulesSetup.banner.review }).click();
     const cards = directory.getByRole("article");
     await expect(cards).toHaveCount(3);
-    await expect(cards.nth(0).getByRole("heading", { level: 3 })).toContainText("Before opening a pull request");
-    await expect(cards.nth(1)).toContainText(t.rulesSetup.removeRule);
-    await expect(cards.nth(2).getByRole("heading", { level: 2 })).toHaveText(t.rulesSetup.readWhenNeededEdited);
-    await expect(cards.nth(2)).toContainText("Before writing release notes");
+    await expect(cards.nth(0).getByRole("heading", { level: 2 })).toContainText("Before opening a pull request");
+    await expect(cards.nth(1).getByRole("button", { name: t.rulesSetup.removeRule })).toBeVisible();
+    await expect(cards.nth(2).getByRole("heading", { level: 2 })).toContainText("Before writing release notes");
     await expect(cards.nth(2)).toContainText(t.rulesSetup.readWhenNeededAllTools);
+    await expect(cards.nth(0)).not.toContainText("Only:");
     await expect(cards.nth(0)).not.toContainText("codexcli");
     await expect(cards.nth(0).locator(".rules-setup-diff > div").filter({ hasText: /^[+−] $/u })).toHaveCount(0);
     if (shots) {

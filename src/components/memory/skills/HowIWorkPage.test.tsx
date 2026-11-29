@@ -227,7 +227,7 @@ describe("How-I-work page", () => {
       ["Claude Code", null, "connected, rules delivered"],
       ["OpenCode", null, "connected, rules delivered"],
       ["Cursor", null, "connected"],
-      ["ChatGPT · Codex", "problem", "connected, not delivered yet"],
+      ["Codex", "problem", "connected, not delivered yet"],
       ["Antigravity", "problem", "connected, too long to deliver"],
       ["Gemini CLI", "problem", "connected, file can’t be changed"],
     ]));
@@ -245,7 +245,7 @@ describe("How-I-work page", () => {
     api.delivery.mockResolvedValue(everyState);
     const onlyConnected = [
       ["Claude Code", null, "connected"], ["Cursor", null, "connected"], ["OpenCode", null, "connected"],
-      ["ChatGPT · Codex", "problem", "connected, not delivered yet"], ["Antigravity", "problem", "connected, too long to deliver"],
+      ["Codex", "problem", "connected, not delivered yet"], ["Antigravity", "problem", "connected, too long to deliver"],
       ["Gemini CLI", "problem", "connected, file can’t be changed"],
     ];
     // Rules for this Space only: none of them is in any tool's file.
