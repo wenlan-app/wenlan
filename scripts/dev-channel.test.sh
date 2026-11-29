@@ -71,12 +71,13 @@ EOF
   cat >"$fb/lsof" <<EOF
 #!/usr/bin/env bash
 if printf '%s\n' "\$@" | grep -qx -- -p; then
-  pid=\$(printf '%s\n' "\$@" | sed -n '/^-p\$/{n;p;}')
-  case "\$pid" in
-    7878) echo "p7878"; echo "n$root/home/Library/Application Support/wenlan/memory.db" ;;
-    5555) echo "p5555"; echo "n/tmp/wl-film/data/memory.db" ;;
-    *) exit 1 ;;
-  esac
+  pids=\$(printf '%s\n' "\$@" | sed -n '/^-p\$/{n;p;}' | tr , ' ')
+  for pid in \$pids; do
+    case "\$pid" in
+      7878) echo "p7878"; echo "n$root/home/Library/Application Support/wenlan/memory.db" ;;
+      5555) echo "p5555"; echo "n/tmp/wl-film/data/memory.db" ;;
+    esac
+  done
   exit 0
 fi
 port=\$(printf '%s\n' "\$@" | sed -n 's/^-iTCP:\([0-9]*\)$/\1/p')
@@ -144,7 +145,12 @@ case "\\\$1 \\\$2" in
   "background on")
     if grep -qx \$short "$st/broken" 2>/dev/null; then
       [ -f "$st/foreign" ] && serve 7878 0.22.9 $STABLE_EXE
-      if [ -f "$st/damage" ]; then echo damaged >"$root/home/Library/Application Support/wenlan/memory.db"; rm -f "$st/damage"; fi
+      if [ -f "$st/damage" ]; then
+        echo damaged >"$root/home/Library/Application Support/wenlan/memory.db"
+        mkdir -p "$root/home/Library/Application Support/wenlan/outbox"
+        echo queued >"$root/home/Library/Application Support/wenlan/outbox/q1"
+        rm -f "$st/damage"
+      fi
       exit 1
     fi
     serve 7878 \$v "\\\$here/wenlan-server" ;;
@@ -232,6 +238,8 @@ touch "$root/state/damage"
 rc=0; run "$root" update --force >/dev/null 2>&1 || rc=$?
 check "double failure exits non-zero" '[ "$rc" -ne 0 ]'
 check "double failure restores the data from before the swap" '[ "$(db "$root")" = "written by main" ]'
+check "double failure carries over writes queued while the daemon was down" \
+  '[ -f "$root/home/Library/Application Support/wenlan/outbox/q1" ]'
 check "double failure keeps the damaged data aside" 'grep -q damaged "$(dev "$root")"/broken-*/data/memory.db'
 
 # 6. The live build itself fails when taken back: falls back to previous.

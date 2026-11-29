@@ -129,16 +129,19 @@ real_server_running() {
   out=$(pgrep -x wenlan-server 2>&1) || rc=$?
   if [[ $rc -eq 1 && -z $out ]]; then return 1; fi
   [[ $rc -eq 0 ]] || return 2
-  for pid in $out; do
-    [[ $pid =~ ^[0-9]+$ ]] || return 2
-    frc=0; files=$(lsof -w -a -p "$pid" -Fn 2>&1) || frc=$?
-    if [[ $frc -ne 0 ]]; then
-      # Gone since pgrep is the only other answer.
-      ps -p "$pid" >/dev/null 2>&1 && return 2
-      continue
-    fi
-    if printf '%s\n' "$files" | grep -qF "n$DATA_ROOT/"; then return 0; fi
-  done
+  for pid in $out; do [[ $pid =~ ^[0-9]+$ ]] || return 2; done
+  # One lsof call for all of them (there can be dozens of test daemons).
+  frc=0; files=$(lsof -w -a -p "$(printf '%s\n' $out | paste -sd, -)" -Fn 2>/dev/null) || frc=$?
+  if printf '%s\n' "$files" | grep -qF "n$DATA_ROOT/"; then return 0; fi
+  if [[ $frc -ne 0 ]]; then
+    # A non-zero status is fine only when some listed process has exited
+    # since pgrep; a live one we could not read is "could not measure".
+    for pid in $out; do
+      if ps -p "$pid" >/dev/null 2>&1 && ! printf '%s\n' "$files" | grep -qx "p$pid"; then
+        return 2
+      fi
+    done
+  fi
   return 1
 }
 
@@ -279,27 +282,36 @@ backup_data() {
   echo "$dest"
 }
 
-# Puts one folder back from the backup. On a failed copy the current folder
-# is moved back, so the person is never left without one.
-restore_one() {
-  local from=$1 to=$2 aside=$3
-  [[ -d $from ]] || return 0
-  if [[ -d $to ]]; then mv "$to" "$aside" || return 1; fi
-  if ! clone_dir "$from" "$to"; then
-    rm -rf "$to"
-    if [[ -d $aside ]]; then mv "$aside" "$to"; fi
-    return 1
-  fi
-}
-
+# Puts the backup back. Every folder is first copied next to its target;
+# only when all copies succeeded are the current folders moved aside and the
+# copies moved in, so a failed copy changes nothing. Writes that CLI and MCP
+# queued in the outbox while the daemon was down are carried over.
 restore_backup() {
-  local src=$1 aside
+  local src=$1 aside i from to
+  local froms=() tos=() names=()
+  if [[ -d $src/data ]]; then froms+=("$src/data"); tos+=("$DATA_ROOT"); names+=(data); fi
+  if [[ -d $src/home-wenlan ]]; then froms+=("$src/home-wenlan"); tos+=("$HOME_STATE"); names+=(home-wenlan); fi
+  if [[ -f $src/pages.path && -d $src/pages ]]; then froms+=("$src/pages"); tos+=("$(cat "$src/pages.path")"); names+=(pages); fi
+  [[ ${#froms[@]} -gt 0 ]] || return 1
+  for i in "${!froms[@]}"; do
+    rm -rf "${tos[$i]}.restoring"
+    if ! clone_dir "${froms[$i]}" "${tos[$i]}.restoring"; then
+      for i in "${!tos[@]}"; do rm -rf "${tos[$i]}.restoring"; done
+      return 1
+    fi
+  done
   aside="$DEV_ROOT/broken-$(date '+%Y%m%d-%H%M%S')"
   mkdir -p "$aside"
-  restore_one "$src/data" "$DATA_ROOT" "$aside/data" || return 1
-  restore_one "$src/home-wenlan" "$HOME_STATE" "$aside/home-wenlan" || return 1
-  if [[ -f $src/pages.path && -d $src/pages ]]; then
-    restore_one "$src/pages" "$(cat "$src/pages.path")" "$aside/pages" || return 1
+  for i in "${!tos[@]}"; do
+    to=${tos[$i]}
+    if [[ -d $to ]]; then mv "$to" "$aside/${names[$i]}"; fi
+    mv "$to.restoring" "$to"
+  done
+  # Carry over queued writes newer than the backup.
+  if [[ -d $aside/data/outbox && -d $src/data ]]; then
+    mkdir -p "$DATA_ROOT/outbox"
+    find "$aside/data/outbox" -type f -newer "$src/data" -exec cp -p {} "$DATA_ROOT/outbox/" \; 2>/dev/null \
+      || say "could not carry over queued writes; they are in $aside"
   fi
   say "restored data from $src (broken data kept in $aside)"
 }
@@ -387,6 +399,13 @@ cmd_update() {
     say "live on main $short"
     notify "Now on main: $what"
     prune_builds "$short" "$(link_name previous)"
+    # The watcher runs an installed copy of this script; keep it on main's.
+    if [[ -f $SRC/scripts/dev-channel.sh && -f $DEV_ROOT/dev-channel.sh ]] \
+      && ! cmp -s "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh"; then
+      cp -f "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.new" \
+        && mv -f "$DEV_ROOT/dev-channel.sh.new" "$DEV_ROOT/dev-channel.sh" \
+        && say "watcher script updated from main"
+    fi
     return 0
   fi
 
@@ -416,14 +435,15 @@ cmd_update() {
   fi
   if ! restore_backup "$backup"; then
     start_live_again "$back"
-    die "main $short failed and the backup could not be put back; your data is unchanged and $backup is intact"
+    die "main $short failed and the backup could not be copied back; nothing was moved and $backup is intact"
   fi
   if [[ -n $back && -d $BUILDS/$back ]]; then
     start_from "$BUILDS/$back"
     ln -sfn "$BUILDS/$back" "$BUILDS/current"
     wait_served_by "$BUILDS/$back/wenlan-server" \
-      || { stable_restore_files; die "main $short failed; data restored, but $back would not start either, so stable was put back"; }
+      || { rm -f "$BUILDS/current"; stable_restore_files; die "main $short failed; data restored, but $back would not start either, so stable was put back"; }
   else
+    rm -f "$BUILDS/current"
     stable_restore_files
   fi
   die "main $short failed its health check; data restored from the backup taken just before"
