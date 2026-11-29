@@ -41,6 +41,17 @@ describe("TeamJoinedPage", () => {
     expect(screen.queryByText("secret words")).not.toBeInTheDocument();
   });
 
+  it("UX-TEAM-MEMBER-5: hides the Citations heading when the page cites nothing", async () => {
+    vi.mocked(teamJoinedPage).mockResolvedValue({
+      state: "ready",
+      page: { id: "p1", title: "How we release", body: "Tag, then release.", space: null, published_by: { id: "person-1", name: "Alex", owner: true }, published_at: "2026-11-26T12:00:00Z", read_only: true },
+      sources: { page_id: "p1", sources: [] },
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "How we release" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Citations" })).not.toBeInTheDocument();
+  });
+
   it("UX-TEAM-MEMBER-3: uses the plain unreachable state and retry without exposing transport details", async () => {
     vi.mocked(teamJoinedPage).mockResolvedValue({ state: "unreachable", reason: "can't reach the team server: https://secret.example/api/t1" });
     renderPage();

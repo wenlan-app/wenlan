@@ -781,3 +781,116 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn resending_the_same_original_revises_the_team_copy_and_unchanged_sends_nothing() {
+    use wenlan_types::team_library::{
+        TeamItemKind, TeamOriginal, TeamPublication, TeamTerminalAction, TeamTerminalReply,
+    };
+    let (f, _) = profiles().await;
+    let local = wenlan_core::db::MemoryDB::new(
+        &f._dir.path().join("host"),
+        Arc::new(wenlan_core::events::NoopEmitter),
+    )
+    .await
+    .unwrap();
+    seed(&local, "host-release-id", "how we release").await;
+    let owner = team::ensure_owner(&f.state.team_path, "Host").unwrap();
+    let host = f.state.library.as_ref().unwrap();
+    let detail = local
+        .get_memory_detail("host-release-id")
+        .await
+        .unwrap()
+        .unwrap();
+    let original = TeamOriginal {
+        kind: TeamItemKind::Memory,
+        id: detail.source_id,
+        revision: detail.version,
+    };
+    let send = |body: &'static str| {
+        let original = original.clone();
+        let local = &local;
+        let state = &f.state;
+        async move {
+            let draft: TeamPublication = serde_json::from_value(
+                json!({"kind":"memory","title":"How we release","body":body}),
+            )
+            .unwrap();
+            let TeamTerminalReply::Preview { preview } = library::terminal_action(
+                host,
+                state,
+                local,
+                TeamTerminalAction::Preview {
+                    draft,
+                    originals: vec![original],
+                },
+            )
+            .await
+            .unwrap() else {
+                panic!("expected a preview");
+            };
+            let TeamTerminalReply::Published { receipt } = library::terminal_action(
+                host,
+                state,
+                local,
+                TeamTerminalAction::Publish {
+                    preview_id: preview.id.clone(),
+                },
+            )
+            .await
+            .unwrap() else {
+                panic!("expected a receipt");
+            };
+            (preview, receipt)
+        }
+    };
+    let copies = || {
+        host.library
+            .reader(&owner.id, None)
+            .unwrap()
+            .recall(None, "release", 20)
+            .memories
+    };
+
+    let (first, receipt) = send("Tag, then run the release workflow.").await;
+    assert!(!first.unchanged);
+    assert_eq!(first.draft.item_id, None);
+    let first_time = host
+        .library
+        .current(&receipt.item_id)
+        .unwrap()
+        .unwrap()
+        .published_at;
+
+    // Unchanged: the review says so and publishing writes no new version.
+    let (again, same) = send("Tag, then run the release workflow.").await;
+    assert!(again.unchanged);
+    assert_eq!(
+        again.draft.item_id.as_deref(),
+        Some(receipt.item_id.as_str())
+    );
+    assert_eq!(
+        (same.item_id.as_str(), same.revision),
+        (receipt.item_id.as_str(), 1)
+    );
+    assert_eq!(copies().len(), 1, "a re-send must never add a second copy");
+
+    // Changed: the same team item gets revision 2 and the new send time.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (edited, revised) = send("Tag, wait for CI, then run the release workflow.").await;
+    assert!(!edited.unchanged);
+    assert_eq!(
+        (revised.item_id.as_str(), revised.revision),
+        (receipt.item_id.as_str(), 2)
+    );
+    let listed = copies();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        listed[0].body,
+        "Tag, wait for CI, then run the release workflow."
+    );
+    assert!(
+        listed[0].published_at > first_time,
+        "{listed:?} vs {first_time:?}"
+    );
+}

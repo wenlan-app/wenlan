@@ -62,18 +62,20 @@ export function TeamJoinedPage({
           <div className="page-detail-prose team-joined-page-prose" data-testid="team-joined-page-body">
             <ContentRenderer content={withoutLeadingTitleH1(result.page.body, result.page.title)} variant="detail" preserveMarkdown />
           </div>
-          <section className="team-joined-citations" aria-labelledby="team-joined-citations-title">
-            <h2 id="team-joined-citations-title" className="note-info-section-heading">{t("team.joinedCitations")}</h2>
-            <ul>
-              {result.sources.sources.map((source, index) => (
-                <li key={`${source.kind}-${index}`}>
-                  {source.kind === "private_source"
-                    ? t("team.joinedPrivateSource")
-                    : (source as TeamPageMemoryCitation).memory.title}
-                </li>
-              ))}
-            </ul>
-          </section>
+          {result.sources.sources.length > 0 ? (
+            <section className="team-joined-citations" aria-labelledby="team-joined-citations-title">
+              <h2 id="team-joined-citations-title" className="note-info-section-heading">{t("team.joinedCitations")}</h2>
+              <ul>
+                {result.sources.sources.map((source, index) => (
+                  <li key={`${source.kind}-${index}`}>
+                    {source.kind === "private_source"
+                      ? t("team.joinedPrivateSource")
+                      : (source as TeamPageMemoryCitation).memory.title}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </>
       ) : null}
     </DetailReadingFrame>
