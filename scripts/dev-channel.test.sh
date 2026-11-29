@@ -45,7 +45,7 @@ EOF
 #!/usr/bin/env bash
 echo Darwin
 EOF
-  for t in osascript sleep pnpm; do
+  for t in osascript sleep pnpm node; do
     printf '#!/usr/bin/env bash\necho "$*" >>"%s/%s.log"\nexit 0\n' "$st" "$t" >"$fb/$t"
   done
   cat >"$fb/launchctl" <<EOF
@@ -66,8 +66,19 @@ EOF
 "$@"
 EOF
   # lsof -t prints the "pid" of a listener: the port number itself.
+  # lsof -p <pid> -Fn lists open files: the real daemon (pid 7878) holds the
+  # real database; pid 5555 is an isolated test daemon on its own folder.
   cat >"$fb/lsof" <<EOF
 #!/usr/bin/env bash
+if printf '%s\n' "\$@" | grep -qx -- -p; then
+  pid=\$(printf '%s\n' "\$@" | sed -n '/^-p\$/{n;p;}')
+  case "\$pid" in
+    7878) echo "p7878"; echo "n$root/home/Library/Application Support/wenlan/memory.db" ;;
+    5555) echo "p5555"; echo "n/tmp/wl-film/data/memory.db" ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
 port=\$(printf '%s\n' "\$@" | sed -n 's/^-iTCP:\([0-9]*\)$/\1/p')
 [ -s "$st/\$port" ] || exit 1
 echo "\$port"
@@ -79,14 +90,18 @@ if [ "\$1" = -p ] && [ -s "$st/\$2.exe" ]; then
   [ "\${3:-}" = -o ] && cat "$st/\$2.exe"
   exit 0
 fi
+[ "\$1" = -p ] && [ "\$2" = 5555 ] && [ -f "$st/other-daemon" ] && exit 0
 exec /bin/ps "\$@"
 EOF
   # pgrep -x wenlan-server: running while the port is served; `sticky` keeps
   # a process alive after `background off` (a job that will not stop).
   cat >"$fb/pgrep" <<EOF
 #!/usr/bin/env bash
-if [ -s "$st/7878" ] || [ -f "$st/sticky" ]; then echo 7878; exit 0; fi
-exit 1
+out=""
+[ -f "$st/other-daemon" ] && out="5555"
+if [ -s "$st/7878" ] || [ -f "$st/sticky" ]; then out="\$out 7878"; fi
+[ -n "\$out" ] || exit 1
+printf '%s\n' \$out
 EOF
   cat >"$fb/git" <<EOF
 #!/usr/bin/env bash
@@ -256,6 +271,21 @@ check "a daemon that will not stop blocks the swap" \
   'grep -q "still running on your data" "$root/out" && [ "$(nbackups "$root")" = "$before" ]'
 rm -f "$root/state/sticky"
 
+# 8b. Isolated test daemons on other data folders do not block the swap.
+root=$(make_fixture other_daemons)
+echo aaaaaaaa11 >"$root/state/main_sha"
+touch "$root/state/other-daemon"
+run "$root" install >/dev/null 2>&1 || true
+check "a test daemon on another folder does not block the swap" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
+
+# 8c. Main's head failed before; the app takes the service: it is taken back.
+echo bbbbbbbb22 >"$root/state/main_sha"
+touch "$(dev "$root")/failed-bbbbbbbb"
+PATH="$root/fake-bin:$PATH" serve 7878 "$VERSION" "$STABLE_EXE"
+run "$root" update >/dev/null 2>&1 || true
+check "with a failed head, the live build is still taken back" \
+  '[ "$(served_by "$root")" = "$(dev "$root")/builds/aaaaaaaa/wenlan-server" ]'
+
 # 9. A release-tag build reports a bare version and is still healthy.
 root=$(make_fixture tagged)
 echo aaaaaaaa11 >"$root/state/main_sha"
@@ -308,9 +338,12 @@ check "real service untouched by try" '[ "$(served_by "$root")" = "$STABLE_EXE" 
 root=$(make_fixture try_link)
 mv "$root/home/.wenlan/pages" "$root/elsewhere-pages"
 ln -s "$root/elsewhere-pages" "$root/home/.wenlan/pages"
+echo real >"$root/elsewhere-pages/inner-target"
+ln -s "$root/elsewhere-pages/inner-target" "$root/elsewhere-pages/inner"
 echo ffffffff66 >"$root/state/pr_sha"
 run "$root" try 43 >/dev/null 2>&1 || true
 copied="$(dev "$root")/pr/43/home/Library/Application Support/wenlan/pages"
+check "links inside the copied pages are left out" '[ ! -e "$copied/inner" ] && [ -f "$root/elsewhere-pages/inner-target" ]'
 check "a symlinked pages folder is copied as files" '[ -d "$copied" ] && [ ! -L "$copied" ] && [ -f "$copied/one.md" ]'
 
 if [ "$failures" -ne 0 ]; then

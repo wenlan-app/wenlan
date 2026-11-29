@@ -101,27 +101,43 @@ health_data_root() {
 # measure. lsof's status 1 means both "no match" and "error", so stderr is
 # merged and only silence-with-1 counts as nothing listening.
 listener_exe() {
-  local port=${1:-$PORT} out rc=0 pid
+  local port=${1:-$PORT} out rc=0 pid exe found=""
   out=$(lsof -w -nP -iTCP:"$port" -sTCP:LISTEN -t 2>&1) || rc=$?
   if [[ $rc -eq 1 && -z $out ]]; then return 1; fi
-  if [[ $rc -ne 0 ]] || ! [[ $out =~ ^[0-9]+$ ]]; then return 2; fi
-  pid=$out
-  out=$(ps -p "$pid" -o comm= 2>/dev/null) || return 2
-  [[ -n $out ]] || return 2
-  printf '%s\n' "$out"
+  [[ $rc -eq 0 && -n $out ]] || return 2
+  # Several pids (IPv4 and IPv6, or an inherited socket) are fine when they
+  # are all the same program; anything else is "could not measure".
+  for pid in $out; do
+    [[ $pid =~ ^[0-9]+$ ]] || return 2
+    exe=$(ps -p "$pid" -o comm= 2>/dev/null) || return 2
+    [[ -n $exe ]] || return 2
+    if [[ -z $found ]]; then
+      found=$exe
+    elif [[ $exe != "$found" ]]; then
+      echo "several programs listen on port $port: $(printf '%s ' $out)" >&2
+      return 2
+    fi
+  done
+  printf '%s\n' "$found"
 }
 
-# Tri-state: 0 = a wenlan-server other than a tried PR is running,
-# 1 = none, 2 = could not measure.
+# Tri-state: 0 = a wenlan-server has a file under the real data root open,
+# 1 = none does, 2 = could not measure. Isolated dev and test daemons on
+# their own data folders do not count.
 real_server_running() {
-  local out rc=0 pid pr_pids=""
+  local out rc=0 pid files frc
   out=$(pgrep -x wenlan-server 2>&1) || rc=$?
   if [[ $rc -eq 1 && -z $out ]]; then return 1; fi
   [[ $rc -eq 0 ]] || return 2
-  pr_pids=$(cat "$DEV_ROOT"/pr/*/server.pid 2>/dev/null || true)
   for pid in $out; do
     [[ $pid =~ ^[0-9]+$ ]] || return 2
-    if ! printf '%s\n' $pr_pids | grep -qx "$pid"; then return 0; fi
+    frc=0; files=$(lsof -w -a -p "$pid" -Fn 2>&1) || frc=$?
+    if [[ $frc -ne 0 ]]; then
+      # Gone since pgrep is the only other answer.
+      ps -p "$pid" >/dev/null 2>&1 && return 2
+      continue
+    fi
+    if printf '%s\n' "$files" | grep -qF "n$DATA_ROOT/"; then return 0; fi
   done
   return 1
 }
@@ -171,7 +187,7 @@ ensure_src() {
 
 require_tools() {
   local tool
-  for tool in git pnpm cargo curl lsof pgrep; do
+  for tool in git pnpm node cargo curl lsof pgrep; do
     command -v "$tool" >/dev/null || die "$tool is not on the watcher's PATH; run 'install' again"
   done
 }
@@ -263,22 +279,27 @@ backup_data() {
   echo "$dest"
 }
 
+# Puts one folder back from the backup. On a failed copy the current folder
+# is moved back, so the person is never left without one.
+restore_one() {
+  local from=$1 to=$2 aside=$3
+  [[ -d $from ]] || return 0
+  if [[ -d $to ]]; then mv "$to" "$aside" || return 1; fi
+  if ! clone_dir "$from" "$to"; then
+    rm -rf "$to"
+    if [[ -d $aside ]]; then mv "$aside" "$to"; fi
+    return 1
+  fi
+}
+
 restore_backup() {
-  local src=$1 aside pages
+  local src=$1 aside
   aside="$DEV_ROOT/broken-$(date '+%Y%m%d-%H%M%S')"
   mkdir -p "$aside"
-  if [[ -d $src/data ]]; then
-    if [[ -d $DATA_ROOT ]]; then mv "$DATA_ROOT" "$aside/data"; fi
-    clone_dir "$src/data" "$DATA_ROOT"
-  fi
-  if [[ -d $src/home-wenlan ]]; then
-    if [[ -d $HOME_STATE ]]; then mv "$HOME_STATE" "$aside/home-wenlan"; fi
-    clone_dir "$src/home-wenlan" "$HOME_STATE"
-  fi
+  restore_one "$src/data" "$DATA_ROOT" "$aside/data" || return 1
+  restore_one "$src/home-wenlan" "$HOME_STATE" "$aside/home-wenlan" || return 1
   if [[ -f $src/pages.path && -d $src/pages ]]; then
-    pages=$(cat "$src/pages.path")
-    if [[ -d $pages ]]; then mv "$pages" "$aside/pages"; fi
-    clone_dir "$src/pages" "$pages"
+    restore_one "$src/pages" "$(cat "$src/pages.path")" "$aside/pages" || return 1
   fi
   say "restored data from $src (broken data kept in $aside)"
 }
@@ -313,7 +334,11 @@ cmd_update() {
   live=$(link_name current)
   previous=$(link_name previous)
   if [[ -f $DEV_ROOT/failed-$short && $force != --force ]]; then
-    exit 0
+    # Main's head failed before: do not try it again, but keep the live build
+    # serving (the app or a reboot may have replaced it).
+    [[ -n $live ]] || exit 0
+    short=$live
+    sha=$live
   fi
   if [[ $live == "$short" && $force != --force ]]; then
     # Main has not moved. Take the service back if something replaced it.
@@ -375,7 +400,7 @@ cmd_update() {
   touch "$DEV_ROOT/failed-$short"
   say "main $short did not come up healthy; rolling back"
   rc=0; stop_service "$BUILDS/$short/wenlan" || rc=$?
-  [[ $rc -eq 0 ]] || die "main $short failed and will not stop; data left as is. Run 'stable' or look at $LOG"
+  [[ $rc -eq 0 ]] || die "main $short failed and will not stop; data left as is and Wenlan may be off. Run 'stable' or look at $LOG"
   # The build to go back to: the live one, or the previous one when the live
   # one is the build that just failed.
   local back=$live
@@ -387,12 +412,17 @@ cmd_update() {
       die "main $short failed its health check; back on $back"
     fi
     rc=0; stop_service "$BUILDS/$back/wenlan" || rc=$?
-    [[ $rc -eq 0 ]] || die "neither build stays up and one will not stop; data left as is"
+    [[ $rc -eq 0 ]] || die "neither build stays up and one will not stop; data left as is and Wenlan may be off. Run 'stable'"
   fi
-  restore_backup "$backup"
+  if ! restore_backup "$backup"; then
+    start_live_again "$back"
+    die "main $short failed and the backup could not be put back; your data is unchanged and $backup is intact"
+  fi
   if [[ -n $back && -d $BUILDS/$back ]]; then
     start_from "$BUILDS/$back"
     ln -sfn "$BUILDS/$back" "$BUILDS/current"
+    wait_served_by "$BUILDS/$back/wenlan-server" \
+      || { stable_restore_files; die "main $short failed; data restored, but $back would not start either, so stable was put back"; }
   else
     stable_restore_files
   fi
@@ -449,7 +479,8 @@ stable_restore_files() {
 watcher_path() {
   local tool dir path=""
   for tool in git pnpm node cargo curl lsof pgrep; do
-    dir=$(cd -P "$(dirname "$(command -v "$tool")")" && pwd) || die "cannot find $tool"
+    dir=$(command -v "$tool") || die "cannot find $tool"
+    dir=$(cd -P "$(dirname "$dir")" && pwd) || die "cannot find $tool"
     case "$dir" in *fnm_multishells*) die "$tool comes from a per-shell fnm folder; set a default node version first" ;; esac
     case ":$path:" in *":$dir:"*) ;; *) path="${path:+$path:}$dir" ;; esac
   done
@@ -588,6 +619,13 @@ cmd_try() {
   rm -rf "$data/pages"
   clone_dir "$pages" "$data/pages" || die "could not copy the pages for PR #$n"
   [[ ! -L $data/pages ]] || die "the copied pages folder is a link; refusing"
+  # Links inside the copy would let the PR write through to real files.
+  local links
+  links=$(find "$data/pages" -type l | wc -l | tr -d ' ')
+  if [[ $links != 0 ]]; then
+    find "$data/pages" -type l -exec rm -f {} +
+    say "left out $links linked item(s) from the copy so the PR cannot reach real files"
+  fi
   # Point the copy at the copied pages, and stop it reading or watching any
   # real folder.
   if [[ -f $data/config.json ]]; then
