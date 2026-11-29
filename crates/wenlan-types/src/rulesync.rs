@@ -148,6 +148,9 @@ pub struct RulesSetupNotice {
     /// Tool display names from the catalog, in display order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// The folder the notice is about, when the person has to find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl From<RulesSetupCode> for RulesSetupNotice {
@@ -155,6 +158,7 @@ impl From<RulesSetupCode> for RulesSetupNotice {
         Self {
             code,
             tools: Vec::new(),
+            path: None,
         }
     }
 }
@@ -164,6 +168,7 @@ impl RulesSetupNotice {
         Self {
             code,
             tools: vec![tool.into()],
+            path: None,
         }
     }
 }

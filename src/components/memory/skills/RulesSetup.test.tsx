@@ -489,11 +489,12 @@ describe("setup settings", () => {
   ])("UX-SKILL-32: shows only the unreadable saved rules line in %s", async (locale, line) => {
     await i18n.changeLanguage(locale);
     answers({ ...status, adopted: false, can_adopt: false, can_restore: false, in_sync: false,
-      review_tools: {}, notice_codes: [{ code: "saved_rules_unreadable" }] });
+      review_tools: {}, notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }] });
     mount(<RulesSetupSettings />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(line);
-    expect(alert.textContent).toBe(line);
+    // The folder to move comes right after the sentence.
+    expect(alert.textContent).toBe(`${line}/data/wenlan/rulesync`);
     const section = screen.getByRole("region", { name: i18n.t("rulesSetup.settingsTitle") });
     expect(within(section).queryAllByRole("button")).toHaveLength(0);
     expect(document.querySelector(".rules-setup-line")).toBeNull();

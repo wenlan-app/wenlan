@@ -1213,6 +1213,8 @@ export interface RulesSetupNotice {
   // The daemon can add codes before the app learns their localized copy.
   code: string;
   tools?: string[];
+  /** The folder the notice is about, when the person has to find it. */
+  path?: string;
 }
 
 export interface PullbackCard {

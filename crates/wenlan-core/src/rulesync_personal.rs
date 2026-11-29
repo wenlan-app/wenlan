@@ -1556,6 +1556,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         note_codes.push(RulesSetupNotice {
             code: Code::AddTools,
             tools: adoption.added_tools.clone(),
+            path: None,
         });
         notes.push(format!(
             "Add to the existing setup: {}.",

@@ -13,6 +13,7 @@ export const rulesSetupStates = [
   { id: "readwhenneeded", label: "Read-when-needed rule" },
   { id: "heading", label: "Old How I work heading" },
   { id: "removed", label: "Rule file removed or linked" },
+  { id: "unreadable", label: "Saved rules can't be read" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "restore", label: "Restore" },
@@ -156,6 +157,9 @@ export function createRulesSetupFixture() {
     const adopted = adoptionChanged ?? (state !== "adopt" && state !== "off");
     switch (command) {
       case "rules_setup_status": {
+        if (state === "unreadable") return { enabled: true, adopted: false, can_adopt: false, can_restore: false,
+          in_sync: false, proposals: [], review_tools: {}, tools: [],
+          notice_codes: [{ code: "saved_rules_unreadable", path: "/Users/preview/Library/Application Support/wenlan/rulesync" }] } satisfies RulesSetupStatus;
         const status: RulesSetupStatus = {
           enabled: state !== null && state !== "off",
           adopted,
@@ -179,7 +183,9 @@ export function createRulesSetupFixture() {
         };
         return status;
       }
-      case "rules_setup_personal_overview": return adopted ? {
+      case "rules_setup_personal_overview":
+        if (state === "unreadable") throw new Error("saved rules can't be read");
+        return adopted ? {
         shared: "# AGENTS.md\n\n## Working together\n\n- Act on a clear request and carry it through.\n- Ask only when missing information changes a costly decision.\n\n## Evidence\n\n- Read the source before claiming how it works.\n- Verify the change where it matters.\n",
         tools: [{ tool: "claude-code", text: "\n- Keep replies short.\n" }],
         read_when_needed: [

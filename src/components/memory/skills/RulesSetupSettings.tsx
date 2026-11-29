@@ -95,10 +95,14 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   ];
   const reviewOpen = showReview && !!count;
   // Saved rules that can't be read leave nothing to show or do but start over.
-  if (status.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable")) {
+  const unreadable = status.notice_codes?.find((notice) => notice.code === "saved_rules_unreadable");
+  if (unreadable) {
     return (
       <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
-        <p className="rules-setup-status" role="alert">{rulesSetupMessage(t, "saved_rules_unreadable")}</p>
+        <div className="rules-setup-status rules-setup-blocked" role="alert">
+          <p>{rulesSetupMessage(t, "saved_rules_unreadable")}</p>
+          {unreadable.path && <p><code className="rules-setup-path">{unreadable.path}</code></p>}
+        </div>
       </section>
     );
   }

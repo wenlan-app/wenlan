@@ -594,6 +594,18 @@ describe("rules every tool gets on the Rules page", () => {
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
+  it("UX-SKILL-32: unreadable saved rules show one alert, with no store list or second load error", async () => {
+    active.mockResolvedValue([]);
+    mockRules(new Error("unreadable"), [], {
+      ...synced, adopted: false, in_sync: false, tools: [],
+      notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }],
+    });
+    setup({ section: "rules" });
+    expect(await screen.findByText("/data/wenlan/rulesync")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the rules every tool gets.")).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
+  });
+
   it("does not show the store list on Skills", async () => {
     mockRules();
     setup({ section: "skills" });

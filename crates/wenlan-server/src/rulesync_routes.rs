@@ -916,7 +916,10 @@ impl Setup {
                     storage::SAVED_RULES_UNREADABLE,
                     self.data.display()
                 )],
-                notice_codes: vec![Code::SavedRulesUnreadable.into()],
+                notice_codes: vec![RulesSetupNotice {
+                    path: Some(self.data.display().to_string()),
+                    ..Code::SavedRulesUnreadable.into()
+                }],
                 ..Default::default()
             }),
             status => status,
@@ -16262,7 +16265,10 @@ mod tests {
         let status = f.setup.status().unwrap();
         assert_eq!(
             status.notice_codes,
-            vec![RulesSetupNotice::from(Code::SavedRulesUnreadable)]
+            vec![RulesSetupNotice {
+                path: Some(f.setup.data.display().to_string()),
+                ..Code::SavedRulesUnreadable.into()
+            }]
         );
         assert_eq!(
             status.notes,
