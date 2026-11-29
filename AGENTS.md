@@ -122,8 +122,8 @@ features behind a switch that is off by default. When the maintainer reports a
 merged change as wrong, revert it or fix forward the same day.
 
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
-never update a branch and rerun CI by hand to land it. Queue the Release PR, after the maintainer's yes, alone and
-last, as `docs/RELEASING.md` describes.
+never update a branch and rerun CI by hand to land it. Queue the Release PR alone and
+last, only after the maintainer's yes, as `docs/RELEASING.md` describes.
 
 Removing a worktree also removes its gitignored artifacts. Before cleanup, check for
 the only copy of eval databases, model downloads, or other valuable caches and migrate
