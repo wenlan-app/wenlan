@@ -2401,6 +2401,7 @@ impl Setup {
             return Ok(plan);
         }
         let mut plan = adoption_plan(&adoption)?;
+        wenlan_core::rulesync_personal::shorten_read_when_needed_pointers(&mut plan, &self.home);
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
             && manifest.is_some_and(|manifest| manifest.adopted)

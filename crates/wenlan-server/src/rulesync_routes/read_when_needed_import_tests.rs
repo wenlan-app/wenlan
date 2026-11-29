@@ -7,7 +7,7 @@ use super::super::tests::{
 };
 use super::*;
 use wenlan_core::rulesync_personal::read_when_needed_pointer;
-use wenlan_types::rulesync::AdoptionPlan;
+use wenlan_types::rulesync::{AdoptionPlan, AdoptionReadWhenNeeded};
 
 const PR_POINTER: &str = "Before opening a pull request: read `rules/pr-proof.md`";
 const DEPLOY_POINTER: &str = "- When deploying: read ~/.claude/rules/deploy.md";
@@ -182,6 +182,44 @@ fn ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items() {
     assert!(report.blocked.is_empty(), "{report:?}");
     assert_eq!(f.text(CLAUDE), claude);
     assert_eq!(f.text(CODEX), codex);
+}
+
+#[test]
+fn ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home() {
+    let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[PR_PROOF]);
+    let plan = preview(&f);
+    assert_eq!(
+        plan.read_when_needed,
+        [AdoptionReadWhenNeeded {
+            name: "pr-proof".into(),
+            when: "Before opening a pull request".into(),
+            text: "Show the test output.\n".into(),
+            path: ".wenlan/rules/pr-proof.md".into(),
+        }]
+    );
+    assert!(
+        plan.files
+            .iter()
+            .any(|file| file.path == plan.read_when_needed[0].path),
+        "{plan:?}"
+    );
+    // The preview shows Wenlan's pointer line with the path from home.
+    let home = f.setup.home.display().to_string();
+    let shown = "+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md";
+    for tool in [CLAUDE, CODEX] {
+        let row = plan.files.iter().find(|file| file.path == tool).unwrap();
+        assert!(row.diff.lines().any(|line| line == shown), "{}", row.diff);
+        assert!(!row.diff.contains(&home), "{}", row.diff);
+    }
+    // The tool files still get the full path.
+    bring_in(&f);
+    let full = read_when_needed_pointer(
+        "Before opening a pull request",
+        &f.setup.home.join(read_when_needed_path("pr-proof")),
+    );
+    for tool in [CLAUDE, CODEX] {
+        assert!(f.text(tool).contains(&full), "{}", f.text(tool));
+    }
 }
 
 #[test]

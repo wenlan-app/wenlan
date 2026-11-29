@@ -3882,6 +3882,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("abc123"));
@@ -3911,6 +3912,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("Will also write to"));
@@ -4004,6 +4006,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         let text = plan_for_a_person(&plan);

@@ -75,16 +75,22 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
     <div className="rules-setup-diff" dir="auto">
       {rows.map(({ text, change }, index) => (
         <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : rulesSetupDiffParts(withoutBullet(text)).map((part, at) => part.hidden
-            // A path stays private; the token says so instead of reading as broken text.
-            ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
-              title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
-            : part.text)}
+          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : <RulesSetupPathText text={withoutBullet(text)} />}
         </div>
       ))}
       {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
     </div>
   ) : null;
+}
+
+/** Text with each path Wenlan hides drawn as a marked token. */
+export function RulesSetupPathText({ text }: { readonly text: string }) {
+  const { t } = useTranslation();
+  return rulesSetupDiffParts(text).map((part, at) => part.hidden
+    // A path stays private; the token says so instead of reading as broken text.
+    ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
+      title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
+    : part.text);
 }
 
 /** A rule line's own "- " bullet would sit next to the +/− mark and read as a

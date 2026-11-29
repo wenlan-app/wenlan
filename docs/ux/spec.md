@@ -2065,7 +2065,8 @@ and wait for evidence that people need them.
   already names the tool. Skills, commands and subagents add the item name to
   the tool or shared setup label. Previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
-  paths in the changed text. Localized notes explain other changes. The
+  paths in the changed text, except a rule read when needed at its Wenlan
+  path (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
@@ -2313,8 +2314,13 @@ and wait for evidence that people need them.
   link or linked folder, over 64 KiB, empty, text that looks like a key, a
   hidden folder, a skill, a path Wenlan cannot follow (`~` in a part), a name
   Wenlan cannot use or another item already has, a file already at the item's
-  Wenlan path, or a "when" over 200 characters. All of it is in the one Bring
-  in preview and is written only after the person approves it.
+  Wenlan path, or a "when" over 200 characters. Above those rows the preview
+  lists each item brought in as its name and "when", with the first lines of
+  its text collapsed under it. Its file in "File changes" is labeled as a
+  rule read when needed with its name, and the pointer line each tool gets
+  shows its file as `~/.wenlan/rules/<name>.md`: the only path a preview
+  shows. All of it is in the one Bring in preview and is written only after
+  the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2352,6 +2358,7 @@ and wait for evidence that people need them.
   `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
   `ux_skill_29_import_follows_markdown_links_and_see_lines`,
   `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
+  `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
   `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
   `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and

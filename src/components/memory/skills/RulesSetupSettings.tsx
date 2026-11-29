@@ -12,7 +12,7 @@ import { Button } from "../settings/primitives";
 import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
-import { RulesSetupDiff } from "./RulesSetupDiff";
+import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFileLabel, rulesSetupSkillSource } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import "./rulesSetup.css";
@@ -269,6 +269,7 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
   const skippedPaths = new Set(plan.skipped_files);
   const skipped = plan.files.filter((file) => skippedPaths.has(file.path));
   const planned = plan.files.filter((file) => !skippedPaths.has(file.path));
+  const readWhenNeededFiles = new Map(plan.read_when_needed?.map((item) => [item.path, item.name]));
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
   const notes = plan.notes?.flatMap((note, index) =>
     plan.skipped_tools?.includes(note) ? [] : [plan.note_codes?.[index]]) ?? [];
@@ -284,6 +285,22 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
           <h3>{t("rulesSetup.updatedTools")}</h3>
           <ul className="rules-setup-plan-list">{plan.tools.map((tool) => (
             <li key={tool.name}><strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong><span>{counts(tool)}</span></li>
+          ))}</ul>
+        </section>}
+      {!!plan.read_when_needed?.length &&
+        <section>
+          <h3>{t("rulesSetup.adoptReadWhenNeeded")}</h3>
+          <ul className="rules-setup-plan-list">{plan.read_when_needed.map((item) => (
+            <li key={item.name}>
+              <span><strong>{item.name}</strong> · <RulesSetupPathText text={item.when} /></span>
+              <details className="rules-setup-item-text">
+                <summary>{t("rulesSetup.adoptReadWhenNeededText")}</summary>
+                <div className="rules-setup-diff" dir="auto">{item.text.split("\n").filter((line) => line.trim())
+                  .slice(0, 5).map((line, index) => (
+                    <div key={index} dir="auto"><RulesSetupPathText text={line} /></div>
+                  ))}</div>
+              </details>
+            </li>
           ))}</ul>
         </section>}
       {(skipped.length > 0 || !!plan.skipped_tools?.length) &&
@@ -307,7 +324,9 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
         <summary>{t("rulesSetup.fileChanges")}</summary>
         {planned.map((file) => (
           <section key={file.path}>
-            <h3>{rulesSetupFileLabel(t, file.tool, file.path)}</h3>
+            <h3>{readWhenNeededFiles.has(file.path)
+              ? t("rulesSetup.adoptReadWhenNeededFile", { name: readWhenNeededFiles.get(file.path) })
+              : rulesSetupFileLabel(t, file.tool, file.path)}</h3>
             {file.text_diff === undefined ? <p>{rulesSetupMessage(t)}</p> :
               <RulesSetupDiff diff={file.text_diff.kind === "extracted" ? file.text_diff.diff : file.diff}
                 codes={file.notice_codes} />}

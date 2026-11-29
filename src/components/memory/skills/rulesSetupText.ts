@@ -58,7 +58,10 @@ export function rulesSetupSkillSource(source: string): string {
 // Path tokens in authored lines as well as labels. A space can be
 // escaped inside a path or included in quotes around the whole path.
 const pathToken = /"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\S*/gu;
-const isPath = (token: string) => token !== "/" && token !== "\\";
+/** The one path a preview shows: a rule read when needed, which Wenlan keeps
+ *  in its own folder under home and names with lowercase letters, digits and dashes. */
+const readWhenNeededPath = /^~\/\.wenlan\/rules\/[a-z0-9-]{1,64}\.md$/u;
+const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token);
 
 /** A diff line split into its own text and the paths Wenlan hides, so the
  *  hidden parts can be drawn as a marked token instead of bracketed text. */

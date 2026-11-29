@@ -14,9 +14,9 @@ use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::rulesync::{
-    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionSkill, AdoptionSkillOutcome,
-    AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code, RulesSetupNotice,
-    RulesSetupTool,
+    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionReadWhenNeeded, AdoptionSkill,
+    AdoptionSkillOutcome, AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code,
+    RulesSetupNotice, RulesSetupTool,
 };
 use wenlan_types::rulesync_skill::SavedSkillTool;
 
@@ -1717,6 +1717,16 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         plan_id: adoption_plan_id(&token),
         token,
         files,
+        read_when_needed: adoption
+            .read_when_needed
+            .iter()
+            .map(|(name, item)| AdoptionReadWhenNeeded {
+                name: name.clone(),
+                when: item.when.clone(),
+                text: item.body.clone(),
+                path: plan_path(&read_when_needed_path(name)),
+            })
+            .collect(),
         rule_sources: adoption
             .imported_rule_paths
             .iter()
@@ -1891,6 +1901,32 @@ fn with_read_when_needed_pointers(
 /// One pointer line: trigger first, then the absolute path as written.
 pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
     format!("- {when}, read {}", path.display())
+}
+
+/// The Bring in preview names each brought-in rule's file from home, as
+/// `~/.wenlan/rules/<name>.md`, in the pointer lines Wenlan writes. The tool
+/// file keeps the absolute path; only lines ending in that exact pointer change.
+pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
+    for item in &plan.read_when_needed {
+        let full = format!(
+            ", read {}",
+            home.join(read_when_needed_path(&item.name)).display()
+        );
+        let short = format!(", read ~/.wenlan/rules/{}.md", item.name);
+        for file in &mut plan.files {
+            file.diff = file
+                .diff
+                .split_inclusive('\n')
+                .map(|line| {
+                    let (text, end) = line
+                        .strip_suffix('\n')
+                        .map_or((line, ""), |text| (text, "\n"));
+                    text.strip_suffix(&full)
+                        .map_or_else(|| line.to_owned(), |start| format!("{start}{short}{end}"))
+                })
+                .collect();
+        }
+    }
 }
 
 impl ReadWhenNeeded {

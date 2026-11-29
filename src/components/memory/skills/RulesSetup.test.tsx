@@ -9,7 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { toolList } from "./rulesSetupText";
+import { rulesSetupDiffParts, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -937,6 +937,54 @@ describe("setup settings", () => {
     expect(row).toHaveTextContent(reason);
     expect(row).not.toHaveTextContent("Not brought in");
     expect(dialog.queryByText(/\.agents\/rules/u)).toBeNull();
+  });
+
+  it.each([
+    ["en", "Bring in", "Brought in as rules read when needed", "Rule text", "Rule read when needed · pr-proof"],
+    ["zh-Hans", "搬进来", "带进来，需要时才读的规则", "规则内容", "需要时才读的规则 · pr-proof"],
+    ["zh-Hant", "搬進來", "帶進來，需要時才讀的規則", "規則內容", "需要時才讀的規則 · pr-proof"],
+  ] as const)("UX-SKILL-29: names each rule read when needed before Bring in in %s", async (locale, bringIn, heading, textLabel, fileLabel) => {
+    await i18n.changeLanguage(locale);
+    const claudeFile = ".claude/CLAUDE.md";
+    const rule = { path: ".wenlan/rules/pr-proof.md", added: 3, removed: 0, text_diff: { kind: "file_text" as const },
+      diff: "--- .wenlan/rules/pr-proof.md\n+++ .wenlan/rules/pr-proof.md\n@@ -0,0 +1,3 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n+Show the test output.\n" };
+    const pointers = { path: claudeFile, added: 7, removed: 1, tool: { id: "claude-code", name: "Claude Code" },
+      text_diff: { kind: "file_text" as const },
+      diff: `--- ${claudeFile}\n+++ ${claudeFile}\n@@ -1,1 +1,4 @@\n-Before opening a pull request: read \`rules/pr-proof.md\`\n+\n+## Read when needed\n+\n`
+        + "+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n@@ -9,0 +9,3 @@\n"
+        + "+Notes: read ~/notes/private.md\n+Also /Users/ada/.wenlan/rules/pr-proof.md\n+And ~/.wenlan/rules/../secrets.md\n" };
+    answers({ ...status, adopted: false, can_restore: false }, { ...plan, files: [pointers, rule], skipped_files: [],
+      read_when_needed: [{ name: "pr-proof", when: "Before opening a pull request", path: rule.path,
+        text: "Show the test output.\n\nSee /Users/ada/notes.md\nLine 3\nLine 4\nLine 5\nLine 6 is past the preview\n" }] });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: bringIn }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    const section = dialog.getByRole("heading", { name: heading }).closest("section")!;
+    const row = within(section).getByText("pr-proof").closest("li")!;
+    expect(row).toHaveTextContent("pr-proof · Before opening a pull request");
+    const text = within(row).getByText(textLabel).closest("details")!;
+    expect(text).not.toHaveAttribute("open");
+    expect(text).toHaveTextContent("Show the test output.");
+    expect(text).toHaveTextContent("Line 5");
+    expect(text).not.toHaveTextContent("Line 6");
+    expect(text).not.toHaveTextContent("/Users/ada");
+    await user.click(dialog.getByText(resources[locale].translation.rulesSetup.fileChanges));
+    expect(dialog.getByRole("heading", { name: fileLabel })).toBeInTheDocument();
+    expect(dialog.queryByRole("heading", { name: resources[locale].translation.rulesSetup.previewFile })).toBeNull();
+    expect(dialog.getByText("+ Before opening a pull request, read ~/.wenlan/rules/pr-proof.md")).toBeInTheDocument();
+    expect(dialog.queryByText(/notes\/private|\/Users\/ada|secrets/u)).toBeNull();
+  });
+
+  it("UX-SKILL-29: a preview shows Wenlan's own rule path and hides every other path", () => {
+    const line = "- Before a PR, read ~/.wenlan/rules/pr-proof.md";
+    expect(rulesSetupDiffParts(line)).toEqual([{ text: line, hidden: false }]);
+    for (const path of [
+      "~/.wenlan/rules/../secrets.md", "~/.wenlan/rules/team/notes.md", "~/.wenlan/rules/PR.md",
+      "~/.wenlan/rules/pr-proof.md.bak", "~/notes/pr-proof.md", "/Users/ada/.wenlan/rules/pr-proof.md",
+      "~\\.wenlan\\rules\\pr-proof.md", "C:\\Users\\ada\\.wenlan\\rules\\pr-proof.md", "~user/.wenlan/rules/pr-proof.md",
+      `~/.wenlan/rules/${"a".repeat(65)}.md`,
+    ]) expect(rulesSetupDiffParts(`read ${path}`), path).toEqual([{ text: "read ", hidden: false }, { text: "", hidden: true }]);
   });
 
   it("UX-SKILL-22: restore explains later edits and requires a second press", async () => {

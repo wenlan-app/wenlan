@@ -18,6 +18,7 @@ export const rulesSetupStates = [
   { id: "unreadable", label: "Saved rules can't be read" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
+  { id: "adoptpointed", label: "Bring in · pointed files" },
   { id: "restore", label: "Restore" },
   { id: "off", label: "Setup off" },
 ] as const;
@@ -95,6 +96,41 @@ const adoption: RulesAdoptionPlan = {
   ],
   notes: ["Skipped OpenCode because its tool folder is absent."],
   note_codes: [{ code: "tool_missing", tools: ["OpenCode"] }],
+};
+// Bring in that follows rule lines pointing to files (UX-SKILL-29): one file
+// becomes a read-when-needed item; the others are skip rows, each with the
+// reason the daemon gives, and their lines stay as written.
+const claude = { id: "claude-code", name: "Claude Code" };
+const pointedSkip = (path: string, code: string, reason: string) => ({
+  path, added: 0, removed: 0, notice_codes: [code],
+  diff: `Not brought in: ${reason}, so the line pointing to it stays as written.\n`,
+});
+const pointedSkips = [
+  pointedSkip(".agents/rules/release.md", "pointed_file_missing", "the pointed file is missing"),
+  pointedSkip(".agents/rules/deploy.md", "pointed_file_link", "the pointed file is a link or sits in a linked folder"),
+  pointedSkip(".agents/rules/style-guide.md", "pointed_file_too_large", "the pointed file is larger than 64 KiB"),
+  pointedSkip(".agents/rules/api.md", "pointed_file_key", "the pointed file holds text that looks like a key"),
+  pointedSkip(".claude/notes.md", "pointed_file_name_taken", "another pointed file has the same name"),
+];
+const pointedText = "Show the test output.\n\n- Link the run in the description.\n- Say what was not checked.\n";
+const pointedAdoption: RulesAdoptionPlan = {
+  token: "preview-adoption-pointed",
+  tools: [
+    { name: "Claude Code", rule_files: 1, skills: 0, other_files: 0 },
+    { name: "Codex", rule_files: 1, skills: 0, other_files: 0 },
+  ],
+  files: [
+    { path: ".claude/CLAUDE.md", added: 4, removed: 1, tool: claude, text_diff: { kind: "file_text" },
+      diff: "--- .claude/CLAUDE.md\n+++ .claude/CLAUDE.md\n@@ -3,1 +3,0 @@\n-Before opening a pull request: read `rules/pr-proof.md`\n"
+        + "@@ -9,0 +9,4 @@\n+\n+## Read when needed\n+\n+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n" },
+    { path: ".wenlan/rules/pr-proof.md", added: 6, removed: 0, text_diff: { kind: "file_text" },
+      diff: `--- .wenlan/rules/pr-proof.md\n+++ .wenlan/rules/pr-proof.md\n@@ -0,0 +1,6 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n${
+        pointedText.trimEnd().split("\n").map((line) => `+${line}`).join("\n")}\n` },
+    ...pointedSkips,
+  ],
+  skipped_files: pointedSkips.map(({ path }) => path),
+  read_when_needed: [{ name: "pr-proof", when: "Before opening a pull request", path: ".wenlan/rules/pr-proof.md", text: pointedText }],
+  skills: [],
 };
 const updates: AdoptedSkillUpdate[] = [
   { name: "release-notes", upstream: { kind: "npm", package: "example-release-notes", version: "1.0.0", directory: "" }, status: { state: "available", revision: "1.1.0" } },
@@ -180,7 +216,7 @@ export function createRulesSetupFixture() {
           diff: `--- ${bodyPath}\n+++ ${bodyPath}\n@@ -3,1 +3,1 @@\n-Group changes by what a person sees.\n+Group changes by what a person sees, newest first.\n` } });
       }
     }
-    const adopted = adoptionChanged ?? (state !== "adopt" && state !== "off");
+    const adopted = adoptionChanged ?? (state !== "adopt" && state !== "adoptpointed" && state !== "off");
     switch (command) {
       case "rules_setup_status": {
         if (state === "unreadable") return { enabled: true, adopted: false, can_adopt: false, can_restore: false,
@@ -254,7 +290,8 @@ export function createRulesSetupFixture() {
         resolved.add((args?.decision as PullbackDecision).id);
         return report;
       case "rules_setup_adopt_preview":
-        return adopted ? { token: adoption.token, files: [], skills: [] } : adoption;
+        return adopted ? { token: adoption.token, files: [], skills: [] }
+          : state === "adoptpointed" ? pointedAdoption : adoption;
       case "rules_setup_adopt":
         adoptionChanged = true;
         return report;
