@@ -656,11 +656,13 @@ and wait for evidence that people need them.
   reads them once (one try each, a few seconds at most) and lists them first in its
   instructions, as of that start, with each rule and the whole list capped;
   the instructions also say to call read_space_rules before the first task
-  for the current list. Each rule stays on one line. Team and read-only
+  for the current list. Each rule stays on one line and is shown whole or
+  left out and counted, never cut. Team and read-only
   connections get none. A running daemon with a large library still gets
   its rules in. Tests
   `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`,
-  `startup_rules_wait_for_a_slow_daemon`.
+  `startup_rules_wait_for_a_slow_daemon`,
+  `ux_chat_11_first_line_never_shows_part_of_a_rule`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
   2026-11-29 實機：真實資料副本上規則讀取要半秒多，原本一秒上限約每八次漏掉一次，放寬到五秒。
 
@@ -2250,20 +2252,29 @@ and wait for evidence that people need them.
   never asks Wenlan. The first line of Wenlan's connection instructions names
   the rules, this project's own first, because some tools keep only that line.
   They also reach each AI tool's own always-read file of UX-SKILL-8, in
-  Wenlan's part under "Rules for one project". Each Space's rules sit under one
-  line naming where they apply: a Git repository whose folder has the Space's
-  name, and each folder the person mapped to it or connected it to; the line
-  says to follow them only there. The line names folders, not the Space.
-  Rules of a Space shared with other people never go there (they reach a
-  checkout only as UX-SKILL-9 says). Saving, removing or stopping a rule
-  changes the part at the next sync. When a tool's limit is too small, this
-  part is left out first. Wenlan's delivery list counts these rules too
-  (`space_rule_count`).
+  Wenlan's part under "Rules for one project". The part says to follow at most
+  one project's rules, picked the way Wenlan picks a Space for a working
+  folder: the longest folder the person mapped to a Space wins, and only with
+  no mapped folder around it does the Git repository's folder name pick the
+  project. It names folders, never ids. Rules of a Space shared with other
+  people never go there (they reach a checkout only as UX-SKILL-9 says).
+  Saving, removing or stopping a rule changes the part at the next sync, and
+  every writer of a tool's file (the background check, Sync, Review, Share)
+  writes the same part, so none of them strips it. A rule is written whole or
+  not at all: past 30 rules for one project or 60 in all, the part says how
+  many more there are and that read_space_rules has them; the first line of
+  the instructions likewise leaves out a rule that does not fit and counts it.
+  When a tool's limit is too small, this part is left out first. Wenlan's
+  delivery list counts the rules actually written (`space_rule_count`).
   Tests `ux_skill_36_first_line_of_the_instructions_carries_the_project_rules`,
   `ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_repository`,
   `ux_skill_36_a_home_with_no_tool_folder_gets_nothing`,
   `ux_skill_36_a_team_shared_space_stays_out_of_home_files`,
-  `ux_skill_36_mapped_folders_and_bound_repositories_are_named`,
+  `ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does`,
+  `ux_skill_36_the_folder_condition_follows_wenlans_own_pick`,
+  `ux_skill_36_rules_over_the_caps_are_counted_not_dropped`,
+  `ux_skill_36_every_tool_file_writer_gets_the_space_part`,
+  `ux_skill_36_watch_round_and_sync_keep_the_space_part`,
   `ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules`,
   `ux_skill_36_removing_the_rule_takes_it_out_of_the_file`,
   `ux_skill_36_delivery_counts_space_rules`,

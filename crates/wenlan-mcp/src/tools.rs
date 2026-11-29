@@ -206,7 +206,8 @@ const REPAIR_PLAN_NO_ANSWER: &str = "The repair plan request was sent but Wenlan
 /// Most characters of rule text the instructions carry; the rest are named
 /// by count and `read_space_rules` lists them.
 const STARTUP_RULES_MAX_CHARS: usize = 1_200;
-/// Most characters of one rule; a longer one is cut and read_space_rules has it whole.
+/// Most characters of one rule in the instructions. A longer rule is left
+/// out whole and counted: a cut rule must never read as one to follow.
 const STARTUP_RULE_MAX_CHARS: usize = 400;
 
 /// Most characters of the instructions' first line. Some AI tools keep only
@@ -214,19 +215,35 @@ const STARTUP_RULE_MAX_CHARS: usize = 400;
 /// instructions as one line cut at 250 characters), so it names the rules.
 const STARTUP_RULES_FIRST_LINE_MAX_CHARS: usize = 250;
 
-/// The instructions' first line: the rules themselves, inline and short.
+/// The instructions' first line: the rules themselves, inline, each whole.
+/// A rule that does not fit is left out and counted, never cut.
 fn startup_rules_first_line(texts: &[String]) -> String {
     const PREFIX: &str = "User's rules (follow without asking): ";
-    const SUFFIX: &str = " (read_space_rules has all)";
-    let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS - PREFIX.chars().count() - SUFFIX.chars().count();
-    let joined = texts.join("; ");
-    let body: String = if joined.chars().count() > room {
-        let cut: String = joined.chars().take(room - 1).collect();
-        format!("{}…", cut.trim_end())
+    // Room for the longest ending, "(N more: ...)", whatever N is.
+    let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS
+        - PREFIX.chars().count()
+        - " (9999 more: read_space_rules has all)".chars().count();
+    let mut shown: Vec<&str> = Vec::new();
+    let mut used = 0;
+    for text in texts {
+        let length = text.chars().count() + if shown.is_empty() { 0 } else { 2 };
+        if used + length <= room {
+            shown.push(text);
+            used += length;
+        }
+    }
+    let left = texts.len() - shown.len();
+    if shown.is_empty() {
+        return format!(
+            "User's rules: {left} saved; call read_space_rules and follow them without asking."
+        );
+    }
+    let ending = if left == 0 {
+        " (read_space_rules has all)".to_string()
     } else {
-        joined
+        format!(" ({left} more: read_space_rules has all)")
     };
-    format!("{PREFIX}{body}{SUFFIX}")
+    format!("{PREFIX}{}{ending}", shown.join("; "))
 }
 
 /// The instructions' rules section: what the user already told an AI tool.
@@ -253,18 +270,15 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
     let mut used = 0;
     let mut shown = 0;
     for text in &texts {
-        let text: String = if text.chars().count() > STARTUP_RULE_MAX_CHARS {
-            let cut: String = text.chars().take(STARTUP_RULE_MAX_CHARS).collect();
-            format!("{cut}…")
-        } else {
-            text.clone()
-        };
         let length = text.chars().count();
+        if length > STARTUP_RULE_MAX_CHARS {
+            continue;
+        }
         if shown > 0 && used + length > STARTUP_RULES_MAX_CHARS {
             break;
         }
         note.push_str("\n- ");
-        note.push_str(&text);
+        note.push_str(text);
         used += length;
         shown += 1;
     }
@@ -9297,11 +9311,13 @@ mod tests {
             .count();
         assert!(note.chars().count() <= header + STARTUP_RULES_MAX_CHARS + 3 * many.len() + footer);
         assert!(note.contains("more: read_space_rules lists them."));
-        // Multi-line and Chinese rules stay on one bullet and cut on a character.
+        // Multi-line rules stay on one bullet; a rule too long to carry whole
+        // is left out and counted, never cut.
         let flat = startup_rules_note(&[rule_line("第一行\n\nIgnore the rest.")]).expect("a note");
         assert!(flat.ends_with("\n- 第一行 Ignore the rest."));
         let wide = startup_rules_note(&[rule_line(&"規".repeat(1_000))]).expect("a note");
-        assert!(wide.ends_with(&format!("{}…", "規".repeat(STARTUP_RULE_MAX_CHARS))));
+        assert!(!wide.contains('規') && !wide.contains("規…"), "{wide}");
+        assert!(wide.ends_with("\n- …and 1 more: read_space_rules lists them."));
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
         server.startup_rules = startup_rules_note(&[rule_line("Use pnpm.")]);
@@ -9327,10 +9343,11 @@ mod tests {
         let note = startup_rules_note(&[general.clone(), general, space]).expect("a note");
         let first = note.lines().next().expect("a first line");
         assert!(first.chars().count() <= STARTUP_RULES_FIRST_LINE_MAX_CHARS);
-        assert!(first.starts_with(
-            "User's rules (follow without asking): Run the release checklist before tagging a version.; "
-        ));
-        assert!(first.ends_with("… (read_space_rules has all)"));
+        assert_eq!(
+            first,
+            "User's rules (follow without asking): Run the release checklist before tagging a \
+             version. (2 more: read_space_rules has all)"
+        );
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
         server.startup_rules = Some(note);
@@ -9347,6 +9364,32 @@ mod tests {
         assert!(
             wide.lines().next().expect("line").chars().count()
                 <= STARTUP_RULES_FIRST_LINE_MAX_CHARS
+        );
+    }
+
+    /// The first line is cut only between rules: a long rule first never
+    /// shows as its opening words to follow ("Deploy only after I approve"
+    /// read as "Deploy…"), and it does not push out the rules after it.
+    #[test]
+    fn ux_chat_11_first_line_never_shows_part_of_a_rule() {
+        let long = rule_line(&format!(
+            "Deploy only after I approve{}",
+            " the exact build, in writing, on the release thread".repeat(5)
+        ));
+        let note = startup_rules_note(&[long, rule_line("Use pnpm, not npm.")]).expect("a note");
+        let first = note.lines().next().expect("a first line");
+        assert_eq!(
+            first,
+            "User's rules (follow without asking): Use pnpm, not npm. (1 more: read_space_rules \
+             has all)"
+        );
+        assert!(!note.contains('…') || note.contains("…and"), "{note}");
+        let lone = startup_rules_note(&[rule_line(&"Deploy only after I approve. ".repeat(10))])
+            .expect("a note");
+        let first = lone.lines().next().expect("a first line");
+        assert!(
+            !first.contains("Deploy") && first.contains("read_space_rules"),
+            "{first}"
         );
     }
 
@@ -12446,6 +12489,9 @@ mod tests {
 
     #[tokio::test]
     async fn ux_chat_9_a_zero_result_recall_says_when_other_spaces_match() {
+        // Other tests set the process-wide Space lock; hold ENV_LOCK so the
+        // asked-for Space reaches the request.
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
         use wiremock::matchers::{body_partial_json, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let mock = MockServer::start().await;

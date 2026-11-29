@@ -1333,53 +1333,76 @@ pub const SPACE_RULES_HEADING: &str = "Rules for one project";
 const SPACE_RULES_MAX: usize = RULES_MAIN_FILE_MAX;
 const SPACE_RULES_TOTAL_MAX: usize = 2 * RULES_MAIN_FILE_MAX;
 
-/// One Space's own rules and the folders they apply to.
+/// One Space's own rules.
 pub struct ScopedSpaceRules {
-    /// The Space's name: a Git repository folder with this name is one of
-    /// the places the rules apply.
+    /// The Space's name: a Git repository folder with this name points at it
+    /// when no mapped folder holds the working folder.
     pub space: String,
-    /// The other folders the person tied to the Space.
-    pub folders: Vec<std::path::PathBuf>,
     pub rules: Vec<SkillLine>,
 }
 
-/// The part of a tool's own file for the rules of one project: per Space,
-/// one line naming where it applies, then its rules, as plain text. `None`
-/// when no Space has a rule to give.
-pub fn space_rules_section(spaces: &[ScopedSpaceRules]) -> Option<String> {
+/// The part of a tool's own file for the rules of one project: how the
+/// project is picked, the way Wenlan itself picks it for a folder
+/// (`wenlan_types::folder_space`: the longest mapped folder first, then the
+/// Git repository's folder name), then one group per Space. `mappings` are
+/// the person's folder mappings that name a registered Space, in the order
+/// defined. Rules over the caps are left out and counted, so the tool knows
+/// `read_space_rules` has more. `None` when no Space has a rule to give.
+pub fn space_rules_section(
+    spaces: &[ScopedSpaceRules],
+    mappings: &[(std::path::PathBuf, String)],
+) -> Option<String> {
     let mut groups = String::new();
     let mut left = SPACE_RULES_TOTAL_MAX;
     for scoped in spaces {
-        let rules = tool_rule_texts(&scoped.rules, false, SPACE_RULES_MAX.min(left));
-        if rules.is_empty() {
+        let all = tool_rule_texts(&scoped.rules, false, usize::MAX).len();
+        if all == 0 {
             continue;
         }
+        let rules = tool_rule_texts(&scoped.rules, false, SPACE_RULES_MAX.min(left));
         left -= rules.len();
-        let mut places = vec![format!(
-            "a Git repository folder named {}",
-            tool_file_text(&scoped.space)
-        )];
-        places.extend(
-            scoped
-                .folders
-                .iter()
-                .map(|folder| tool_file_text(&folder.to_string_lossy())),
-        );
-        groups.push_str(&format!(
-            "\nWhen your working folder is inside {}:\n",
-            places.join(" or ")
-        ));
-        for rule in rules {
+        groups.push_str(&format!("\nProject {}:\n", tool_file_text(&scoped.space)));
+        for rule in &rules {
             groups.push_str(&format!("- {rule}\n"));
         }
+        if all > rules.len() {
+            groups.push_str(&format!(
+                "({} more rules of this project are not written here: read_space_rules has them.)\n",
+                all - rules.len()
+            ));
+        }
     }
-    (!groups.is_empty()).then(|| {
+    if groups.is_empty() {
+        return None;
+    }
+    let pick = if mappings.is_empty() {
+        "The project is the one named like the folder of the Git repository your working \
+         folder is in."
+            .to_string()
+    } else {
+        let listed: Vec<String> = mappings
+            .iter()
+            .map(|(folder, space)| {
+                format!(
+                    "{} is project {}",
+                    tool_file_text(&folder.to_string_lossy()),
+                    tool_file_text(space)
+                )
+            })
+            .collect();
         format!(
-            "## {SPACE_RULES_HEADING}\n\nKept by Wenlan from my own pages. Each group holds \
-             only when your working folder is inside one of the folders on its line; ignore it \
-             anywhere else. Wenlan rewrites this part; change the pages, not these lines.\n{groups}"
+            "If your working folder is inside one of these folders, the project is the one of \
+             the longest such folder: {}. Otherwise, the project is the one named like the \
+             folder of the Git repository your working folder is in.",
+            listed.join("; ")
         )
-    })
+    };
+    Some(format!(
+        "## {SPACE_RULES_HEADING}\n\nKept by Wenlan from my own pages. Wenlan rewrites this \
+         part; change the pages, not these lines. Follow at most one group below: the one of \
+         the project your working folder is in. {pick} With no project, or a project with no \
+         group here, follow none of them.\n{groups}"
+    ))
 }
 
 /// Marks the one entry among a tool file's generated lines that holds the

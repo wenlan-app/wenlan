@@ -538,6 +538,48 @@ mod tests {
         assert_eq!(files(&f.setup.home), before);
     }
 
+    /// UX-SKILL-36: the rules watch and a person's Sync after it keep the
+    /// part of rules for one project in the home file, once.
+    #[test]
+    fn ux_skill_36_watch_round_and_sync_keep_the_space_part() {
+        const RULE: &str = "Run the release checklist before tagging a version.";
+        let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
+            "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
+        ))];
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.sync_generated(&generated);
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        let mut watch = RulesWatch::default();
+        for _ in 0..2 {
+            watch
+                .round(
+                    true,
+                    &f.setup.data,
+                    || Ok(f.setup.home.clone()),
+                    |setup, root, manifest| {
+                        setup.watch_delivery(
+                            root,
+                            manifest,
+                            &generated,
+                            fixture_rule_renderer,
+                            fixture_skill_renderer,
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        }
+        assert!(f.sync_generated(&generated).blocked.is_empty());
+        let text = f.text(CODEX);
+        assert_eq!(text.matches(RULE).count(), 1, "{text}");
+        assert_eq!(
+            text.matches("## Rules for one project").count(),
+            1,
+            "{text}"
+        );
+    }
+
     #[test]
     fn rulesync_scope_dismiss_matches_tool_only_through_watch_delivery() {
         let resolve = |action| {

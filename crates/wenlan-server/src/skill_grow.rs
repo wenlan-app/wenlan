@@ -2400,8 +2400,9 @@ async fn sync_tool_rules(
 }
 
 /// The part of a tool's own file for the rules of one project (UX-SKILL-36):
-/// each Space's own rules with the folders where they apply. A Space shared
-/// with other people, or whose sharing could not be read, is left out.
+/// each Space's own rules, and the folder mappings that pick a Space. A Space
+/// shared with other people, or whose sharing could not be read, is left out.
+/// The count is the rule lines the part writes.
 fn space_rules_part(
     layers: &HashMap<String, (String, Vec<SkillLine>)>,
     facts: &SpaceFacts,
@@ -2411,12 +2412,20 @@ fn space_rules_part(
         .filter(|(name, _)| facts.is_shared(name) == Some(false))
         .map(|(name, lines)| skill_grow::ScopedSpaceRules {
             space: name.clone(),
-            folders: facts.folders_of(name),
             rules: lines.iter().filter(|line| !line.general).cloned().collect(),
         })
         .collect();
     spaces.sort_by(|a, b| a.space.cmp(&b.space));
-    let section = skill_grow::space_rules_section(&spaces);
+    // Only a mapping that names a registered Space picks it; one folder
+    // mapped twice goes to the first, as `folder_space::mapped_space` does.
+    let registered: HashSet<&str> = layers.values().map(|(name, _)| name.as_str()).collect();
+    let mut mappings: Vec<(PathBuf, String)> = Vec::new();
+    for (folder, space) in facts.folder_mappings() {
+        if registered.contains(space.as_str()) && !mappings.iter().any(|(f, _)| *f == folder) {
+            mappings.push((folder, space));
+        }
+    }
+    let section = skill_grow::space_rules_section(&spaces, &mappings);
     let count = section.as_deref().map_or(0, |section| {
         section
             .lines()
@@ -2424,6 +2433,15 @@ fn space_rules_part(
             .count()
     });
     (section, count)
+}
+
+/// The part of rules for one project as it stands now, and its rule count.
+async fn space_part_now(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+) -> Result<(Option<String>, usize), ServerError> {
+    let (_, layers) = rules_by_layer(db, page_root).await?;
+    Ok(space_rules_part(&layers, &SpaceFacts::here()))
 }
 
 /// The rules used in every Space, and each Space folder's own with the
@@ -2463,20 +2481,27 @@ async fn rules_by_layer(
     Ok((general, layers))
 }
 
+/// The generated lines every writer of a tool file uses (the page sync, the
+/// rules watch, a person's Sync, Review and Share): the general rules until
+/// the move, then the part of rules for one project, so no writer drops it.
 pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<Vec<String>, ServerError> {
-    // After the move, page rules and confirmed preferences both reach tools
-    // from shared rules, so no line is generated.
-    if crate::rulesync_routes::personal_rules::page_rules_merged()? {
-        return Ok(Vec::new());
-    }
     let (db, page_root) = db_and_page_root(state).await?;
-    let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
-    let general: Vec<_> = general_lines(&db, &own, None, true)
-        .await?
-        .into_iter()
-        .map(|(_, line)| line)
-        .collect();
-    Ok(skill_grow::tool_rules(&general))
+    // After the move, page rules and confirmed preferences both reach tools
+    // from shared rules, so no such line is generated.
+    let mut rules = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
+        Vec::new()
+    } else {
+        let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
+        let general: Vec<_> = general_lines(&db, &own, None, true)
+            .await?
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect();
+        skill_grow::tool_rules(&general)
+    };
+    let (space_part, _) = space_part_now(&db, page_root.as_deref()).await?;
+    rules.extend(space_part.as_deref().map(skill_grow::space_part_entry));
+    Ok(rules)
 }
 
 fn rulesync_delivery_row(

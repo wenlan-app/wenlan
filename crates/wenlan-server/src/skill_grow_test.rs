@@ -2991,8 +2991,8 @@ async fn ux_skill_10_a_note_put_in_a_spaces_folder_gives_rules_for_that_space_on
     let codex = std::fs::read_to_string(&codex_file).unwrap();
     assert!(codex.contains("Answer in plain words"));
     assert!(
-        codex.contains("named Work:\n- Stand-up is at ten\n"),
-        "a Space's rule sits under its own folder line: {codex}"
+        codex.contains("\nProject Work:\n- Stand-up is at ten\n"),
+        "a Space's rule sits under its own project line: {codex}"
     );
     assert!(
         std::fs::read_to_string(scratch.data.join("spaces/Work/AGENTS.md"))
@@ -5336,8 +5336,8 @@ async fn ux_skill_14_a_saved_rule_counts_at_once_and_names_its_tool() {
     let codex = std::fs::read_to_string(&codex_file).unwrap();
     assert!(codex.contains("- Answer in plain words.\n"), "{codex}");
     assert!(
-        codex.contains("named Project:\n- We release on Tuesdays.\n"),
-        "a Space's rule sits under its own folder line: {codex}"
+        codex.contains("\nProject Project:\n- We release on Tuesdays.\n"),
+        "a Space's rule sits under its own project line: {codex}"
     );
     assert_eq!(
         project_rules(&scratch.db, Some(&scratch.pages), "Project").await,
@@ -8004,9 +8004,7 @@ async fn ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_reposito
     sync_tools(&scratch).await;
     let text = read(&codex);
     println!("{text}");
-    let group = format!(
-        "When your working folder is inside a Git repository folder named Origin:\n- {SPACE_RULE}\n"
-    );
+    let group = format!("\nProject Origin:\n- {SPACE_RULE}\n");
     assert!(text.contains(&group), "{text}");
     assert!(text.find(OWN_RULE).unwrap() < text.find(SPACE_HEADING).unwrap());
     assert!(!text.contains('@') && text.matches("<!--").count() == 2);
@@ -8052,40 +8050,33 @@ async fn ux_skill_36_a_team_shared_space_stays_out_of_home_files() {
 }
 
 #[tokio::test]
-async fn ux_skill_36_mapped_folders_and_bound_repositories_are_named() {
+async fn ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
     let (scratch, codex, _) = scratch_with_space_rule().await;
-    let repo = scratch.home.join("code/origin-app");
-    std::fs::write(
-        scratch.data.join("repo-wiki.json"),
-        serde_json::to_vec(&serde_json::json!({"bindings": [{
-            "space": "Origin",
-            "repo_root": repo,
-            "folder": "wiki",
-            "remote_url": null,
-        }]}))
-        .unwrap(),
-    )
-    .unwrap();
+    scratch.db.create_space("Docs", None, false).await.unwrap();
     std::fs::create_dir_all(scratch.home.join(".wenlan")).unwrap();
     std::fs::write(
         scratch.home.join(".wenlan/spaces.toml"),
-        "[[mapping]]\nprefix = \"~/work/origin\"\nspace = \"Origin\"\n\n\
+        "[[mapping]]\nprefix = \"~/work\"\nspace = \"Origin\"\n\n\
+         [[mapping]]\nprefix = \"~/work/docs\"\nspace = \"Docs\"\n\n\
          [[mapping]]\nprefix = \"~/work/other\"\nspace = \"Other\"\n",
     )
     .unwrap();
     sync_tools(&scratch).await;
     let text = read(&codex);
-    let line = format!(
-        "When your working folder is inside a Git repository folder named Origin or {} or {}:\n",
-        repo.display(),
-        scratch.home.join("work/origin").display()
+    // Docs has no rule of its own, yet its folder still picks Docs (so no
+    // group holds there); Other is no Space, so its mapping picks nothing.
+    let listed = format!(
+        "the longest such folder: {} is project Origin; {} is project Docs. Otherwise,",
+        scratch.home.join("work").display(),
+        scratch.home.join("work/docs").display()
     );
-    assert!(text.contains(&line), "{text}");
+    assert!(text.contains(&listed), "{text}");
     assert!(!text.contains("other"), "{text}");
+    assert!(!text.contains("Project Docs:"), "{text}");
 }
 
 #[tokio::test]
@@ -8161,4 +8152,58 @@ async fn ux_skill_36_delivery_counts_space_rules() {
     let codex = row(&tools, "codex");
     assert_eq!(codex.state, RulesDeliveryState::Delivered);
     assert_eq!((codex.rule_count, codex.space_rule_count), (0, 1));
+}
+
+/// UX-SKILL-36: every writer of a tool file builds it from
+/// `general_tool_rules` (the page sync, the two-minute rules watch, a
+/// person's Sync, Review and Share), so each one carries the part of rules
+/// for one project, before the move and after it. Real review finding: with
+/// rules in Wenlan the watch rewrote the file without it within minutes.
+#[tokio::test]
+async fn ux_skill_36_every_tool_file_writer_gets_the_space_part() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let part_of = |generated: &[String]| {
+        wenlan_core::skill_grow::split_space_part(generated)
+            .1
+            .map(str::to_owned)
+    };
+    // Before the move.
+    let (scratch, _, _) = scratch_with_space_rule().await;
+    let generated = crate::skill_grow::general_tool_rules(&scratch.shared)
+        .await
+        .unwrap();
+    let part = part_of(&generated).expect("the part, before the move");
+    assert!(
+        part.contains(&format!("\nProject Origin:\n- {SPACE_RULE}\n")),
+        "{part}"
+    );
+    assert!(generated.iter().any(|line| line.contains(OWN_RULE)));
+    sync_tools(&scratch).await;
+    let tools = delivery(&scratch).await;
+    assert_eq!(
+        row(&tools, "codex").space_rule_count,
+        part.lines().filter(|line| line.starts_with("- ")).count()
+    );
+    drop(scratch);
+
+    // After the move, with rules living in Wenlan.
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    add_space_rule(&scratch, "Origin", 2).await;
+    let generated = crate::skill_grow::general_tool_rules(&scratch.shared)
+        .await
+        .unwrap();
+    let part = part_of(&generated).expect("the part, after the move");
+    assert!(part.contains(&format!("- {SPACE_RULE}\n")), "{part}");
+    assert_eq!(
+        generated.len(),
+        1,
+        "only the part after the move: {generated:?}"
+    );
 }

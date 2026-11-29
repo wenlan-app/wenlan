@@ -3160,8 +3160,8 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
 /// the page sync hands the writer.
 fn space_part_for_tests() -> String {
     wenlan_core::skill_grow::space_part_entry(
-        "## Rules for one project\n\nWhen your working folder is inside a Git repository \
-         folder named Origin:\n- Run the release checklist before tagging a version.\n",
+        "## Rules for one project\n\nFollow at most one group below.\n\n\
+         Project Origin:\n- Run the release checklist before tagging a version.\n",
     )
 }
 
