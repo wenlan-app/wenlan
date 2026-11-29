@@ -15,6 +15,7 @@ import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { HOW_I_WORK_QUERY_KEYS, howIWorkPageTitle } from "../skills/howIWorkModel";
 import { SpaceRulesAsk } from "../skills/SpaceRulesAsk";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
+import { targetDisplayName } from "../skills/RulesToolsHeader";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
 import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
@@ -489,5 +490,5 @@ export function SectionListPage({
 function heldScopeLabel(skill: HeldSkill, t: TFunction): string {
   if (skill.scope.kind === "every") return t("findSkills.heldEvery");
   if (skill.scope.kind === "space") return t("findSkills.forSpace", { space: skill.scope.name });
-  return t("findSkills.heldTools", { count: skill.scope.tools.length });
+  return t("findSkills.heldTools", { tools: skill.scope.tools.map(targetDisplayName).join(", ") });
 }

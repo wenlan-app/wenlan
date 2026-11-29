@@ -279,16 +279,23 @@ describe("personal rules setup in the section lists", () => {
         { name: "pr-review", description: "How I review.", store: "personal", scope: { kind: "every" } },
         { name: "codex-only", description: null, store: "personal", scope: { kind: "tools", tools: ["codex"] } },
       ] };
+      // Taken in, but its safety check said "warn": the held list leaves it out.
+      if (command === "skills_installed") return [
+        { name: "pr-review", source: "s", skillId: "pr-review", repoPath: "", commit: "c", hash: "h", verdict: "pass", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" },
+        { name: "warned-skill", source: "s", skillId: "warned-skill", repoPath: "", commit: "c", hash: "h", verdict: "warn", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" },
+      ];
       if (command === "skills_scan_local") return [
         { name: "pr-review", path: "/h/.claude/skills/pr-review", description: null },
+        { name: "warned-skill", path: "/h/.claude/skills/warned-skill", description: null },
         { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null },
       ];
       return undefined;
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
-    expect(screen.getByText("Every AI tool")).toBeInTheDocument();
-    expect(screen.getByText("1 AI tool")).toBeInTheDocument();
+    expect(screen.getAllByText("Every AI tool")).toHaveLength(2);
+    expect(screen.getAllByText("warned-skill")).toHaveLength(1);
+    expect(screen.getByText("Only in Codex")).toBeInTheDocument();
     // A held skill with a new version is listed once, with its badge.
     expect(await screen.findAllByText("acpx")).toHaveLength(1);
     // Only skills Wenlan does not hold yet are offered to take in.

@@ -1403,10 +1403,28 @@ export interface HeldSkill {
   scope: HeldSkillScope;
 }
 
-/** Every skill the person holds, merged by name (adopted setup, saved, installed). */
+/** Every skill the person holds, merged by name (adopted setup, saved, installed).
+ *  The daemon's held list carries only what it will send to the tools; an
+ *  installed skill whose safety check said "warn" is still the person's, so it
+ *  is listed from the installed list too. */
 export async function listHeldSkills(): Promise<HeldSkill[]> {
-  const list = await invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills");
-  return list?.skills ?? [];
+  const [list, installed] = await Promise.all([
+    invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills"),
+    invoke<InstalledSkill[] | undefined>("skills_installed"),
+  ]);
+  const held = list?.skills ?? [];
+  const names = new Set(held.map((skill) => skill.name));
+  for (const skill of installed ?? []) {
+    if (names.has(skill.name)) continue;
+    names.add(skill.name);
+    held.push({
+      name: skill.name,
+      description: skill.description,
+      store: "registry",
+      scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
+    });
+  }
+  return held;
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
