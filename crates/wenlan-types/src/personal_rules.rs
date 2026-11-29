@@ -186,3 +186,56 @@ pub struct PersonalRuleVersion {
     pub summary: PersonalRuleVersionSummary,
     pub rules: Vec<PersonalRuleShow>,
 }
+
+/// Fixed reasons the daemon gives when a personal-rule change has to wait.
+/// They hold only fixed words and a known tool name, so an AI tool may be told
+/// them as they are. The daemon builds them here and the MCP server checks
+/// them here, so the two cannot drift apart.
+pub mod refusal {
+    use crate::rulesync_skill::SavedSkillTool;
+
+    const TOOLS: [SavedSkillTool; 8] = [
+        SavedSkillTool::ClaudeCode,
+        SavedSkillTool::Codex,
+        SavedSkillTool::GeminiCli,
+        SavedSkillTool::Antigravity,
+        SavedSkillTool::CopilotCli,
+        SavedSkillTool::Cursor,
+        SavedSkillTool::OpenCode,
+        SavedSkillTool::MuseCode,
+    ];
+
+    pub const SETUP_WRITE_PENDING: &str =
+        "A setup write is pending. Finish or undo it before changing rules.";
+
+    /// The change edits the line a tool edit waiting on its scope card edited.
+    pub fn conflicts_with_open_card(tool: &str) -> String {
+        format!(
+            "{tool}: the rule change conflicts with its edit waiting for review. Answer that card first."
+        )
+    }
+
+    /// The change edits a line the tool keeps its own version of.
+    pub fn conflicts_with_kept_line(tool: &str) -> String {
+        format!(
+            "{tool}: it keeps its own version of a line this change edits. Edit that line in {tool}'s rule file and choose Use in all tools, then propose the change again."
+        )
+    }
+
+    /// The change edits the own layer of a tool that keeps its own version.
+    pub fn tool_layer_kept(tool: &str) -> String {
+        format!(
+            "{tool} keeps its own version of a shared rule, so its own rules can't be changed here yet. Change the shared rules instead, or edit {tool}'s rule file and choose Use in all tools."
+        )
+    }
+
+    /// Whether `reason` is exactly one of the fixed reasons above.
+    pub fn is_fixed(reason: &str) -> bool {
+        reason == SETUP_WRITE_PENDING
+            || TOOLS.iter().map(|tool| tool.display_name()).any(|tool| {
+                reason == conflicts_with_open_card(tool)
+                    || reason == conflicts_with_kept_line(tool)
+                    || reason == tool_layer_kept(tool)
+            })
+    }
+}

@@ -20,6 +20,7 @@ use wenlan_core::rulesync_rule_plan::{
     confirmed_personal_rule_origins, personal_rule_content_digest, personal_rule_edit_diffs,
     preview_personal_rule_edits,
 };
+use wenlan_types::personal_rules::refusal;
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
@@ -194,6 +195,17 @@ fn show_layer(
     home: &Path,
     layer: &PersonalRuleLayer,
 ) -> Result<PersonalRuleShow> {
+    show_layer_text(manifest, home, layer, false)
+}
+
+/// `for_history` records a tool's own layer even while that tool keeps its
+/// own version of a shared line; that version stays in Wenlan beside it.
+fn show_layer_text(
+    manifest: &Manifest,
+    home: &Path,
+    layer: &PersonalRuleLayer,
+    for_history: bool,
+) -> Result<PersonalRuleShow> {
     let pending_scope = match layer {
         PersonalRuleLayer::Tool { tool } => personal_target(tool).is_some_and(|target| {
             manifest
@@ -208,7 +220,7 @@ fn show_layer(
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
             ensure!(
-                pending_scope || !master.overrides.contains_key(tool),
+                for_history || pending_scope || !master.overrides.contains_key(tool),
                 "This tool has an older tool-only edit that cannot be shown as a separate layer. It was kept unchanged; reconcile it before changing personal rules."
             );
             master.overlays.get(tool).cloned().unwrap_or_default()
@@ -278,16 +290,18 @@ fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
 /// Name the open card when a plan collides with the edit it waits on.
 fn conflict_with_open_card(
     waiting_cards: &BTreeSet<&'static str>,
+    master: &PersonalMaster,
     target: &str,
     error: anyhow::Error,
 ) -> anyhow::Error {
-    if !waiting_cards.contains(target) {
-        return error;
-    }
     let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
-    anyhow::anyhow!(
-        "{tool}: the rule change conflicts with its edit waiting for review. Answer that card first."
-    )
+    if waiting_cards.contains(target) {
+        return anyhow::anyhow!(refusal::conflicts_with_open_card(tool));
+    }
+    if master.overrides.contains_key(target) {
+        return anyhow::anyhow!(refusal::conflicts_with_kept_line(tool));
+    }
+    error
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {
@@ -299,7 +313,8 @@ fn settled(manifest: &Manifest) -> Result<()> {
             && manifest.settings_batch.is_none()
             && manifest.recovery_issues.is_empty()
             && manifest.personal_rule_journal.is_none(),
-        "A setup write is pending. Finish or undo it before changing rules."
+        "{}",
+        refusal::SETUP_WRITE_PENDING
     );
     Ok(())
 }
@@ -341,13 +356,22 @@ impl Setup {
         // does not stop every rule change. Older overrides still refuse.
         let waiting_cards = tools_with_open_scope_cards(manifest);
         let current_master = materialize_confirmed_tool_overrides(manifest, &self.home);
-        ensure!(
-            current_master
-                .overrides
-                .keys()
-                .all(|tool| waiting_cards.contains(tool.as_str())),
-            "An older tool-only edit cannot be represented as a separate rule layer. It was kept unchanged; reconcile it before changing personal rules."
-        );
+        // A tool that keeps its own version of a shared line (an older
+        // "keep in that tool only" answer) still gets shared and
+        // read-when-needed changes merged onto that version. Only its own
+        // layer can't be edited, since that layer can't be shown apart.
+        if let Some(tool) = request.edits.iter().find_map(|edit| match &edit.layer {
+            PersonalRuleLayer::Tool { tool }
+                if current_master.overrides.contains_key(tool)
+                    && !waiting_cards.contains(tool.as_str()) =>
+            {
+                Some(tool)
+            }
+            _ => None,
+        }) {
+            let name = personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
+            bail!(refusal::tool_layer_kept(name));
+        }
         let page_edit;
         let mut page_origins = None;
         let edits = if let Some(pages) = request.pages {
@@ -466,7 +490,9 @@ impl Setup {
             let before = current_master.rule_text(target, &[], &self.home)?;
             let after = next_master
                 .rule_text(target, &[], &self.home)
-                .map_err(|error| conflict_with_open_card(&waiting_cards, target, error))?;
+                .map_err(|error| {
+                    conflict_with_open_card(&waiting_cards, &current_master, target, error)
+                })?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
                 {
@@ -524,6 +550,7 @@ impl Setup {
                 .map_err(|_| {
                     conflict_with_open_card(
                         &waiting_cards,
+                        &current_master,
                         target,
                         anyhow::anyhow!(
                             "{target_name}: the rule change conflicts with a local edit."
@@ -1784,10 +1811,11 @@ fn snapshot_version(
 ) -> Result<PersonalRuleVersion> {
     let mut rules = vec![show_layer(manifest, home, &PersonalRuleLayer::Shared)?];
     for tool in manifest.master.overlays.keys() {
-        rules.push(show_layer(
+        rules.push(show_layer_text(
             manifest,
             home,
             &PersonalRuleLayer::Tool { tool: tool.clone() },
+            true,
         )?);
     }
     for name in manifest.master.read_when_needed.keys() {

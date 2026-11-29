@@ -132,7 +132,10 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
         WenlanError::Api {
             reason: Some(reason),
             ..
-        } => credential_message(&reason),
+        } => credential_message(&reason).or_else(|| {
+            wenlan_types::personal_rules::refusal::is_fixed(&reason)
+                .then(|| format!("{reason} No rule change was applied."))
+        }),
         _ => None,
     }
     .unwrap_or_else(|| fallback.to_owned())
@@ -459,6 +462,65 @@ mod tests {
         assert!(output.contains("shared rule layer on line 2"));
         assert!(!output.contains("Unreturned submitted text"));
         assert!(credential_message("personal_rule_credential: layer=secret line=2").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not() {
+        for (reason, shown) in [
+            (
+                "Codex: it keeps its own version of a line this change edits. Edit that line in Codex's rule file and choose Use in all tools, then propose the change again.",
+                true,
+            ),
+            (
+                "Claude Code: the rule change conflicts with its edit waiting for review. Answer that card first.",
+                true,
+            ),
+            (
+                "A setup write is pending. Finish or undo it before changing rules.",
+                true,
+            ),
+            // A made-up tool name or extra text is not a fixed refusal.
+            (
+                "/Users/someone/secret: the rule change conflicts with its edit waiting for review. Answer that card first.",
+                false,
+            ),
+            (
+                "Codex: the rule change conflicts with a local edit at /Users/someone/.codex/AGENTS.md",
+                false,
+            ),
+        ] {
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/rules/personal/propose"))
+                .respond_with(
+                    ResponseTemplate::new(409).set_body_json(serde_json::json!({ "error": reason })),
+                )
+                .mount(&mock)
+                .await;
+            let result = server(&mock.uri(), TransportMode::Stdio)
+                .propose_personal_rules_impl(ProposePersonalRulesParams {
+                    merge_pages: false,
+                    edits: vec![PersonalRuleEditParam {
+                        layer: PersonalRuleLayerParam::Shared,
+                        text: "Unreturned submitted text".into(),
+                        remove: false,
+                    }],
+                })
+                .await
+                .unwrap();
+            let output = result
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+                    _ => None,
+                })
+                .collect::<String>();
+            assert_eq!(output.contains(reason), shown, "{reason}");
+            assert!(!output.contains("/Users/someone"), "{output}");
+            assert!(output.contains("No rule change was applied"), "{output}");
+            assert!(!output.contains("Unreturned submitted text"));
+        }
     }
 
     #[tokio::test]

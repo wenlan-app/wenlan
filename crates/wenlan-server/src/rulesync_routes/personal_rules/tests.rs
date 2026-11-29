@@ -701,6 +701,83 @@ fn after_sharing_an_open_card_the_next_rule_change_needs_no_card() {
 }
 
 #[test]
+fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
+    use super::super::tests::{review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let card = open_codex_scope_card(&fixture);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_none());
+
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        codex.contains("Reply in English by default.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+    let claude = fixture.text(CLAUDE);
+    assert!(
+        claude.contains("Reply in English by default.") && !claude.contains("Pending shared edit."),
+        "{claude}"
+    );
+
+    // Editing the very line Codex keeps its own version of says what to do.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: manifest
+                    .master
+                    .shared
+                    .replace("One rule.", "A different rule."),
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("a change to the line Codex keeps must be refused");
+    assert!(
+        error
+            .to_string()
+            .contains("Codex: it keeps its own version"),
+        "{error:#}"
+    );
+    // Its own layer can't be edited while that version stands apart.
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "codexcli".into(),
+                },
+                text: "A Codex-only rule.\n".into(),
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("its own layer stays closed");
+    assert!(
+        error
+            .to_string()
+            .contains("Change the shared rules instead"),
+        "{error:#}"
+    );
+}
+
+#[test]
 fn a_newer_hand_edit_after_an_open_card_still_blocks_that_tool() {
     use super::super::tests::CODEX;
     let fixture = adopted_fixture();
