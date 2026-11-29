@@ -115,6 +115,13 @@ fn persons_words(quote: &str) -> Result<String, ServerError> {
     })
 }
 
+/// Whether the person's quoted words hold `rule` word for word. Capital
+/// letters are not compared: a tool that starts the person's sentence with a
+/// capital has not changed their words, and the rule is kept as submitted.
+fn quote_holds(quote: &str, rule: &str) -> bool {
+    quote.to_lowercase().contains(&rule.to_lowercase())
+}
+
 fn local_only_now() -> bool {
     matches!(
         crate::security::bind_scope_from_env(),
@@ -308,9 +315,9 @@ pub(super) async fn save_rule_in(
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if !normalized_quote.contains(&text) {
+    if !quote_holds(&normalized_quote, &text) {
         return Err(ServerError::ValidationError(refused(
-            "the rule must be included exactly in the person's quoted words; otherwise propose it and have the person confirm the exact rule before saving",
+            "the rule must be included exactly in the person's quoted words (capital letters aside); otherwise propose it and have the person confirm the exact rule before saving",
         )));
     }
     let (db, page_root) = db_and_page_root(state).await?;

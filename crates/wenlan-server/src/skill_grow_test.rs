@@ -5329,6 +5329,65 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
     assert_eq!(ledger[0].saves[0].text, "Keep responses short.");
 }
 
+/// UX-SKILL-14: a tool that starts the person's sentence with a capital has
+/// not changed their words. The save goes through the first time and the rule
+/// is listed as the tool submitted it; a changed word is still refused.
+#[tokio::test]
+async fn ux_skill_14_a_capital_letter_does_not_refuse_the_persons_words() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    scratch
+        .db
+        .create_space("Project", None, false)
+        .await
+        .unwrap();
+    let asked = "Save this as a rule: run the release checklist before tagging a version.";
+
+    let saved = saved_rules::save_rule_in(
+        &scratch.shared,
+        &caller(Some("codex"), Some("Project")),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Run the release checklist before tagging a version.".into(),
+            person_asked: asked.into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.status, wenlan_types::SavedRuleStatus::Saved);
+    let ledger = scratch.db.saved_rules_pages().await.unwrap();
+    assert_eq!(
+        ledger[0].saves[0].text,
+        "Run the release checklist before tagging a version."
+    );
+
+    let reworded = saved_rules::save_rule_in(
+        &scratch.shared,
+        &caller(Some("codex"), Some("Project")),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Run the release checklist before tagging any version.".into(),
+            person_asked: asked.into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(refusal_text(reworded).contains("included exactly"));
+    assert_eq!(
+        scratch.db.saved_rules_pages().await.unwrap()[0].saves.len(),
+        1
+    );
+}
+
 /// UX-SKILL-14: only the save route gives a rule. An AI tool that writes a
 /// bullet onto the "Rules I saved" page the ordinary way, even one sent as
 /// asked by the person, gets no rule: that still needs the person's accept.
