@@ -361,7 +361,7 @@ pub(crate) fn open(
     setup: &Setup,
     repo: &Path,
     master: &PersonalMaster,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
 ) -> Result<CheckoutRulesReceipt> {
     ensure!(repo.is_absolute(), "use an absolute checkout path");
     let repo = repo_wiki::repository_top_level(repo)?;
@@ -398,7 +398,7 @@ pub(crate) fn refresh(
     session: &rulesync_renderer::RenderSession<'_>,
     settings: &Path,
     master: Option<&PersonalMaster>,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     can_restore_rejection: bool,
 ) -> RulesSyncReport {
     let result = (|| {
@@ -475,7 +475,7 @@ fn refresh_entries(
     session: &rulesync_renderer::RenderSession<'_>,
     settings: &Path,
     master: Option<&PersonalMaster>,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     can_restore_rejection: bool,
     entries: impl IntoIterator<Item = std::io::Result<std::fs::DirEntry>>,
 ) -> Result<RulesSyncReport> {
@@ -638,7 +638,7 @@ impl Job<'_> {
         state: Snapshot,
         checkout: Checkout,
         master: Option<&PersonalMaster>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
     ) -> Result<RulesSyncReport> {
         self.run_using(
             state_path,
@@ -1275,7 +1275,7 @@ impl Job<'_> {
         teams: &[TeamRuleLayer],
         skills: &ProjectSkills,
         master: &PersonalMaster,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
     ) -> Result<RenderedCheckout> {
         let mut rendered = RenderedCheckout::default();
         let features: &[&str] = if skills.packages.is_empty() {
@@ -1589,7 +1589,7 @@ mod tests {
                         teams,
                         &skills,
                         master,
-                        &["Personal instruction.".into()],
+                        &crate::skill_grow::tfl(&["Personal instruction.".into()]),
                     )
                 },
             )
@@ -1697,7 +1697,15 @@ mod tests {
             assert!(job.replace(&path, &Snapshot::Absent, &approved).unwrap());
             checkout.files.insert(path.clone(), approved.clone());
             let state = job.save(state_path, &Snapshot::Absent, &checkout).unwrap();
-            let report = job.run(state_path, state, checkout, None, &[]).unwrap();
+            let report = job
+                .run(
+                    state_path,
+                    state,
+                    checkout,
+                    None,
+                    &crate::skill_grow::tfl(&[]),
+                )
+                .unwrap();
             assert!(report.written.is_empty(), "{report:?}");
             assert!(
                 report.blocked.iter().any(|reason| {
@@ -1718,7 +1726,15 @@ mod tests {
                 root: &default_access,
                 ..job
             };
-            let report = retry.run(state_path, stored, saved, None, &[]).unwrap();
+            let report = retry
+                .run(
+                    state_path,
+                    stored,
+                    saved,
+                    None,
+                    &crate::skill_grow::tfl(&[]),
+                )
+                .unwrap();
             assert!(report.blocked.is_empty(), "{report:?}");
             let current = default_access.read(&destination, false).unwrap();
             assert_eq!(text(&current).unwrap(), "Personal advice.\n");
@@ -1791,7 +1807,7 @@ mod tests {
             &session,
             &settings,
             None,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             entries.into_iter().map(Ok),
         )
@@ -2322,7 +2338,13 @@ mod tests {
         let master =
             PersonalMaster::new(&rulesync_personal::discover_adoption(&setup.home).unwrap());
         let report = job
-            .run(state_path, state, checkout, Some(&master), &[])
+            .run(
+                state_path,
+                state,
+                checkout,
+                Some(&master),
+                &crate::skill_grow::tfl(&[]),
+            )
             .unwrap();
 
         let changed: Vec<_> = edited
@@ -2426,7 +2448,15 @@ mod tests {
 
         let state = root.read(state_path, false).unwrap();
         let checkout = read_checkout(text(&state).unwrap().as_bytes()).unwrap();
-        let report = job.run(state_path, state, checkout, None, &[]).unwrap();
+        let report = job
+            .run(
+                state_path,
+                state,
+                checkout,
+                None,
+                &crate::skill_grow::tfl(&[]),
+            )
+            .unwrap();
         assert!(report.blocked.is_empty(), "{report:?}");
         let record = root.read(state_path, false).unwrap();
         let saved = read_checkout(text(&record).unwrap().as_bytes()).unwrap();
@@ -2524,7 +2554,13 @@ mod tests {
         let master =
             PersonalMaster::new(&rulesync_personal::discover_adoption(&setup.home).unwrap());
         let report = job
-            .run(state_path, state, checkout, Some(&master), &[])
+            .run(
+                state_path,
+                state,
+                checkout,
+                Some(&master),
+                &crate::skill_grow::tfl(&[]),
+            )
             .unwrap();
         assert!(!report.blocked.is_empty());
         if edited_after_crash {
@@ -2541,8 +2577,14 @@ mod tests {
                 .any(|warning| warning.starts_with(path.to_str().unwrap())));
             let saved = read_checkout(recorded.as_bytes()).unwrap();
             std::fs::write(&destination, text(&approved).unwrap()).unwrap();
-            job.run(state_path, record, saved, Some(&master), &[])
-                .unwrap();
+            job.run(
+                state_path,
+                record,
+                saved,
+                Some(&master),
+                &crate::skill_grow::tfl(&[]),
+            )
+            .unwrap();
         }
         assert_eq!(
             root.read(&job.directory.join(path), false).unwrap(),

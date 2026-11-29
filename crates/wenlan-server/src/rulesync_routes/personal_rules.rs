@@ -249,7 +249,7 @@ struct PlanBinding<'a> {
     read_when_needed: &'a BTreeMap<String, ReadWhenNeeded>,
     codex_sync_replaced: bool,
     claude_imported_rules: &'a Option<BTreeSet<String>>,
-    generated: &'a [String],
+    generated: &'a crate::skill_grow::ToolFileLines,
     page_rules: PageRulesState,
     pages: Option<&'a PagePlan>,
     origins: &'a [PersonalRuleLayerOrigins],
@@ -310,7 +310,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         edits: &[PersonalRuleEdit],
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -331,7 +331,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         request: PlanEdits<'_>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -463,9 +463,10 @@ impl Setup {
             else {
                 continue;
             };
-            let before = current_master.rule_text(target, &[], &self.home)?;
+            let before =
+                current_master.rule_text(target, crate::skill_grow::AUTHORED_ONLY, &self.home)?;
             let after = next_master
-                .rule_text(target, &[], &self.home)
+                .rule_text(target, crate::skill_grow::AUTHORED_ONLY, &self.home)
                 .map_err(|error| conflict_with_open_card(&waiting_cards, target, error))?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
@@ -1020,7 +1021,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         pages: &PagePlan,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -1083,7 +1084,7 @@ pub(super) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>>
 /// never holds a rule the tools are not told while the person decides.
 pub(crate) async fn propose_shared_line(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     line: String,
     add: bool,
 ) -> Result<String, ServerError> {
@@ -1126,7 +1127,7 @@ pub(crate) async fn propose_shared_line(
 /// The exact local-person gate is the authority for an immediate apply.
 pub(crate) async fn page_change(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
 ) -> Result<Option<String>, ServerError> {
@@ -1139,6 +1140,7 @@ pub(crate) async fn page_change(
 /// person to confirm. `proposer` is the tool the preference came from.
 pub(crate) async fn preference_change(
     headers: &HeaderMap,
+    generated: crate::skill_grow::ToolFileLines,
     mut snapshot: PageRuleSnapshot,
     from_tool: Option<String>,
 ) -> Result<Option<String>, ServerError> {
@@ -1152,12 +1154,12 @@ pub(crate) async fn preference_change(
     for rule in &mut snapshot.rules {
         rule.proposer.clone_from(&proposer);
     }
-    change_shared_lines(headers, Vec::new(), snapshot, BTreeSet::new(), proposer).await
+    change_shared_lines(headers, generated, snapshot, BTreeSet::new(), proposer).await
 }
 
 async fn change_shared_lines(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
     proposer: Option<String>,
@@ -1197,7 +1199,7 @@ pub(super) struct PageChange {
 impl Setup {
     fn change_page_rules(
         &self,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         change: PageChange,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Option<String>> {
@@ -1407,7 +1409,7 @@ fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {
 fn build_plan(
     setup: &Setup,
     edits: Vec<PersonalRuleEdit>,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
 ) -> Result<PersonalRulePlan> {
@@ -2218,7 +2220,7 @@ impl Setup {
     fn apply_rule_plan(
         &self,
         id: &str,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         self.apply_plan(id, None, generated, None, render)
@@ -2228,7 +2230,7 @@ impl Setup {
         &self,
         id: &str,
         expected: Option<&PersonalRulePlan>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         current_merge: Option<PageRuleSnapshot>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
@@ -2252,7 +2254,7 @@ impl Setup {
     fn commit_rule_plan(
         &self,
         held: &HeldPlan,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let root = self.home_files()?;

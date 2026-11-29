@@ -1522,6 +1522,7 @@ fn preference_names_absolute_path(text: &str) -> bool {
 /// confirmation through shared-edits.
 pub(crate) async fn preference_rule_on_confirm(
     db: &MemoryDB,
+    page_root: Option<&Path>,
     headers: &HeaderMap,
     source_id: &str,
 ) -> Result<Option<String>, ServerError> {
@@ -1681,7 +1682,11 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
-    crate::rulesync_routes::personal_rules::preference_change(headers, snapshot, from_tool).await
+    let generated = ToolFileLines::read(db, page_root).await?;
+    crate::rulesync_routes::personal_rules::preference_change(
+        headers, generated, snapshot, from_tool,
+    )
+    .await
 }
 
 async fn record_general_reads(
@@ -2416,15 +2421,29 @@ fn space_rules_part(
         })
         .collect();
     spaces.sort_by(|a, b| a.space.cmp(&b.space));
-    // Only a mapping that names a registered Space picks it; one folder
-    // mapped twice goes to the first, as `folder_space::mapped_space` does.
+    // Wenlan takes the longest mapped folder of all, and one folder mapped
+    // twice goes to the first (`folder_space::mapped_space`). Only when that
+    // mapping names no registered Space does it go on to the repository's
+    // name. So a folder mapped to no Space inside a listed one is listed as
+    // no project; anywhere else it picks what an unlisted folder picks.
     let registered: HashSet<&str> = layers.values().map(|(name, _)| name.as_str()).collect();
-    let mut mappings: Vec<(PathBuf, String)> = Vec::new();
+    let mut first: Vec<(PathBuf, Option<String>)> = Vec::new();
     for (folder, space) in facts.folder_mappings() {
-        if registered.contains(space.as_str()) && !mappings.iter().any(|(f, _)| *f == folder) {
-            mappings.push((folder, space));
+        if !first.iter().any(|(f, _)| *f == folder) {
+            let space = Some(space).filter(|space| registered.contains(space.as_str()));
+            first.push((folder, space));
         }
     }
+    let mappings: Vec<(PathBuf, Option<String>)> = first
+        .iter()
+        .filter(|(folder, space)| {
+            space.is_some()
+                || first.iter().any(|(outer, outer_space)| {
+                    outer_space.is_some() && outer != folder && folder.starts_with(outer)
+                })
+        })
+        .cloned()
+        .collect();
     let section = skill_grow::space_rules_section(&spaces, &mappings);
     let count = section.as_deref().map_or(0, |section| {
         section
@@ -2482,26 +2501,9 @@ async fn rules_by_layer(
 }
 
 /// The generated lines every writer of a tool file uses (the page sync, the
-/// rules watch, a person's Sync, Review and Share): the general rules until
-/// the move, then the part of rules for one project, so no writer drops it.
-pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<Vec<String>, ServerError> {
-    let (db, page_root) = db_and_page_root(state).await?;
-    // After the move, page rules and confirmed preferences both reach tools
-    // from shared rules, so no such line is generated.
-    let mut rules = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
-        Vec::new()
-    } else {
-        let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
-        let general: Vec<_> = general_lines(&db, &own, None, true)
-            .await?
-            .into_iter()
-            .map(|(_, line)| line)
-            .collect();
-        skill_grow::tool_rules(&general)
-    };
-    let (space_part, _) = space_part_now(&db, page_root.as_deref()).await?;
-    rules.extend(space_part.as_deref().map(skill_grow::space_part_entry));
-    Ok(rules)
+/// rules watch, a person's Sync, Review and Share, a plan's signature).
+pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<ToolFileLines, ServerError> {
+    ToolFileLines::now(state).await
 }
 
 fn rulesync_delivery_row(
@@ -2509,7 +2511,7 @@ fn rulesync_delivery_row(
     display_name: Option<String>,
     connected: bool,
     file: Option<crate::rulesync_routes::DeliveryStatus>,
-    (rule_count, space_rule_count): (usize, usize),
+    rule_count: usize,
 ) -> ToolRulesDelivery {
     let state = match (connected, &file) {
         (false, _) => RulesDeliveryState::NotConnected,
@@ -2535,13 +2537,12 @@ fn rulesync_delivery_row(
             .and_then(|file| file.blocked)
             .filter(|_| connected)
             .map(str::to_owned),
+        space_rule_count: match (&file, state) {
+            (Some(file), RulesDeliveryState::Delivered) => file.space_rules,
+            _ => 0,
+        },
         delivered_at: file.and_then(|file| file.at).filter(|_| connected),
         rule_count,
-        space_rule_count: if state == RulesDeliveryState::Delivered {
-            space_rule_count
-        } else {
-            0
-        },
     }
 }
 
@@ -2569,7 +2570,7 @@ async fn rules_delivery(
                 agent.display_name,
                 agent.enabled,
                 file,
-                (rule_count, space_count),
+                rule_count,
             ));
         }
         for (agent, file) in deliveries {
@@ -2578,7 +2579,7 @@ async fn rules_delivery(
                 None,
                 true,
                 Some(file),
-                (rule_count, space_count),
+                rule_count,
             ));
         }
         return Ok(RulesDeliveryResponse { tools });
@@ -2685,17 +2686,13 @@ async fn rules_delivery(
             blocked_reason,
             delivered_at,
             rule_count,
-            // Only when the file on disk holds the part: it is the first
-            // thing a tool's limit drops.
+            // Read from the file on disk: it is the first thing a tool's
+            // limit drops.
             space_rule_count: match plan {
-                Some(plan)
-                    if state == RulesDeliveryState::Delivered
-                        && plan.seen.as_deref().is_some_and(|text| {
-                            text.contains(&format!("## {}", skill_grow::SPACE_RULES_HEADING))
-                        }) =>
-                {
-                    space_count
-                }
+                Some(plan) if state == RulesDeliveryState::Delivered => plan
+                    .seen
+                    .as_deref()
+                    .map_or(0, skill_grow::space_rules_written),
                 _ => 0,
             },
         });
@@ -2775,15 +2772,10 @@ async fn sync_rules_files(
     let (space_part, _) = space_rules_part(&layers, &SpaceFacts::here());
     let tool_files = if wenlan_core::rulesync_personal::enabled() {
         // After the move every line reaches tools from shared rules.
-        let mut rules = match &projected {
-            Some(_) => Vec::new(),
-            None => skill_grow::tool_rules(&general),
-        };
-        let empty = rules.is_empty()
+        let rules = ToolFileLines::from_parts(projected.is_some(), &general, space_part.as_deref());
+        let empty = rules.page_lines_empty()
             && crate::rulesync_routes::personal_rules::page_rules_unanswered()?
             && !page_rules::all(db, page_root).await?.has_candidates();
-        // The part of rules for one project is no page rule: it goes either way.
-        rules.extend(space_part.as_deref().map(skill_grow::space_part_entry));
         use crate::rulesync_routes::PageDelivery;
         match tokio::task::spawn_blocking(move || {
             crate::rulesync_routes::sync_from_pages(&rules, empty)
@@ -3817,7 +3809,7 @@ pub async fn handle_accept_space_rules(
         let snapshot = page_rules::pending_space_rules(&db, &space, &rules).await?;
         let plan = crate::rulesync_routes::personal_rules::page_change(
             &headers,
-            Vec::new(),
+            ToolFileLines::read(&db, page_root.as_deref()).await?,
             snapshot,
             Default::default(),
         )
@@ -3844,7 +3836,7 @@ pub async fn handle_accept_space_rules(
         let snapshot = page_rules::snapshot(&db, page_root.as_deref(), Some(&page_id)).await?;
         crate::rulesync_routes::personal_rules::page_change(
             &headers,
-            Vec::new(),
+            ToolFileLines::read(&db, page_root.as_deref()).await?,
             snapshot,
             Default::default(),
         )
@@ -4620,6 +4612,10 @@ pub async fn handle_self_report(
 
 pub(crate) mod page_rules;
 mod saved_rules;
+mod tool_file_lines;
+#[cfg(test)]
+pub(crate) use tool_file_lines::tfl;
+pub(crate) use tool_file_lines::{ToolFileLines, AUTHORED_ONLY};
 
 #[cfg(test)]
 #[path = "skill_grow_test.rs"]

@@ -342,7 +342,7 @@ impl Setup {
         root: &FileRoot,
         manifest: &Manifest,
         plan: &RuleShares,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Option<RuleShareChange>> {
         if plan.lines.is_empty() {
@@ -545,7 +545,7 @@ fn rebase_tool_rules(
     old: &PersonalMaster,
     new: &PersonalMaster,
     target: &str,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     base: &str,
     moving: &BTreeSet<&str>,
     home: &Path,

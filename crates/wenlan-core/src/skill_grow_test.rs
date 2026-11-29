@@ -1609,7 +1609,7 @@ fn ux_skill_36_space_part_is_plain_text() {
     }];
     let mapped = [(
         std::path::PathBuf::from("/work/@import/origin"),
-        "Ori@gin <!-- x -->".to_string(),
+        Some("Ori@gin <!-- x -->".to_string()),
     )];
     let section = space_rules_section(&spaces, &mapped).unwrap();
     assert!(section.starts_with("## Rules for one project\n"));
@@ -1658,8 +1658,11 @@ fn space_rules(space: &str, count: usize) -> ScopedSpaceRules {
 fn ux_skill_36_the_folder_condition_follows_wenlans_own_pick() {
     let spaces = [space_rules("Outer", 1), space_rules("Inner", 1)];
     let mapped = [
-        (std::path::PathBuf::from("/work"), "Outer".to_string()),
-        (std::path::PathBuf::from("/work/inner"), "Inner".to_string()),
+        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
+        (
+            std::path::PathBuf::from("/work/inner"),
+            Some("Inner".to_string()),
+        ),
     ];
     let section = space_rules_section(&spaces, &mapped).unwrap();
     assert!(
@@ -1687,6 +1690,27 @@ fn ux_skill_36_the_folder_condition_follows_wenlans_own_pick() {
              folder is in."
         ) && !unmapped.contains("longest"),
         "{unmapped}"
+    );
+}
+
+/// UX-SKILL-36: a folder mapped to no project inside a mapped project's
+/// folder is named as no project, so the tool goes on to the repository's
+/// name there, as Wenlan does, instead of following the outer project.
+#[test]
+fn ux_skill_36_a_folder_mapped_to_no_project_is_named() {
+    let spaces = [space_rules("Outer", 1)];
+    let mapped = [
+        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
+        (std::path::PathBuf::from("/work/other"), None),
+    ];
+    let section = space_rules_section(&spaces, &mapped).unwrap();
+    assert!(
+        section.contains(
+            "the longest such folder: /work is project Outer; /work/other is no project. \
+             Otherwise, or when that folder is no project, the project is the one named like \
+             the folder of the Git repository your working folder is in."
+        ),
+        "{section}"
     );
 }
 
@@ -1720,4 +1744,16 @@ fn ux_skill_36_rules_over_the_caps_are_counted_not_dropped() {
         section.contains("\nProject C:\n(3 more rules of this project are not written here: read_space_rules has them.)\n"),
         "{section}"
     );
+}
+
+/// UX-SKILL-36, second review: the delivery list counts the rules for one
+/// project that a file holds as written, stopping at the next heading.
+#[test]
+fn ux_skill_36_space_rules_are_counted_from_the_file() {
+    let text = "# My rules\n\n- Own rule.\n\n## Rules for one project\n\nKept by Wenlan.\n\
+                Project Origin:\n- One.\n- Two.\nProject Docs:\n- Three.\n\n## Later\n- Not this.\n";
+    assert_eq!(space_rules_written(text), 3);
+    assert_eq!(space_rules_written("# My rules\n- Own rule.\n"), 0);
+    let marked = "## Rules for one project\n\n- One.\n<!-- wenlan:end -->\n- Outside.\n";
+    assert_eq!(space_rules_written(marked), 1);
 }

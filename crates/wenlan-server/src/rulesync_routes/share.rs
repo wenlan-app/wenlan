@@ -223,7 +223,7 @@ impl Setup {
         &self,
         request: &ShareRequest,
         keys: KeyAnswer,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         person_confirmed: bool,
     ) -> Result<RulesSyncReport> {
         if let Some(home) = &request.approval.home {
@@ -265,7 +265,7 @@ impl Setup {
             token,
             answer,
             None,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             (super::tests::fixture_rule_renderer, render_skills),
         )
@@ -276,7 +276,7 @@ impl Setup {
         token: &str,
         answer: KeyAnswer,
         keep_rule: Option<&[usize]>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         person_confirmed: bool,
         (render_rule, render_skills): (
             impl Fn(&str, &str) -> Result<SkillFiles>,
@@ -1155,7 +1155,7 @@ mod tests {
             &plan.token,
             KeyAnswer::No,
             Some(keep),
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             (fixture_rule_renderer, fixture_skill_renderer),
         )
@@ -1256,7 +1256,7 @@ mod tests {
                 assert!(f.setup.load().unwrap().is_none());
                 for error in [
                     f.setup
-                        .sync_for_caller(&[], SyncCaller::Person)
+                        .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
                         .unwrap_err(),
                     f.setup
                         .preview_share_using(fixture_skill_renderer)
@@ -1845,7 +1845,7 @@ mod tests {
                 &plan.token,
                 KeyAnswer::No,
                 Some(&[]),
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 true,
                 (render, fixture_skill_renderer),
             )
@@ -1988,7 +1988,7 @@ mod tests {
                 &plan.token,
                 KeyAnswer::No,
                 Some(&[]),
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 true,
                 (render, fixture_skill_renderer),
             )

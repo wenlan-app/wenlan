@@ -379,7 +379,7 @@ pub(super) async fn save_rule_in(
         // After the move a tool proposes; the page stays as it is.
         let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
-            Vec::new(),
+            super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&text),
             true,
         )
@@ -548,7 +548,13 @@ pub(super) async fn save_rule_in(
             .await?;
             let pending = if let Some(before) = before_rules {
                 let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
-                page_rules::apply_delta(headers, before, after).await?
+                page_rules::apply_delta(
+                    super::ToolFileLines::read(&db, page_root).await?,
+                    headers,
+                    before,
+                    after,
+                )
+                .await?
             } else {
                 None
             };
@@ -685,7 +691,7 @@ pub(super) async fn remove_rule_in(
         // After the move a tool proposes; the page stays as it is.
         let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
-            Vec::new(),
+            super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&line.text),
             false,
         )
@@ -738,7 +744,13 @@ pub(super) async fn remove_rule_in(
         Landed::Wrote(written) => {
             let pending = if let Some(before) = before_rules {
                 let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
-                page_rules::apply_delta(headers, before, after).await?
+                page_rules::apply_delta(
+                    super::ToolFileLines::read(&db, page_root).await?,
+                    headers,
+                    before,
+                    after,
+                )
+                .await?
             } else {
                 None
             };

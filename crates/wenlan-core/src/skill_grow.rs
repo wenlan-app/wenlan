@@ -1345,12 +1345,13 @@ pub struct ScopedSpaceRules {
 /// project is picked, the way Wenlan itself picks it for a folder
 /// (`wenlan_types::folder_space`: the longest mapped folder first, then the
 /// Git repository's folder name), then one group per Space. `mappings` are
-/// the person's folder mappings that name a registered Space, in the order
-/// defined. Rules over the caps are left out and counted, so the tool knows
+/// the person's folder mappings in the order defined: a Space name, or
+/// `None` for a folder whose mapping names no registered Space, where Wenlan
+/// goes on to the repository's name. Rules over the caps are left out and counted, so the tool knows
 /// `read_space_rules` has more. `None` when no Space has a rule to give.
 pub fn space_rules_section(
     spaces: &[ScopedSpaceRules],
-    mappings: &[(std::path::PathBuf, String)],
+    mappings: &[(std::path::PathBuf, Option<String>)],
 ) -> Option<String> {
     let mut groups = String::new();
     let mut left = SPACE_RULES_TOTAL_MAX;
@@ -1382,17 +1383,26 @@ pub fn space_rules_section(
     } else {
         let listed: Vec<String> = mappings
             .iter()
-            .map(|(folder, space)| {
-                format!(
+            .map(|(folder, space)| match space {
+                Some(space) => format!(
                     "{} is project {}",
                     tool_file_text(&folder.to_string_lossy()),
                     tool_file_text(space)
-                )
+                ),
+                None => format!(
+                    "{} is no project",
+                    tool_file_text(&folder.to_string_lossy())
+                ),
             })
             .collect();
+        let otherwise = if mappings.iter().any(|(_, space)| space.is_none()) {
+            "Otherwise, or when that folder is no project,"
+        } else {
+            "Otherwise,"
+        };
         format!(
             "If your working folder is inside one of these folders, the project is the one of \
-             the longest such folder: {}. Otherwise, the project is the one named like the \
+             the longest such folder: {}. {otherwise} the project is the one named like the \
              folder of the Git repository your working folder is in.",
             listed.join("; ")
         )
@@ -1403,6 +1413,22 @@ pub fn space_rules_section(
          the project your working folder is in. {pick} With no project, or a project with no \
          group here, follow none of them.\n{groups}"
     ))
+}
+
+/// How many rules for one project a tool's file holds as written: the "- "
+/// lines under "## Rules for one project" up to the next heading. The
+/// delivery list counts these, so it says what the file has, not what
+/// Wenlan meant to write.
+pub fn space_rules_written(text: &str) -> usize {
+    let heading = format!("## {SPACE_RULES_HEADING}");
+    let Some(start) = text.lines().position(|line| line.trim_end() == heading) else {
+        return 0;
+    };
+    text.lines()
+        .skip(start + 1)
+        .take_while(|line| !line.starts_with("## ") && !line.starts_with("<!--"))
+        .filter(|line| line.starts_with("- "))
+        .count()
 }
 
 /// Marks the one entry among a tool file's generated lines that holds the

@@ -270,7 +270,7 @@ mod tests {
                 setup.watch_delivery(
                     root,
                     manifest,
-                    &[],
+                    &crate::skill_grow::tfl(&[]),
                     fixture_rule_renderer,
                     fixture_skill_renderer,
                 )
@@ -561,7 +561,7 @@ mod tests {
                         setup.watch_delivery(
                             root,
                             manifest,
-                            &generated,
+                            &crate::skill_grow::tfl(&generated),
                             fixture_rule_renderer,
                             fixture_skill_renderer,
                         )
@@ -577,6 +577,41 @@ mod tests {
             text.matches("## Rules for one project").count(),
             1,
             "{text}"
+        );
+    }
+
+    /// UX-SKILL-36, second review: Adopt syncs in the same request, so a
+    /// tool file it writes already carries the part of rules for one project.
+    #[test]
+    fn ux_skill_36_adopt_leaves_the_space_rule_in_the_file() {
+        const RULE: &str = "Run the release checklist before tagging a version.";
+        let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
+            "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
+        ))];
+        let f = Fixture::new();
+        let report = f
+            .setup
+            .adopt_then_sync(
+                true,
+                || Ok(f.adopt_from_plan()),
+                || Ok(f.sync_generated(&generated)),
+            )
+            .unwrap();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        assert_eq!(
+            report
+                .written
+                .iter()
+                .filter(|path| path.ends_with("AGENTS.md"))
+                .count(),
+            report
+                .written
+                .iter()
+                .filter(|path| path.ends_with("AGENTS.md"))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            "a file written twice is listed once: {report:?}"
         );
     }
 

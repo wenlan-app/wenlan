@@ -8068,14 +8068,18 @@ async fn ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does() {
     sync_tools(&scratch).await;
     let text = read(&codex);
     // Docs has no rule of its own, yet its folder still picks Docs (so no
-    // group holds there); Other is no Space, so its mapping picks nothing.
+    // group holds there). Other is no Space: Wenlan still takes that longest
+    // folder and goes on to the repository's name, so the file says so
+    // instead of letting Origin hold in it.
     let listed = format!(
-        "the longest such folder: {} is project Origin; {} is project Docs. Otherwise,",
+        "the longest such folder: {} is project Origin; {} is project Docs; {} is no project. \
+         Otherwise, or when that folder is no project,",
         scratch.home.join("work").display(),
-        scratch.home.join("work/docs").display()
+        scratch.home.join("work/docs").display(),
+        scratch.home.join("work/other").display()
     );
     assert!(text.contains(&listed), "{text}");
-    assert!(!text.contains("other"), "{text}");
+    assert!(!text.contains("project Other"), "{text}");
     assert!(!text.contains("Project Docs:"), "{text}");
 }
 
