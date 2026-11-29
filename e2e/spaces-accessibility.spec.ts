@@ -351,7 +351,7 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(aside).toHaveAttribute("aria-hidden", "false");
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
   const search = aside.getByRole("button", { name: "Search", exact: true });
-  const wiki = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true });
+  const rules = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Rules", exact: true });
   await expect(search).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(aside).toHaveAttribute("aria-hidden", "true");
@@ -367,11 +367,11 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(search).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true })).toBeFocused();
-  // The rows keep one order at every width: Home, Spaces, Docs (UX-FIND-4).
+  // The rows keep one order at every width: Home, Spaces, Rules (UX-FIND-4).
   await page.keyboard.press("Tab");
   await expect(spaces).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(wiki).toBeFocused();
+  await expect(rules).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(spaces).toBeFocused();
   await assertFocusOutline(page);

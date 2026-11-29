@@ -60,8 +60,8 @@ export const ACCESS_HEADER = 'x-wenlan-access';
 export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read_space_rules']);
 /** Extra tools a write grant may call, beyond QUERY_TOOLS. */
 export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
-/** The owner's own working rules: read-only, and only for a whole-library write grant. */
-export const OWNER_READ_TOOLS = new Set(['read_personal_rules']);
+/** The owner's own working rules and skills: read-only, and only for a whole-library write grant. */
+export const OWNER_READ_TOOLS = new Set(['read_personal_rules', 'read_skill']);
 const REQUEST_HEADERS = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const MAX_BODY_BYTES = 64 * 1024;

@@ -735,7 +735,7 @@ and wait for evidence that people need them.
 - **UX-FIND-3** `shipped` There is "open in the original AI tool".
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side always shows the same seven rows in
-  the same order: Search, Home, Spaces, Docs (文件), Skills (技能), Rules (規則)
+  the same order: Search, Home, Spaces, Rules (規則), Skills (技能), Docs (文件)
   and the graph, with no More menu. The order never changes, nothing is nested
   under a row, and nothing on the left side folds or unfolds. Docs, Skills and
   Rules each show how many pages they hold; a section with none keeps its row.
@@ -767,7 +767,7 @@ and wait for evidence that people need them.
   pages cite it, and the list of added files and links opens from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
-  原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）
+  原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）「the navigation order should be Rules Skills Docs」（2026-11-29 17:48Z，取代決定 2 的 Docs, Skills, Rules 順序）
 - **UX-FIND-5** `shipped` When an AI tool's lookup finds pages, the pages
   they link to come along in the same answer, at most two, each as its title
   and first paragraph, so no AI tool has to think of following the links
@@ -1439,7 +1439,9 @@ and wait for evidence that people need them.
   whether it carries the person's additions) and the search of skills.sh are
   in the app (the desktop app, and Wenlan opened in a browser on this
   computer), in the terminal (`wenlan skills list`, `wenlan skills search`)
-  and in an AI tool on this computer (`list_skills`, `search_skills`). The
+  and in an AI tool on this computer (`list_skills`, `search_skills`). An AI
+  tool reads a skill the person holds with `read_skill`, on this computer and
+  from the person's own web AI app (UX-SKILL-35). The
   terminal also shows everything in one skill before it is installed
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
@@ -1911,7 +1913,17 @@ and wait for evidence that people need them.
   people who try `revert` on a scope card to `tool-only`. The app previews
   the selected choice and asks for confirmation.
   Tool-only edits with a known overlay skip this card (UX-SKILL-10).
+  An open scope card does not stop a personal rule change: the plan keeps
+  that tool's edit, every tool gets the change, and the card stays open with
+  both choices. A change to the same lines is refused and names the card; a
+  file edited again since Wenlan last saw it still holds back that tool;
+  restoring the setup still waits for the card.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
+  `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
+  `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
+  `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
+  `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
+  `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
   `rulesync_scope_review_refuses_revert_and_suggests_tool_only`,
   `rulesync_review_lists_only_applicable_rule_answers`, and
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
@@ -2215,6 +2227,25 @@ and wait for evidence that people need them.
   `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
   "UX-SKILL-31: the old heading card says what it removes and Keep it
   declines" (en and zh-Hant).
+- **UX-SKILL-35** `shipped` An AI tool reads the skills the person holds when a
+  task needs one, including the person's own web AI app (ChatGPT, claude.ai,
+  Muse) connected to their whole library. With no name it lists them: name,
+  one-line description, where it is used and the file names. With a name it
+  returns that skill's SKILL.md and file list; naming a file returns that file.
+  The list holds the person's own skills, the ones they saved, and skills from
+  skills.sh that passed every check; one name shows once, the person's own
+  first. A skill that has not passed its checks, or holds a key or password,
+  is never listed. Only text files of at most 64 KiB that cannot run are
+  returned; a script is listed by name only. Reading changes nothing. A
+  teammate's AI tool, a web connection limited to one Space and the query-only
+  connection never see or reach them. The web app is told to look at the list
+  before a task and read the skill that fits.
+  Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_other_remote_connections_never_read_held_skills`,
+  `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
+  `skills are read only through a whole-library write grant` (relay), and the
+  daemon tests named `held_skill*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
 - **UX-SKILL-36** `shipped` A Space's own rules (rules only) reach a tool that
   never asks Wenlan. The first line of Wenlan's connection instructions names
   the rules, this project's own first, because some tools keep only that line.

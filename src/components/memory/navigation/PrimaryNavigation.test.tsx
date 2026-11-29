@@ -45,7 +45,7 @@ function railLabels() {
 describe("PrimaryNavigation", () => {
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {
     renderNavigation("pages");
-    expect(railLabels()).toEqual(["Home", "Spaces", "Docs", "Skills", "Rules", "Graph"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"]);
     expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
     // Topics open from the graph (Qi-Xuan 2026-11-09 19:37 PT).
     for (const name of ["Topics", "Memories", "Sources", "Library", "Wiki"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("PrimaryNavigation", () => {
 
   it("leaves out a destination with no route", () => {
     render(<PrimaryNavigation active={null} labels={labels} onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()} />);
-    expect(railLabels()).toEqual(["Home", "Spaces", "Docs", "Skills", "Rules"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
   });
 
   it("UX-FIND-4: the rows never change with labels or icons, nothing nests under them, and sections show their counts", () => {
@@ -86,10 +86,10 @@ describe("PrimaryNavigation", () => {
       counts={counts}
     />;
     const { container, rerender } = render(navigation(false, { docs: 24, skills: 6, rules: 0 }));
-    const rows = ["Home", "Spaces", "Docs", "Skills", "Rules", "Graph"];
+    const rows = ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"];
     expect(railLabels()).toEqual(rows);
     // An empty section keeps its row and says 0.
-    expect([...container.querySelectorAll(".notes-primary-link")].map((row) => row.textContent)).toEqual(["Home", "Spaces", "Docs24", "Skills6", "Rules0", "Graph"]);
+    expect([...container.querySelectorAll(".notes-primary-link")].map((row) => row.textContent)).toEqual(["Home", "Spaces", "Rules0", "Skills6", "Docs24", "Graph"]);
     expect(screen.getByRole("button", { name: "Docs" })).toHaveAccessibleDescription("Docs, 24 pages");
     // No page list, folder tree or fold control lives in the navigation.
     expect(container.querySelector(".notes-wiki-section, .wiki-workspace-directory, [aria-expanded]")).toBeNull();
@@ -116,7 +116,7 @@ describe("PrimaryNavigation", () => {
       onOpenPinnedPage={open}
       onUnpinPage={unpin}
     />);
-    expect(railLabels()).toEqual(["Home", "Spaces", "Docs", "Skills", "Rules", "Graph", "Weekly review", "Unpin Weekly review", "Agents", "Unpin Agents"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs", "Graph", "Weekly review", "Unpin Weekly review", "Agents", "Unpin Agents"]);
     const group = screen.getByRole("group", { name: "Pinned" });
     expect(group.textContent).toBe("PinnedWeekly reviewAgents");
     expect(container.querySelector(".notes-pinned-pages")?.previousElementSibling?.getAttribute("aria-label")).toBe("Graph");
@@ -130,7 +130,7 @@ describe("PrimaryNavigation", () => {
   it("UX-FIND-6: with nothing pinned the left side has no pinned group", () => {
     render(<PrimaryNavigation active={null} labels={labels} onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()} onOpenPinnedPage={vi.fn()} pinnedPages={[]} />);
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
-    expect(railLabels()).toEqual(["Home", "Spaces", "Docs", "Skills", "Rules"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
   });
 
   it("UX-FIND-4: lists the pages opened lately under Recent, each with its section, four at most", async () => {

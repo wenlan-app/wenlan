@@ -932,6 +932,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/show` | main | no | not_applicable | `none` | — | local personal master text and line origins; no Page records |
 | `POST` | `/api/rules/personal/propose` | main | no | not_applicable | `none` | — | local personal master and submitted rule edit preview; no Page records |
 | `GET` | `/api/rules/personal/overview` | main | no | not_applicable | `none` | — | local shared rules and each tool's own lines, read-only; no Page records |
+| `GET` | `/api/rules/personal/skills` | main | no | not_applicable | `none` | — | held skill names, descriptions, scope and file lists, read-only; no Page records |
+| `POST` | `/api/rules/personal/skills/read` | main | no | not_applicable | `none` | — | one held skill's SKILL.md or text file, read-only; no Page records |
 | `GET` | `/api/rules/personal/merge-pages` | main | yes | automatic | `none` | merge_preview | private preview of approved every-Space rules through the eligible page reader |
 | `POST` | `/api/rules/personal/merge-pages` | main | no | not_applicable | `none` | — | person declines the local move offer; response contains no page text |
 | `GET` | `/api/rules/personal/plan/{id}` | main | yes | automatic | `none` | personal_rules::plan | private in-memory preview can contain an eligible page's rules |
@@ -1060,6 +1062,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `read_source` | no | not_applicable | `none` | exact file or webpage text; rejects page sources |
 | `read_space_rules` | yes | automatic | `none` | tool handler |
 | `read_personal_rules` | no | not_applicable | `none` | local personal master; no Page records |
+| `read_skill` | no | not_applicable | `none` | held personal, saved and passed registry skills; no Page records |
 | `propose_personal_rules` | yes | automatic | `none` | GET /api/rules/personal/merge-pages uses the eligible page reader |
 | `save_skill` | no | not_applicable | `none` | proposal receipt and preview of the submitted skill files; no Page prose |
 | `report_space_rule_use` | no | not_applicable | `none` | structured rule id and fixed changed_plan outcome only; no Page prose |

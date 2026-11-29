@@ -406,3 +406,24 @@ test('personal rules are read only through a whole-library write grant', async (
   assert.equal((await forwardQuery(request('tools/call', {}, 'propose_personal_rules'), wholeWrite, state.options)).status, 403);
   assert.equal(isWriteToolCall(new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_personal_rules', arguments: {} } }))), true);
 });
+
+test('skills are read only through a whole-library write grant', async () => {
+  const statusOf = async (as: QueryGrant, selected: ConnectorRoute, args: object = {}) => {
+    const state = setup(selected);
+    const response = await forwardQuery(request('tools/call', args, 'read_skill'), as, state.options);
+    return { status: response.status, forwarded: state.calls.length };
+  };
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  assert.deepEqual(await statusOf(wholeWrite, wholeRoute), { status: 200, forwarded: 1 });
+  assert.deepEqual(await statusOf(wholeWrite, wholeRoute, { name: 'release-notes' }), { status: 200, forwarded: 1 });
+  // A query-only grant, or a grant limited to one Space, never reads them.
+  assert.deepEqual(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute), { status: 403, forwarded: 0 });
+  assert.deepEqual(await statusOf({ ...grant, scopes: ['wenlan:query', 'wenlan:write'] }, route), { status: 403, forwarded: 0 });
+  // Changing skills stays on the person's computer.
+  const state = setup(wholeRoute);
+  for (const name of ['save_skill', 'list_skills', 'search_skills']) {
+    assert.equal((await forwardQuery(request('tools/call', {}, name), wholeWrite, state.options)).status, 403, name);
+  }
+  assert.equal(state.calls.length, 0);
+});

@@ -299,6 +299,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "list_skills",
     "search_skills",
     "save_skill",
+    "read_skill",
     "capture",
     "save_source",
     "keep_original",
@@ -371,6 +372,7 @@ const WEB_WRITE_TOOL_NAMES: &[&str] = &[
     "read_space_rules",
     "report_space_rule_use",
     "read_personal_rules",
+    "read_skill",
     "read_page",
     "list_pages",
     "capture",
@@ -384,8 +386,10 @@ const WEB_WRITE_TOOL_NAMES: &[&str] = &[
 /// Local-only tools whose HTTP-transport block the web-write profile lifts.
 /// `write_page` is not listed: only its refresh branch is blocked, inline.
 const WEB_WRITE_LIFTED_TOOL_NAMES: &[&str] = &[
-    // Read-only: the person's own web AI app reads their working rules.
+    // Read-only: the person's own web AI app reads their working rules
+    // and skills.
     "read_personal_rules",
+    "read_skill",
     "forget",
     "rename_page",
     "delete_page",
@@ -395,9 +399,18 @@ const WEB_WRITE_LIFTED_TOOL_NAMES: &[&str] = &[
 /// Web-write tools a hosted team member never sees or calls. The daemon's
 /// `PATCH /api/brief` takes its Space from the request body and is not in the
 /// team actor's `MCP_CALLS`, so member write grants are not enforced there yet.
-/// `read_personal_rules` is the owner's own rules, never a member's to read.
-const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] =
-    &["update_brief", "handoff", "read_personal_rules"];
+/// `read_personal_rules` and `read_skill` are the owner's own rules and
+/// skills, never a member's to read.
+const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] = &[
+    "update_brief",
+    "handoff",
+    "read_personal_rules",
+    "read_skill",
+];
+/// Web-write tools that read what belongs to the person rather than to a
+/// Space. Only the owner's whole-library connection lists or calls them; see
+/// `owner_web_reads_personal_rules`.
+const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &["read_personal_rules", "read_skill"];
 /// Ceiling for the summed length of every visible stdio tool description:
 /// the total measured by `scripts/measure-mcp-surface.py` when the 30-tool
 /// surface was cut, plus ten percent, raised by 450 for `page_code_basis` and
@@ -412,13 +425,14 @@ const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] =
 /// then by `keep_original`'s, then by `set_page_space`'s, then by `restore_page_version`'s (347), then by the two page-look tools,
 /// then by `list_skills`'s (322) and `search_skills`'s (399),
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
-/// then by the read-when-needed layer in the two personal-rules tools (268).
+/// then by the read-when-needed layer in the two personal-rules tools (268),
+/// then by `read_skill`'s (232).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 23493;
+const DESCRIPTION_BUDGET_CHARS: usize = 23725;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
-    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_personal_rules, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff.";
+    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_personal_rules, read_skill, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff.";
 const WEB_WRITE_SPACE_REFUSAL_MESSAGE: &str =
     "Nothing was changed: this item was not found in the Space this connection is limited to.";
 const WEB_WRITE_BAD_ID_MESSAGE: &str =
@@ -7316,6 +7330,9 @@ pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
 };
+#[path = "held_skill_tool.rs"]
+mod held_skill_tool;
+pub use held_skill_tool::ReadSkillParams;
 #[path = "research_tools.rs"]
 mod research_tools;
 pub use research_tools::{
@@ -8123,6 +8140,23 @@ impl WenlanMcpServer {
     }
 
     #[tool(
+        description = "Read a skill the person holds, when a task needs it. With no name, list them all: name, one-line description, where it applies and its files. With a name, return its SKILL.md and file list; add file to read one text file. Read-only.",
+        annotations(
+            title = "Read a skill",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_skill(
+        &self,
+        Parameters(params): Parameters<ReadSkillParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.read_skill_impl(params).await
+    }
+
+    #[tool(
         description = "Propose a personal skill with its SKILL.md body, optional text files and tool scope. The person previews and accepts it with `wenlan skills review` before it reaches their tools. Local stdio only.",
         annotations(
             title = "Propose a skill",
@@ -8625,6 +8659,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
         "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
@@ -8644,6 +8679,7 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     "list_skills",
     "search_skills",
     "save_skill",
+    "read_skill",
     "propose_research_dispute",
     "read_research_dispute",
     "read_organize_run",
@@ -8741,7 +8777,7 @@ impl WenlanMcpServer {
                 tools.retain(|tool| {
                     let name = tool.name.as_ref();
                     WEB_WRITE_TOOL_NAMES.contains(&name)
-                        && (name != "read_personal_rules" || personal)
+                        && (!OWNER_ONLY_WEB_TOOL_NAMES.contains(&name) || personal)
                 });
                 for tool in &mut tools {
                     let name = tool.name.as_ref();
@@ -8773,9 +8809,10 @@ impl WenlanMcpServer {
         tools
     }
 
-    /// The person's own rules belong to no Space, so only the owner's
-    /// whole-library web connection reads them: never a team member, and
-    /// never a connection pinned or locked to one Space.
+    /// The person's own rules and skills belong to no Space, so only the
+    /// owner's whole-library web connection reads them: never a team member,
+    /// and never a connection pinned or locked to one Space. Gates every
+    /// `OWNER_ONLY_WEB_TOOL_NAMES` tool.
     pub(crate) fn owner_web_reads_personal_rules(&self) -> bool {
         self.tool_profile == ToolProfile::WebWrite
             && self.agent_identity.team_member().is_none()
@@ -8791,7 +8828,8 @@ impl WenlanMcpServer {
     fn local_only_refusal(&self, name: &str) -> Option<CallToolResult> {
         let lifted = self.tool_profile == ToolProfile::WebWrite
             && WEB_WRITE_LIFTED_TOOL_NAMES.contains(&name)
-            && (name != "read_personal_rules" || self.owner_web_reads_personal_rules());
+            && (!OWNER_ONLY_WEB_TOOL_NAMES.contains(&name)
+                || self.owner_web_reads_personal_rules());
         (self.transport == TransportMode::Http && LOCAL_ONLY_TOOL_NAMES.contains(&name) && !lifted)
             .then(|| {
                 CallToolResult::error(vec![ContentBlock::text(
@@ -8964,13 +9002,8 @@ impl ServerHandler for WenlanMcpServer {
                 );
         }
         if self.tool_profile == ToolProfile::WebWrite {
-            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
-                .with_server_info(Implementation::new(
-                    "wenlan-mcp",
-                    env!("CARGO_PKG_VERSION"),
-                ))
-                .with_instructions(
-                    "Wenlan gives this app access to the user's connected knowledge library, and the user has allowed it to write. \
+            let mut instructions = String::from(
+                "Wenlan gives this app access to the user's connected knowledge library, and the user has allowed it to write. \
                      Use brief for a user-requested Space overview, recall for a targeted search, \
                      get_page_sources to inspect supporting sources, read_space_rules to consult approved Space rules, \
                      report_space_rule_use to record a changed plan, read_personal_rules to read the person's own working rules, \
@@ -8994,7 +9027,15 @@ impl ServerHandler for WenlanMcpServer {
                      Wenlan app; write_pages means having their coding AI tool or the Wenlan app write them; ask means \
                      asking about their pages here. \
                      This profile limits tool exposure and keeps writes inside the connected Space; it does not establish user authorization beyond that.",
+            );
+            if self.owner_web_reads_personal_rules() {
+                instructions.push_str(
+                    " Before a task, call read_skill with no name and read the skill that fits.",
                 );
+            }
+            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+                .with_server_info(Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION")))
+                .with_instructions(instructions);
         }
 
         let mut info = InitializeResult::new(
@@ -10088,7 +10129,7 @@ mod tests {
 
     // ===== web-write profile =====
 
-    const WEB_WRITE_EXPECTED_TOOLS: [&str; 15] = [
+    const WEB_WRITE_EXPECTED_TOOLS: [&str; 16] = [
         "brief",
         "capture",
         "delete_page",
@@ -10098,6 +10139,7 @@ mod tests {
         "list_pages",
         "read_page",
         "read_personal_rules",
+        "read_skill",
         "read_space_rules",
         "recall",
         "rename_page",
@@ -10236,6 +10278,7 @@ mod tests {
         for name in LOCAL_ONLY_TOOL_NAMES {
             let lifted = [
                 "read_personal_rules",
+                "read_skill",
                 "forget",
                 "rename_page",
                 "delete_page",
@@ -10249,7 +10292,7 @@ mod tests {
                 "web-write local-only gate for {name}"
             );
         }
-        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 6);
+        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 7);
 
         // Every other profile keeps refusing all of them over HTTP.
         for profile in [ToolProfile::Standard, ToolProfile::QueryOnly] {
@@ -10578,6 +10621,8 @@ mod tests {
 
     #[test]
     fn web_write_instructions_name_every_tool_and_the_write_discipline() {
+        // The read_skill sentence depends on the process-wide Space lock.
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         for transport in [TransportMode::Stdio, TransportMode::Http] {
             let instructions =
                 make_server_with_profile(transport, "web-ai", None, ToolProfile::WebWrite)
@@ -17426,6 +17471,7 @@ mod tests {
             ("list_skills", (true, false, false)),
             ("search_skills", (true, false, true)),
             ("save_skill", (false, false, false)),
+            ("read_skill", (true, false, false)),
             ("read_source", (false, false, false)),
             ("read_organize_run", (true, false, false)),
             ("update_organize_run", (false, false, false)),
@@ -17855,6 +17901,7 @@ mod tests {
             "read_entity",
             "read_page",
             "read_personal_rules",
+            "read_skill",
             "read_source",
             "read_organize_run",
             "update_organize_run",
