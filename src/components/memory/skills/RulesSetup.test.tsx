@@ -257,6 +257,49 @@ it.each([
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
 });
 
+it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change", async () => {
+  const lines = Array.from({ length: 40 }, (_, index) => `Rule line ${index + 1}.`);
+  const rules = {
+    id: "web-plan", kind: "personal_plan", answers: [], plan: {
+      id: "web-plan", proposer: "Muse", base_changed: true, blocked_tools: [],
+      changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode", "codexcli", "cursor"], diff: `--- shared\n+++ shared\n@@ -1,1 +1,${lines.length} @@\n-Before\n${lines.map((line) => `+${line}`).join("\n")}\n` }],
+    },
+  };
+  const skill = {
+    id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" },
+      base_changed: true, reaches_tools: ["claude-code", "codex"],
+      files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,2 @@\n-Link each change.\n+Link each change to its pull request.\n+Run ./scripts/release before you start.\n" }],
+    },
+  };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [rules, skill], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const banner = await screen.findByRole("region", { name: "To review" });
+  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
+  expect(card).toHaveTextContent("Proposed by Muse");
+  expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
+  expect(card).toHaveTextContent("Will reach 3 AI tools");
+  // The whole change shows, never a shortened one.
+  expect(card).toHaveTextContent("Rule line 1.");
+  expect(card).toHaveTextContent("Rule line 40.");
+  const proposal = await screen.findByRole("article", { name: "Skill proposal for release-notes" });
+  expect(proposal).toHaveTextContent("Proposed by Muse");
+  expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
+  expect(proposal).toHaveTextContent("Will reach 2 AI tools");
+  expect(proposal).toHaveTextContent("Link each change.");
+  expect(proposal).toHaveTextContent("Link each change to its pull request.");
+  // A path an AI wrote shows as written, so the person sees what they approve.
+  expect(proposal).toHaveTextContent("Run ./scripts/release before you start.");
+  // Nothing on the screen approves every suggestion at once.
+  expect(screen.queryByRole("button", { name: /accept all|approve all/i })).toBeNull();
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+});
+
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
   diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
   layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,

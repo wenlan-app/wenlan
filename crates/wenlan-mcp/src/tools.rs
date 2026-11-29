@@ -175,6 +175,8 @@ pub enum ToolProfile {
     QueryOnly,
     /// Query-only reads plus the writes a user allowed a web AI app to make:
     /// capture, Brief update, page create/refresh/rename, forget, and delete.
+    /// The owner's whole-library connection also reads the person's rules and
+    /// skills and suggests changes the person approves in the Wenlan app.
     WebWrite,
 }
 
@@ -347,7 +349,9 @@ const WEB_WRITE_TOOL_NAMES: &[&str] = &[
     "read_space_rules",
     "report_space_rule_use",
     "read_personal_rules",
+    "propose_personal_rules",
     "read_skill",
+    "save_skill",
     "read_page",
     "list_pages",
     "capture",
@@ -361,10 +365,11 @@ const WEB_WRITE_TOOL_NAMES: &[&str] = &[
 /// Local-only tools whose HTTP-transport block the web-write profile lifts.
 /// `write_page` is not listed: only its refresh branch is blocked, inline.
 const WEB_WRITE_LIFTED_TOOL_NAMES: &[&str] = &[
-    // Read-only: the person's own web AI app reads their working rules
-    // and skills.
+    // The person's own web AI app reads and suggests changes to these.
     "read_personal_rules",
+    "propose_personal_rules",
     "read_skill",
+    "save_skill",
     "forget",
     "rename_page",
     "delete_page",
@@ -374,18 +379,22 @@ const WEB_WRITE_LIFTED_TOOL_NAMES: &[&str] = &[
 /// Web-write tools a hosted team member never sees or calls. The daemon's
 /// `PATCH /api/brief` takes its Space from the request body and is not in the
 /// team actor's `MCP_CALLS`, so member write grants are not enforced there yet.
-/// `read_personal_rules` and `read_skill` are the owner's own rules and
-/// skills, never a member's to read.
+/// The personal rules and skills tools belong to the owner.
 const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] = &[
     "update_brief",
     "handoff",
     "read_personal_rules",
+    "propose_personal_rules",
     "read_skill",
+    "save_skill",
 ];
-/// Web-write tools that read what belongs to the person rather than to a
-/// Space. Only the owner's whole-library connection lists or calls them; see
-/// `owner_web_reads_personal_rules`.
-const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &["read_personal_rules", "read_skill"];
+/// Tools for the person's own rules and skills on a whole-library web connection.
+const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
+    "read_personal_rules",
+    "propose_personal_rules",
+    "read_skill",
+    "save_skill",
+];
 /// Ceiling for the summed length of every visible stdio tool description:
 /// the total measured by `scripts/measure-mcp-surface.py` when the 30-tool
 /// surface was cut, plus ten percent, raised by 450 for `page_code_basis` and
@@ -407,7 +416,7 @@ const DESCRIPTION_BUDGET_CHARS: usize = 23725;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
-    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_personal_rules, read_skill, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff.";
+    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff. The owner's whole-library connection also allows read_personal_rules, propose_personal_rules, read_skill, and save_skill.";
 const WEB_WRITE_SPACE_REFUSAL_MESSAGE: &str =
     "Nothing was changed: this item was not found in the Space this connection is limited to.";
 const WEB_WRITE_BAD_ID_MESSAGE: &str =
@@ -2061,20 +2070,41 @@ pub struct SearchSkillsParams {
     pub include_warnings: Option<bool>,
 }
 
+/// `description`, `body` and `scope` are required over local stdio, as
+/// before; a web connection sends `skill_md` (and `base_version`) instead.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaveSkillParams {
     #[schemars(description = "The skill's name, using lowercase letters, numbers and hyphens.")]
     pub name: String,
-    #[schemars(description = "When and why an AI tool should use the skill.")]
-    pub description: String,
-    #[schemars(description = "The Markdown body of SKILL.md without YAML front matter.")]
-    pub body: String,
     #[serde(default)]
-    #[schemars(description = "Optional text files to include alongside SKILL.md.")]
+    #[schemars(description = "When and why an AI tool should use the skill. Local stdio only.")]
+    pub description: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "The Markdown body of SKILL.md without YAML front matter. Local stdio only."
+    )]
+    pub body: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Optional text files to include alongside SKILL.md. Local stdio only."
+    )]
     pub files: Vec<SaveSkillFileParam>,
-    #[schemars(description = "Share across managed tools or use only in one tool.")]
-    pub scope: SaveSkillScopeParam,
+    #[serde(default)]
+    #[schemars(
+        description = "Share across managed tools or use only in one tool. Local stdio only."
+    )]
+    pub scope: Option<SaveSkillScopeParam>,
+    #[serde(default)]
+    #[schemars(
+        description = "Web only, and then required: the whole SKILL.md, front matter and body."
+    )]
+    pub skill_md: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Web only: the version from your last read_skill of this skill; leave it out for a new skill."
+    )]
+    pub base_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
@@ -3596,6 +3626,17 @@ impl WenlanMcpServer {
         &self,
         params: SaveSkillParams,
     ) -> Result<CallToolResult, McpError> {
+        self.save_skill_from(params, &rmcp::model::Extensions::new())
+            .await
+    }
+
+    /// [`Self::save_skill_impl`] for one call, whose HTTP request parts (in
+    /// `extensions`) name the web app making it.
+    pub async fn save_skill_from(
+        &self,
+        params: SaveSkillParams,
+        extensions: &rmcp::model::Extensions,
+    ) -> Result<CallToolResult, McpError> {
         if let Some(refusal) = self.local_only_refusal("save_skill") {
             return Ok(refusal);
         }
@@ -3604,7 +3645,61 @@ impl WenlanMcpServer {
                 "This connection is limited to one Space. Propose a personal skill from an unrestricted local connection.",
             )]));
         }
-        let scope = match params.scope {
+        if params.name == held_skill_tool::BUILTIN_SKILL_NAME {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "Wenlan ships this skill and does not take suggestions for it.",
+            )]));
+        }
+        if self.transport == TransportMode::Http {
+            // Whether the skill is saved in Wenlan, and everything about the
+            // text, is decided by the daemon before any card exists.
+            if params.description.is_some()
+                || params.body.is_some()
+                || params.scope.is_some()
+                || !params.files.is_empty()
+            {
+                return Err(McpError::invalid_params(
+                    "Send the whole SKILL.md as skill_md; description, body, files and scope are not taken here.",
+                    None,
+                ));
+            }
+            let Some(skill_md) = params.skill_md else {
+                return Err(McpError::invalid_params(
+                    "Send the whole SKILL.md, front matter and body, as skill_md.",
+                    None,
+                ));
+            };
+            return self
+                .web_suggest(
+                    &wenlan_types::personal_rules::WebSuggestRequest::Skill {
+                        name: params.name,
+                        skill_md,
+                        base_version: params.base_version.unwrap_or_default(),
+                    },
+                    extensions,
+                )
+                .await;
+        }
+        for (field, given) in [
+            ("skill_md", params.skill_md.is_some()),
+            ("base_version", params.base_version.is_some()),
+        ] {
+            if given {
+                return Err(McpError::invalid_params(
+                    format!("unknown field `{field}`: it is only for web connections"),
+                    None,
+                ));
+            }
+        }
+        let (Some(description), Some(body), Some(scope)) =
+            (params.description, params.body, params.scope)
+        else {
+            return Err(McpError::invalid_params(
+                "missing field: description, body and scope are required",
+                None,
+            ));
+        };
+        let scope = match scope {
             SaveSkillScopeParam::Shared => SavedSkillScope::Shared,
             SaveSkillScopeParam::Tool { tool } => SavedSkillScope::Tool {
                 tool: match tool {
@@ -3621,8 +3716,8 @@ impl WenlanMcpServer {
         };
         let request = SaveSkillRequest {
             name: params.name,
-            description: params.description,
-            body: params.body,
+            description,
+            body,
             files: params
                 .files
                 .into_iter()
@@ -8144,8 +8239,9 @@ impl WenlanMcpServer {
     async fn save_skill(
         &self,
         Parameters(params): Parameters<SaveSkillParams>,
+        extensions: rmcp::model::Extensions,
     ) -> Result<CallToolResult, McpError> {
-        self.save_skill_impl(params).await
+        self.save_skill_from(params, &extensions).await
     }
 
     #[tool(
@@ -8375,8 +8471,9 @@ impl WenlanMcpServer {
     async fn propose_personal_rules(
         &self,
         Parameters(params): Parameters<ProposePersonalRulesParams>,
+        extensions: rmcp::model::Extensions,
     ) -> Result<CallToolResult, McpError> {
-        self.propose_personal_rules_impl(params).await
+        self.propose_personal_rules_from(params, &extensions).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
@@ -8634,7 +8731,9 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
         "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then. One suggestion at a time: while one waits, another is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
+        "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
@@ -8785,7 +8884,7 @@ impl WenlanMcpServer {
     }
 
     /// The person's own rules and skills belong to no Space, so only the
-    /// owner's whole-library web connection reads them: never a team member,
+    /// owner's whole-library web connection reads or suggests changes to them: never a team member,
     /// and never a connection pinned or locked to one Space. Gates every
     /// `OWNER_ONLY_WEB_TOOL_NAMES` tool.
     pub(crate) fn owner_web_reads_personal_rules(&self) -> bool {
@@ -8793,6 +8892,32 @@ impl WenlanMcpServer {
             && self.agent_identity.team_member().is_none()
             && self.space_pin.is_none()
             && !crate::lock_state::is_locked()
+    }
+
+    /// The web app making this one call, for a suggestion card: the single
+    /// `x-wenlan-app` header the relay set from the grant's verified identity
+    /// on this HTTP request. Never the configured agent name (the app's write
+    /// server runs as `web-ai` for every app), the MCP initialize client name
+    /// or anything the model sent. A missing, repeated or non-text header names
+    /// no app; the daemon checks the rest of its shape.
+    pub(crate) fn verified_web_app(&self, extensions: &rmcp::model::Extensions) -> Option<String> {
+        let mut values = extensions
+            .get::<http::request::Parts>()
+            .map(|parts| {
+                parts
+                    .headers
+                    .get_all(personal_rule_tools::WEB_APP_HEADER)
+                    .iter()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        match values.len() {
+            1 => {
+                let value = values.pop()?.to_str().ok()?.trim();
+                (!value.is_empty()).then(|| value.to_string())
+            }
+            _ => None,
+        }
     }
 
     /// Refuse a `LOCAL_ONLY_TOOL_NAMES` tool reaching this server over HTTP.
@@ -8981,7 +9106,7 @@ impl ServerHandler for WenlanMcpServer {
                 "Wenlan gives this app access to the user's connected knowledge library, and the user has allowed it to write. \
                      Use brief for a user-requested Space overview, recall for a targeted search, \
                      get_page_sources to inspect supporting sources, read_space_rules to consult approved Space rules, \
-                     report_space_rule_use to record a changed plan, read_personal_rules to read the person's own working rules, \
+                     report_space_rule_use to record a changed plan, \
                      and list_pages and read_page to browse and read pages. To write: capture saves one durable fact, preference, or decision \
                      the user asked to keep; handoff records where the work stands in the Space Brief (update_brief is the older form of the same write); \
                      write_page creates a page or refreshes one; rename_page changes a page title; \
@@ -9005,7 +9130,7 @@ impl ServerHandler for WenlanMcpServer {
             );
             if self.owner_web_reads_personal_rules() {
                 instructions.push_str(
-                    " Before a task, call read_skill with no name and read the skill that fits.",
+                    " Use read_personal_rules to read the person's own working rules. Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app.",
                 );
             }
             return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
@@ -10066,7 +10191,7 @@ mod tests {
 
     // ===== web-write profile =====
 
-    const WEB_WRITE_EXPECTED_TOOLS: [&str; 16] = [
+    const WEB_WRITE_EXPECTED_TOOLS: [&str; 18] = [
         "brief",
         "capture",
         "delete_page",
@@ -10074,6 +10199,7 @@ mod tests {
         "get_page_sources",
         "handoff",
         "list_pages",
+        "propose_personal_rules",
         "read_page",
         "read_personal_rules",
         "read_skill",
@@ -10081,6 +10207,7 @@ mod tests {
         "recall",
         "rename_page",
         "report_space_rule_use",
+        "save_skill",
         "update_brief",
         "write_page",
     ];
@@ -10207,15 +10334,17 @@ mod tests {
     }
 
     #[test]
-    fn web_write_lifts_the_http_refusal_for_exactly_the_destructive_tools() {
-        // read_personal_rules depends on the process-wide Space lock.
+    fn web_write_lifts_the_http_refusal_for_exactly_the_allowed_local_tools() {
+        // The personal tools depend on the process-wide Space lock.
         let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         let web =
             make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
         for name in LOCAL_ONLY_TOOL_NAMES {
             let lifted = [
                 "read_personal_rules",
+                "propose_personal_rules",
                 "read_skill",
+                "save_skill",
                 "forget",
                 "rename_page",
                 "delete_page",
@@ -10229,7 +10358,7 @@ mod tests {
                 "web-write local-only gate for {name}"
             );
         }
-        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 7);
+        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 9);
 
         // Every other profile keeps refusing all of them over HTTP.
         for profile in [ToolProfile::Standard, ToolProfile::QueryOnly] {

@@ -134,6 +134,7 @@ pub async fn preview_from_network(
             text: file.text,
             cut: file.cut,
             marked: file.marked as u32,
+            diff: None,
         })
         .collect();
     // SKILL.md first, the rest in path order.

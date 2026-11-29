@@ -4,11 +4,15 @@
 
 use super::{query_success, WenlanMcpServer};
 use crate::client::WenlanError;
-use rmcp::{model::CallToolResult, ErrorData as McpError};
+use rmcp::{
+    model::{CallToolResult, Extensions},
+    ErrorData as McpError,
+};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
     PersonalRuleEdit, PersonalRuleLayer, PersonalRulePlan, PersonalRuleProposeRequest,
     PersonalRuleReadWhenNeeded, PersonalRuleShow, PersonalRuleShowRequest, PersonalRulesOverview,
+    WebSuggestRequest, WebSuggestResponse,
 };
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -78,6 +82,14 @@ pub struct ProposePersonalRulesParams {
     /// Preview moving approved every-Space rules from pages. Supply no edits.
     #[serde(default)]
     pub merge_pages: bool,
+    /// Web only, and then required: the whole edited shared rules block,
+    /// with or without its begin and end marker lines.
+    #[serde(default)]
+    pub rules_block: Option<String>,
+    /// Web only, and then required: the `version` from your last
+    /// read_personal_rules of the shared layer.
+    #[serde(default)]
+    pub base_version: Option<String>,
 }
 
 fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
@@ -196,9 +208,57 @@ impl WenlanMcpServer {
         &self,
         params: ProposePersonalRulesParams,
     ) -> Result<CallToolResult, McpError> {
-        if self.transport != super::TransportMode::Stdio {
+        self.propose_personal_rules_from(params, &Extensions::new())
+            .await
+    }
+
+    /// [`Self::propose_personal_rules_impl`] for one call, whose HTTP request
+    /// parts (in `extensions`) name the web app making it.
+    pub async fn propose_personal_rules_from(
+        &self,
+        params: ProposePersonalRulesParams,
+        extensions: &Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        let web = self.transport == super::TransportMode::Http;
+        if web && !self.owner_web_reads_personal_rules() {
             return Err(McpError::invalid_params(
                 "Personal rules are available only through local stdio MCP.",
+                None,
+            ));
+        }
+        if web {
+            if params.merge_pages {
+                return Err(McpError::invalid_params(
+                    "Preview the page-rule move in the Wenlan app.",
+                    None,
+                ));
+            }
+            if !params.edits.is_empty() {
+                return Err(McpError::invalid_params(
+                    "Send the edited rules block as rules_block, not edits.",
+                    None,
+                ));
+            }
+            let (Some(block), Some(base_version)) = (params.rules_block, params.base_version)
+            else {
+                return Err(McpError::invalid_params(
+                    "Send rules_block and the base_version from your last read_personal_rules.",
+                    None,
+                ));
+            };
+            return self
+                .web_suggest(
+                    &WebSuggestRequest::Rules {
+                        block,
+                        base_version,
+                    },
+                    extensions,
+                )
+                .await;
+        }
+        if params.rules_block.is_some() || params.base_version.is_some() {
+            return Err(McpError::invalid_params(
+                "rules_block and base_version are only for web connections; send edits.",
                 None,
             ));
         }
@@ -273,7 +333,59 @@ impl WenlanMcpServer {
             )])),
         }
     }
+
+    /// File a web app's rule or skill suggestion as a card that waits for
+    /// the person. The app name comes only from this call's verified request
+    /// header, never from the configured agent name, the model or MCP
+    /// initialize; without one nothing is sent.
+    pub(crate) async fn web_suggest(
+        &self,
+        request: &WebSuggestRequest,
+        extensions: &Extensions,
+    ) -> Result<CallToolResult, McpError> {
+        let Some(app) = self.verified_web_app(extensions) else {
+            return Ok(CallToolResult::error(vec![
+                rmcp::model::ContentBlock::text(NO_VERIFIED_APP),
+            ]));
+        };
+        match self
+            .client
+            .post_with_header::<_, WebSuggestResponse>(
+                WEB_SUGGEST_PATH,
+                request,
+                WEB_APP_DAEMON_HEADER,
+                &app,
+            )
+            .await
+        {
+            Ok(response) => query_success(response),
+            Err(WenlanError::Api {
+                reason: Some(reason),
+                ..
+            }) if reason.starts_with("web_suggestion_refused:") => {
+                let sentence = reason.trim_start_matches("web_suggestion_refused:").trim();
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(format!(
+                        "{sentence} Nothing was sent to the person."
+                    )),
+                ]))
+            }
+            Err(_) => Ok(CallToolResult::error(vec![
+                rmcp::model::ContentBlock::text(
+                    "Wenlan could not file the suggestion. Nothing was sent to the person.",
+                ),
+            ])),
+        }
+    }
 }
+
+/// Where a web app's suggestion is filed.
+pub(crate) const WEB_SUGGEST_PATH: &str = "/api/rules/web/suggest";
+/// The header the relay sets to the web app's verified name.
+pub(crate) const WEB_APP_HEADER: &str = "x-wenlan-app";
+/// The header the daemon reads that name from.
+const WEB_APP_DAEMON_HEADER: &str = "x-wenlan-web-app";
+pub(crate) const NO_VERIFIED_APP: &str = "This connection has no verified app name.";
 
 #[cfg(test)]
 mod tests {
@@ -297,6 +409,8 @@ mod tests {
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 edits: vec![],
                 merge_pages: true,
+                rules_block: None,
+                base_version: None,
             })
             .await
             .unwrap();
@@ -369,6 +483,8 @@ mod tests {
         let result = server(&mock.uri(), TransportMode::Stdio)
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 merge_pages: false,
+                rules_block: None,
+                base_version: None,
                 edits: vec![
                     PersonalRuleEditParam {
                         layer: PersonalRuleLayerParam::Shared,
@@ -407,6 +523,8 @@ mod tests {
         let result = server(&mock.uri(), TransportMode::Stdio)
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 merge_pages: false,
+                rules_block: None,
+                base_version: None,
                 edits: vec![PersonalRuleEditParam {
                     layer: PersonalRuleLayerParam::Shared,
                     text: "sk-live-this-must-not-escape".into(),
@@ -440,6 +558,8 @@ mod tests {
         let result = server(&mock.uri(), TransportMode::Stdio)
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 merge_pages: false,
+                rules_block: None,
+                base_version: None,
                 edits: vec![PersonalRuleEditParam {
                     layer: PersonalRuleLayerParam::Shared,
                     text: "Unreturned submitted text".into(),
@@ -474,75 +594,251 @@ mod tests {
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 edits: vec![],
                 merge_pages: false,
+                rules_block: None,
+                base_version: None,
             })
             .await;
         assert!(result.is_err());
         assert!(mock.received_requests().await.unwrap().is_empty());
     }
 
+    /// The owner's whole-library web connection, named implicitly (as the
+    /// hosted server names it), so only the relay's header can name the app.
+    fn web_owner(url: &str) -> WenlanMcpServer {
+        WenlanMcpServer::new_with_identity(
+            WenlanClient::new(url.into()),
+            TransportMode::Http,
+            crate::client::AgentIdentity::new("remote-mcp".into(), false),
+            None,
+        )
+        .with_tool_profile(crate::tools::ToolProfile::WebWrite)
+    }
+
+    /// The HTTP request parts of one call, with these headers.
+    pub(crate) fn request_from(headers: &[(&str, &str)]) -> Extensions {
+        let mut request = http::Request::builder();
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut extensions = Extensions::new();
+        extensions.insert(request.body(()).unwrap().into_parts().0);
+        extensions
+    }
+
+    fn rules_suggestion() -> ProposePersonalRulesParams {
+        ProposePersonalRulesParams {
+            edits: vec![],
+            merge_pages: false,
+            rules_block: Some("Check the source.".into()),
+            base_version: Some("v1".into()),
+        }
+    }
+
+    fn text(result: &CallToolResult) -> String {
+        match &result.content[0] {
+            rmcp::model::ContentBlock::Text(text) => text.text.clone(),
+            _ => panic!("expected text"),
+        }
+    }
+
     #[tokio::test]
-    async fn the_owners_web_ai_app_can_read_but_not_propose() {
+    async fn ux_skill_36_web_rules_suggestion_names_the_app_from_the_request_header() {
         let _env = crate::lock_state::ENV_LOCK.lock().await;
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
-            .and(path("/api/rules/personal/show"))
-            .and(body_json(serde_json::json!({"layer":{"kind":"shared"}})))
+            .and(path(WEB_SUGGEST_PATH))
+            .and(header("x-wenlan-web-app", "Muse"))
+            .and(body_json(serde_json::json!({
+                "kind": "rules", "block": "Check the source.", "base_version": "v1"
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "layer":{"kind":"shared"},
-                "text":"Lead with the answer.",
-                "origins":[null],
-                "affected_tools":["claudecode"]
+                "content_hash": "0123456789abcdef", "status": "pending",
+                "card_id": "plan_1", "base_changed": false, "duplicate": false
             })))
             .expect(1)
             .mount(&mock)
             .await;
-        let web = server(&mock.uri(), TransportMode::Http)
-            .with_tool_profile(crate::tools::ToolProfile::WebWrite);
-        let result = web
-            .read_personal_rules_impl(ReadPersonalRulesParams {
-                layer: PersonalRuleLayerParam::Shared,
-            })
-            .await
-            .unwrap();
-        let value: PersonalRuleShow =
-            serde_json::from_value(result.structured_content.unwrap()).unwrap();
-        assert_eq!(value.text, "Lead with the answer.");
-        // Proposing stays local: the person confirms on their own computer.
-        let proposal = web
-            .propose_personal_rules_impl(ProposePersonalRulesParams {
-                edits: vec![],
-                merge_pages: false,
-            })
-            .await;
-        assert!(proposal.is_err());
-        // A web connection limited to one Space never reads them.
-        let pinned = server(&mock.uri(), TransportMode::Http)
-            .with_tool_profile(crate::tools::ToolProfile::WebWrite)
-            .with_space_pin("Design".into());
-        assert!(!pinned
+        let web = web_owner(&mock.uri());
+        assert!(web
             .visible_tools()
             .iter()
-            .any(|tool| tool.name == "read_personal_rules"));
-        assert!(pinned.local_only_refusal("read_personal_rules").is_some());
-        assert!(pinned
-            .read_personal_rules_impl(ReadPersonalRulesParams {
-                layer: PersonalRuleLayerParam::Shared,
-            })
+            .any(|tool| tool.name == "propose_personal_rules"));
+        let result = web
+            .propose_personal_rules_from(
+                rules_suggestion(),
+                &request_from(&[("x-wenlan-app", "Muse")]),
+            )
+            .await
+            .unwrap();
+        let filed: WebSuggestResponse =
+            serde_json::from_value(result.structured_content.unwrap()).unwrap();
+        assert_eq!(filed.card_id, "plan_1");
+        assert_eq!(
+            filed.status,
+            wenlan_types::personal_rules::WebSuggestionStatus::Pending
+        );
+
+        // The old plan shape and a page-rule preview are refused on web, and
+        // both rules_block and base_version are needed.
+        for params in [
+            ProposePersonalRulesParams {
+                edits: vec![PersonalRuleEditParam {
+                    layer: PersonalRuleLayerParam::Shared,
+                    text: "Check the source.".into(),
+                    remove: false,
+                }],
+                ..rules_suggestion()
+            },
+            ProposePersonalRulesParams {
+                merge_pages: true,
+                ..rules_suggestion()
+            },
+            ProposePersonalRulesParams {
+                base_version: None,
+                ..rules_suggestion()
+            },
+            ProposePersonalRulesParams {
+                rules_block: None,
+                ..rules_suggestion()
+            },
+        ] {
+            assert!(web
+                .propose_personal_rules_from(params, &request_from(&[("x-wenlan-app", "Muse")]))
+                .await
+                .is_err());
+        }
+        // Over stdio the web-only fields are refused and the plan path is
+        // otherwise unchanged.
+        assert!(server(&mock.uri(), TransportMode::Stdio)
+            .propose_personal_rules_impl(rules_suggestion())
             .await
             .is_err());
-        // Other remote profiles keep refusing the read before any request.
-        for profile in [
-            crate::tools::ToolProfile::Standard,
-            crate::tools::ToolProfile::QueryOnly,
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn ux_skill_36_web_suggestion_without_a_verified_app_sends_nothing() {
+        let _env = crate::lock_state::ENV_LOCK.lock().await;
+        let mock = MockServer::start().await;
+        let web = web_owner(&mock.uri());
+        for request in [
+            Extensions::new(),
+            request_from(&[]),
+            request_from(&[("x-wenlan-app", "Muse"), ("x-wenlan-app", "Other")]),
+            request_from(&[("x-wenlan-app", "  ")]),
         ] {
-            let read = server(&mock.uri(), TransportMode::Http)
-                .with_tool_profile(profile)
+            let refused = web
+                .propose_personal_rules_from(rules_suggestion(), &request)
+                .await
+                .unwrap();
+            assert_eq!(refused.is_error, Some(true));
+            assert_eq!(text(&refused), NO_VERIFIED_APP);
+        }
+        assert!(mock.received_requests().await.unwrap().is_empty());
+
+        // No configured name stands in for the header: the app's write server
+        // runs as `web-ai` for every app, so an explicit --agent-name, like an
+        // MCP initialize name, never names the card.
+        let explicit = server(&mock.uri(), TransportMode::Http)
+            .with_tool_profile(crate::tools::ToolProfile::WebWrite);
+        let implicit = web_owner(&mock.uri());
+        implicit.agent_identity.observe_mcp_client("claude-ai");
+        for server in [explicit, implicit] {
+            let refused = server
+                .propose_personal_rules_from(rules_suggestion(), &request_from(&[]))
+                .await
+                .unwrap();
+            assert_eq!(text(&refused), NO_VERIFIED_APP);
+        }
+        assert!(mock.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ux_skill_36_only_the_owners_whole_library_web_app_reaches_the_suggest_route() {
+        let _env = crate::lock_state::ENV_LOCK.lock().await;
+        let mock = MockServer::start().await;
+        let app = request_from(&[("x-wenlan-app", "Muse")]);
+        let pinned = web_owner(&mock.uri()).with_space_pin("Design".into());
+        let member = WenlanMcpServer::new_with_identity(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            crate::client::AgentIdentity::new("remote-mcp".into(), false)
+                .for_team_member("member".into()),
+            None,
+        )
+        .with_tool_profile(crate::tools::ToolProfile::WebWrite);
+        let standard = server(&mock.uri(), TransportMode::Http);
+        let query = server(&mock.uri(), TransportMode::Http)
+            .with_tool_profile(crate::tools::ToolProfile::QueryOnly);
+        for remote in [&pinned, &member, &standard, &query] {
+            for name in ["read_personal_rules", "propose_personal_rules"] {
+                assert!(!remote.visible_tools().iter().any(|tool| tool.name == name));
+                assert!(remote.local_only_refusal(name).is_some());
+            }
+            assert!(remote
                 .read_personal_rules_impl(ReadPersonalRulesParams {
                     layer: PersonalRuleLayerParam::Shared,
                 })
-                .await;
-            assert!(read.is_err(), "{profile:?}");
+                .await
+                .is_err());
+            assert!(remote
+                .propose_personal_rules_from(rules_suggestion(), &app)
+                .await
+                .is_err());
         }
+        let web = web_owner(&mock.uri());
+        crate::lock_state::with_session_pin(Some("Design".into()), async {
+            assert!(!web
+                .visible_tools()
+                .iter()
+                .any(|tool| tool.name == "propose_personal_rules"));
+            assert!(web
+                .propose_personal_rules_from(rules_suggestion(), &app)
+                .await
+                .is_err());
+        })
+        .await;
+        assert!(mock.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ux_skill_36_web_suggestion_refusals_and_a_down_daemon_send_nothing_else() {
+        let _env = crate::lock_state::ENV_LOCK.lock().await;
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(WEB_SUGGEST_PATH))
+            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "error": "web_suggestion_refused: The person already declined this exact change."
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let app = request_from(&[("x-wenlan-app", "Muse")]);
+        let refused = web_owner(&mock.uri())
+            .propose_personal_rules_from(rules_suggestion(), &app)
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(
+            text(&refused),
+            "The person already declined this exact change. Nothing was sent to the person."
+        );
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+        // Nothing listens on this port: one error, and no other call.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let down = web_owner(&url)
+            .propose_personal_rules_from(rules_suggestion(), &app)
+            .await
+            .unwrap();
+        assert_eq!(down.is_error, Some(true));
+        assert_eq!(
+            text(&down),
+            "Wenlan could not file the suggestion. Nothing was sent to the person."
+        );
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -622,6 +918,8 @@ mod tests {
         let plan = server
             .propose_personal_rules_impl(ProposePersonalRulesParams {
                 merge_pages: false,
+                rules_block: None,
+                base_version: None,
                 edits: vec![
                     edit("pr-proof", "When: Before a PR\n\nShow it.\n", false),
                     edit("old", "", true),
@@ -648,6 +946,8 @@ mod tests {
             assert!(server
                 .propose_personal_rules_impl(ProposePersonalRulesParams {
                     merge_pages: false,
+                    rules_block: None,
+                    base_version: None,
                     edits,
                 })
                 .await

@@ -497,6 +497,7 @@ fn validate_headers(headers: &HeaderMap, request: bool) -> Result<(), ReversePro
                     | "last-event-id"
                     | "authorization"
                     | "x-wenlan-access"
+                    | "x-wenlan-app"
             )
         } else {
             matches!(
@@ -518,6 +519,14 @@ fn validate_headers(headers: &HeaderMap, request: bool) -> Result<(), ReversePro
         // The relay's note of which local server a request is for. It carries
         // no credential, and anything but these two words is not the contract.
         if request && name == "x-wenlan-access" && !matches!(value.as_str(), "query" | "write") {
+            return Err(ReverseProtocolError);
+        }
+        if request
+            && name == "x-wenlan-app"
+            && (value.is_empty()
+                || value.len() > 64
+                || !value.bytes().all(|b| (0x20..=0x7e).contains(&b)))
+        {
             return Err(ReverseProtocolError);
         }
     }
@@ -853,6 +862,22 @@ mod tests {
         assert_invalid(
             r#"{"v":1,"type":"response","id":"id","status":200,"headers":{"x-wenlan-access":"write"}}"#,
         );
+    }
+
+    #[test]
+    fn ux_skill_36_app_header_is_bounded_and_request_only() {
+        for (value, valid) in [
+            ("Muse", true),
+            ("", false),
+            ("a\tb", false),
+            (&"x".repeat(65), false),
+        ] {
+            let headers = [("x-wenlan-app".into(), value.into())]
+                .into_iter()
+                .collect();
+            assert_eq!(validate_headers(&headers, true).is_ok(), valid);
+            assert!(validate_headers(&headers, false).is_err());
+        }
     }
 
     #[test]

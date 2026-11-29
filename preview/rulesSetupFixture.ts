@@ -10,6 +10,7 @@ export const rulesSetupStates = [
   { id: "conflict", label: "Conflict review" },
   { id: "merged", label: "All review items" },
   { id: "personal", label: "AI-proposed rule change" },
+  { id: "web", label: "Web app suggestions" },
   { id: "readwhenneeded", label: "Read-when-needed rule" },
   { id: "heading", label: "Old How I work heading" },
   { id: "removed", label: "Rule file removed or linked" },
@@ -130,6 +131,21 @@ export function createRulesSetupFixture() {
         reviewTools[removed.files[0]] = codex;
         items.push({ id: removed.id, kind: "tool_edit", card: removed, answers: ["tool_only", "revert"] });
       }
+    }
+    if (state === "web") {
+      const all = ["claudecode", "codexcli", "cursor", "opencode", "geminicli"];
+      if (!resolved.has("preview-web-rules")) items.push({ id: "preview-web-rules", kind: "personal_plan", answers: [], plan: {
+        id: "preview-web-rules", proposer: "Muse", base_changed: true, blocked_tools: [], changes: [{
+          layer: { kind: "shared" }, affected_tools: all, diff:
+          "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- Write commit messages in plain words.\n+- Write commit messages in plain words, one line each.\n+- Name the screen you changed in the pull request title.\n" }],
+      } });
+      if (!resolved.has("preview-web-skill")) items.push({
+        id: "preview-web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"],
+        proposal: { id: "preview-web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" },
+          scope: { kind: "shared" }, reaches_tools: ["claude-code", "codex", "cursor", "opencode", "gemini-cli"],
+          files: [{ path: "SKILL.md", text: null, diff:
+            "--- SKILL.md\n+++ SKILL.md\n@@ -4,2 +4,3 @@\n-Write the notes as a bullet list.\n+Write the notes as a short bullet list, newest first.\n+Leave out internal refactors nobody can see.\n-Link each change.\n+Link each change to its pull request.\n" }] },
+      });
     }
     if (state === "readwhenneeded") {
       const doc = "When: Before opening a pull request\nOnly: codexcli, cursor\n\nShow the test run and a screenshot of the changed screen.\n";

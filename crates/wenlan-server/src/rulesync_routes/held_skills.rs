@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use axum::{http::HeaderMap, Json};
+use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
 use wenlan_core::rulesync_skill::SkillFiles;
@@ -16,6 +17,7 @@ use wenlan_types::held_skills::{
     HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
     HeldSkillSummary, HeldSkillsList, HELD_SKILL_MAX_FILE_BYTES,
 };
+use wenlan_types::personal_rules::WebSuggestionState;
 use wenlan_types::skill_registry::Scope;
 
 use super::personal_rules::require_local_reader;
@@ -46,6 +48,7 @@ pub(super) fn held_skills(
     personal: &[AdoptedSkill],
     saved: Vec<(String, HeldSkillScope, SkillFiles)>,
     registry: HeldRegistrySkills,
+    states: &BTreeMap<String, WebSuggestionState>,
 ) -> Vec<HeldSkill> {
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles)> = Vec::new();
 
@@ -95,7 +98,8 @@ pub(super) fn held_skills(
         if blocked.contains(&name) || held.contains_key(&name) {
             continue;
         }
-        if let Some(skill) = one_skill(name.clone(), store, scope, files) {
+        let state = states.get(&name).cloned();
+        if let Some(skill) = one_skill(name.clone(), store, scope, files, state) {
             held.insert(name, skill);
         }
     }
@@ -107,6 +111,7 @@ fn one_skill(
     store: HeldSkillStore,
     scope: HeldSkillScope,
     files: SkillFiles,
+    last_suggestion: Option<WebSuggestionState>,
 ) -> Option<HeldSkill> {
     let bytes: BTreeMap<String, Vec<u8>> = files
         .into_iter()
@@ -126,6 +131,7 @@ fn one_skill(
                 && !skill_registry::is_runnable(path, bytes),
         })
         .collect();
+    let version = listed_version(&bytes);
     Some(HeldSkill {
         summary: HeldSkillSummary {
             name,
@@ -133,9 +139,32 @@ fn one_skill(
             store,
             scope,
             files,
+            version,
+            last_suggestion,
         },
         bytes,
     })
+}
+
+fn listed_version(bytes: &BTreeMap<String, Vec<u8>>) -> String {
+    let mut hash = Sha256::new();
+    for (path, bytes) in bytes {
+        hash.update(path.as_bytes());
+        hash.update(b"\0");
+        hash.update(bytes.len().to_string().as_bytes());
+        hash.update(b"\0");
+        hash.update(bytes);
+    }
+    super::sync_version(hash)
+}
+
+/// The version `read_skill` shows for these files.
+pub(super) fn files_version(files: &SkillFiles) -> String {
+    let bytes: BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .filter_map(|(path, bytes)| listed_path(path).map(|path| (path, bytes.clone())))
+        .collect();
+    listed_version(&bytes)
 }
 
 /// The `/`-separated path an AI tool sees, or `None` for a file that is not
@@ -215,6 +244,8 @@ pub(super) fn read_held(
         file,
         text,
         files: summary.files,
+        version: summary.version,
+        last_suggestion: summary.last_suggestion,
     })
 }
 
@@ -227,8 +258,9 @@ fn gather() -> anyhow::Result<Vec<HeldSkill>> {
         .map(|manifest| manifest.master.skills.as_slice())
         .unwrap_or_default();
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
+    let states = super::web_suggestions::skill_states(&setup)?;
     let registry = skill_registry::held_ready_skills(&skill_registry::default_wenlan_root())?;
-    Ok(held_skills(personal, saved, registry))
+    Ok(held_skills(personal, saved, registry, &states))
 }
 
 async fn gathered(headers: &HeaderMap) -> Result<Vec<HeldSkill>, ServerError> {

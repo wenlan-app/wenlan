@@ -79,6 +79,56 @@ pub struct PersonalRuleShow {
     pub text: String,
     pub origins: Vec<Option<PersonalRuleOrigin>>,
     pub affected_tools: Vec<String>,
+    #[serde(default)]
+    pub version: String,
+    /// The last web-app suggestion for this layer and what became of it.
+    /// Only the shared layer carries one; its text is never returned.
+    #[serde(default)]
+    pub last_suggestion: Option<WebSuggestionState>,
+}
+
+/// What became of the last suggestion a web-connected AI app made for one
+/// thing. `content_hash` is the daemon's hash of the suggested content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSuggestionState {
+    pub content_hash: String,
+    pub status: WebSuggestionStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebSuggestionStatus {
+    Pending,
+    Accepted,
+    Declined,
+}
+
+/// `POST /api/rules/web/suggest`: one web-connected AI app's suggested
+/// change, staged as a card the person reviews. `base_version` is the
+/// `version` the app last read; it is empty only for a brand-new skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WebSuggestRequest {
+    Rules {
+        block: String,
+        base_version: String,
+    },
+    Skill {
+        name: String,
+        skill_md: String,
+        base_version: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSuggestResponse {
+    pub content_hash: String,
+    pub status: WebSuggestionStatus,
+    pub card_id: String,
+    /// The thing changed after `base_version` was read.
+    pub base_changed: bool,
+    /// The same suggestion was already waiting; nothing new was created.
+    pub duplicate: bool,
 }
 
 /// The rules every tool gets, and each tool's own lines, as they stand now.
@@ -139,6 +189,11 @@ pub struct PersonalRulePlanChange {
     pub affected_tools: Vec<String>,
 }
 
+/// `expires_at` of a plan that waits for the person (a web app's suggestion).
+/// It is the largest integer JavaScript keeps exact, so the plan survives the
+/// round trip through the app unchanged; `i64::MAX` would come back rounded.
+pub const PLAN_NEVER_EXPIRES: i64 = 9_007_199_254_740_991;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalRulePlan {
     pub id: String,
@@ -156,6 +211,9 @@ pub struct PersonalRulePlan {
     /// every rule under it stays word for word (UX-SKILL-31).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removes_heading: bool,
+    /// The rules changed after the version the proposer read.
+    #[serde(default)]
+    pub base_changed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

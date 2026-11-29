@@ -345,6 +345,7 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/skills/registry/save"),
         (Method::Get, "/api/skills/registry/proposals"),
         (Method::Post, "/api/skills/registry/review"),
+        (Method::Post, "/api/rules/web/suggest"),
     ] {
         let http_method = if method == Method::Get {
             HttpMethod::GET
@@ -356,6 +357,10 @@ pub async fn global_routes_enforce_scope_contracts() {
                 Some(serde_json::json!({"action":"withdraw","item_id":"fixture"}))
             }
             "/api/rules/personal/apply" => Some(serde_json::json!({"plan_id":"fixture"})),
+            // No verified app name: refused before any Space or rules read.
+            "/api/rules/web/suggest" => {
+                Some(serde_json::json!({"kind":"rules","block":"- fixture","base_version":""}))
+            }
             "/api/team/rules/propose" => {
                 Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))
             }

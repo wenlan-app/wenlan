@@ -79,6 +79,12 @@ pub struct SkillProposal {
     /// Present when `files` contains only changed paths from a managed skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<SkillProposalChanges>,
+    /// The saved skill changed after the version the proposer read.
+    #[serde(default)]
+    pub base_changed: bool,
+    /// The personal tool ids (as in a rule plan) an accepted change reaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reaches_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

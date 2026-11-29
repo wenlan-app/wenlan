@@ -477,8 +477,11 @@ mod tests {
         let before = files(&f.setup.home);
         round(&mut RulesWatch::default(), &f).unwrap();
         assert_eq!(files(&f.setup.home), before);
-        let proposals =
-            super::super::rulesync_registry::pending_skill_reviews(&f.setup.data).unwrap();
+        let proposals = super::super::rulesync_registry::pending_skill_reviews(
+            &f.setup.data,
+            &Default::default(),
+        )
+        .unwrap();
         assert!(proposals.iter().any(|proposal| proposal.name == "fresh"));
     }
 

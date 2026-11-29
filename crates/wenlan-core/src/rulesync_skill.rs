@@ -261,6 +261,7 @@ fn preview_file(file: skill_registry::ShownFile) -> SkillPreviewFile {
         text: file.text,
         cut: file.cut,
         marked: file.marked as u32,
+        diff: None,
     }
 }
 

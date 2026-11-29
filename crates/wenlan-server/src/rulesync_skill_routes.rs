@@ -21,6 +21,7 @@ use wenlan_core::rulesync_personal::{self, fingerprint};
 use wenlan_core::rulesync_renderer::RenderSession;
 use wenlan_core::rulesync_skill::{self as skills, SkillFiles};
 use wenlan_core::skill_registry;
+use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
@@ -134,6 +135,7 @@ async fn save_skill(
                     name: request.name,
                     scope: request.scope,
                     source: Candidate::Agent { agent, files },
+                    web: None,
                 };
                 let proposal = store.state.propose_agent(draft).map_err(conflict)?;
                 store.save().map_err(failed_store)?;
@@ -150,28 +152,134 @@ async fn proposals(headers: HeaderMap) -> Result<Json<SkillProposalsResponse>, S
     require_local_person(&headers)?;
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
+        let enrolled = setup.enrolled_target_ids().map_err(failed_store)?;
         Ok(SkillProposalsResponse {
-            proposals: pending_skill_reviews(&setup.data).map_err(failed_store)?,
+            proposals: pending_skill_reviews(&setup.data, &enrolled).map_err(failed_store)?,
         })
     })
     .await
 }
 
-pub(crate) fn pending_skill_reviews(data: &Path) -> Result<Vec<SkillProposal>> {
+/// The skill cards waiting for the person. `enrolled` holds the personal
+/// target ids the setup delivers to now, for a web card's `reaches_tools`.
+pub(crate) fn pending_skill_reviews(
+    data: &Path,
+    enrolled: &BTreeSet<&str>,
+) -> Result<Vec<SkillProposal>> {
     if !data.try_exists()? {
         return Ok(Vec::new());
     }
-    SkillStore::open(data)?
-        .state
+    let state = SkillStore::open(data)?.state;
+    state
         .proposals
         .iter()
-        .map(|(id, draft)| draft.preview(id.clone()))
+        .map(|(id, draft)| state.show(id, draft, enrolled))
         .collect()
 }
 
 pub(crate) fn has_pending_skill_reviews(data: &Path) -> Result<bool> {
     let store = SkillStore::open(data)?;
     Ok(!store.state.proposals.is_empty() || !store.state.review_holds.is_empty())
+}
+
+/// The ids of every skill card still waiting for the person.
+pub(crate) fn skill_proposal_ids(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .proposals
+        .into_keys()
+        .collect())
+}
+
+/// What a web app's skill suggestion is checked against: the saved skill's
+/// current files, or `None` for a new skill.
+pub(crate) struct WebSkillBase<'a> {
+    pub files: Option<&'a SkillFiles>,
+}
+
+/// File a web app's whole `SKILL.md` as an agent card for the person.
+/// `check` sees the saved skill's current files and returns whether the
+/// app's base version is stale, or refuses; nothing is written on an error.
+/// Returns the card id.
+pub(crate) fn propose_web_skill(
+    setup: &Setup,
+    registry_root: &Path,
+    adopted: &BTreeSet<String>,
+    name: &str,
+    skill_md: Vec<u8>,
+    app: &str,
+    check: impl FnOnce(WebSkillBase<'_>) -> Result<bool>,
+) -> Result<String> {
+    use crate::rulesync_routes::web_suggestions::WebRefusal;
+    let _lock = setup.lock()?;
+    if adopted.contains(name) || skill_registry::read_record(registry_root, name).is_some() {
+        return Err(WebRefusal::NOT_SAVED.into());
+    }
+    let mut store = SkillStore::open(&setup.data)?;
+    if store.state.review_holds.contains_key(name) {
+        return Err(WebRefusal::REVIEW_INTERRUPTED.into());
+    }
+    let skill_path = PathBuf::from("SKILL.md");
+    let (scope, files, base_changed) = match store.state.kept.get(name) {
+        Some(variants) => {
+            let (scope, current) = match (&variants.shared, variants.tools.len()) {
+                (Some(files), _) => (SavedSkillScope::Shared, files),
+                (None, 1) => {
+                    let (tool, files) = variants.tools.iter().next().expect("one tool variant");
+                    (SavedSkillScope::Tool { tool: *tool }, files)
+                }
+                _ => return Err(WebRefusal::SCOPE.into()),
+            };
+            let base_changed = check(WebSkillBase {
+                files: Some(current),
+            })?;
+            // Keep the saved skill's other files: the app sends only SKILL.md,
+            // and accepting the card replaces the whole saved copy.
+            let mut files = current.clone();
+            files.insert(skill_path, skill_md);
+            (scope, files, base_changed)
+        }
+        None => {
+            let base_changed = check(WebSkillBase { files: None })?;
+            (
+                SavedSkillScope::Shared,
+                BTreeMap::from([(skill_path, skill_md)]),
+                base_changed,
+            )
+        }
+    };
+    let draft = Draft {
+        base: store.state.revision(name)?,
+        name: name.to_owned(),
+        scope,
+        source: Candidate::Agent {
+            agent: app.to_owned(),
+            files,
+        },
+        web: Some(WebDraft { base_changed }),
+    };
+    let proposal = store.state.propose_agent(draft)?;
+    store.save()?;
+    Ok(proposal.id)
+}
+
+/// Remove a web card that was just filed, when its record could not be kept.
+pub(crate) fn discard_web_skill(setup: &Setup, id: &str) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    if store
+        .state
+        .proposals
+        .get(id)
+        .is_some_and(|draft| draft.web.is_some())
+    {
+        store.state.proposals.remove(id);
+        store.save()?;
+    }
+    Ok(())
 }
 
 async fn review_skill(
@@ -182,41 +290,73 @@ async fn review_skill(
     require_local_person(&headers)?;
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
-        let _lock = setup.lock().map_err(failed_store)?;
-        let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
-        if request.action == SkillReviewAction::Dismiss {
-            let name = store
-                .state
-                .review(
-                    &setup.home,
-                    request.id,
-                    request.action,
-                    request.scope,
-                    refuse_installed_name,
-                )
-                .map_err(conflict)?;
-            store.save().map_err(failed_store)?;
-            return Ok(SaveSkillResult::Dismissed { name });
-        }
         let session = RenderSession::new(&setup.binary);
-        let approved = prepare_skill_review(
-            &setup,
-            &mut store,
-            &request.id,
-            request.scope,
-            refuse_installed_name,
-            |target, skills| setup.render_skills(&session, target, skills),
-        )
-        .map_err(conflict)?;
-        if request.action == SkillReviewAction::Preview {
-            return Ok(SaveSkillResult::ReviewPreview {
-                proposal: approved.proposal,
-                delivery: approved.preview,
-            });
-        }
-        accept_skill_review(&setup, store, approved, request.token.as_deref())
+        review_and_settle(&setup, request, refuse_installed_name, |target, skills| {
+            setup.render_skills(&session, target, skills)
+        })
     })
     .await
+}
+
+/// Answer one card for the person, then record that answer for a web app's
+/// suggestion once the setup lock is released.
+pub(crate) fn review_and_settle(
+    setup: &Setup,
+    request: SkillReviewRequest,
+    check_name: fn(&str) -> Result<()>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<SaveSkillResult, ServerError> {
+    let id = request.id.clone();
+    let result = review_locked(setup, request, check_name, render)?;
+    let status = match &result {
+        SaveSkillResult::Saved { .. } => Some(WebSuggestionStatus::Accepted),
+        SaveSkillResult::Dismissed { .. } => Some(WebSuggestionStatus::Declined),
+        _ => None,
+    };
+    if let Some(status) = status {
+        crate::rulesync_routes::web_suggestions::settle(setup, &id, status);
+    }
+    Ok(result)
+}
+
+fn review_locked(
+    setup: &Setup,
+    request: SkillReviewRequest,
+    check_name: fn(&str) -> Result<()>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<SaveSkillResult, ServerError> {
+    let _lock = setup.lock().map_err(failed_store)?;
+    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
+    if request.action == SkillReviewAction::Dismiss {
+        let name = store
+            .state
+            .review(
+                &setup.home,
+                request.id,
+                request.action,
+                request.scope,
+                check_name,
+            )
+            .map_err(conflict)?;
+        store.save().map_err(failed_store)?;
+        return Ok(SaveSkillResult::Dismissed { name });
+    }
+    let approved = prepare_skill_review(
+        setup,
+        &mut store,
+        &request.id,
+        request.scope,
+        check_name,
+        render,
+    )
+    .map_err(conflict)?;
+    if request.action == SkillReviewAction::Preview {
+        return Ok(SaveSkillResult::ReviewPreview {
+            proposal: approved.proposal,
+            delivery: approved.preview,
+        });
+    }
+    accept_skill_review(setup, store, approved, request.token.as_deref())
 }
 
 struct PreparedSkillReview {
@@ -234,12 +374,13 @@ fn prepare_skill_review(
     check_name: impl FnOnce(&str) -> Result<()>,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<PreparedSkillReview> {
-    let mut proposal = store
+    let draft = store
         .state
         .proposals
         .get(id)
-        .context("this skill proposal is no longer current")?
-        .preview(id.to_owned())?;
+        .context("this skill proposal is no longer current")?;
+    let enrolled = setup.enrolled_target_ids()?;
+    let mut proposal = store.state.show(id, draft, &enrolled)?;
     let scope = scope
         .or_else(|| {
             store
@@ -538,6 +679,17 @@ struct Draft<Content = Vec<u8>> {
     scope: SavedSkillScope,
     base: String,
     source: Candidate<Content>,
+    /// Set for a web app's suggestion. Left out of other drafts so their
+    /// ids stay what they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web: Option<WebDraft>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebDraft {
+    /// The skill changed after the version the app read.
+    base_changed: bool,
 }
 
 impl Draft {
@@ -604,6 +756,8 @@ impl Draft {
             origin,
             files,
             changes,
+            base_changed: self.web.is_some_and(|web| web.base_changed),
+            reaches_tools: Vec::new(),
         })
     }
 }
@@ -791,6 +945,7 @@ impl SkillState<Vec<u8>> {
                     scope: SavedSkillScope::Tool { tool },
                     base: self.revision(name)?,
                     source: Candidate::Delivery,
+                    web: None,
                 };
                 self.proposals.entry(fingerprint(&draft)?).or_insert(draft);
                 let target = rulesync_personal::PERSONAL_TARGETS
@@ -820,6 +975,60 @@ impl SkillState<Vec<u8>> {
         );
         let proposal = draft.preview(id.clone())?;
         self.proposals.insert(id, draft);
+        Ok(proposal)
+    }
+
+    /// A card as the person sees it. A web app's card also shows what it
+    /// changes against the saved skill and which tools accepting it reaches.
+    fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
+        let mut proposal = draft.preview(id.to_owned())?;
+        let (Some(_), Candidate::Agent { files, .. }) = (draft.web, &draft.source) else {
+            return Ok(proposal);
+        };
+        proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id))
+            .filter(|target| match draft.scope {
+                SavedSkillScope::Shared => true,
+                SavedSkillScope::Tool { tool } => tool == target.tool,
+            })
+            .map(|target| target.id.to_owned())
+            .collect();
+        let current = self
+            .kept
+            .get(&draft.name)
+            .and_then(|variants| match draft.scope {
+                SavedSkillScope::Shared => variants.shared.as_ref(),
+                SavedSkillScope::Tool { tool } => variants.tools.get(&tool),
+            });
+        let Some(current) = current else {
+            return Ok(proposal);
+        };
+        proposal
+            .files
+            .retain(|file| files.get(Path::new(&file.path)) != current.get(Path::new(&file.path)));
+        for file in &mut proposal.files {
+            let before = current
+                .get(Path::new(&file.path))
+                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            let after = files
+                .get(Path::new(&file.path))
+                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            if let (Some(before), Some(after)) = (before, after) {
+                let diff =
+                    rulesync_personal::describe_personal_file_change(&file.path, before, after);
+                file.diff = Some(skill_registry::printable(&diff).replace('\t', "<U+0009>"));
+            }
+        }
+        proposal.changes = Some(SkillProposalChanges {
+            removed: current
+                .keys()
+                .filter(|path| !files.contains_key(*path))
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            oversized: Vec::new(),
+            permissions: Vec::new(),
+        });
         Ok(proposal)
     }
 
@@ -1084,6 +1293,7 @@ fn map_skill_state<From, To>(
                     scope: draft.scope,
                     base: draft.base,
                     source,
+                    web: draft.web,
                 },
             ))
         })
@@ -1399,6 +1609,21 @@ pub(crate) fn review_only_tool_proposal(
             delivery: prepared.preview,
         })
     }
+}
+
+/// Save a skill as the person would, for tests.
+#[cfg(test)]
+pub(crate) fn keep_for_test(
+    setup: &Setup,
+    name: &str,
+    scope: SavedSkillScope,
+    files: SkillFiles,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    store.state.keep(name, scope, files, SkillModes::default());
+    store.save()?;
+    Ok(())
 }
 
 pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
@@ -1844,6 +2069,7 @@ pub(crate) fn collect_tool_proposals(
                 snapshot: current,
                 changes,
             },
+            web: None,
         };
         store.state.proposals.insert(fingerprint(&draft)?, draft);
     }
@@ -1904,6 +2130,7 @@ mod tests {
                     agent: "codex".into(),
                     files: files.clone(),
                 },
+                web: None,
             })
             .unwrap();
         store.save().unwrap();
@@ -1959,6 +2186,8 @@ mod tests {
                     agent: "Codex".into(),
                     files: BTreeMap::from([("SKILL.md".into(), b"Skill instructions.\n".to_vec())]),
                 },
+
+                web: None,
             })
             .unwrap();
         store.save().unwrap();
@@ -2008,6 +2237,8 @@ mod tests {
                         agent: "Codex".into(),
                         files: files(body),
                     },
+
+                    web: None,
                 })
                 .unwrap()
                 .id

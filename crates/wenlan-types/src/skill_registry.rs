@@ -135,6 +135,10 @@ pub struct SkillPreviewFile {
     /// writes is the author's own, with those characters as they are.
     #[serde(default)]
     pub marked: u32,
+    /// A unified diff against the file as it is now, uncut. `None` for a
+    /// new file or where no diff is computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
 }
 
 /// What a person looks at before a skill is installed: every file, the

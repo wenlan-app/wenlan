@@ -156,7 +156,8 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             .map(page_plan_item),
     );
     let mut tools = status.review_tools;
-    for proposal in rulesync_registry::pending_skill_reviews(&setup.data)? {
+    let enrolled = setup.enrolled_target_ids()?;
+    for proposal in rulesync_registry::pending_skill_reviews(&setup.data, &enrolled)? {
         if let Some(target) = proposal_tool(&proposal)
             .and_then(|tool| PERSONAL_TARGETS.iter().find(|target| target.tool == tool))
         {

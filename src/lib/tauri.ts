@@ -1319,13 +1319,20 @@ export interface RulesSkillProposal {
   name: string;
   origin: { kind: "agent"; agent: string } | { kind: "tool" | "delivery"; tool: string };
   scope: SavedSkillScope;
-  files: { path: string; text: string | null; cut?: boolean }[];
+  /** `diff`: the whole change against Wenlan's current file; absent for a new file. */
+  files: { path: string; text: string | null; cut?: boolean; diff?: string | null }[];
   changes?: { removed: string[]; oversized?: unknown[]; permissions?: unknown[] };
+  /** Wenlan's own copy changed after the suggesting app last read it. */
+  base_changed?: boolean;
+  /** The AI tools the skill reaches once accepted. */
+  reaches_tools?: string[];
 }
 
 export interface PersonalRulePlan {
   id: string;
   proposer: string | null;
+  /** Wenlan's rules changed after the suggesting app last read them. */
+  base_changed?: boolean;
   changes: {
     diff: string;
     layer?: { kind: "shared" } | { kind: "tool"; tool: string } | { kind: "read_when_needed"; name: string };
