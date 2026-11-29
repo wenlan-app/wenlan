@@ -112,6 +112,22 @@ describe("team page sharing", () => {
     expect(screen.getByText("signed off").tagName).toBe("STRONG");
   });
 
+  it("UX-SHARE-7 says a re-send updates the team copy, and turns Publish off when nothing changed", async () => {
+    wrap(<ShareDialog kind="page" target="page-1" title="Launch plan" onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /With Acme/ }));
+    expect(await screen.findByText("This updates the copy the team already has.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish to Acme" })).toBeEnabled();
+  });
+
+  it("UX-SHARE-7 keeps Publish off when the team already has this version", async () => {
+    api.teamLibraryPreview.mockResolvedValue({ result: "preview", preview: { ...preview("preview-1"), unchanged: true } });
+    wrap(<ShareDialog kind="page" target="page-1" title="Launch plan" onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /With Acme/ }));
+    expect(await screen.findByText("The team already has this version. Nothing new to send.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish to Acme" })).toBeDisabled();
+    expect(api.teamLibraryPublish).not.toHaveBeenCalled();
+  });
+
   it("UX-SHARE-6 localizes draft failures without exposing daemon routes or ids", async () => {
     api.teamLibraryDraft.mockRejectedValue(new Error("HTTP GET /api/team/library/draft?id=secret-page returned 404"));
     wrap(<ShareDialog kind="page" target="secret-page" title="Launch plan" onClose={() => undefined} />);

@@ -1,0 +1,720 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Dev channel: live on the latest `main` on your own Mac, with your real
+# library, and try an unmerged PR on a copy of it.
+#
+#   scripts/dev-channel.sh install      one time: save how stable is set up,
+#                                       add the watcher, run the first update
+#   scripts/dev-channel.sh update       build main if it moved, back up, swap
+#                                       in, health check, roll back on failure
+#   scripts/dev-channel.sh status       which build is live, and what changed
+#   scripts/dev-channel.sh stable       go back to the installed app's build
+#                                       and remove the watcher
+#   scripts/dev-channel.sh try <PR>     run that PR on a copy of your library,
+#                                       on its own port, and open it
+#   scripts/dev-channel.sh try-stop <PR>
+#
+# What changes on `update`: the background service (launchd) and the entries
+# in ~/.wenlan/bin point at the newest main build. The web screens
+# (`wenlan open`), the CLI, and every AI tool's Wenlan connection then run
+# main. The desktop app itself stays on its own release.
+#
+# Why the app leaves the dev build alone: a source build reports
+# `<release>+g<sha8>`. The app compares only the release part, so it sees the
+# same version and neither restarts the daemon nor relinks ~/.wenlan/bin. When
+# the app updates to a newer release before main's next build, the app wins
+# for a few minutes and the next `update` takes the service back.
+#
+# Healthy means: /api/health answers AND the process listening on the port is
+# this build's own wenlan-server. The version string alone cannot tell a
+# release-tag build from the app's daemon.
+#
+# Data safety: before every swap the service is unloaded, the script measures
+# that no wenlan-server is left running on the real data, and the data root,
+# ~/.wenlan and an outside pages folder are copied as APFS clones (instant, no
+# extra space until files change). The last $KEEP_BACKUPS copies are kept, and
+# the copy taken before the first dev build is kept forever in stable/. A
+# build that does not come up healthy is replaced by the previous build; if
+# that one also fails on the current data, the backup taken just before the
+# swap is put back (the broken data is kept aside, never deleted). A build
+# that failed is not retried until main moves (or `update --force`).
+#
+# A tried PR runs with its own HOME and WENLAN_DATA_DIR under
+# ~/.wenlan-dev/pr/<N>, on its own port, with autostart off, sources and
+# watched folders cleared, and the daemon must report the copy as its data
+# root. Building a PR runs its build scripts as you, so only try PRs you trust.
+#
+# macOS only. Runs under the system bash 3.2.
+set -euo pipefail
+
+DEV_ROOT="${WENLAN_DEV_ROOT:-$HOME/.wenlan-dev}"
+REPO_URL="${WENLAN_DEV_REPO:-https://github.com/wenlan-app/wenlan.git}"
+KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
+APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
+PORT=7878
+LABEL=com.wenlan.server
+WATCH_LABEL=com.wenlan.dev-channel
+DATA_ROOT="$HOME/Library/Application Support/wenlan"
+HOME_STATE="$HOME/.wenlan"
+SRC="$DEV_ROOT/src"
+BUILDS="$DEV_ROOT/builds"
+BACKUPS="$DEV_ROOT/backups"
+STABLE="$DEV_ROOT/stable"
+LOG="$DEV_ROOT/dev-channel.log"
+LOCK="$DEV_ROOT/.lock"
+BINS="wenlan wenlan-server wenlan-mcp"
+
+say() {
+  mkdir -p "$DEV_ROOT"
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG" >&2
+}
+notify() {
+  # One macOS notification per outcome. Never fails the run.
+  local text=${1//\"/\'}
+  /usr/bin/osascript -e "display notification \"$text\" with title \"Wenlan dev\"" \
+    >/dev/null 2>&1 || true
+}
+die() { say "error: $*"; notify "$*"; exit 1; }
+
+require_macos() {
+  [[ $(uname -s) == Darwin ]] || { echo "dev channel is macOS only" >&2; exit 1; }
+}
+
+uid() { /usr/bin/id -u; }
+
+# Prints the version /api/health reports, or nothing when no daemon answers.
+health_version() {
+  local port=${1:-$PORT}
+  curl -fsS -m 3 "http://127.0.0.1:$port/api/health" 2>/dev/null \
+    | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true
+}
+
+health_data_root() {
+  local port=${1:-$PORT}
+  curl -fsS -m 3 "http://127.0.0.1:$port/api/health" 2>/dev/null \
+    | sed -n 's/.*"data_root"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true
+}
+
+# Tri-state listener probe. Prints the executable path of the process
+# listening on the port. Returns 0 = found, 1 = nothing listens, 2 = could not
+# measure. lsof's status 1 means both "no match" and "error", so stderr is
+# merged and only silence-with-1 counts as nothing listening.
+listener_exe() {
+  local port=${1:-$PORT} out rc=0 pid exe found=""
+  out=$(lsof -w -nP -iTCP:"$port" -sTCP:LISTEN -t 2>&1) || rc=$?
+  if [[ $rc -eq 1 && -z $out ]]; then return 1; fi
+  [[ $rc -eq 0 && -n $out ]] || return 2
+  # Several pids (IPv4 and IPv6, or an inherited socket) are fine when they
+  # are all the same program; anything else is "could not measure".
+  for pid in $out; do
+    [[ $pid =~ ^[0-9]+$ ]] || return 2
+    exe=$(ps -p "$pid" -o comm= 2>/dev/null) || return 2
+    [[ -n $exe ]] || return 2
+    if [[ -z $found ]]; then
+      found=$exe
+    elif [[ $exe != "$found" ]]; then
+      echo "several programs listen on port $port: $(printf '%s ' $out)" >&2
+      return 2
+    fi
+  done
+  printf '%s\n' "$found"
+}
+
+# Tri-state: 0 = a wenlan-server has a file under the real data root open,
+# 1 = none does, 2 = could not measure. Isolated dev and test daemons on
+# their own data folders do not count.
+real_server_running() {
+  local out rc=0 pid files frc
+  out=$(pgrep -x wenlan-server 2>&1) || rc=$?
+  if [[ $rc -eq 1 && -z $out ]]; then return 1; fi
+  [[ $rc -eq 0 ]] || return 2
+  for pid in $out; do [[ $pid =~ ^[0-9]+$ ]] || return 2; done
+  # One lsof call for all of them (there can be dozens of test daemons).
+  frc=0; files=$(lsof -w -a -p "$(printf '%s\n' $out | paste -sd, -)" -Fn 2>/dev/null) || frc=$?
+  if printf '%s\n' "$files" | grep -qF "n$DATA_ROOT/"; then return 0; fi
+  if [[ $frc -ne 0 ]]; then
+    # A non-zero status is fine only when some listed process has exited
+    # since pgrep; a live one we could not read is "could not measure".
+    for pid in $out; do
+      if ps -p "$pid" >/dev/null 2>&1 && ! printf '%s\n' "$files" | grep -qx "p$pid"; then
+        return 2
+      fi
+    done
+  fi
+  return 1
+}
+
+# Waits until the port answers health and is served by executable $1.
+wait_served_by() {
+  local exe=$1 port=${2:-$PORT} got rc
+  for _ in $(seq 1 90); do
+    if [[ -n $(health_version "$port") ]]; then
+      rc=0; got=$(listener_exe "$port") || rc=$?
+      if [[ $rc -eq 0 && $got == "$exe" ]]; then return 0; fi
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+lock() {
+  mkdir -p "$DEV_ROOT"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    local pid
+    pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [[ -z $pid ]]; then
+      # The owner may be between mkdir and writing its pid.
+      sleep 2
+      pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+    fi
+    if [[ -n $pid ]] && ps -p "$pid" >/dev/null 2>&1; then
+      say "another dev-channel run ($pid) is busy; skipping"
+      exit 0
+    fi
+    [[ -n $pid ]] || die "a dev-channel lock with no owner is in $LOCK; remove it if no run is busy"
+    rm -rf "$LOCK"
+    mkdir "$LOCK" || { say "another run took the lock; skipping"; exit 0; }
+  fi
+  echo $$ >"$LOCK/pid"
+  trap 'rm -rf "$LOCK"' EXIT
+}
+
+ensure_src() {
+  mkdir -p "$DEV_ROOT"
+  if [[ ! -d $SRC/.git ]]; then
+    say "cloning $REPO_URL"
+    git clone --quiet "$REPO_URL" "$SRC"
+  fi
+}
+
+require_tools() {
+  local tool
+  for tool in git pnpm node cargo curl lsof pgrep; do
+    command -v "$tool" >/dev/null || die "$tool is not on the watcher's PATH; run 'install' again"
+  done
+}
+
+# Builds the checked-out tree in $1 and copies the three binaries to $2.
+build_tree() {
+  local tree=$1 out=$2 b
+  (
+    cd "$tree"
+    export WENLAN_NO_AUTOSTART=1 CI=1
+    pnpm install --frozen-lockfile --silent >>"$LOG" 2>&1
+    pnpm build:web >>"$LOG" 2>&1
+    cargo build --release -p wenlan-server -p wenlan-mcp -p wenlan >>"$LOG" 2>&1
+  ) || return 1
+  rm -rf "$out.partial"
+  mkdir -p "$out.partial"
+  local target="${CARGO_TARGET_DIR:-$tree/target}/release"
+  for b in $BINS; do
+    cp -f "$target/$b" "$out.partial/$b" || return 1
+  done
+  rm -rf "$out"
+  mv "$out.partial" "$out"
+}
+
+link_name() { local t; t=$(readlink "$BUILDS/$1" 2>/dev/null) || return 0; basename "$t"; }
+
+# The pages folder from the real config, when it lives outside ~/.wenlan.
+external_pages() {
+  local pages
+  pages=$(sed -n 's/.*"knowledge_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$DATA_ROOT/config.json" 2>/dev/null | sed -n 1p)
+  case "$pages" in
+    "" | "$HOME_STATE" | "$HOME_STATE"/*) ;;
+    *) printf '%s\n' "$pages" ;;
+  esac
+}
+
+# Unloads the service and proves nothing still runs on the real data.
+# 0 = stopped, 1 = still running after 30 s, 2 = could not measure.
+stop_service() {
+  local cli=$1 rc
+  if [[ -x $cli ]]; then "$cli" background off >>"$LOG" 2>&1 || true; fi
+  # `background off` keeps the job loaded (KeepAlive on failure); unload it so
+  # a crash-looping build is not relaunched while the data is copied.
+  launchctl bootout "gui/$(uid)/$LABEL" >>"$LOG" 2>&1 || true
+  for _ in $(seq 1 30); do
+    rc=0; listener_exe >/dev/null || rc=$?
+    if [[ $rc -eq 1 ]]; then
+      rc=0; real_server_running || rc=$?
+      [[ $rc -eq 1 ]] && return 0
+      [[ $rc -eq 2 ]] && return 2
+    elif [[ $rc -eq 2 ]]; then
+      return 2
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+# Copies directory $1 to $2 (which must not exist): an APFS clone when the
+# volume supports it, else a full copy. Symlinks to directories are followed
+# at the top. A failed clone is removed before the full copy so nothing nests.
+clone_dir() {
+  local from=$1 to=$2
+  [[ -d $from ]] || return 0
+  if ! cp -cRH "$from" "$to" 2>/dev/null; then
+    rm -rf "$to"
+    cp -RH "$from" "$to" || return 1
+  fi
+  [[ -d $to ]]
+}
+
+backup_data() {
+  local dest pages
+  dest="$BACKUPS/$(date '+%Y%m%d-%H%M%S')-$$"
+  mkdir -p "$dest" || return 1
+  clone_dir "$DATA_ROOT" "$dest/data" || return 1
+  clone_dir "$HOME_STATE" "$dest/home-wenlan" || return 1
+  pages=$(external_pages)
+  if [[ -n $pages && -d $pages ]]; then
+    clone_dir "$pages" "$dest/pages" || return 1
+    printf '%s\n' "$pages" >"$dest/pages.path"
+  fi
+  if [[ -d $DATA_ROOT && ! -d $dest/data ]]; then return 1; fi
+  # Keep the newest $KEEP_BACKUPS (macOS `head` has no negative counts).
+  ls -1d "$BACKUPS"/*/ 2>/dev/null | sort -r | tail -n "+$((KEEP_BACKUPS + 1))" | while read -r old; do
+    rm -rf "$old"
+  done
+  echo "$dest"
+}
+
+# Puts the backup back. Every folder is first copied next to its target;
+# only when all copies succeeded are the current folders moved aside and the
+# copies moved in, so a failed copy changes nothing. Writes that CLI and MCP
+# queued in the outbox while the daemon was down are carried over.
+restore_backup() {
+  local src=$1 aside i from to
+  local froms=() tos=() names=()
+  if [[ -d $src/data ]]; then froms+=("$src/data"); tos+=("$DATA_ROOT"); names+=(data); fi
+  if [[ -d $src/home-wenlan ]]; then froms+=("$src/home-wenlan"); tos+=("$HOME_STATE"); names+=(home-wenlan); fi
+  if [[ -f $src/pages.path && -d $src/pages ]]; then froms+=("$src/pages"); tos+=("$(cat "$src/pages.path")"); names+=(pages); fi
+  [[ ${#froms[@]} -gt 0 ]] || return 1
+  for i in "${!froms[@]}"; do
+    rm -rf "${tos[$i]}.restoring"
+    if ! clone_dir "${froms[$i]}" "${tos[$i]}.restoring"; then
+      for i in "${!tos[@]}"; do rm -rf "${tos[$i]}.restoring"; done
+      return 1
+    fi
+  done
+  aside="$DEV_ROOT/broken-$(date '+%Y%m%d-%H%M%S')"
+  mkdir -p "$aside"
+  for i in "${!tos[@]}"; do
+    to=${tos[$i]}
+    if [[ -d $to ]]; then mv "$to" "$aside/${names[$i]}"; fi
+    mv "$to.restoring" "$to"
+  done
+  # Carry over queued writes newer than the backup.
+  if [[ -d $aside/data/outbox && -d $src/data ]]; then
+    mkdir -p "$DATA_ROOT/outbox"
+    # Only queued requests at the top level: not rejected ones (failed/),
+    # receipts, or half-written temp files.
+    find "$aside/data/outbox" -maxdepth 1 -type f -name '*.json' ! -name '.tmp-*' \
+      ! -name '*.receipt.json' -newer "$src/data" -exec cp -p {} "$DATA_ROOT/outbox/" \; 2>/dev/null \
+      || say "could not carry over queued writes; they are in $aside"
+  fi
+  say "restored data from $src; anything the failed build wrote is only in $aside"
+}
+
+# Points ~/.wenlan/bin at build dir $1 and registers the service from it.
+# Whether it came up is decided by wait_served_by, not by this exit status.
+start_from() {
+  local dir=$1 b
+  mkdir -p "$HOME_STATE/bin"
+  for b in $BINS; do
+    ln -sfn "$dir/$b" "$HOME_STATE/bin/$b"
+  done
+  "$dir/wenlan" background on >>"$LOG" 2>&1 || say "background on reported a failure for $dir"
+}
+
+# Starts whatever ran before this run, after a refusal that changed nothing.
+start_live_again() {
+  local live=$1
+  if [[ -n $live && -d $BUILDS/$live ]]; then start_from "$BUILDS/$live"; else stable_restore_files; fi
+}
+
+cmd_update() {
+  require_macos
+  require_tools
+  lock
+  [[ -d $STABLE ]] || die "run 'install' first"
+  ensure_src
+  git -C "$SRC" fetch --quiet origin main
+  local sha short live previous force=${1:-} rc=0
+  sha=$(git -C "$SRC" rev-parse origin/main)
+  short=${sha:0:8}
+  live=$(link_name current)
+  previous=$(link_name previous)
+  if [[ -f $DEV_ROOT/failed-$short && $force != --force ]]; then
+    # Main's head failed before: do not try it again, but keep the live build
+    # serving (the app or a reboot may have replaced it).
+    [[ -n $live ]] || exit 0
+    short=$live
+    sha=$live
+  fi
+  if [[ $live == "$short" && $force != --force ]]; then
+    # Main has not moved. Take the service back if something replaced it.
+    local got
+    got=$(listener_exe) || rc=$?
+    if [[ $rc -eq 0 && $got == "$BUILDS/$short/wenlan-server" ]]; then exit 0; fi
+    [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
+    say "service is not on $short; taking it back"
+  else
+    say "building main $short"
+    git -C "$SRC" checkout --quiet --force "$sha"
+    git -C "$SRC" clean -fdq -e target -e node_modules
+    if ! build_tree "$SRC" "$BUILDS/$short"; then
+      touch "$DEV_ROOT/failed-$short"
+      die "main $short did not build; staying on ${live:-stable} (log: $LOG)"
+    fi
+  fi
+
+  rc=0; stop_service "$HOME_STATE/bin/wenlan" || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    start_live_again "$live"
+    die "a Wenlan daemon is still running on your data (or it could not be checked); nothing changed"
+  fi
+  local backup
+  backup=$(backup_data) || {
+    start_live_again "$live"
+    die "the backup failed (disk full?); nothing changed"
+  }
+  say "backup: $backup"
+  if [[ ! -d $STABLE/snapshot ]]; then
+    # The copy from before the first dev build is never pruned.
+    clone_dir "$backup" "$STABLE/snapshot" || say "could not keep the pre-dev snapshot"
+  fi
+
+  start_from "$BUILDS/$short"
+  if wait_served_by "$BUILDS/$short/wenlan-server"; then
+    if [[ -n $live && $live != "$short" ]]; then ln -sfn "$BUILDS/$live" "$BUILDS/previous"; fi
+    ln -sfn "$BUILDS/$short" "$BUILDS/current"
+    rm -f "$DEV_ROOT/failed-$short"
+    local what
+    what=$(git -C "$SRC" log -1 --format=%s "$sha")
+    if [[ -n $live && $live != "$short" ]] && git -C "$SRC" cat-file -e "$live" 2>/dev/null; then
+      what=$(git -C "$SRC" log --format='%s' "$live..$sha" | sed -n 1,3p | paste -sd ';' -)
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M') $short $what" >>"$DEV_ROOT/changes.log"
+    say "live on main $short"
+    notify "Now on main: $what"
+    prune_builds "$short" "$(link_name previous)"
+    # The watcher runs an installed copy of this script; keep it on main's.
+    # Only a copy that the system bash can parse replaces it; the old one is
+    # kept as .prev.
+    if [[ -f $SRC/scripts/dev-channel.sh && -f $DEV_ROOT/dev-channel.sh ]] \
+      && ! cmp -s "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh"; then
+      if /bin/bash -n "$SRC/scripts/dev-channel.sh" 2>>"$LOG"; then
+        cp -f "$DEV_ROOT/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.prev"
+        cp -f "$SRC/scripts/dev-channel.sh" "$DEV_ROOT/dev-channel.sh.new" \
+          && mv -f "$DEV_ROOT/dev-channel.sh.new" "$DEV_ROOT/dev-channel.sh" \
+          && say "watcher script updated from main"
+      else
+        notify "main's dev-channel script does not parse; the watcher keeps its current copy"
+      fi
+    fi
+    return 0
+  fi
+
+  local other
+  rc=0; other=$(listener_exe) || rc=$?
+  if [[ $rc -eq 0 && $other != "$BUILDS/$short/wenlan-server" ]]; then
+    # Something else took the port during the swap (the desktop app's own
+    # daemon). The data is fine; try again next round.
+    die "port $PORT was taken by $other during the swap; will retry"
+  fi
+  touch "$DEV_ROOT/failed-$short"
+  say "main $short did not come up healthy; rolling back"
+  rc=0; stop_service "$BUILDS/$short/wenlan" || rc=$?
+  [[ $rc -eq 0 ]] || die "main $short failed and will not stop; data left as is and Wenlan may be off. Run 'stable' or look at $LOG"
+  # The build to go back to: the live one, or the previous one when the live
+  # one is the build that just failed.
+  local back=$live
+  if [[ $back == "$short" ]]; then back=$previous; fi
+  if [[ -n $back && -d $BUILDS/$back ]]; then
+    start_from "$BUILDS/$back"
+    if wait_served_by "$BUILDS/$back/wenlan-server"; then
+      ln -sfn "$BUILDS/$back" "$BUILDS/current"
+      die "main $short failed its health check; back on $back"
+    fi
+    rc=0; stop_service "$BUILDS/$back/wenlan" || rc=$?
+    [[ $rc -eq 0 ]] || die "neither build stays up and one will not stop; data left as is and Wenlan may be off. Run 'stable'"
+  fi
+  if ! restore_backup "$backup"; then
+    start_live_again "$back"
+    die "main $short failed and the backup could not be copied back; nothing was moved and $backup is intact"
+  fi
+  if [[ -n $back && -d $BUILDS/$back ]]; then
+    start_from "$BUILDS/$back"
+    ln -sfn "$BUILDS/$back" "$BUILDS/current"
+    wait_served_by "$BUILDS/$back/wenlan-server" \
+      || { rm -f "$BUILDS/current"; stable_restore_files; die "main $short failed; data restored, but $back would not start either, so stable was put back"; }
+  else
+    rm -f "$BUILDS/current"
+    stable_restore_files
+  fi
+  die "main $short failed its health check; data restored from the backup taken just before (see $LOG for where the failed build's writes are)"
+}
+
+# Old builds: keep $1, $2, and the three newest others. Only real
+# directories: `current` and `previous` are links, and a trailing-slash rm of
+# a link would empty the build it points at. Also keep the three newest
+# broken-data folders.
+prune_builds() {
+  local keep1=$1 keep2=$2 kept=0 name dir
+  for name in $(ls -1t "$BUILDS"); do
+    dir="$BUILDS/$name"
+    [[ -d $dir && ! -L $dir ]] || continue
+    case "$name" in "$keep1" | "$keep2") continue ;; esac
+    kept=$((kept + 1))
+    if ((kept > 3)); then rm -rf "$dir"; fi
+  done
+  kept=0
+  for name in $(ls -1t "$DEV_ROOT" | grep '^broken-' || true); do
+    kept=$((kept + 1))
+    if ((kept > 3)); then rm -rf "${DEV_ROOT:?}/$name"; fi
+  done
+}
+
+# Puts back the ~/.wenlan/bin entries and service saved by `install`.
+stable_restore_files() {
+  local b cli
+  mkdir -p "$HOME_STATE/bin"
+  for b in $BINS; do
+    if [[ -e $STABLE/bin/$b || -L $STABLE/bin/$b ]]; then
+      rm -f "$HOME_STATE/bin/$b"
+      cp -P "$STABLE/bin/$b" "$HOME_STATE/bin/$b"
+    elif [[ -L $HOME_STATE/bin/$b && $(readlink "$HOME_STATE/bin/$b") == "$BUILDS"/* ]]; then
+      rm -f "$HOME_STATE/bin/$b"
+    fi
+  done
+  cli="$HOME_STATE/bin/wenlan"
+  [[ -x $cli ]] || cli=$APP_CLI
+  launchctl bootout "gui/$(uid)/$LABEL" >>"$LOG" 2>&1 || true
+  if [[ -f $STABLE/server.plist ]]; then
+    cp "$STABLE/server.plist" "$HOME/Library/LaunchAgents/$LABEL.plist"
+    if ! launchctl bootstrap "gui/$(uid)" "$HOME/Library/LaunchAgents/$LABEL.plist" >>"$LOG" 2>&1; then
+      if [[ -x $cli ]]; then "$cli" background on >>"$LOG" 2>&1 || true; fi
+    fi
+  elif [[ -x $cli ]]; then
+    "$cli" background on >>"$LOG" 2>&1 || true
+  fi
+}
+
+# Directories of the tools the watcher needs, resolved to their real place so
+# a per-shell folder (fnm) or a moved version does not vanish later.
+watcher_path() {
+  local tool dir path=""
+  for tool in git pnpm node cargo curl lsof pgrep; do
+    dir=$(command -v "$tool") || die "cannot find $tool"
+    dir=$(cd -P "$(dirname "$dir")" && pwd) || die "cannot find $tool"
+    case "$dir" in *fnm_multishells*) die "$tool comes from a per-shell fnm folder; set a default node version first" ;; esac
+    case ":$path:" in *":$dir:"*) ;; *) path="${path:+$path:}$dir" ;; esac
+  done
+  printf '%s:/usr/bin:/bin:/usr/sbin:/sbin\n' "$path"
+}
+
+xml_escape() { printf '%s\n' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+cmd_install() {
+  require_macos
+  require_tools
+  mkdir -p "$DEV_ROOT" "$BUILDS" "$BACKUPS"
+  if [[ ! -d $STABLE ]]; then
+    local b part="$DEV_ROOT/stable.partial"
+    rm -rf "$part"
+    mkdir -p "$part/bin"
+    for b in $BINS; do
+      if [[ -e $HOME_STATE/bin/$b || -L $HOME_STATE/bin/$b ]]; then
+        cp -P "$HOME_STATE/bin/$b" "$part/bin/$b"
+      fi
+    done
+    if [[ -f $HOME/Library/LaunchAgents/$LABEL.plist ]]; then
+      cp "$HOME/Library/LaunchAgents/$LABEL.plist" "$part/server.plist"
+    fi
+    mv "$part" "$STABLE"
+    say "saved the stable setup ($(health_version))"
+  fi
+  local script_copy="$DEV_ROOT/dev-channel.sh" path plist
+  cp -f "${BASH_SOURCE[0]}" "$script_copy"
+  chmod +x "$script_copy"
+  path=$(watcher_path)
+  plist="$HOME/Library/LaunchAgents/$WATCH_LABEL.plist"
+  cat >"$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$WATCH_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$(xml_escape "$script_copy")</string><string>update</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$(xml_escape "$path")</string>
+    <key>WENLAN_NO_AUTOSTART</key><string>1</string>
+  </dict>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$(xml_escape "$DEV_ROOT/watcher.out")</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$DEV_ROOT/watcher.out")</string>
+</dict>
+</plist>
+PLIST
+  launchctl bootout "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$(uid)" "$plist"
+  say "watcher on: checks main every 5 minutes"
+}
+
+cmd_stable() {
+  require_macos
+  lock
+  [[ -d $STABLE ]] || die "dev channel was never installed"
+  launchctl bootout "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1 || true
+  rm -f "$HOME/Library/LaunchAgents/$WATCH_LABEL.plist"
+  local rc=0
+  stop_service "$HOME_STATE/bin/wenlan" || rc=$?
+  [[ $rc -eq 0 ]] || say "the dev daemon did not stop cleanly; restoring stable anyway"
+  stable_restore_files
+  rm -f "$BUILDS/current" "$BUILDS/previous"
+  local got v
+  for _ in $(seq 1 90); do
+    v=$(health_version)
+    rc=0; got=$(listener_exe) || rc=$?
+    if [[ -n $v && $rc -eq 0 && $got != "$BUILDS"/* ]]; then
+      say "back on stable $v"
+      return 0
+    fi
+    sleep 1
+  done
+  say "stable did not come up on the current data."
+  say "the copy from before the first dev build is in $STABLE/snapshot."
+  say "restore it only if you choose to: newer work since then would be set aside."
+  exit 1
+}
+
+cmd_status() {
+  local v
+  v=$(health_version)
+  echo "service: ${v:-not answering}"
+  echo "live build: $(link_name current) (previous: $(link_name previous))"
+  if launchctl print "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1; then
+    echo "watcher: on"
+  else
+    echo "watcher: off"
+  fi
+  ls "$DEV_ROOT" 2>/dev/null | sed -n 's/^failed-/not retried until main moves: /p'
+  echo "recent updates:"
+  tail -5 "$DEV_ROOT/changes.log" 2>/dev/null || echo "  none yet"
+}
+
+pr_port() { echo $((7900 + $1 % 90)); }
+
+cmd_try() {
+  require_macos
+  require_tools
+  local n=${1:?usage: try <PR number>}
+  [[ $n =~ ^[0-9]+$ ]] || die "PR number must be a number"
+  lock
+  ensure_src
+  local base="$DEV_ROOT/pr/$n" port
+  port=$(pr_port "$n")
+  mkdir -p "$base"
+  git -C "$SRC" fetch --quiet --force origin "pull/$n/head:refs/dev-channel/pr-$n"
+  if [[ ! -d $base/src ]]; then
+    git -C "$SRC" worktree add --quiet --detach "$base/src" "refs/dev-channel/pr-$n"
+  else
+    git -C "$base/src" checkout --quiet --force --detach "refs/dev-channel/pr-$n"
+  fi
+  local sha
+  sha=$(git -C "$base/src" rev-parse HEAD)
+  say "building PR #$n (${sha:0:8})"
+  CARGO_TARGET_DIR="$DEV_ROOT/target-pr" build_tree "$base/src" "$base/bin" \
+    || die "PR #$n did not build (log: $LOG)"
+
+  try_stop_quiet "$n"
+  # A fresh copy of the real library each time, in a sandbox home.
+  local sandbox="$base/home" data pages
+  rm -rf "$sandbox"
+  data="$sandbox/Library/Application Support/wenlan"
+  mkdir -p "$(dirname "$data")"
+  clone_dir "$DATA_ROOT" "$data" || die "could not copy the library for PR #$n"
+  pages=$(sed -n 's/.*"knowledge_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$DATA_ROOT/config.json" 2>/dev/null | sed -n 1p)
+  [[ -n $pages ]] || pages="$HOME_STATE/pages"
+  rm -rf "$data/pages"
+  clone_dir "$pages" "$data/pages" || die "could not copy the pages for PR #$n"
+  [[ ! -L $data/pages ]] || die "the copied pages folder is a link; refusing"
+  # Links inside the copy would let the PR write through to real files.
+  local links
+  links=$(find "$data/pages" -type l | wc -l | tr -d ' ')
+  if [[ $links != 0 ]]; then
+    find "$data/pages" -type l -exec rm -f {} +
+    say "left out $links linked item(s) from the copy so the PR cannot reach real files"
+  fi
+  # Point the copy at the copied pages, and stop it reading or watching any
+  # real folder.
+  if [[ -f $data/config.json ]]; then
+    /usr/bin/python3 - "$data/config.json" "$data/pages" <<'PY' || die "could not adjust the copy's settings"
+import json, sys
+path, pages = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    cfg = json.load(f)
+cfg["knowledge_path"] = pages
+cfg.pop("pending_knowledge_path", None)
+for key in ("sources", "watch_paths"):
+    if key in cfg:
+        cfg[key] = []
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+PY
+  fi
+  (
+    export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
+    nohup "$base/bin/wenlan-server" >"$base/server.log" 2>&1 &
+    echo $! >"$base/server.pid"
+  )
+  if ! wait_served_by "$base/bin/wenlan-server" "$port"; then
+    try_stop_quiet "$n"
+    die "PR #$n did not come up (log: $base/server.log)"
+  fi
+  local root
+  root=$(health_data_root "$port")
+  if [[ $root != "$data" ]]; then
+    try_stop_quiet "$n"
+    die "PR #$n reported data root '$root', not its copy; stopped it"
+  fi
+  say "PR #$n is running on a copy of your library at port $port"
+  HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_HOST="http://127.0.0.1:$port" WENLAN_NO_AUTOSTART=1 \
+    "$base/bin/wenlan" open || echo "open http://127.0.0.1:$port/"
+}
+
+try_stop_quiet() {
+  local base="$DEV_ROOT/pr/$1" pid
+  pid=$(cat "$base/server.pid" 2>/dev/null || true)
+  if [[ -n $pid ]] && ps -p "$pid" -o comm= 2>/dev/null | grep -q wenlan-server; then
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 20); do ps -p "$pid" >/dev/null 2>&1 || break; sleep 0.5; done
+  fi
+  rm -f "$base/server.pid"
+}
+
+cmd_try_stop() {
+  local n=${1:?usage: try-stop <PR number>}
+  try_stop_quiet "$n"
+  say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
+}
+
+case "${1:-}" in
+  install) cmd_install; cmd_update --force ;;
+  update) shift; cmd_update "$@" ;;
+  status) cmd_status ;;
+  stable) cmd_stable ;;
+  try) shift; cmd_try "$@" ;;
+  try-stop) shift; cmd_try_stop "$@" ;;
+  *) sed -n '4,17p' "$0"; exit 2 ;;
+esac

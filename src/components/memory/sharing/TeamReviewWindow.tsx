@@ -123,7 +123,8 @@ export function TeamReviewWindow({ pageId, team, spaces = [], initialSpaceId = n
   }, [draft, publication, selectedSources, selectionKey, t]);
 
   const displayedPreview = previewState?.key === selectionKey ? previewState.value : null;
-  const previewReady = displayedPreview !== null && !previewLoading && !publishing;
+  const unchanged = displayedPreview?.unchanged === true;
+  const previewReady = displayedPreview !== null && !previewLoading && !publishing && !unchanged;
   const publish = async () => {
     if (!displayedPreview || !previewReady) return;
     setPublishing(true);
@@ -201,6 +202,8 @@ export function TeamReviewWindow({ pageId, team, spaces = [], initialSpaceId = n
               <p className="share-hint">{t("team.reviewPrivateHint")}</p>
             </fieldset>
           ) : null}
+          {unchanged ? <p className="share-hint" role="status">{t("team.reviewUnchanged")}</p>
+            : displayedPreview?.draft.item_id ? <p className="share-hint">{t("team.reviewRevises")}</p> : null}
           {error ? <p className="share-warning" role="alert">{error}</p> : null}
           <div className="share-actions">
             <button type="button" className="share-secondary" onClick={onClose} disabled={publishing}>{t("sharing.cancel")}</button>

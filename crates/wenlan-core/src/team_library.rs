@@ -258,6 +258,24 @@ impl Data {
         self.manifest.records.get(id).map(Vec::as_slice)
     }
 
+    /// Selected memories a revision does not already cite (compared by text),
+    /// so re-sending a page never adds the same cited memory twice.
+    fn new_memories<'a>(
+        &'a self,
+        prior: &'a Record,
+        memories: &'a [TeamText],
+    ) -> impl Iterator<Item = &'a TeamText> + 'a {
+        memories.iter().filter(move |memory| {
+            !prior.citations.iter().any(|citation| {
+                self.revisions(&citation.id)
+                    .and_then(|revisions| revisions.last())
+                    .is_some_and(|cited| {
+                        cited.item.title == memory.title && cited.item.body == memory.body
+                    })
+            })
+        })
+    }
+
     fn retire(&mut self, id: &str) {
         let Some(record) = self
             .manifest
@@ -426,12 +444,17 @@ impl Data {
                     "The item changed. Review its current revision.",
                 ));
             }
-            if !draft.memories.is_empty() {
-                return Err(LibraryError::Invalid(
-                    "Publish a new page to approve new sources.",
-                ));
-            }
         }
+        let unchanged = draft.item_id.as_deref().is_some_and(|id| {
+            self.revisions(id)
+                .and_then(|revisions| revisions.last())
+                .is_some_and(|prior| {
+                    prior.item.title == draft.title
+                        && prior.item.body == draft.body
+                        && prior.brief == draft.brief
+                        && self.new_memories(prior, &draft.memories).next().is_none()
+                })
+        });
         let now = self
             .file
             .members
@@ -462,6 +485,7 @@ impl Data {
                 later: later.into(),
             },
             draft,
+            unchanged,
         })
     }
 }
@@ -623,6 +647,15 @@ impl Library {
             .preview(actor, fresh_id(), draft, self.memories)
     }
 
+    /// The current revision of a team item that has not been withdrawn.
+    pub fn current(&self, id: &str) -> Result<Option<TeamItem>> {
+        Ok(self
+            .read()?
+            .revisions(id)
+            .and_then(|revisions| revisions.last())
+            .map(|record| record.item.clone()))
+    }
+
     pub fn retry(&self, actor: &str, id: &str) -> Result<Option<TeamPublicationReceipt>> {
         let data = self.read()?;
         data.member(actor)?;
@@ -667,6 +700,22 @@ impl Library {
         let previous = data
             .revisions(&item_id)
             .and_then(|revisions| revisions.last());
+        if let (true, Some(previous)) = (review.unchanged, previous) {
+            // Nothing new to send: the team keeps the version it has.
+            return Ok(TeamPublicationReceipt {
+                team_id: data.info.id.clone(),
+                item_id,
+                revision: previous.item.revision,
+                memory_ids: Vec::new(),
+            });
+        }
+        let memories: Vec<TeamText> = match previous {
+            Some(previous) => data
+                .new_memories(previous, &draft.memories)
+                .cloned()
+                .collect(),
+            None => draft.memories,
+        };
         let revision = match previous {
             Some(record) => record
                 .item
@@ -679,7 +728,7 @@ impl Library {
         };
         let mut citations = Vec::new();
         let mut reviewed = Vec::new();
-        for memory in draft.memories {
+        for memory in memories {
             let id = fresh_id();
             citations.push(CitationRef {
                 id: id.clone(),
@@ -731,11 +780,12 @@ impl Library {
                 .contributor
                 .clone_from(&previous.item.contributor);
             record.item.publisher.clone_from(&previous.item.publisher);
+            // Earlier citations stay; newly approved memories are added.
+            let added = std::mem::take(&mut record.citations);
             record.citations.clone_from(&previous.citations);
-            record
-                .item
-                .published_at
-                .clone_from(&previous.item.published_at);
+            record.citations.extend(added);
+            // published_at is the time this version reached the team, which
+            // new_item already set.
             record.private_source |= previous.private_source;
             record.migrated_page = previous.migrated_page;
             record.legacy_origin.clone_from(&previous.legacy_origin);

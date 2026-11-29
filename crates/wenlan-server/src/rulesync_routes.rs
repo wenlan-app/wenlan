@@ -59,6 +59,7 @@ use crate::rulesync_shared_answers::{self, Answer};
 use crate::state::SharedState;
 
 mod displaced;
+mod held_skills;
 mod key_shares;
 mod personal_files;
 pub(crate) mod personal_rules;
@@ -105,6 +106,8 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/rules/personal/overview",
             get(personal_rules::overview),
         )
+        .route("/api/rules/personal/skills", get(held_skills::list))
+        .route("/api/rules/personal/skills/read", post(held_skills::read))
         .route(
             "/api/rules/personal/merge-pages",
             get(personal_rules::preview_merge_pages).post(personal_rules::decline_merge_pages),

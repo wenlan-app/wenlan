@@ -172,7 +172,10 @@ async fn ux_skill_13_no_tool_installs_takes_in_or_removes_a_skill() {
         .filter(|name| name.contains("skill"))
         .collect();
     about_skills.sort_unstable();
-    assert_eq!(about_skills, ["list_skills", "save_skill", "search_skills"]);
+    assert_eq!(
+        about_skills,
+        ["list_skills", "read_skill", "save_skill", "search_skills"]
+    );
     for tool in WenlanMcpServer::tool_router().list_all() {
         if tool.name.contains("skill") {
             let hints = tool.annotations.expect("annotations");
@@ -336,18 +339,27 @@ async fn skill_tools_are_local_stdio_only() {
     }
     assert!(sent(&mock).await.is_empty());
 
+    // The owner's whole-library web connection reads skills (UX-SKILL-35)
+    // and nothing else about them; the lock is process-wide.
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     for profile in [
         ToolProfile::Standard,
         ToolProfile::QueryOnly,
         ToolProfile::WebWrite,
     ] {
-        let listed = server(mock.uri(), TransportMode::Http)
+        let listed: Vec<String> = server(mock.uri(), TransportMode::Http)
             .with_tool_profile(profile)
-            .visible_tools();
-        assert!(
-            !listed.iter().any(|tool| tool.name.contains("skill")),
-            "{profile:?}"
-        );
+            .visible_tools()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .filter(|name| name.contains("skill"))
+            .collect();
+        let expected: &[&str] = if profile == ToolProfile::WebWrite {
+            &["read_skill"]
+        } else {
+            &[]
+        };
+        assert_eq!(listed, expected, "{profile:?}");
     }
 }
 
@@ -361,7 +373,180 @@ fn ux_skill_12_the_everyday_tools_include_the_skill_readers() {
         .into_iter()
         .map(|tool| tool.name.to_string())
         .collect();
-    for name in ["list_skills", "search_skills", "save_skill"] {
+    for name in ["list_skills", "search_skills", "save_skill", "read_skill"] {
         assert!(listed.iter().any(|tool| tool == name), "{name}: {listed:?}");
+    }
+}
+
+fn held_list() -> serde_json::Value {
+    serde_json::json!({"skills": [{
+        "name": "release-notes",
+        "description": "Write release notes from merged PRs.",
+        "store": "personal",
+        "scope": {"kind": "every"},
+        "files": [
+            {"path": "SKILL.md", "readable": true},
+            {"path": "run.sh", "readable": false}
+        ]
+    }]})
+}
+
+fn held_read() -> serde_json::Value {
+    serde_json::json!({
+        "name": "release-notes",
+        "description": "Write release notes from merged PRs.",
+        "store": "personal",
+        "scope": {"kind": "every"},
+        "file": "SKILL.md",
+        "text": "---\nname: release-notes\n---\nGroup by area.",
+        "files": [
+            {"path": "SKILL.md", "readable": true},
+            {"path": "run.sh", "readable": false}
+        ]
+    })
+}
+
+fn web_owner(uri: String) -> WenlanMcpServer {
+    server(uri, TransportMode::Http).with_tool_profile(ToolProfile::WebWrite)
+}
+
+/// UX-SKILL-35: the owner's whole-library web AI app lists the skills the
+/// person holds and reads one, and the connection tells it to look first.
+#[tokio::test]
+async fn ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/personal/skills"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/skills/read"))
+        .and(wiremock::matchers::body_json(
+            serde_json::json!({"name": "release-notes"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_read()))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let web = web_owner(mock.uri());
+    assert!(web
+        .visible_tools()
+        .iter()
+        .any(|tool| tool.name == "read_skill"));
+    assert!(web.local_only_refusal("read_skill").is_none());
+    assert!(web.web_write_refusal("read_skill").is_none());
+    let instructions = web.get_info().instructions.unwrap();
+    assert!(
+        instructions.contains("call read_skill with no name"),
+        "{instructions}"
+    );
+
+    let listed = web
+        .read_skill_impl(ReadSkillParams::default())
+        .await
+        .unwrap();
+    let list: wenlan_types::held_skills::HeldSkillsList =
+        serde_json::from_value(listed.structured_content.unwrap()).unwrap();
+    assert_eq!(list.skills[0].name, "release-notes");
+    let read = web
+        .read_skill_impl(ReadSkillParams {
+            name: Some("release-notes".into()),
+            file: None,
+        })
+        .await
+        .unwrap();
+    let read: wenlan_types::held_skills::HeldSkillRead =
+        serde_json::from_value(read.structured_content.unwrap()).unwrap();
+    assert!(read.text.contains("Group by area."));
+    // A file without a skill name is refused before any request.
+    assert!(web
+        .read_skill_impl(ReadSkillParams {
+            name: None,
+            file: Some("SKILL.md".into()),
+        })
+        .await
+        .is_err());
+}
+
+/// UX-SKILL-35: a teammate's AI tool, a web connection limited to one Space
+/// and the query-only profile never list or reach the person's skills.
+#[tokio::test]
+async fn ux_skill_35_other_remote_connections_never_read_held_skills() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let member = WenlanMcpServer::new_with_identity(
+        WenlanClient::new(mock.uri()),
+        TransportMode::Http,
+        crate::client::AgentIdentity::new("remote-mcp".into(), false)
+            .for_team_member("member".into()),
+        None,
+    )
+    .with_tool_profile(ToolProfile::WebWrite);
+    let pinned = web_owner(mock.uri()).with_space_pin("Design".into());
+    let query = server(mock.uri(), TransportMode::Http).with_tool_profile(ToolProfile::QueryOnly);
+    for (label, remote) in [("member", &member), ("pinned", &pinned), ("query", &query)] {
+        assert!(
+            !remote
+                .visible_tools()
+                .iter()
+                .any(|tool| tool.name == "read_skill"),
+            "{label}"
+        );
+        assert!(
+            remote.local_only_refusal("read_skill").is_some()
+                || remote.web_write_refusal("read_skill").is_some()
+                || remote.query_only_refusal("read_skill").is_some(),
+            "{label}"
+        );
+        assert!(
+            remote
+                .read_skill_impl(ReadSkillParams::default())
+                .await
+                .is_err(),
+            "{label}"
+        );
+        assert!(
+            !remote
+                .get_info()
+                .instructions
+                .unwrap_or_default()
+                .contains("read_skill"),
+            "{label}"
+        );
+    }
+    // The Space lock closes it too.
+    std::env::set_var("WENLAN_SPACE", "Design");
+    crate::lock_state::init_from_env();
+    let locked = web_owner(mock.uri());
+    let locked_lists = locked
+        .visible_tools()
+        .iter()
+        .any(|tool| tool.name == "read_skill");
+    let locked_read = locked.read_skill_impl(ReadSkillParams::default()).await;
+    std::env::remove_var("WENLAN_SPACE");
+    crate::lock_state::init_from_env();
+    assert!(!locked_lists);
+    assert!(locked_read.is_err());
+    assert!(sent(&mock).await.is_empty());
+}
+
+/// Over local stdio every profile that lists skill tools reads them.
+#[tokio::test]
+async fn read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin() {
+    for profile in [
+        ToolProfile::Standard,
+        ToolProfile::Daily,
+        ToolProfile::Plugin,
+    ] {
+        let listed = server("http://127.0.0.1:9".into(), TransportMode::Stdio)
+            .with_tool_profile(profile)
+            .visible_tools();
+        assert!(
+            listed.iter().any(|tool| tool.name == "read_skill"),
+            "{profile:?}"
+        );
     }
 }

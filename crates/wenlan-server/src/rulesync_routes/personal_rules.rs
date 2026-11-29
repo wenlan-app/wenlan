@@ -67,7 +67,7 @@ struct PlanEdits<'a> {
 
 /// The data-root files are private, and AI callers may only read or propose
 /// through a local daemon. A hosted team caller never sees personal rules.
-fn require_local_reader(headers: &HeaderMap) -> Result<(), ServerError> {
+pub(super) fn require_local_reader(headers: &HeaderMap) -> Result<(), ServerError> {
     if !matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback
@@ -261,6 +261,34 @@ struct PlanBinding<'a> {
     unmanaged: &'a [String],
 }
 
+/// Tools whose rule file has a tool edit waiting on its scope card.
+fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
+    manifest
+        .current_scope_reviews()
+        .filter_map(|review| {
+            PERSONAL_TARGETS
+                .iter()
+                .find(|target| review.path == Path::new(target.rules.destination))
+                .map(|target| target.id)
+        })
+        .collect()
+}
+
+/// Name the open card when a plan collides with the edit it waits on.
+fn conflict_with_open_card(
+    waiting_cards: &BTreeSet<&'static str>,
+    target: &str,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if !waiting_cards.contains(target) {
+        return error;
+    }
+    let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
+    anyhow::anyhow!(
+        "{tool}: the rule change conflicts with its edit waiting for review. Answer that card first."
+    )
+}
+
 fn settled(manifest: &Manifest) -> Result<()> {
     ensure!(
         manifest.pending.is_empty()
@@ -321,12 +349,18 @@ impl Setup {
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
         settled(manifest)?;
-        ensure!(
-            manifest.current_scope_reviews().next().is_none(),
-            "A tool rule edit is waiting for review. Resolve it before changing personal rules."
-        );
+        // A tool edit waiting on its scope card is already in that tool. The
+        // plan builds on it and leaves the card open, so one unanswered card
+        // does not stop every rule change. Older overrides still refuse.
+        let waiting_cards = tools_with_open_scope_cards(manifest);
         let current_master = materialize_confirmed_tool_overrides(manifest, &self.home);
-        if let Some(tool) = current_master.overrides.keys().next() {
+        // A tool's own wording of a shared rule blocks the change, unless that
+        // tool's edit is still waiting on its scope card.
+        if let Some(tool) = current_master
+            .overrides
+            .keys()
+            .find(|tool| !waiting_cards.contains(tool.as_str()))
+        {
             bail!(own_wording_of_a_shared_rule(tool));
         }
         let page_edit;
@@ -445,7 +479,9 @@ impl Setup {
                 continue;
             };
             let before = current_master.rule_text(target, &[], &self.home)?;
-            let after = next_master.rule_text(target, &[], &self.home)?;
+            let after = next_master
+                .rule_text(target, &[], &self.home)
+                .map_err(|error| conflict_with_open_card(&waiting_cards, target, error))?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
                 {
@@ -482,7 +518,13 @@ impl Setup {
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
             let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
             let live = root.read(path, false);
-            if receipt.observed.is_some() || !live.is_ok_and(|snapshot| snapshot == *expected) {
+            // The file must still be exactly what Wenlan last saw, so a newer
+            // hand edit is never overwritten. An observed edit is fine only
+            // when its scope card is what is waiting.
+            let waiting_card = waiting_cards.contains(target.as_str());
+            if (receipt.observed.is_some() && !waiting_card)
+                || !live.is_ok_and(|snapshot| snapshot == *expected)
+            {
                 blocked.push(format!("{target_name}: review its local rule file first."));
                 continue;
             }
@@ -495,7 +537,13 @@ impl Setup {
             let source_text = pointing_master
                 .rule_text(target, delivery_generated, &self.home)
                 .map_err(|_| {
-                    anyhow::anyhow!("{target_name}: the rule change conflicts with a local edit.")
+                    conflict_with_open_card(
+                        &waiting_cards,
+                        target,
+                        anyhow::anyhow!(
+                            "{target_name}: the rule change conflicts with a local edit."
+                        ),
+                    )
                 })?;
             if let Some(authored) = next_authored.get_mut(path) {
                 *authored = authored.for_plan(

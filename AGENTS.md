@@ -39,7 +39,8 @@ selected explicitly with `-p wenlan-app`.
 - Eval quality runs, live GPU smokes, and deployed checks are measurement lanes. Run
   them only when the change or requested evidence requires them.
 - A change to what a person sees (a screen, wording, a flow) is not done on green tests:
-  walk the changed screens with test data, screenshot them, and have an independent
+  walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
+  or the maintainer's dev build after merge), screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
@@ -111,9 +112,26 @@ changelog. Version changes must keep `version.txt`, `.release-please-manifest.js
 workspace version, and the app version surfaces in lockstep; the existing verifier is
 the authority.
 
+Who merges: an agent enqueues its own PR once CI is green and an independent AI
+reviewer (an agent that did not write the change) reports no open findings on the
+final head. This covers fixes, polish, and building features or designs the
+maintainer already approved; the screen-review rule above still applies to visible
+changes. The maintainer judges the result on the live dev build, not by reading the
+PR. Product direction, new features, and big design changes are decided by the
+maintainer before work starts (a sketch first, then the maintainer's OK); without
+that OK, do not build or enqueue them. Only these wait for the maintainer's explicit
+yes at merge: the Release PR, deleting the maintainer's data, login/auth/security
+changes, and anything posted outside the project. The `Maintainer gate` check decides
+this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
+independent reviewer adds the `needs-maintainer` label when a PR changes direction or
+adds an unapproved feature; only after the maintainer's yes does the agent add
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small. Put half-done
+features behind a switch that is off by default. When the maintainer reports a
+merged change as wrong, revert it or fix forward the same day.
+
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
 never update a branch and rerun CI by hand to land it. Queue the Release PR alone and
-last, as `docs/RELEASING.md` describes.
+last, only after the maintainer's yes, as `docs/RELEASING.md` describes.
 
 Removing a worktree also removes its gitignored artifacts. Before cleanup, check for
 the only copy of eval databases, model downloads, or other valuable caches and migrate

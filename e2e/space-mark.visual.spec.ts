@@ -126,12 +126,12 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
 
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  // The rows never reorder (UX-FIND-4), so Tab walks Home, Spaces, Docs.
+  // The rows never reorder (UX-FIND-4), so Tab walks Home, Spaces, Rules.
   await navigation.getByRole("button", { name: "Home", exact: true }).focus();
   await page.keyboard.press("Tab");
   await expect(spacesButton(page)).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(navigation.getByRole("button", { name: "Docs", exact: true })).toBeFocused();
+  await expect(navigation.getByRole("button", { name: "Rules", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(spacesButton(page)).toBeFocused();
   await expect(spacesButton(page)).toHaveAttribute("aria-current", "page");

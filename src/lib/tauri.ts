@@ -1677,6 +1677,8 @@ export interface TeamPublicationPreview {
   space: TeamGroup | null;
   audience: TeamAudience;
   draft: TeamPublication;
+  /** The team already has exactly this text here; publishing sends nothing. */
+  unchanged?: boolean;
 }
 
 export interface TeamPublicationReceipt {

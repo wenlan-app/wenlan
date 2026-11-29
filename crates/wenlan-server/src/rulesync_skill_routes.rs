@@ -1409,6 +1409,38 @@ pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
     SkillStore::open(&setup.data)?.state.rows()
 }
 
+/// The skills the person saved and accepted, for `read_skill`: the shared
+/// copy when there is one, otherwise the first tool's copy. Proposals are
+/// never included.
+pub(crate) fn kept_skill_sources(
+    data: &Path,
+) -> Result<
+    Vec<(
+        String,
+        wenlan_types::held_skills::HeldSkillScope,
+        SkillFiles,
+    )>,
+> {
+    use wenlan_types::held_skills::HeldSkillScope;
+    if !data.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let state = SkillStore::open(data)?.state;
+    let mut out = Vec::new();
+    for (name, variants) in state.kept {
+        if let Some(files) = variants.shared {
+            out.push((name, HeldSkillScope::Every, files));
+        } else if let Some((tool, files)) = variants.tools.into_iter().next() {
+            let tool = serde_json::to_value(tool)?
+                .as_str()
+                .context("saved skill tool id")?
+                .to_string();
+            out.push((name, HeldSkillScope::Tools { tools: vec![tool] }, files));
+        }
+    }
+    Ok(out)
+}
+
 /// Called only after the registry's person check. The applier reconciles
 /// the removed source and preserves every destination's recorded original.
 pub(crate) fn remove_saved_source(name: &str) -> Result<bool> {

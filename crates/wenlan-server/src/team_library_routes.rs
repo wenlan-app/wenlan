@@ -1162,6 +1162,17 @@ pub(super) async fn terminal_action(
                 ));
             }
             check_originals(db, &originals).await?;
+            let mut draft = draft;
+            if draft.item_id.is_none() {
+                // Sending the same personal page to the same destination
+                // again revises the team copy; it never adds a second one.
+                if let Some(item) =
+                    earlier_publication(host, &state.team_path, &originals[0], &draft)?
+                {
+                    draft.item_id = Some(item.item_id);
+                    draft.expected_revision = Some(item.revision);
+                }
+            }
             let preview = host.preview(&owner, SESSION, draft, originals)?;
             Ok(TeamTerminalReply::Preview {
                 preview: Box::new(preview),
@@ -1247,6 +1258,65 @@ async fn check_originals(
         }
     }
     Ok(())
+}
+
+/// The live team item this personal original was last published as, at the
+/// draft's destination, read from the receipts `save_local_receipt` keeps.
+fn earlier_publication(
+    host: &Host,
+    team_path: &Path,
+    original: &TeamOriginal,
+    draft: &TeamPublication,
+) -> Result<Option<TeamItem>, LibraryError> {
+    let Some(root) = team_path
+        .parent()
+        .map(|dir| dir.join("personal-publications"))
+    else {
+        return Ok(None);
+    };
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut found: Option<TeamItem> = None;
+    for entry in entries.flatten() {
+        let Ok(bytes) = std::fs::read(entry.path()) else {
+            continue;
+        };
+        let Ok((originals, receipt)) =
+            serde_json::from_slice::<(Vec<TeamOriginal>, TeamPublicationReceipt)>(&bytes)
+        else {
+            continue;
+        };
+        let same_original = originals
+            .first()
+            .is_some_and(|first| first.kind == original.kind && first.id == original.id);
+        if !same_original
+            || found
+                .as_ref()
+                .is_some_and(|item| item.item_id == receipt.item_id)
+        {
+            continue;
+        }
+        let Some(item) = host.library.current(&receipt.item_id)? else {
+            continue;
+        };
+        if item.team_id != receipt.team_id
+            || item.kind != draft.kind
+            || item.space_id != draft.space_id
+        {
+            continue;
+        }
+        // Two live copies can exist from before this fix; revise the newest.
+        if found
+            .as_ref()
+            .is_none_or(|best| item.published_at > best.published_at)
+        {
+            found = Some(item);
+        }
+    }
+    Ok(found)
 }
 
 fn save_local_receipt(

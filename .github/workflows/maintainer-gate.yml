@@ -1,0 +1,47 @@
+name: Maintainer gate
+
+# Says whether a PR merges on its own or waits for the maintainer's yes
+# (AGENTS.md, "Who merges"). Rules: .github/maintainer-gate.txt.
+# Red = waits. The `maintainer-ok` label records the maintainer's yes;
+# `needs-maintainer` is set by the independent reviewer for a direction or
+# new-feature change that was not approved first.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintainer-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: maintainer gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pass in the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "The gate is decided on the pull request, before it is queued."
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Test the gate and the dev channel
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 scripts/maintainer_gate.test.py
+          bash scripts/dev-channel.test.sh
+      - name: Decide
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          python3 scripts/maintainer_gate.py --base "$BASE" --head "$HEAD" \
+            --labels "$LABELS" --summary "$GITHUB_STEP_SUMMARY"

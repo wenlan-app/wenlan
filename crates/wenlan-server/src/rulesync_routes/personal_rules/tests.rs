@@ -585,32 +585,91 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
     );
 }
 
-#[test]
-fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
-    let fixture = adopted_fixture();
-    let codex = super::super::tests::CODEX;
+/// Codex's rule file edited by hand, leaving its scope card open.
+fn open_codex_scope_card(fixture: &Fixture) -> wenlan_types::rulesync::PullbackCard {
+    use super::super::tests::{pullback_file, CODEX};
     fixture.write(
-        codex,
+        CODEX,
         &fixture
-            .text(codex)
+            .text(CODEX)
             .replace("One rule.", "Pending shared edit."),
     );
-    let report = fixture.sync_with("");
-    assert!(!report.proposals.is_empty(), "{report:?}");
+    let card = pullback_file(&fixture.sync_with(""), CODEX);
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert!(manifest.current_scope_reviews().next().is_some());
-    let layer = PersonalRuleLayer::Tool {
-        tool: "codexcli".into(),
-    };
-    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
-    assert!(!shown.text.contains("Pending shared edit."));
+    card
+}
+
+fn add_shared_line(fixture: &Fixture, line: &str) -> PersonalRulePlan {
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    propose(
+        fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!("{}{line}\n", master.shared),
+            remove: false,
+        }],
+    )
+}
+
+#[test]
+fn an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable() {
+    use super::super::tests::{review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    for answer in [PullbackAction::ToolOnly, PullbackAction::AllTools] {
+        let fixture = adopted_fixture();
+        let card = open_codex_scope_card(&fixture);
+        let layer = PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        };
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
+        assert!(!shown.text.contains("Pending shared edit."));
+
+        let plan = add_shared_line(&fixture, "Reply in English by default.");
+        assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+        apply(&fixture, &plan).unwrap();
+        // Every tool gets the new line; Codex keeps its own edit too.
+        let codex = fixture.text(CODEX);
+        assert!(codex.contains("Reply in English by default."), "{codex}");
+        assert!(codex.contains("Pending shared edit."), "{codex}");
+        assert!(fixture
+            .text(CLAUDE)
+            .contains("Reply in English by default."));
+        // The card is still open and the person can still answer it.
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.current_scope_reviews().next().is_some());
+        let answered = review_file(&fixture, &card, answer, None).unwrap();
+        assert!(answered.blocked.is_empty(), "{answer:?}: {answered:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.current_scope_reviews().next().is_none());
+        let claude = fixture.text(CLAUDE);
+        assert!(claude.contains("Reply in English by default."), "{claude}");
+        assert_eq!(
+            claude.contains("Pending shared edit."),
+            answer == PullbackAction::AllTools,
+            "{answer:?}: {claude}"
+        );
+        assert!(fixture.text(CODEX).contains("Pending shared edit."));
+    }
+}
+
+#[test]
+fn a_rule_change_touching_the_line_an_open_card_edited_names_the_card() {
+    let fixture = adopted_fixture();
+    open_codex_scope_card(&fixture);
+    let manifest = fixture.setup.load().unwrap().unwrap();
     let error = fixture
         .setup
         .prepare_rule_plan(
             &manifest,
             &[PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
-                text: "A new shared rule.\n".into(),
+                text: manifest
+                    .master
+                    .shared
+                    .replace("One rule.", "A different rule."),
                 remove: false,
             }],
             &[],
@@ -618,8 +677,57 @@ fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
             &fixture_rule_renderer,
         )
         .err()
-        .expect("a pending scope review must block a plan");
-    assert!(error.to_string().contains("waiting for review"));
+        .expect("a plan editing the same line as an open card must be refused");
+    assert!(
+        error.to_string().contains("Codex:")
+            && error.to_string().contains("Answer that card first"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn after_sharing_an_open_card_the_next_rule_change_needs_no_card() {
+    use super::super::tests::{review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let card = open_codex_scope_card(&fixture);
+    apply(&fixture, &add_shared_line(&fixture, "First new rule.")).unwrap();
+    review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+    assert!(manifest.master.shared.contains("Pending shared edit."));
+    let plan = add_shared_line(&fixture, "Second new rule.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        codex.contains("Second new rule.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+}
+
+#[test]
+fn a_newer_hand_edit_after_an_open_card_still_blocks_that_tool() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    open_codex_scope_card(&fixture);
+    // Edited again after Wenlan last saw it: never overwrite it.
+    fixture.write(CODEX, &format!("{}Newer hand edit.\n", fixture.text(CODEX)));
+    let before = fixture.text(CODEX);
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(
+        plan.blocked_tools.iter().any(|tool| tool.contains("Codex")),
+        "{plan:?}"
+    );
+    assert!(apply(&fixture, &plan).is_err());
+    assert_eq!(fixture.text(CODEX), before);
+}
+
+#[test]
+fn restoring_the_setup_still_waits_for_an_open_tool_edit_card() {
+    let fixture = adopted_fixture();
+    open_codex_scope_card(&fixture);
     let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
     let error = fixture.setup.restore().unwrap_err();
     assert!(error.to_string().contains("waiting for review"));

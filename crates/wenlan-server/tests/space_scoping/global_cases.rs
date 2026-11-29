@@ -472,6 +472,18 @@ pub async fn global_routes_enforce_scope_contracts() {
         ),
         (
             Method::Get,
+            "/api/rules/personal/skills",
+            "/api/rules/personal/skills",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/skills/read",
+            "/api/rules/personal/skills/read",
+            Some(serde_json::json!({"name":"missing"})),
+        ),
+        (
+            Method::Get,
             "/api/rules/personal/history/missing",
             "/api/rules/personal/history/{id}",
             None,
