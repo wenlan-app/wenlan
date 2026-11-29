@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use axum::http::{HeaderMap, HeaderValue};
+use sha2::{Digest, Sha256};
+use wenlan_core::rulesync_adopt::{discover, AdoptedSkill, AdoptionTarget};
+use wenlan_core::skill_registry::{
+    held_ready_skills, store_skill, FetchedSkill, HeldRegistrySkills, SkillFile,
+};
+use wenlan_types::held_skills::{HeldSkillReadRequest, HeldSkillScope, HeldSkillStore};
+use wenlan_types::skill_registry::{Scope, Verdict};
+
+use super::*;
+
+// Shaped like a key to the credential scanner; not a real key.
+const KEY_SHAPED: &str = "AKIAABCDEFGHIJKLMNOP";
+
+fn skill_md(name: &str, description: &str) -> String {
+    format!("---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n\nBody of {name}.\n")
+}
+
+fn files(pairs: &[(&str, &str)]) -> BTreeMap<PathBuf, Vec<u8>> {
+    pairs
+        .iter()
+        .map(|(path, text)| (PathBuf::from(path), text.as_bytes().to_vec()))
+        .collect()
+}
+
+fn adopted(name: &str, shared: bool, targets: &[&str], body: &str) -> AdoptedSkill {
+    AdoptedSkill {
+        name: name.into(),
+        shared,
+        targets: targets.iter().map(|t| t.to_string()).collect(),
+        locations: BTreeMap::new(),
+        files: files(&[("SKILL.md", body)]),
+        upstream: None,
+    }
+}
+
+fn author_hash(files: &[SkillFile]) -> String {
+    let mut sorted: Vec<&SkillFile> = files.iter().collect();
+    sorted.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut hasher = Sha256::new();
+    for file in sorted {
+        hasher.update(file.path.as_bytes());
+        hasher.update([0]);
+        hasher.update((file.bytes.len() as u64).to_le_bytes());
+        hasher.update(&file.bytes);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Install a registry skill the way Wenlan stores a downloaded one.
+fn install(root: &Path, name: &str, extra: &[(&str, &str)], verdict: Verdict, scope: Scope) {
+    let mut author = vec![SkillFile {
+        path: "SKILL.md".into(),
+        bytes: skill_md(name, &format!("Registry {name}.")).into_bytes(),
+    }];
+    for (path, text) in extra {
+        author.push(SkillFile {
+            path: (*path).into(),
+            bytes: text.as_bytes().to_vec(),
+        });
+    }
+    let fetched = FetchedSkill {
+        source: "example/skills".into(),
+        skill_id: name.into(),
+        commit: "0".repeat(40),
+        repo_path: name.into(),
+        hash: author_hash(&author),
+        files: author,
+    };
+    store_skill(root, &fetched, verdict, scope, 1).unwrap();
+}
+
+fn names(skills: &[HeldSkill]) -> Vec<(&str, HeldSkillStore)> {
+    skills
+        .iter()
+        .map(|s| (s.summary.name.as_str(), s.summary.store))
+        .collect()
+}
+
+fn read_one(skills: &[HeldSkill], name: &str, file: Option<&str>) -> Result<HeldSkillRead, String> {
+    read_held(
+        skills,
+        HeldSkillReadRequest {
+            name: name.into(),
+            file: file.map(str::to_string),
+        },
+    )
+    .map_err(|error| match error {
+        ServerError::ValidationError(text) => text,
+        other => panic!("unexpected error {other:?}"),
+    })
+}
+
+#[test]
+fn held_skills_lists_all_three_stores_deduped_by_name() {
+    let registry_root = tempfile::tempdir().unwrap();
+    install(
+        registry_root.path(),
+        "shared-reg",
+        &[],
+        Verdict::Pass,
+        Scope::All,
+    );
+    install(
+        registry_root.path(),
+        "only-reg",
+        &[],
+        Verdict::Pass,
+        Scope::All,
+    );
+    install(
+        registry_root.path(),
+        "space-reg",
+        &[],
+        Verdict::Pass,
+        Scope::Space {
+            name: "Design".into(),
+        },
+    );
+    let registry = held_ready_skills(registry_root.path()).unwrap();
+    assert!(registry.withheld.is_empty());
+
+    let personal = vec![
+        adopted(
+            "both",
+            false,
+            &["codexcli"],
+            &skill_md("both", "Codex copy"),
+        ),
+        adopted(
+            "both",
+            true,
+            &["claudecode", "codexcli"],
+            &skill_md("both", "Personal"),
+        ),
+    ];
+    let saved = vec![
+        (
+            "both".into(),
+            HeldSkillScope::Every,
+            files(&[("SKILL.md", &skill_md("both", "Saved"))]),
+        ),
+        (
+            "shared-reg".into(),
+            HeldSkillScope::Tools {
+                tools: vec!["claude_code".into()],
+            },
+            files(&[("SKILL.md", &skill_md("shared-reg", "Saved copy"))]),
+        ),
+    ];
+
+    let skills = held_skills(&personal, saved, registry);
+    assert_eq!(
+        names(&skills),
+        [
+            ("both", HeldSkillStore::Personal),
+            ("only-reg", HeldSkillStore::Registry),
+            ("shared-reg", HeldSkillStore::Saved),
+            ("space-reg", HeldSkillStore::Registry),
+        ]
+    );
+    let both = &skills[0].summary;
+    assert_eq!(both.description.as_deref(), Some("Personal"));
+    assert_eq!(both.scope, HeldSkillScope::Every);
+    assert_eq!(
+        skills[2].summary.scope,
+        HeldSkillScope::Tools {
+            tools: vec!["claude_code".into()]
+        }
+    );
+    assert_eq!(
+        skills[3].summary.scope,
+        HeldSkillScope::Space {
+            name: "Design".into()
+        }
+    );
+    let space = read_one(&skills, "space-reg", None).unwrap();
+    assert!(space
+        .text
+        .contains("Use this skill only when working in the Wenlan Space \"Design\""));
+}
+
+#[test]
+fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "warned", &[], Verdict::Warn, Scope::All);
+    install(root.path(), "passed", &[], Verdict::Pass, Scope::All);
+    // A stored record marked failed (store_skill refuses to write one).
+    install(root.path(), "failed", &[], Verdict::Pass, Scope::All);
+    let record = root.path().join("skills/failed/.wenlan/skill.json");
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, text.replace("\"pass\"", "\"fail\"")).unwrap();
+    // Author files changed after Wenlan took them in.
+    install(root.path(), "tampered", &[], Verdict::Pass, Scope::All);
+    std::fs::write(
+        root.path().join("skills/tampered/.wenlan/author/SKILL.md"),
+        skill_md("tampered", "Changed later"),
+    )
+    .unwrap();
+
+    let registry = held_ready_skills(root.path()).unwrap();
+    assert_eq!(
+        registry.withheld,
+        BTreeSet::from(["failed".into(), "tampered".into(), "warned".into()])
+    );
+    let personal = vec![adopted(
+        "warned",
+        true,
+        &["claudecode"],
+        &skill_md("warned", "Copy"),
+    )];
+    let saved = vec![(
+        "tampered".into(),
+        HeldSkillScope::Every,
+        files(&[("SKILL.md", &skill_md("tampered", "Copy"))]),
+    )];
+    let skills = held_skills(&personal, saved, registry);
+    assert_eq!(names(&skills), [("passed", HeldSkillStore::Registry)]);
+}
+
+#[test]
+fn held_skills_leave_out_a_key_shaped_skill() {
+    let root = tempfile::tempdir().unwrap();
+    install(
+        root.path(),
+        "reg-key",
+        &[("notes.md", &format!("token {KEY_SHAPED}\n"))],
+        Verdict::Pass,
+        Scope::All,
+    );
+    let registry = held_ready_skills(root.path()).unwrap();
+    let saved = vec![(
+        "saved-key".into(),
+        HeldSkillScope::Every,
+        files(&[
+            ("SKILL.md", &skill_md("saved-key", "Has a key")),
+            ("ref.md", &format!("key = {KEY_SHAPED}\n")),
+        ]),
+    )];
+    // The same name in a higher store is left out too.
+    let personal = vec![adopted(
+        "saved-key",
+        true,
+        &["claudecode"],
+        &skill_md("saved-key", "Clean"),
+    )];
+    let skills = held_skills(&personal, saved, registry);
+    assert!(skills.is_empty(), "{:?}", names(&skills));
+}
+
+fn sample() -> Vec<HeldSkill> {
+    let saved = vec![(
+        "writer".into(),
+        HeldSkillScope::Every,
+        files(&[
+            (
+                "SKILL.md",
+                &skill_md("writer", "Write   plainly.\n  Short words."),
+            ),
+            ("reference.md", "Reference text.\n"),
+            ("scripts/run.sh", "echo hi\n"),
+            ("notes.txt", "#!/bin/sh\necho hidden runner\n"),
+            (".wenlan-managed", "marker"),
+            (".wenlan/skill.json", "{}"),
+        ]),
+    )];
+    let mut skills = held_skills(&[], saved, HeldRegistrySkills::default());
+    // A large text file is listed, not returned.
+    let big = "x".repeat(HELD_SKILL_MAX_FILE_BYTES + 1);
+    let skill = &mut skills[0];
+    skill.bytes.insert("big.md".into(), big.into_bytes());
+    skill.summary.files.insert(
+        0,
+        wenlan_types::held_skills::HeldSkillFileEntry {
+            path: "big.md".into(),
+            readable: false,
+        },
+    );
+    skills
+}
+
+#[test]
+fn held_skill_read_returns_skill_md_and_one_text_file_but_not_a_script() {
+    let skills = sample();
+    let listed: Vec<(&str, bool)> = skills[0]
+        .summary
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.readable))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("big.md", false),
+            ("SKILL.md", true),
+            ("notes.txt", false),
+            ("reference.md", true),
+            ("scripts/run.sh", false),
+        ]
+    );
+    assert_eq!(
+        skills[0].summary.description.as_deref(),
+        Some("Write plainly. Short words.")
+    );
+
+    let md = read_one(&skills, "writer", None).unwrap();
+    assert_eq!(md.file, "SKILL.md");
+    assert!(md.text.contains("Body of writer."));
+    assert_eq!(md.files.len(), 5);
+    let reference = read_one(&skills, "writer", Some("reference.md")).unwrap();
+    assert_eq!(reference.text, "Reference text.\n");
+
+    for file in ["scripts/run.sh", "notes.txt", "big.md"] {
+        let refused = read_one(&skills, "writer", Some(file)).unwrap_err();
+        assert!(
+            refused.starts_with("held_skill_file_unreadable:"),
+            "{refused}"
+        );
+        assert!(!refused.contains("echo"), "{refused}");
+    }
+}
+
+#[test]
+fn held_skill_read_refuses_path_escape() {
+    let skills = sample();
+    for file in [
+        "../x",
+        "/etc/passwd",
+        ".wenlan/skill.json",
+        ".wenlan-managed",
+        "a/../SKILL.md",
+        "./SKILL.md",
+        "a\\b",
+        "SKILL.md\0",
+        "",
+        "missing.md",
+    ] {
+        let refused = read_one(&skills, "writer", Some(file)).unwrap_err();
+        assert_eq!(
+            refused, "held_skill_file_unknown: No such file in that skill.",
+            "{file:?}"
+        );
+    }
+    let unknown = read_one(&skills, "../writer", None).unwrap_err();
+    assert_eq!(unknown, "held_skill_unknown: No such skill.");
+}
+
+#[test]
+fn held_skills_in_a_new_users_home_with_only_one_tools_skills() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let folder = home.join(".claude/skills/tidy-notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("SKILL.md"),
+        skill_md("tidy-notes", "Tidy notes."),
+    )
+    .unwrap();
+    let adoption = discover(
+        &home,
+        &[AdoptionTarget {
+            tool: "claudecode".into(),
+            rules_path: None,
+            skills_path: Some(".claude/skills".into()),
+        }],
+    )
+    .unwrap();
+
+    // No saved skills store and no registry folder yet.
+    let saved =
+        crate::rulesync_registry::kept_skill_sources(&temp.path().join("data/rulesync")).unwrap();
+    let registry = held_ready_skills(&temp.path().join("wenlan")).unwrap();
+    let skills = held_skills(&adoption.skills, saved, registry);
+
+    assert_eq!(names(&skills), [("tidy-notes", HeldSkillStore::Personal)]);
+    assert_eq!(
+        skills[0].summary.description.as_deref(),
+        Some("Tidy notes.")
+    );
+    let md = read_one(&skills, "tidy-notes", None).unwrap();
+    assert!(md.text.contains("Body of tidy-notes."));
+}
+
+#[tokio::test]
+async fn held_skill_routes_refuse_a_team_caller() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        crate::team_actor::SECRET_HEADER,
+        HeaderValue::from_static(crate::team_actor::secret()),
+    );
+    let listed = list(headers.clone()).await.unwrap_err();
+    assert!(
+        matches!(listed, ServerError::ValidationError(_)),
+        "{listed:?}"
+    );
+    let refused = read(
+        headers,
+        Json(HeldSkillReadRequest {
+            name: "writer".into(),
+            file: None,
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(refused, ServerError::ValidationError(_)),
+        "{refused:?}"
+    );
+}

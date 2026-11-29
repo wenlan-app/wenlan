@@ -67,7 +67,7 @@ struct PlanEdits<'a> {
 
 /// The data-root files are private, and AI callers may only read or propose
 /// through a local daemon. A hosted team caller never sees personal rules.
-fn require_local_reader(headers: &HeaderMap) -> Result<(), ServerError> {
+pub(super) fn require_local_reader(headers: &HeaderMap) -> Result<(), ServerError> {
     if !matches!(
         crate::security::bind_scope_from_env(),
         crate::security::BindScope::Unset | crate::security::BindScope::Loopback

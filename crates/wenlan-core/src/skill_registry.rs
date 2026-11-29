@@ -614,17 +614,7 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
 pub fn runnable_files(files: &[SkillFile]) -> Vec<String> {
     files
         .iter()
-        .filter(|f| {
-            let ext = f
-                .path
-                .rsplit_once('.')
-                .map(|(_, e)| e.to_ascii_lowercase())
-                .unwrap_or_default();
-            SCRIPT_EXTENSIONS.contains(&ext.as_str())
-                || f.bytes.starts_with(b"#!")
-                || f.bytes.starts_with(b"\x7fELF")
-                || f.bytes.starts_with(b"MZ")
-        })
+        .filter(|f| is_runnable(&f.path, &f.bytes))
         .map(|f| f.path.clone())
         .collect()
 }
@@ -936,6 +926,134 @@ pub fn personal_sources(
         );
     }
     Ok(sources)
+}
+
+/// Registry skills an AI tool may read through `read_skill`.
+#[derive(Debug, Default)]
+pub struct HeldRegistrySkills {
+    /// Passed every check and match the version Wenlan took in, with the
+    /// person's additions composed into SKILL.md.
+    pub ready: Vec<(InstalledSkill, crate::rulesync_skill::SkillFiles)>,
+    /// Names held here that are not returned: not passed, or their stored
+    /// files fail a check. A copy of such a skill elsewhere is left out too.
+    pub withheld: std::collections::BTreeSet<String>,
+}
+
+/// Every registry skill, for every Space, that an AI tool may read. One bad
+/// skill is withheld rather than hiding the rest; only an unreadable folder
+/// is an error.
+pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
+    let mut held = HeldRegistrySkills::default();
+    let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
+    else {
+        return Ok(held);
+    };
+    if let Some(skills) = optional_dir(root.open_dir_nofollow("skills"))? {
+        held_in(&skills, &Scope::All, &mut held)?;
+    }
+    if let Some(spaces) = optional_dir(root.open_dir_nofollow("spaces"))? {
+        for entry in spaces.entries()? {
+            let entry = entry?;
+            let folder = entry.file_name();
+            let Some(folder) = folder.to_str().filter(|f| !f.starts_with('.')) else {
+                continue;
+            };
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let space = spaces.open_dir_nofollow(folder)?;
+            if let Some(skills) = optional_dir(space.open_dir_nofollow("skills"))? {
+                held_in_space(&skills, folder, &mut held)?;
+            }
+        }
+    }
+    held.ready.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    Ok(held)
+}
+
+fn held_in(skills: &Dir, scope: &Scope, held: &mut HeldRegistrySkills) -> anyhow::Result<()> {
+    held_where(skills, held, |record| &record.scope == scope)
+}
+
+fn held_in_space(skills: &Dir, folder: &str, held: &mut HeldRegistrySkills) -> anyhow::Result<()> {
+    held_where(
+        skills,
+        held,
+        |record| matches!(&record.scope, Scope::Space { name } if crate::space_folders::folder_name(name) == folder),
+    )
+}
+
+fn held_where(
+    skills: &Dir,
+    held: &mut HeldRegistrySkills,
+    in_place: impl Fn(&InstalledSkill) -> bool,
+) -> anyhow::Result<()> {
+    for entry in skills.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        match held_one(skills, name, &in_place) {
+            Ok(Some(ready)) => held.ready.push(ready),
+            Ok(None) => {}
+            Err(_) => {
+                held.withheld.insert(name.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `Ok(None)` for a folder that is not a registry skill.
+fn held_one(
+    skills: &Dir,
+    name: &str,
+    in_place: &impl Fn(&InstalledSkill) -> bool,
+) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+    let skill = skills.open_dir_nofollow(name)?;
+    let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
+        return Ok(None);
+    };
+    let record: InstalledSkill = serde_json::from_reader(open_regular(&control, RECORD_FILE)?)?;
+    ensure!(
+        record.name == name && local_name(Path::new(name)).as_deref() == Some(name),
+        "invalid registry name"
+    );
+    ensure!(in_place(&record), "registry record is in the wrong folder");
+    ensure!(record.verdict == Verdict::Pass, "not passed");
+    let author = control.open_dir_nofollow(AUTHOR_DIR)?;
+    let mut files = Vec::new();
+    let mut total = 0;
+    read_personal_author(&author, "", &mut files, &mut total)?;
+    ensure!(
+        files.iter().any(|file| file.path == "SKILL.md") && hash_files(&files) == record.hash,
+        "stored author files changed"
+    );
+    ensure!(hidden_from_the_person(&files).is_none(), "hidden text");
+    let mut additions = String::new();
+    open_regular(&control, ADDITIONS_FILE)?.read_to_string(&mut additions)?;
+    compose_ready_files(&mut files, &record.scope, &additions);
+    let files = files
+        .into_iter()
+        .map(|file| (PathBuf::from(file.path), file.bytes))
+        .collect();
+    Ok(Some((record, files)))
+}
+
+/// Whether one file can run on the person's computer: see [`runnable_files`].
+pub fn is_runnable(path: &str, bytes: &[u8]) -> bool {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    SCRIPT_EXTENSIONS.contains(&ext.as_str())
+        || bytes.starts_with(b"#!")
+        || bytes.starts_with(b"\x7fELF")
+        || bytes.starts_with(b"MZ")
 }
 
 fn optional_dir(dir: std::io::Result<Dir>) -> std::io::Result<Option<Dir>> {
