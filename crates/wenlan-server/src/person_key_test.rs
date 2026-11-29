@@ -889,7 +889,7 @@ async fn rulesync_router_refuses_session_when_feature_off() {
             .unwrap();
         let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(
-            refusal(&answer).contains("WENLAN_RULESYNC is off"),
+            refusal(&answer).contains(wenlan_core::rulesync_personal::SYNC_OFF),
             "{path}: {answer}"
         );
     }

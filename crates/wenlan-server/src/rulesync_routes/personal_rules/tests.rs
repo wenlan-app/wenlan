@@ -567,10 +567,17 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
         appended
     );
 
+    // An earlier answer that put the line first now converts as well.
+    manifest.master.overrides.get_mut(tool).unwrap().edited =
+        format!("A previously accepted tool-only rule.\n{base}");
+    let normalized = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
+    assert!(!normalized.overrides.contains_key(tool));
+    assert!(normalized.overlays[tool].contains("A previously accepted tool-only rule."));
+
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
     let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
-    assert!(refused.to_string().contains("kept unchanged"));
+    assert!(refused.to_string().contains("keeps its own wording"));
     assert!(
         materialize_tool_overrides(&manifest.master, &fixture.setup.home)
             .overrides
@@ -2949,4 +2956,106 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
         pages::with_shared_line("", "Check the receipt."),
         "- Check the receipt.\n"
     );
+}
+
+fn plan_with_new_shared_rule(fixture: &Fixture) -> Result<()> {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let text = format!("{}New shared.\n", manifest.master.shared);
+    fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text,
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .map(|_| ())
+}
+
+type Edit = fn(&str) -> String;
+
+fn tool_only_card(fixture: &Fixture, edit: Edit) -> PullbackCard {
+    use super::super::tests::CLAUDE;
+    fixture.adopt_from_plan();
+    fixture.sync_with("");
+    fixture.write(CLAUDE, &edit(&fixture.text(CLAUDE)));
+    fixture
+        .sync_with("")
+        .proposals
+        .into_iter()
+        .find(|card| {
+            card.files
+                .iter()
+                .any(|path| Path::new(path) == Path::new(CLAUDE))
+        })
+        .expect("a card for the edited file")
+}
+
+#[test]
+fn tool_only_answer_keeps_added_lines_as_the_tools_layer() {
+    use super::super::tests::{review_file, CLAUDE};
+    let cases: [(&str, Edit); 2] = [
+        ("top", |text| format!("Claude extra.\n{text}")),
+        ("between", |text| {
+            text.replacen("One rule.\n", "One rule.\nClaude extra.\n", 1)
+        }),
+    ];
+    for (name, edit) in cases {
+        let fixture = Fixture::new();
+        let card = tool_only_card(&fixture, edit);
+        review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.master.overrides.is_empty(), "{name}");
+        let overlay = &manifest.master.overlays[CLAUDE_RULES];
+        assert!(overlay.contains("Claude extra.\n"), "{name}: {overlay:?}");
+        assert!(overlay.contains("Claude only."), "{name}: {overlay:?}");
+        let layer = PersonalRuleLayer::Tool {
+            tool: CLAUDE_RULES.into(),
+        };
+        show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
+        plan_with_new_shared_rule(&fixture).unwrap();
+        let file = fixture.text(CLAUDE);
+        assert!(fixture.sync_with("").written.is_empty(), "{name}");
+        assert_eq!(fixture.text(CLAUDE), file, "{name}");
+    }
+}
+
+#[test]
+fn a_tool_wording_of_a_shared_rule_says_how_to_clear_it() {
+    use super::super::tests::{review_file, CLAUDE};
+    let fixture = Fixture::new();
+    let card = tool_only_card(&fixture, |text| {
+        text.replacen("One rule.", "Claude version.", 1)
+    });
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let error = plan_with_new_shared_rule(&fixture).unwrap_err().to_string();
+    assert!(
+        error.contains("Claude Code keeps its own wording"),
+        "{error}"
+    );
+    assert!(error.contains(CLAUDE), "{error}");
+    // Following the message clears the wording and rules can change again.
+    fixture.write(
+        CLAUDE,
+        &fixture
+            .text(CLAUDE)
+            .replacen("Claude version.", "One rule.", 1),
+    );
+    let report = fixture.sync_with("");
+    let [card] = report.proposals.try_into().unwrap();
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .overrides
+        .is_empty());
+    plan_with_new_shared_rule(&fixture).unwrap();
 }

@@ -164,7 +164,7 @@ fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
         && !wenlan_core::rulesync_personal::enabled()
     {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     Ok(())
@@ -218,7 +218,7 @@ fn require_personal_rules_writer(headers: &HeaderMap) -> Result<(), ServerError>
     require_local_person(headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     Ok(())
@@ -231,7 +231,7 @@ async fn adopt_preview(
     require_local_rules_access(&headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     tokio::task::spawn_blocking(move || Setup::system_ready()?.preview_adoption(&request.home))
@@ -266,7 +266,7 @@ async fn share_preview(
     require_local_rules_access(&headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     let key_consent = !ai_caller(&headers);
@@ -666,7 +666,7 @@ async fn execute(
         require_local_rules_access(&headers)?;
         if !wenlan_core::rulesync_personal::enabled() {
             return Err(ServerError::ValidationError(
-                "WENLAN_RULESYNC is off".into(),
+                wenlan_core::rulesync_personal::SYNC_OFF.into(),
             ));
         }
     } else {
@@ -1102,6 +1102,12 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
                 .expect("tool catalog");
             match &delivery.kind {
+                // A file the person kept removed delivers no rules.
+                Kind::Rule { .. }
+                    if matches!(
+                        delivery.observed.as_ref().unwrap_or(&delivery.delivered),
+                        Snapshot::Absent
+                    ) => {}
                 Kind::Rule { source, .. } => {
                     row.counts.rules += source
                         .lines()
@@ -4288,7 +4294,15 @@ impl Setup {
                     _ => bytes.clone(),
                 })
                 .unwrap_or_else(|| bytes.clone());
-            let desired = with_bytes(&seen, rendered);
+            // A file put back after it was removed gets the mode Wenlan
+            // delivered it with, not the private default for new files.
+            let desired = match (&seen, &delivery.delivered) {
+                (Snapshot::File { .. }, _) => with_bytes(&seen, rendered),
+                (_, Snapshot::File { mode, .. }) => {
+                    Snapshot::file_with_permissions(rendered, *mode)
+                }
+                _ => with_bytes(&seen, rendered),
+            };
             if desired == seen && delivery.observed.is_none() {
                 continue;
             }
@@ -6898,9 +6912,19 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
     )
 }
 
-/// Fold an older tool-only override into its overlay only when doing so
-/// reproduces the exact effective text. Keep every other override intact.
+/// Fold a tool-only override into its overlay when the overlay keeps every
+/// line of the effective text word for word. The tool's own lines then sit
+/// after the shared ones. An override that changes or drops a shared line
+/// cannot be a layer and stays intact.
 fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
+    fn sorted_lines(text: &str) -> Vec<&str> {
+        let mut lines: Vec<_> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
     let mut normalized = master.clone();
     for (tool, local) in &master.overrides {
         let Ok(effective) = normalized.rule_text(tool, &[], home) else {
@@ -6912,7 +6936,7 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         candidate.overrides.remove(tool);
         if candidate
             .rule_text(tool, &[], home)
-            .is_ok_and(|text| text == effective)
+            .is_ok_and(|text| sorted_lines(&text) == sorted_lines(&effective))
         {
             normalized = candidate;
         }
@@ -7296,6 +7320,27 @@ mod tests {
         assert_eq!(tool_state(&f, "codex"), (RulesToolState::UpToDate, None));
     }
 
+    /// UX-SKILL-30: Put it back gives the file the mode it had, not a private one.
+    #[cfg(unix)]
+    #[test]
+    fn a_rule_file_put_back_keeps_its_earlier_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let f = Fixture::with_tool_files(&[(CODEX, "One rule.\n")]);
+        let path = f.setup.home.join(CODEX);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        f.adopt_from_plan();
+        f.sync_with("");
+        let before = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        let card = remove_delivered_rule_file(&f, CODEX);
+        review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            before
+        );
+        assert_eq!(before, 0o644);
+    }
+
     /// UX-SKILL-30: Keep it removed leaves the file gone for that tool only.
     #[test]
     fn a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed() {
@@ -7320,6 +7365,13 @@ mod tests {
         assert!(!f.setup.home.join(MUSE).exists());
         assert_eq!(f.text(CODEX), codex);
         assert!(f.setup.status().unwrap().in_sync);
+        let status = f.setup.status().unwrap();
+        let muse = status
+            .tools
+            .iter()
+            .find(|row| row.tool.id == "muse-code")
+            .unwrap();
+        assert_eq!(muse.counts.rules, 0, "{muse:?}");
 
         // A rule later added for every tool brings the file back with only
         // that rule; the lines the person kept removed stay out.

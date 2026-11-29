@@ -769,7 +769,6 @@ pub enum RulesSetupCmd {
         include_keys: bool,
     },
     /// Status of the personal setup in each tool.
-    #[command(hide = !rulesync_personal::enabled())]
     Status {
         /// Check for edits and sync approved content now.
         #[arg(long)]
@@ -806,13 +805,15 @@ pub enum RulesSetupCmd {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ReviewAction {
-    /// Keep the change in that tool only.
+    /// Keep the change in that tool only (`keep-removed` for a removed file).
+    #[value(alias = "keep-removed")]
     ToolOnly,
     /// Use the change in all tools.
     AllTools,
     #[value(hide = true)]
     Dismiss,
-    /// Put the tool back to the earlier version.
+    /// Put the tool back to the earlier version (`put-back` for a removed file).
+    #[value(alias = "put-back")]
     Revert,
 }
 
@@ -877,6 +878,8 @@ async fn run_inner(
                 };
                 match client.preview_adoption_as_person(&request).await {
                     Ok(plan) => return show(format, quiet, &plan, plan_for_a_person),
+                    // Wenlan is running and refused: say why, not that it is offline.
+                    Err(error) if client.health().await.is_ok() => return Err(error),
                     Err(error) => {
                         let mut plan = adoption_plan()?;
                         plan.notes
@@ -959,12 +962,11 @@ async fn run_inner(
             } else {
                 // The person must see the same plan even with --quiet or --format json.
                 println!("{}", plan_for_a_person(&plan));
-                let question = if plan.settings.is_some() {
-                    "Back up this setup, let Wenlan manage it and apply the shown settings?"
-                } else {
-                    "Back up these files and links and let Wenlan manage them?"
-                };
-                if (plan.files.is_empty() && plan.settings.is_none()) || !confirm(question)? {
+                if !has_anything_to_adopt(&plan) {
+                    println!("{NOTHING_TO_ADOPT}");
+                    return Ok(());
+                }
+                if !confirm(adopt_question(&plan))? {
                     return Ok(());
                 }
             }
@@ -1100,7 +1102,7 @@ async fn answer_item(
             item.answers
                 .iter()
                 .filter(|&&answer| !tool_edit || answer != PullbackAction::Dismiss)
-                .map(|&answer| answer_word(answer))
+                .map(|&answer| answer_label(&item, answer))
                 .collect::<Vec<_>>()
                 .join(", ")
         );
@@ -1173,6 +1175,21 @@ async fn answer_item(
     show(format, quiet, &report, |report| {
         report_for_a_person(report, false, &[])
     })
+}
+
+/// The word a person types for `answer` on this item. A removed file's card
+/// says "Put it back" and "Keep it removed", so its words match.
+fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str {
+    let removed = matches!(
+        &item.content,
+        RulesReviewContent::ToolEdit { card }
+            if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+    );
+    match answer {
+        PullbackAction::ToolOnly if removed => "keep-removed",
+        PullbackAction::Revert if removed => "put-back",
+        answer => answer_word(answer),
+    }
 }
 
 fn answer_word(answer: PullbackAction) -> &'static str {
@@ -1948,6 +1965,18 @@ pub(super) fn terminal_json(value: &impl Serialize) -> Result<String> {
     Ok(safe)
 }
 
+const NOTHING_TO_ADOPT: &str = "Nothing to bring in: none of your AI tools has rules or skills on this computer yet. Save a rule with `wenlan rules add`.";
+
+fn adopt_question(plan: &AdoptionPlan) -> &'static str {
+    if plan.settings.is_some() {
+        "Back up this setup, let Wenlan manage it and apply the shown settings?"
+    } else if plan.files.is_empty() {
+        "Let Wenlan manage the rules for these tools?"
+    } else {
+        "Back up these files and links and let Wenlan manage them?"
+    }
+}
+
 /// Whether adopting would change anything; a plan with nothing in it has no
 /// id worth showing.
 fn has_anything_to_adopt(plan: &AdoptionPlan) -> bool {
@@ -2099,7 +2128,7 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
             "  {}",
             item.answers
                 .iter()
-                .map(|&answer| answer_word(answer))
+                .map(|&answer| answer_label(item, answer))
                 .collect::<Vec<_>>()
                 .join(" | ")
         )
@@ -2111,7 +2140,7 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
 
 fn status_for_a_person(status: &RulesSetupStatus) -> String {
     if !status.enabled {
-        return "WENLAN_RULESYNC is off.\n".into();
+        return format!("{}\n", rulesync_personal::SYNC_OFF);
     }
     let mut out = String::from("Status\n");
     if status
@@ -2472,6 +2501,43 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn removed_file_card_answers_match_its_buttons() {
+        let item = RulesReviewItem {
+            id: "c1".into(),
+            answers: vec![PullbackAction::ToolOnly, PullbackAction::Revert],
+            content: RulesReviewContent::ToolEdit {
+                card: wenlan_types::rulesync::PullbackCard {
+                    id: "c1".into(),
+                    files: vec![".claude/CLAUDE.md".into()],
+                    diff: String::new(),
+                    reason: "Removed".into(),
+                    reason_code: Some(RulesSetupCode::RuleFileRemoved),
+                    diff_codes: Vec::new(),
+                    kind: PullbackKind::Conflict,
+                },
+            },
+        };
+        assert_eq!(answer_label(&item, PullbackAction::Revert), "put-back");
+        assert_eq!(
+            answer_label(&item, PullbackAction::ToolOnly),
+            "keep-removed"
+        );
+        assert!(matches!(
+            ReviewAction::from_str("put-back", true),
+            Ok(ReviewAction::Revert)
+        ));
+        assert!(matches!(
+            ReviewAction::from_str("keep-removed", true),
+            Ok(ReviewAction::ToolOnly)
+        ));
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![item],
+            review_tools: BTreeMap::new(),
+        });
+        assert!(listed.contains("keep-removed | put-back"), "{listed}");
     }
 
     #[test]
@@ -3042,6 +3108,37 @@ mod tests {
                 )
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn adopt_asks_when_it_only_writes_new_tool_files() {
+        let mut plan = AdoptionPlan {
+            plan_id: "p".into(),
+            token: "t".into(),
+            rule_lines: None,
+            settings: None,
+            files: Vec::new(),
+            rule_sources: Vec::new(),
+            skills: Vec::new(),
+            notes: Vec::new(),
+            tools: Vec::new(),
+            skipped_files: Vec::new(),
+            skipped_tools: Vec::new(),
+            skipped_tool_codes: Vec::new(),
+            note_codes: Vec::new(),
+            new_files: Vec::new(),
+            kept_in_place: Vec::new(),
+        };
+        assert!(!has_anything_to_adopt(&plan));
+        plan.new_files = vec![wenlan_types::rulesync::AdoptionNewFiles {
+            tool: "Claude Code".into(),
+            files: 1,
+        }];
+        assert!(has_anything_to_adopt(&plan));
+        assert_eq!(
+            adopt_question(&plan),
+            "Let Wenlan manage the rules for these tools?"
         );
     }
 

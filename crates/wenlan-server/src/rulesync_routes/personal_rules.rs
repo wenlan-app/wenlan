@@ -207,10 +207,9 @@ fn show_layer(
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
-            ensure!(
-                pending_scope || !master.overrides.contains_key(tool),
-                "This tool has an older tool-only edit that cannot be shown as a separate layer. It was kept unchanged; reconcile it before changing personal rules."
-            );
+            if !pending_scope && master.overrides.contains_key(tool) {
+                bail!(own_wording_of_a_shared_rule(tool));
+            }
             master.overlays.get(tool).cloned().unwrap_or_default()
         }
         PersonalRuleLayer::ReadWhenNeeded { name } => master
@@ -276,6 +275,20 @@ fn settled(manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// A tool kept its own wording of a shared rule. Rules cannot change until
+/// that wording is gone, and this says how to clear it.
+fn own_wording_of_a_shared_rule(tool: &str) -> String {
+    let (name, file) = personal_target(tool).map_or((tool, String::new()), |target| {
+        (
+            target.tool.display_name(),
+            format!(" in {}", target.rules.destination),
+        )
+    });
+    format!(
+        "{name} keeps its own wording of a rule all your tools share, so rules cannot change yet. Put the shared wording back{file}, run `{SYNC_COMMAND}`, and answer \"Keep in {name} only\". Nothing was changed."
+    )
+}
+
 impl Setup {
     #[cfg(test)]
     fn prepare_rule_plan(
@@ -313,10 +326,9 @@ impl Setup {
             "A tool rule edit is waiting for review. Resolve it before changing personal rules."
         );
         let current_master = materialize_confirmed_tool_overrides(manifest, &self.home);
-        ensure!(
-            current_master.overrides.is_empty(),
-            "An older tool-only edit cannot be represented as a separate rule layer. It was kept unchanged; reconcile it before changing personal rules."
-        );
+        if let Some(tool) = current_master.overrides.keys().next() {
+            bail!(own_wording_of_a_shared_rule(tool));
+        }
         let page_edit;
         let mut page_origins = None;
         let edits = if let Some(pages) = request.pages {
