@@ -35,12 +35,20 @@ export { RULES_DELIVERY_QUERY_KEY } from "./useRulesSetup";
 const MANAGED_ORDER = ["claude-code", "codex", "copilot-cli", "cursor", "gemini-cli", "antigravity", "opencode", "muse-code"];
 const MANAGED_TOOLS = new Set(MANAGED_ORDER);
 const MANAGED_NAMES: Readonly<Record<string, string>> = {
-  "claude-code": "Claude Code", codex: "ChatGPT · Codex", cursor: "Cursor", opencode: "OpenCode",
+  "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode",
   antigravity: "Antigravity", "gemini-cli": "Gemini CLI", "copilot-cli": "GitHub Copilot CLI", "muse-code": "Muse Code",
 };
 /** The name the header shows for a tool id; an unknown id stays as it is. */
 export function toolDisplayName(id: string): string {
   return MANAGED_NAMES[id] ?? id;
+}
+/** Rules name tools by their personal target id; the header names them by agent id. */
+const TARGET_AGENTS: Readonly<Record<string, string>> = {
+  claudecode: "claude-code", codexcli: "codex", geminicli: "gemini-cli", "antigravity-ide": "antigravity",
+  copilotcli: "copilot-cli", musecode: "muse-code",
+};
+export function targetDisplayName(id: string): string {
+  return toolDisplayName(TARGET_AGENTS[id] ?? id);
 }
 /** Tools Wenlan connects to but doesn't write into; some report only a raw id. */
 const OTHER_NAMES: Readonly<Record<string, string>> = { kimi: "Kimi", "cursor-vscode": "Cursor (VS Code)", "claude-desktop": "Claude Desktop" };

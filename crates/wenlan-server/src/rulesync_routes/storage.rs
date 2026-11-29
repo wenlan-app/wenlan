@@ -516,6 +516,7 @@ fn map_contents<From, To>(
     };
     Ok(Manifest {
         master: PersonalMaster {
+            read_when_needed: master.read_when_needed.clone(),
             shared: master.shared.clone(),
             overlays: master.overlays.clone(),
             unenrolled_overlays: master.unenrolled_overlays.clone(),

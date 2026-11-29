@@ -1324,7 +1324,13 @@ export interface RulesSkillProposal {
 export interface PersonalRulePlan {
   id: string;
   proposer: string | null;
-  changes: { diff: string }[];
+  changes: {
+    diff: string;
+    layer?: { kind: "shared" } | { kind: "tool"; tool: string } | { kind: "read_when_needed"; name: string };
+    before?: string;
+    after?: string;
+    affected_tools?: string[];
+  }[];
   blocked_tools: string[];
   page_merge?: {
     rule_count: number;
@@ -1374,7 +1380,12 @@ export interface RulesSyncReport {
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
 export const getRulesSetupReview = () => invoke<RulesReviewList>("rules_setup_review_list");
 /** The rules every tool gets, and each tool's own lines (read-only). */
-export interface PersonalRulesOverview { shared: string; tools: { tool: string; text: string }[] }
+export interface PersonalRulesOverview {
+  shared: string;
+  tools: { tool: string; text: string }[];
+  /** Rules whose full text is read only when they apply; absent from older daemons. */
+  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
+}
 export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>

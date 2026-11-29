@@ -543,7 +543,7 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
     let fixture = adopted_fixture();
     let mut manifest = fixture.setup.load().unwrap().unwrap();
     let tool = "codexcli";
-    let base = manifest.master.base_rule_text(tool, &[]);
+    let base = manifest.master.authored_rule_text(tool);
     let appended = format!("{base}A previously accepted tool-only rule.\n");
     manifest.master.overrides.insert(
         tool.into(),
@@ -553,20 +553,27 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
         },
     );
     let layer = PersonalRuleLayer::Tool { tool: tool.into() };
-    let shown = show_layer(&manifest, &layer).unwrap();
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
     assert!(shown.text.contains("A previously accepted tool-only rule."));
     assert!(manifest.master.overrides.contains_key(tool));
-    let normalized = materialize_tool_overrides(&manifest.master);
+    let normalized = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
     assert!(!normalized.overrides.contains_key(tool));
-    assert_eq!(normalized.rule_text(tool, &[]).unwrap(), appended);
+    assert_eq!(
+        normalized
+            .rule_text(tool, &[], &fixture.setup.home)
+            .unwrap(),
+        appended
+    );
 
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
-    let refused = show_layer(&manifest, &layer).unwrap_err();
+    let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
     assert!(refused.to_string().contains("kept unchanged"));
-    assert!(materialize_tool_overrides(&manifest.master)
-        .overrides
-        .contains_key(tool));
+    assert!(
+        materialize_tool_overrides(&manifest.master, &fixture.setup.home)
+            .overrides
+            .contains_key(tool)
+    );
 }
 
 #[test]
@@ -586,7 +593,7 @@ fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
     let layer = PersonalRuleLayer::Tool {
         tool: "codexcli".into(),
     };
-    let shown = show_layer(&manifest, &layer).unwrap();
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
     assert!(!shown.text.contains("Pending shared edit."));
     let error = fixture
         .setup
@@ -595,6 +602,7 @@ fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
             &[PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: "A new shared rule.\n".into(),
+                remove: false,
             }],
             &[],
             None,
@@ -635,12 +643,14 @@ fn personal_rule_plan_preserves_reviewed_tool_additions_on_setup_restore() {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: format!("{}A later shared plan.\n", master.shared),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: "codexcli".into(),
                 },
                 text: format!("{}A later overlay plan.\n", master.overlays["codexcli"]),
+                remove: false,
             },
         ],
     );
@@ -672,6 +682,7 @@ fn personal_rule_plan_deletion_does_not_restore_a_removed_tool_addition() {
                 tool: "codexcli".into(),
             },
             text: after,
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -694,6 +705,7 @@ fn personal_rule_plan_refuses_an_ambiguous_duplicate_donor_deletion() {
             tool: "codexcli".into(),
         },
         text: before.master.overlays["codexcli"].replacen(line, "", 1),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -757,6 +769,7 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: master.shared.replace(addition, ""),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -802,12 +815,14 @@ fn personal_rule_plan_keeps_a_shared_donor_moved_back_to_its_overlay() {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: master.shared.replace(addition, ""),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: "codexcli".into(),
                 },
                 text: format!("{}{addition}", master.overlays["codexcli"]),
+                remove: false,
             },
         ],
     );
@@ -835,6 +850,7 @@ fn personal_rule_plan_can_delete_all_identical_donor_occurrences() {
                 tool: "codexcli".into(),
             },
             text: master.overlays["codexcli"].replace(line, ""),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -857,12 +873,14 @@ fn personal_rule_plan_refuses_an_ambiguous_move_to_another_tool() {
                 tool: "codexcli".into(),
             },
             text: before.master.overlays["codexcli"].replace(line, ""),
+            remove: false,
         },
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Tool {
                 tool: "claudecode".into(),
             },
             text: format!("{}{line}", before.master.overlays["claudecode"]),
+            remove: false,
         },
     ];
     let error = fixture
@@ -892,6 +910,7 @@ fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
                 tool: "codexcli".into(),
             },
             text: format!("{}{line}", master.overlays["codexcli"]),
+            remove: false,
         }],
     );
     apply(&fixture, &add_copy).unwrap();
@@ -899,6 +918,7 @@ fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
     let edit = [PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: before.master.shared.replace(line, ""),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -950,6 +970,7 @@ fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
         let edit = [PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: format!("{}Another shared rule.\n", manifest.master.shared),
+            remove: false,
         }];
         if recoverable {
             let plan = propose(&fixture, edit.to_vec());
@@ -995,6 +1016,7 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
                 "{}Another shared rule.\n",
                 before.master.shared.replace(line, "")
             ),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -1012,6 +1034,7 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
     let edit = [PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: format!("{}A later shared rule.\n", stale.master.shared),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -1033,7 +1056,7 @@ fn setup_restore_records_a_recovered_legacy_override_with_unknown_origin() {
     let fixture = adopted_fixture();
     let mut manifest = fixture.setup.load().unwrap().unwrap();
     let tool = "codexcli";
-    let base = manifest.master.base_rule_text(tool, &[]);
+    let base = manifest.master.authored_rule_text(tool);
     manifest.master.overrides.insert(
         tool.into(),
         LocalText {
@@ -1079,12 +1102,14 @@ fn shared_and_claude_edits(fixture: &Fixture) -> (Vec<PersonalRuleEdit>, String,
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: shared_after,
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: CLAUDE_RULES.into(),
                 },
                 text: overlay_after,
+                remove: false,
             },
         ],
         shared_before,
@@ -1366,6 +1391,7 @@ fn personal_rule_plan_credential_refusal_does_not_echo_the_secret() {
     let edits = canonical_edits(vec![PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: format!("{}Credential: {secret}\n", manifest.master.shared),
+        remove: false,
     }])
     .unwrap();
     let result = {
@@ -1671,6 +1697,7 @@ fn unmanaged_personal_rule_checkpoint_failures_preserve_a_clear_outcome() {
                     tool: "geminicli".into(),
                 },
                 text: "A saved but unmanaged tool rule.\n".into(),
+                remove: false,
             }],
         );
         assert!(plan.unmanaged_tools.contains(&"geminicli".to_owned()));
@@ -1774,12 +1801,14 @@ fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_ov
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: shared_after.clone(),
+            remove: false,
         },
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Tool {
                 tool: "geminicli".into(),
             },
             text: gemini_overlay.clone(),
+            remove: false,
         },
     ];
     let plan = propose(&fixture, edits);
@@ -1812,7 +1841,10 @@ fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_ov
     assert_eq!(retained_change.summary.cause, "change");
 
     std::fs::create_dir_all(fixture.setup.home.join(".gemini")).unwrap();
-    let gemini_file = restored.master.rule_text("geminicli", &[]).unwrap();
+    let gemini_file = restored
+        .master
+        .rule_text("geminicli", &[], &fixture.setup.home)
+        .unwrap();
     fixture.write(".gemini/GEMINI.md", &gemini_file);
     let adoption = fixture
         .setup
@@ -1856,6 +1888,7 @@ fn confirmed_personal_tool_rule_survives_setup_restore() {
                 tool: CLAUDE_RULES.into(),
             },
             text: next_overlay.clone(),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -1883,6 +1916,7 @@ fn an_ai_proposed_rule_change_waits_in_the_app_and_keep_as_is_drops_it() {
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: format!("{}Reply in the language I write in.\n", master.shared),
+            remove: false,
         }],
     );
     // The person sees it in the app's review list, for about a day.
@@ -1921,7 +1955,7 @@ fn rules_overview_lists_shared_rules_and_each_tools_own_lines() {
         "<!-- Generated from somewhere. -->\n\n".into(),
     );
     manifest.master.overlays.remove("cursor");
-    let overview = rules_overview(&manifest);
+    let overview = rules_overview(&manifest, &fixture.setup.home);
     assert_eq!(overview.shared, manifest.master.shared);
     assert!(overview.shared.contains("One rule."), "{}", overview.shared);
     let tools: Vec<_> = overview
@@ -1948,4 +1982,661 @@ fn readable_lines_ignore_generated_comments() {
     assert!(!has_readable_lines("  \n"));
     assert!(has_readable_lines("<!-- a -->\n- Keep this.\n"));
     assert!(!has_readable_lines("<!-- unclosed"));
+}
+
+const PR_PROOF: &str = "When: Before opening a pull request\n\nShow the evidence.\n";
+
+fn read_when_needed_edit(name: &str, text: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        layer: PersonalRuleLayer::ReadWhenNeeded { name: name.into() },
+        text: text.into(),
+        remove: false,
+    }
+}
+
+fn read_when_needed_removal(name: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        remove: true,
+        text: String::new(),
+        ..read_when_needed_edit(name, "")
+    }
+}
+
+fn body_file(fixture: &Fixture, name: &str) -> PathBuf {
+    fixture
+        .setup
+        .home
+        .join(wenlan_core::rulesync_personal::read_when_needed_path(name))
+}
+
+fn pointer_line(fixture: &Fixture, name: &str, when: &str) -> String {
+    wenlan_core::rulesync_personal::read_when_needed_pointer(when, &body_file(fixture, name))
+}
+
+#[test]
+fn read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert_eq!(plan.changes.len(), 1);
+    assert_eq!(plan.changes[0].after, PR_PROOF);
+    assert_eq!(plan.changes[0].affected_tools, ["claudecode", "codexcli"]);
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    assert!(!body.exists(), "a proposal writes nothing");
+    apply(&fixture, &plan).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence.\n"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+        assert_eq!(text.matches("## Read when needed").count(), 1, "{text}");
+    }
+    let added = fixture.setup.load().unwrap().unwrap();
+    assert!(added
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    let shown = show_layer(
+        &added,
+        &fixture.setup.home,
+        &PersonalRuleLayer::ReadWhenNeeded {
+            name: "pr-proof".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(shown.text, PR_PROOF);
+    let overview = rules_overview(&added, &fixture.setup.home);
+    assert_eq!(overview.read_when_needed.len(), 1);
+    assert_eq!(
+        overview.read_when_needed[0].path,
+        body.display().to_string()
+    );
+    assert!(!overview.read_when_needed[0].body.is_empty());
+    assert!(PR_PROOF.contains(&overview.read_when_needed[0].body));
+    // The generated pointer section is not the person's own tool text.
+    assert!(!overview
+        .tools
+        .iter()
+        .any(|tool| tool.text.contains("pr-proof")));
+    let after_add = added.personal_rule_history.clone();
+
+    // An edit changes the pointer and the body together.
+    let edited = "When: Before merging\nOnly: codexcli\n\nRead the merge rules.\n";
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", edited)]);
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(std::fs::read_to_string(&body)
+        .unwrap()
+        .ends_with("\n\nRead the merge rules.\n"));
+    let edited_pointer = pointer_line(&fixture, "pr-proof", "Before merging");
+    assert!(fixture.text(CODEX).contains(&edited_pointer));
+    assert!(!fixture.text(CODEX).contains(&pointer));
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    assert!(!fixture.text(CLAUDE).contains(&pointer));
+
+    // Restoring the version before the item removes it as one unit.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let baseline = read_version(&fixture.setup, &manifest, &after_add[0]).unwrap();
+    assert!(baseline
+        .rules
+        .iter()
+        .all(|rule| !matches!(rule.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &baseline).unwrap(),
+        None,
+        Some(baseline),
+    );
+    assert!(plan.changes.iter().all(|change| change.after.is_empty()));
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    let removed = fixture.setup.load().unwrap().unwrap();
+    assert!(removed.master.read_when_needed.is_empty());
+    assert!(!removed
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    for path in [CLAUDE, CODEX] {
+        assert!(!fixture.text(path).contains("Read when needed"));
+    }
+
+    // Restoring the version that had it brings the body and pointers back.
+    let with_item = read_version(&fixture.setup, &removed, &after_add[1]).unwrap();
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&removed, &with_item).unwrap(),
+        None,
+        Some(with_item),
+    );
+    apply(&fixture, &plan).unwrap();
+    assert!(body.exists());
+    assert!(fixture.text(CLAUDE).contains(&pointer));
+
+    // An explicit removal drops the body after the pointers.
+    let plan = propose(&fixture, vec![read_when_needed_removal("pr-proof")]);
+    assert_eq!(plan.changes[0].after, "");
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    let last = fixture.setup.load().unwrap().unwrap();
+    assert!(last.master.read_when_needed.is_empty());
+    assert!(last
+        .personal_rule_origins
+        .iter()
+        .all(|record| !matches!(record.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+}
+
+#[test]
+fn read_when_needed_for_one_tool_reaches_only_that_tool() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let claude_before = fixture.text(CLAUDE);
+    let plan = propose(
+        &fixture,
+        vec![read_when_needed_edit(
+            "codex-notes",
+            "When: Before editing Codex config\nOnly: codexcli\n\nUse the config schema.\n",
+        )],
+    );
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(body_file(&fixture, "codex-notes").exists());
+    assert!(fixture.text(CODEX).contains(&pointer_line(
+        &fixture,
+        "codex-notes",
+        "Before editing Codex config"
+    )));
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+}
+
+#[test]
+fn read_when_needed_waits_for_a_tool_to_be_enrolled() {
+    let fixture = Fixture::plain();
+    fixture.adopt_from_plan();
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(plan.changes[0].affected_tools.is_empty());
+    apply(&fixture, &plan).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(!fixture.setup.home.join(".wenlan").exists());
+    assert!(!fixture.setup.home.join(".codex").exists());
+    assert!(!fixture.setup.home.join(".claude").exists());
+    assert!(!body_file(&fixture, "pr-proof").exists());
+
+    // Only Codex is installed: only its rule file points to the body.
+    std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+    fixture.adopt_from_plan();
+    let report = fixture.sync_generated(&[]);
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(body_file(&fixture, "pr-proof").exists());
+    assert!(fixture.text(".codex/AGENTS.md").contains(&pointer_line(
+        &fixture,
+        "pr-proof",
+        "Before opening a pull request"
+    )));
+    assert!(!fixture.setup.home.join(".claude").exists());
+}
+
+#[test]
+fn read_when_needed_never_replaces_a_file_wenlan_did_not_deliver() {
+    use super::super::tests::CLAUDE;
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    let claude_before = fixture.text(CLAUDE);
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(
+        plan.blocked_tools
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md") && reason.contains("did not deliver")),
+        "{plan:?}"
+    );
+    assert!(apply(&fixture, &plan).is_err());
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .read_when_needed
+        .is_empty());
+}
+
+#[test]
+fn read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers() {
+    use super::super::tests::{accept_local_rule_file, CODEX};
+
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    let addition = "A rule written in the tool.\n";
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replacen("Codex only.\n", &format!("Codex only.\n{addition}"), 1);
+    assert_ne!(edited, delivered);
+    accept_local_rule_file(&fixture, &edited);
+
+    // Folding the accepted edit into the person's own layer must not take the
+    // generated pointer section along.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let master = materialize_confirmed_tool_overrides(&manifest, &fixture.setup.home);
+    assert!(master.overrides.is_empty());
+    assert_eq!(
+        master.overlays["codexcli"],
+        format!("Codex only.\n{addition}")
+    );
+    for text in std::iter::once(&master.shared).chain(master.overlays.values()) {
+        assert!(!text.contains("Read when needed"), "{text}");
+        assert!(!text.contains(&pointer), "{text}");
+    }
+    let first = fixture.text(CODEX);
+    assert_eq!(first, edited);
+    assert_eq!(first.matches(&pointer).count(), 1, "{first}");
+    assert_eq!(first.matches(addition).count(), 1, "{first}");
+    let second = fixture.sync_with("");
+    assert!(second.written.is_empty(), "{second:?}");
+    assert_eq!(fixture.text(CODEX), first);
+}
+
+#[test]
+fn read_when_needed_is_not_offered_to_a_team_share() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = Fixture::new();
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\nCommon rule.\n");
+    fixture.write(
+        CODEX,
+        &format!(
+            "{}Codex only.\nCommon rule.\n",
+            "# Shared\n\nOne rule.\nSecond rule.\n"
+        ),
+    );
+    fixture.adopt_from_plan();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let root = fixture.setup.home_files().unwrap();
+    let enrolled: Vec<_> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| manifest.master.overlays.contains_key(target.id))
+        .collect();
+    let (shares, _) = super::super::share_rules::plan(&root, &manifest, &enrolled, &[]).unwrap();
+    assert!(
+        shares.lines.iter().any(|rule| rule.line == "Common rule."),
+        "the control offers the common line: {:?}",
+        shares.lines
+    );
+    // Both tool files carry the same pointer, so only the pointer's origin
+    // keeps it out of the offer.
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    assert!(fixture.text(CLAUDE).contains(&pointer) && fixture.text(CODEX).contains(&pointer));
+    let offered: Vec<_> = shares
+        .lines
+        .iter()
+        .map(|rule| rule.line.as_str())
+        .chain(shares.stays.iter().filter_map(|stay| stay.line.as_deref()))
+        .collect();
+    for line in offered {
+        assert!(
+            !line.contains("Read when needed")
+                && !line.contains("pr-proof")
+                && !line.contains("Show the evidence"),
+            "{line}"
+        );
+    }
+}
+
+fn delivered_body(fixture: &Fixture) -> PathBuf {
+    apply(
+        fixture,
+        &propose(fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    body_file(fixture, "pr-proof")
+}
+
+fn body_card(fixture: &Fixture, body: &Path) -> wenlan_types::rulesync::PullbackCard {
+    let report = fixture.sync_with("");
+    super::super::tests::pullback_file(
+        &report,
+        &body
+            .strip_prefix(&fixture.setup.home)
+            .unwrap()
+            .display()
+            .to_string(),
+    )
+}
+
+#[test]
+fn an_edited_body_file_waits_for_the_person_and_accepting_stores_it() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    // Edited without the managed header: still a proposal, never overwritten.
+    std::fs::write(&body, "Show the evidence and the diff.\n").unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(
+        card.diff.contains("+Show the evidence and the diff."),
+        "{card:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "Show the evidence and the diff.\n"
+    );
+    let again = fixture.sync_with("");
+    assert_eq!(again.proposals.len(), 1, "{again:?}");
+    // The card has its own label, and one text for every tool means no
+    // "only this tool" answer.
+    assert_eq!(
+        card.reason_code,
+        Some(wenlan_types::rulesync::RulesSetupCode::ReadWhenNeededEdit)
+    );
+    let queue = super::super::review_list::local_queue(&fixture.setup).unwrap();
+    let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+    assert_eq!(
+        item.answers,
+        vec![
+            wenlan_types::rulesync::PullbackAction::AllTools,
+            wenlan_types::rulesync::PullbackAction::Revert
+        ]
+    );
+
+    let accepted = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
+    assert!(accepted.blocked.is_empty(), "{accepted:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence and the diff.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence and the diff.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.written.is_empty() && settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn declining_an_edited_body_file_puts_wenlans_text_back() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    let delivered = std::fs::read_to_string(&body).unwrap();
+    std::fs::write(&body, format!("{delivered}Sneaky extra line.\n")).unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(std::fs::read_to_string(&body).unwrap().contains("Sneaky"));
+
+    let declined = review_file(&fixture, &card, PullbackAction::Revert, None).unwrap();
+    assert!(declined.blocked.is_empty(), "{declined:?}");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), delivered);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn an_edited_body_file_is_refused_new_text_but_other_items_still_deliver() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::write(&body, "Hand edit.\n").unwrap();
+    // Wenlan's text for the item changes while the edit is unsettled, and a
+    // second item arrives.
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .read_when_needed
+        .get_mut("pr-proof")
+        .unwrap()
+        .body = "Wenlan's newer text.\n".into();
+    manifest.master.read_when_needed.insert(
+        "release-notes".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+            "When: Before a release\n\nWrite the notes.\n",
+        )
+        .unwrap(),
+    );
+    {
+        let _lock = fixture.setup.lock().unwrap();
+        fixture.setup.save(&manifest).unwrap();
+    }
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|line| line.contains("pr-proof.md") && line.contains("newer text")),
+        "{report:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Hand edit.\n");
+    assert!(body_file(&fixture, "release-notes").exists());
+    let pointer = pointer_line(&fixture, "release-notes", "Before a release");
+    for path in [CLAUDE, CODEX] {
+        assert!(fixture.text(path).contains(&pointer), "{path}");
+    }
+}
+
+#[test]
+fn a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file() {
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::remove_file(&body).unwrap();
+    for _ in 0..2 {
+        let report = fixture.sync_with("");
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|line| line.contains("pr-proof.md") && line.contains("deleted")),
+            "{report:?}"
+        );
+        assert!(!body.exists());
+    }
+}
+
+/// An item in the master that no plan delivered, next to one that works.
+fn add_items_directly(fixture: &Fixture, shared_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .set_read_when_needed("pr-proof", PR_PROOF)
+        .unwrap();
+    manifest
+        .master
+        .set_read_when_needed("fine", "When: Before a release\n\nCheck the notes.\n")
+        .unwrap();
+    manifest.master.shared.push_str(shared_line);
+    fixture.setup.save(&manifest).unwrap();
+}
+
+fn assert_only_that_item_is_held(fixture: &Fixture, report: &RulesSyncReport, shared_line: &str) {
+    use super::super::tests::{CLAUDE, CODEX};
+    let held = pointer_line(fixture, "pr-proof", "Before opening a pull request");
+    let fine = pointer_line(fixture, "fine", "Before a release");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md")),
+        "{report:?}"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains(shared_line), "{text}");
+        assert!(text.contains(&fine), "{text}");
+        assert!(!text.contains(&held), "{text}");
+    }
+    assert!(body_file(fixture, "fine").exists());
+}
+
+#[test]
+fn read_when_needed_foreign_file_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+
+    // The next sync retries once the path is free.
+    std::fs::remove_file(&body).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(body.exists());
+    assert!(fixture
+        .text(super::super::tests::CLAUDE)
+        .contains(&pointer_line(
+            &fixture,
+            "pr-proof",
+            "Before opening a pull request"
+        )));
+}
+
+#[cfg(unix)]
+#[test]
+fn read_when_needed_symlink_at_a_body_path_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let target = fixture.setup.home.join("elsewhere.md");
+    std::fs::write(&target, "Somebody's file.\n").unwrap();
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &body).unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "Somebody's file.\n"
+    );
+    assert!(std::fs::symlink_metadata(&body)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn read_when_needed_failed_body_write_leaves_no_pointer_to_it() {
+    use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let root = fixture.setup.home_files().unwrap();
+    let _lock = fixture.setup.lock().unwrap();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    // An unfinished journal entry over the rules folder makes every body
+    // write there come back as changed since it was planned.
+    manifest.pending.push(Pending {
+        path: PathBuf::from(".wenlan/rules"),
+        seen: Snapshot::Absent,
+        desired: Snapshot::Absent,
+        kind: None,
+        allow_link: false,
+    });
+    let report = fixture
+        .setup
+        .sync_locked(
+            &root,
+            &mut manifest,
+            &[],
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    drop(_lock);
+    assert!(!body_file(&fixture, "pr-proof").exists(), "{report:?}");
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains("A new shared rule."), "{text}");
+        assert!(!text.contains("Read when needed"), "{text}");
+    }
+}
+
+fn delivered_pointer_fixture() -> (Fixture, String) {
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    (fixture, pointer)
+}
+
+#[test]
+fn editing_a_generated_pointer_line_is_refused_with_a_repair_instruction() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace(&pointer, "- Before anything, read nothing");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page") && reason.contains("read-when-needed")),
+        "{report:?}"
+    );
+    assert!(report.proposals.is_empty(), "{report:?}");
+    // The edit stays in the file; nothing was kept as an override.
+    assert_eq!(fixture.text(CODEX), edited);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+    assert!(!manifest.master.overlays["codexcli"].contains("read nothing"));
+}
+
+#[test]
+fn editing_an_authored_line_right_above_the_pointer_section_still_works() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace("Codex only.\n", "Codex only, twice.\n");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        !report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page")),
+        "{report:?}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overlays["codexcli"].contains("Codex only, twice."));
+    let text = fixture.text(CODEX);
+    assert_eq!(text.matches(&pointer).count(), 1, "{text}");
 }

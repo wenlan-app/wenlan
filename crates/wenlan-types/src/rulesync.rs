@@ -40,6 +40,8 @@ pub enum RulesSetupCode {
     ScopeEdit,
     CompetingRules,
     UnverifiedRule,
+    /// A read-when-needed rule's file was edited by hand.
+    ReadWhenNeededEdit,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,

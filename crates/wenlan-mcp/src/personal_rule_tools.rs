@@ -8,7 +8,7 @@ use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
     PersonalRuleEdit, PersonalRuleLayer, PersonalRulePlan, PersonalRuleProposeRequest,
-    PersonalRuleShow, PersonalRuleShowRequest,
+    PersonalRuleReadWhenNeeded, PersonalRuleShow, PersonalRuleShowRequest, PersonalRulesOverview,
 };
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -19,32 +19,54 @@ pub enum PersonalRuleLayerParam {
         /// The exact tool whose personal overlay is being read or proposed.
         tool: String,
     },
+    /// A long, situational rule read only when its `When:` applies. Reading
+    /// without a name lists them all; editing needs the name.
+    ReadWhenNeeded {
+        /// Lowercase letters, digits and dashes, for example `pr-proof`.
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
-impl From<PersonalRuleLayerParam> for PersonalRuleLayer {
-    fn from(value: PersonalRuleLayerParam) -> Self {
-        match value {
-            PersonalRuleLayerParam::Shared => Self::Shared,
-            PersonalRuleLayerParam::Tool { tool } => Self::Tool { tool },
+impl PersonalRuleLayerParam {
+    fn into_layer(self) -> Option<PersonalRuleLayer> {
+        match self {
+            Self::Shared => Some(PersonalRuleLayer::Shared),
+            Self::Tool { tool } => Some(PersonalRuleLayer::Tool { tool }),
+            Self::ReadWhenNeeded { name } => {
+                name.map(|name| PersonalRuleLayer::ReadWhenNeeded { name })
+            }
         }
     }
+}
+
+/// The read-when-needed rules and where each one's text is delivered.
+#[derive(Debug, serde::Serialize, Deserialize)]
+pub struct ReadWhenNeededList {
+    pub read_when_needed: Vec<PersonalRuleReadWhenNeeded>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadPersonalRulesParams {
-    /// Required. Choose `shared` or `tool`; do not infer a layer.
+    /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
+    /// layer. `read_when_needed` without a name lists those rules.
     pub layer: PersonalRuleLayerParam,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleEditParam {
-    /// Required. Choose `shared` or `tool`; do not infer a layer.
+    /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
+    /// layer.
     pub layer: PersonalRuleLayerParam,
     /// Complete replacement text for this layer. It is staged for review and
-    /// is not written by this tool.
+    /// is not written by this tool. For `read_when_needed` it is a `When:`
+    /// line, an optional `Only:` line of tool ids, a blank line, then the text.
     pub text: String,
+    /// Delete this `read_when_needed` rule. Leave `text` empty.
+    #[serde(default)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -62,12 +84,29 @@ fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
     match layer {
         PersonalRuleLayer::Shared => false,
         PersonalRuleLayer::Tool { tool } => tool.trim().is_empty(),
+        PersonalRuleLayer::ReadWhenNeeded { name } => name.trim().is_empty(),
     }
+}
+
+fn read_when_needed_label(layer: &str) -> Option<&str> {
+    let name = layer.strip_prefix("read-when-needed:")?;
+    (!name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
+    .then_some(name)
 }
 
 fn credential_message(reason: &str) -> Option<String> {
     let detail = reason.strip_prefix("personal_rule_credential: layer=")?;
     let (layer, line) = detail.split_once(" line=")?;
+    if let Some(name) = read_when_needed_label(layer) {
+        let line = line.parse::<usize>().ok().filter(|line| *line > 0)?;
+        return Some(format!(
+            "Possible credential in the read-when-needed rule {name} on line {line}. No rule change was applied."
+        ));
+    }
     if !matches!(
         layer,
         "shared"
@@ -112,9 +151,24 @@ impl WenlanMcpServer {
                 None,
             ));
         }
-        let request = PersonalRuleShowRequest {
-            layer: params.layer.into(),
+        let Some(layer) = params.layer.into_layer() else {
+            return match self
+                .client
+                .get::<PersonalRulesOverview>("/api/rules/personal/overview")
+                .await
+            {
+                Ok(overview) => query_success(ReadWhenNeededList {
+                    read_when_needed: overview.read_when_needed,
+                }),
+                Err(error) => Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(safe_daemon_error(
+                        error,
+                        "Wenlan could not list the read-when-needed rules. No rule text was returned.",
+                    )),
+                ])),
+            };
         };
+        let request = PersonalRuleShowRequest { layer };
         if invalid_layer(&request.layer) {
             return Err(McpError::invalid_params(
                 "Choose a named tool for the tool layer.",
@@ -176,17 +230,32 @@ impl WenlanMcpServer {
                 None,
             ));
         }
-        let edits: Vec<PersonalRuleEdit> = params
-            .edits
-            .into_iter()
-            .map(|edit| PersonalRuleEdit {
-                layer: edit.layer.into(),
+        let mut edits = Vec::new();
+        for edit in params.edits {
+            let Some(layer) = edit.layer.into_layer() else {
+                return Err(McpError::invalid_params(
+                    "Name every read-when-needed rule you edit.",
+                    None,
+                ));
+            };
+            if edit.remove
+                && (!matches!(layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+                    || !edit.text.is_empty())
+            {
+                return Err(McpError::invalid_params(
+                    "Remove applies only to a read-when-needed rule, with empty text.",
+                    None,
+                ));
+            }
+            edits.push(PersonalRuleEdit {
+                layer,
                 text: edit.text,
-            })
-            .collect();
+                remove: edit.remove,
+            });
+        }
         if edits.iter().any(|edit| invalid_layer(&edit.layer)) {
             return Err(McpError::invalid_params(
-                "Choose a named tool for every tool-layer edit.",
+                "Choose a named tool for every tool-layer edit and a name for every read-when-needed edit.",
                 None,
             ));
         }
@@ -304,12 +373,14 @@ mod tests {
                     PersonalRuleEditParam {
                         layer: PersonalRuleLayerParam::Shared,
                         text: "Shared rule.".into(),
+                        remove: false,
                     },
                     PersonalRuleEditParam {
                         layer: PersonalRuleLayerParam::Tool {
                             tool: "codex".into(),
                         },
                         text: "Tool rule.".into(),
+                        remove: false,
                     },
                 ],
             })
@@ -339,6 +410,7 @@ mod tests {
                 edits: vec![PersonalRuleEditParam {
                     layer: PersonalRuleLayerParam::Shared,
                     text: "sk-live-this-must-not-escape".into(),
+                    remove: false,
                 }],
             })
             .await
@@ -371,6 +443,7 @@ mod tests {
                 edits: vec![PersonalRuleEditParam {
                     layer: PersonalRuleLayerParam::Shared,
                     text: "Unreturned submitted text".into(),
+                    remove: false,
                 }],
             })
             .await
@@ -470,6 +543,133 @@ mod tests {
                 .await;
             assert!(read.is_err(), "{profile:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/rules/personal/overview"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "shared":"Never listed.","tools":[],
+                "read_when_needed":[{"name":"pr-proof","when":"Before opening a pull request","only":["codexcli"],"path":"/h/.wenlan/rules/pr-proof.md"}]
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/show"))
+            .and(body_json(
+                serde_json::json!({"layer":{"kind":"read_when_needed","name":"pr-proof"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "layer":{"kind":"read_when_needed","name":"pr-proof"},
+                "text":"When: Before opening a pull request\n\nShow the evidence.\n",
+                "origins":[],"affected_tools":["codexcli"]
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let listed = server(&mock.uri(), TransportMode::Stdio)
+            .read_personal_rules_impl(ReadPersonalRulesParams {
+                layer: PersonalRuleLayerParam::ReadWhenNeeded { name: None },
+            })
+            .await
+            .unwrap();
+        let listed = listed.structured_content.unwrap();
+        assert_eq!(listed["read_when_needed"][0]["name"], "pr-proof");
+        assert_eq!(
+            listed["read_when_needed"][0]["path"],
+            "/h/.wenlan/rules/pr-proof.md"
+        );
+        assert!(!listed.to_string().contains("Never listed."));
+        let shown = server(&mock.uri(), TransportMode::Stdio)
+            .read_personal_rules_impl(ReadPersonalRulesParams {
+                layer: PersonalRuleLayerParam::ReadWhenNeeded {
+                    name: Some("pr-proof".into()),
+                },
+            })
+            .await
+            .unwrap();
+        let shown: PersonalRuleShow =
+            serde_json::from_value(shown.structured_content.unwrap()).unwrap();
+        assert!(shown.text.starts_with("When: Before opening"));
+    }
+
+    #[tokio::test]
+    async fn proposal_sends_read_when_needed_adds_and_removals_as_typed_edits() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .and(body_json(serde_json::json!({"edits":[
+                {"layer":{"kind":"read_when_needed","name":"pr-proof"},"text":"When: Before a PR\n\nShow it.\n"},
+                {"layer":{"kind":"read_when_needed","name":"old"},"text":"","remove":true}
+            ]})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id":"plan_2","expires_at":2000000000,"proposer":"codex","changes":[],"blocked_tools":[]
+            })))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let edit = |name: &str, text: &str, remove| PersonalRuleEditParam {
+            layer: PersonalRuleLayerParam::ReadWhenNeeded {
+                name: Some(name.into()),
+            },
+            text: text.into(),
+            remove,
+        };
+        let server = server(&mock.uri(), TransportMode::Stdio);
+        let plan = server
+            .propose_personal_rules_impl(ProposePersonalRulesParams {
+                merge_pages: false,
+                edits: vec![
+                    edit("pr-proof", "When: Before a PR\n\nShow it.\n", false),
+                    edit("old", "", true),
+                ],
+            })
+            .await
+            .unwrap();
+        assert_eq!(plan.structured_content.unwrap()["id"], "plan_2");
+        // Unnamed items, text with a removal, and a removal of another layer
+        // are refused before any request.
+        for edits in [
+            vec![PersonalRuleEditParam {
+                layer: PersonalRuleLayerParam::ReadWhenNeeded { name: None },
+                text: "When: x\n\ny\n".into(),
+                remove: false,
+            }],
+            vec![edit("old", "text", true)],
+            vec![PersonalRuleEditParam {
+                layer: PersonalRuleLayerParam::Shared,
+                text: String::new(),
+                remove: true,
+            }],
+        ] {
+            assert!(server
+                .propose_personal_rules_impl(ProposePersonalRulesParams {
+                    merge_pages: false,
+                    edits,
+                })
+                .await
+                .is_err());
+        }
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn credential_refusal_names_a_read_when_needed_rule_without_echoing_text() {
+        let message =
+            credential_message("personal_rule_credential: layer=read-when-needed:pr-proof line=3")
+                .unwrap();
+        assert!(message.contains("read-when-needed rule pr-proof on line 3"));
+        assert!(credential_message(
+            "personal_rule_credential: layer=read-when-needed:Bad Name line=3"
+        )
+        .is_none());
+        assert!(
+            credential_message("personal_rule_credential: layer=read-when-needed: line=3")
+                .is_none()
+        );
     }
 
     #[test]

@@ -1672,6 +1672,8 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
 pub struct PersonalMaster<Content = Vec<u8>> {
     pub shared: String,
     pub overlays: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub read_when_needed: BTreeMap<String, ReadWhenNeeded>,
     /// Saved tool rules can exist before a tool is brought in, or after its
     /// setup is restored. They are not evidence that the tool is enrolled.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -1682,6 +1684,128 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     pub codex_sync_replaced: bool,
     pub skills: Vec<AdoptedSkill<Content>>,
     pub overrides: BTreeMap<String, LocalText>,
+}
+
+/// A personal rule whose full text is delivered to one file and named from
+/// each tool's always-loaded rule file by a one-line pointer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadWhenNeeded {
+    pub when: String,
+    pub body: String,
+    /// Personal tool ids this rule is only for; empty means every tool.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub only: BTreeSet<String>,
+}
+
+const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
+const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
+const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
+
+/// A name becomes a file name, so it follows the staged-rule slug rule, in
+/// lower case so two names can never share a file on a case-insensitive disk.
+pub fn check_read_when_needed_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= READ_WHEN_NEEDED_NAME_MAX
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to {READ_WHEN_NEEDED_NAME_MAX} characters."
+    );
+    Ok(())
+}
+
+/// Where the rule's text is delivered, relative to the home folder.
+pub fn read_when_needed_path(name: &str) -> PathBuf {
+    Path::new(".wenlan")
+        .join("rules")
+        .join(format!("{name}.md"))
+}
+
+/// The delivered file: a managed marker, a blank line, then the rule text.
+pub fn read_when_needed_file(body: &str) -> String {
+    format!("{READ_WHEN_NEEDED_HEADER}\n\n{body}")
+}
+
+/// The rule text of a delivered file, as edited by hand: the managed marker
+/// is optional, and the text keeps the stored shape (one trailing newline).
+pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
+    let file = file.replace("\r\n", "\n");
+    let body = file.strip_prefix(READ_WHEN_NEEDED_HEADER).unwrap_or(&file);
+    let body = body.trim_start_matches('\n').trim_end();
+    ensure!(!body.is_empty(), "The edited file has no rule text.");
+    let body = format!("{body}\n");
+    ensure!(
+        body.len() <= READ_WHEN_NEEDED_BODY_MAX,
+        "The rule text is longer than 64 KiB."
+    );
+    Ok(body)
+}
+
+/// One pointer line: trigger first, then the absolute path as written.
+pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
+    format!("- {when}, read {}", path.display())
+}
+
+impl ReadWhenNeeded {
+    pub fn applies_to(&self, target: &str) -> bool {
+        self.only.is_empty() || self.only.contains(target)
+    }
+
+    /// `When:` line, optional `Only:` line, a blank line, then the body.
+    pub fn document(&self) -> String {
+        let mut text = format!("When: {}\n", self.when);
+        if !self.only.is_empty() {
+            let only: Vec<_> = self.only.iter().map(String::as_str).collect();
+            text.push_str(&format!("Only: {}\n", only.join(", ")));
+        }
+        text.push('\n');
+        text.push_str(&self.body);
+        text
+    }
+
+    pub fn parse_document(text: &str) -> Result<Self> {
+        let text = text.replace("\r\n", "\n");
+        let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+        let when = first
+            .strip_prefix("When:")
+            .context("Start the rule with a `When:` line saying when to read it.")?
+            .trim();
+        ensure!(
+            !when.is_empty()
+                && when.chars().count() <= READ_WHEN_NEEDED_WHEN_MAX
+                && !when.chars().any(char::is_control),
+            "The `When:` sentence is one line of at most {READ_WHEN_NEEDED_WHEN_MAX} characters."
+        );
+        let mut only = BTreeSet::new();
+        let mut body = rest;
+        if let Some(line) = rest.lines().next().and_then(|l| l.strip_prefix("Only:")) {
+            for tool in line.split(',').map(str::trim) {
+                ensure!(
+                    personal_target(tool).is_some(),
+                    "Unknown AI tool `{tool}` on the `Only:` line."
+                );
+                only.insert(tool.to_owned());
+            }
+            body = rest.split_once('\n').map_or("", |(_, tail)| tail);
+        }
+        let body = body.trim_start_matches('\n').trim_end();
+        ensure!(
+            !body.is_empty(),
+            "The rule has no text after the `When:` line."
+        );
+        let body = format!("{body}\n");
+        ensure!(
+            body.len() <= READ_WHEN_NEEDED_BODY_MAX,
+            "The rule text is longer than 64 KiB."
+        );
+        Ok(Self {
+            when: when.to_owned(),
+            body,
+            only,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1703,6 +1827,7 @@ impl PersonalMaster {
         Self {
             shared: adoption.shared.clone(),
             overlays: adoption.overlays.clone(),
+            read_when_needed: BTreeMap::new(),
             unenrolled_overlays: BTreeSet::new(),
             claude_imported_rules: adoption.claude_imported_rules.clone(),
             codex_sync_replaced: adoption.codex_sync_replaced,
@@ -1711,14 +1836,35 @@ impl PersonalMaster {
         }
     }
 
-    pub fn base_rule_text(&self, target: &str, generated: &[String]) -> String {
+    /// Only what the person wrote: shared rules plus this tool's own lines.
+    pub fn authored_rule_text(&self, target: &str) -> String {
         let overlay = self.overlays.get(target).map(String::as_str).unwrap_or("");
-        let mut base = rulesync_adopt::personal_rule_body(
-            &self.shared,
-            overlay,
-            target,
-            self.codex_sync_replaced,
-        );
+        rulesync_adopt::personal_rule_body(&self.shared, overlay, target, self.codex_sync_replaced)
+    }
+
+    /// The pointer lines this tool gets, in name order.
+    pub fn read_when_needed_pointers(&self, target: &str, home: &Path) -> Vec<String> {
+        self.read_when_needed
+            .iter()
+            .filter(|(_, item)| item.applies_to(target))
+            .map(|(name, item)| {
+                read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
+            })
+            .collect()
+    }
+
+    /// Authored text, then the generated sections: pointers, then "How I work".
+    pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        let mut base = self.authored_rule_text(target);
+        let pointers = self.read_when_needed_pointers(target, home);
+        if !pointers.is_empty() {
+            let mut addition = String::from("\n## Read when needed\n\n");
+            for line in pointers {
+                addition.push_str(&line);
+                addition.push('\n');
+            }
+            base = join_text(&base, &addition);
+        }
         if !generated.is_empty() {
             let mut addition = String::from("\n## How I work\n\n");
             for line in generated {
@@ -1732,21 +1878,35 @@ impl PersonalMaster {
     }
 
     /// Strip the delivered shared and generated layers by occurrence, while
-    /// retaining authored changes and their surrounding Markdown.
+    /// retaining authored changes and their surrounding Markdown. Pointers
+    /// and "How I work" are generated, so neither is part of the authored base.
     pub fn authored_overlay(&self, target: &str, delivered_base: &str, live: &str) -> String {
         let shared = self.shared_rule_text(target);
         let overlay = rulesync_adopt::without_shared(&shared, live);
-        let authored_base = self.base_rule_text(target, &[]);
+        let authored_base = self.authored_rule_text(target);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         rulesync_adopt::without_shared(generated, &overlay)
+    }
+
+    /// Replace one read-when-needed rule from its canonical document; empty
+    /// text removes it.
+    pub fn set_read_when_needed(&mut self, name: &str, document: &str) -> Result<()> {
+        check_read_when_needed_name(name)?;
+        if document.is_empty() {
+            self.read_when_needed.remove(name);
+        } else {
+            self.read_when_needed
+                .insert(name.to_owned(), ReadWhenNeeded::parse_document(document)?);
+        }
+        Ok(())
     }
 
     pub fn shared_rule_text(&self, target: &str) -> String {
         rulesync_adopt::personal_rule_body(&self.shared, "", target, self.codex_sync_replaced)
     }
 
-    pub fn rule_text(&self, target: &str, generated: &[String]) -> Result<String> {
-        let base = self.base_rule_text(target, generated);
+    pub fn rule_text(&self, target: &str, generated: &[String], home: &Path) -> Result<String> {
+        let base = self.base_rule_text(target, generated, home);
         match self.overrides.get(target) {
             Some(local) => merge_rule_text(&local.base, &local.edited, &base),
             None => Ok(base),
@@ -2072,6 +2232,120 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rulesync_read_when_needed_defaults_and_round_trips() {
+        let old =
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#;
+        let mut master: PersonalMaster = serde_json::from_str(old).unwrap();
+        assert!(master.read_when_needed.is_empty());
+        assert!(serde_json::to_value(&master)
+            .unwrap()
+            .get("read_when_needed")
+            .is_none());
+        master.read_when_needed.insert(
+            "pr-proof".into(),
+            ReadWhenNeeded {
+                when: "Before opening a pull request".into(),
+                body: "Review the evidence.\n".into(),
+                only: BTreeSet::new(),
+            },
+        );
+        let value = serde_json::to_value(&master).unwrap();
+        assert!(value["read_when_needed"]["pr-proof"].get("only").is_none());
+        let restored: PersonalMaster = serde_json::from_value(value).unwrap();
+        assert_eq!(restored.read_when_needed, master.read_when_needed);
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_document_round_trips_and_is_bounded() {
+        let item = ReadWhenNeeded::parse_document(
+            "When: Before opening a pull request\nOnly: codexcli, claudecode\n\nReview the evidence.\r\n\n\n",
+        )
+        .unwrap();
+        assert_eq!(item.when, "Before opening a pull request");
+        assert_eq!(item.body, "Review the evidence.\n");
+        assert_eq!(
+            item.document(),
+            "When: Before opening a pull request\nOnly: claudecode, codexcli\n\nReview the evidence.\n"
+        );
+        assert_eq!(
+            ReadWhenNeeded::parse_document(&item.document()).unwrap(),
+            item
+        );
+        for bad in [
+            "Review the evidence.\n",
+            "When:\n\nbody\n",
+            "When: a\n\n",
+            "When: a\nOnly: nosuchtool\n\nbody\n",
+        ] {
+            assert!(ReadWhenNeeded::parse_document(bad).is_err(), "{bad:?}");
+        }
+        let long_when = format!("When: {}\n\nbody\n", "w".repeat(201));
+        assert!(ReadWhenNeeded::parse_document(&long_when).is_err());
+        let long_body = format!("When: a\n\n{}\n", "b".repeat(64 * 1024));
+        assert!(ReadWhenNeeded::parse_document(&long_body).is_err());
+        let edge = format!("When: a\n\n{}", "b".repeat(64 * 1024 - 1));
+        assert!(ReadWhenNeeded::parse_document(&edge).is_ok());
+        for bad in ["", "Pr", "a/b", "a.b", "..", &"a".repeat(65)] {
+            assert!(check_read_when_needed_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_read_when_needed_name("pr-proof-2").is_ok());
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_pointers_are_generated_not_authored() {
+        let mut master = PersonalMaster {
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        master
+            .set_read_when_needed("pr-proof", "When: Before a PR\n\nShow the evidence.\n")
+            .unwrap();
+        let home = Path::new("/home/person");
+        let generated = ["Prefer tests.".to_owned()];
+        let base = master.base_rule_text("codexcli", &generated, home);
+        let pointer = "- Before a PR, read /home/person/.wenlan/rules/pr-proof.md\n";
+        assert!(base.contains(&format!("## Read when needed\n\n{pointer}")));
+        assert!(base.find("Read when needed") < base.find("How I work"));
+        assert!(base.starts_with(&master.authored_rule_text("codexcli")));
+        // A tool the item is not for gets no section.
+        master.read_when_needed.get_mut("pr-proof").unwrap().only =
+            BTreeSet::from(["claudecode".to_owned()]);
+        assert!(!master
+            .base_rule_text("codexcli", &generated, home)
+            .contains("Read when needed"));
+        master.read_when_needed.get_mut("pr-proof").unwrap().only = BTreeSet::new();
+
+        // A line the person adds inside the tool file is the only text kept.
+        let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live);
+        assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        let appended = format!("{base}Added at the end.\n");
+        assert!(master
+            .authored_overlay("codexcli", &base, &appended)
+            .ends_with("Added at the end.\n"));
+        assert!(!master
+            .authored_overlay("codexcli", &base, &appended)
+            .contains("pr-proof"));
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_pointer_uses_the_native_path_form() {
+        let windows = Path::new(r"C:\Users\person\.wenlan\rules\pr-proof.md");
+        assert_eq!(
+            read_when_needed_pointer("Before a pull request", windows),
+            r"- Before a pull request, read C:\Users\person\.wenlan\rules\pr-proof.md"
+        );
+        assert_eq!(
+            read_when_needed_path("pr-proof"),
+            Path::new(".wenlan").join("rules").join("pr-proof.md")
+        );
+    }
+
+    #[test]
     fn rulesync_switch_is_never_read_from_the_real_data_root_in_tests() {
         temp_env::with_vars(
             [
@@ -2345,6 +2619,7 @@ mod tests {
     #[test]
     fn all_tools_promotion_targets_the_edited_overlay_occurrence() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Repeated rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Repeated rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
@@ -2353,7 +2628,7 @@ mod tests {
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("cursor", &[]);
+        let before = master.authored_rule_text("cursor");
 
         assert!(master
             .promote_tool_edit("cursor", &before, "Repeated rule.\nEdited tool rule.\n")
@@ -2365,6 +2640,7 @@ mod tests {
     #[test]
     fn promotion_maps_codex_overlay_edits_past_the_managed_header() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
@@ -2373,7 +2649,7 @@ mod tests {
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("codexcli", &[]);
+        let before = master.authored_rule_text("codexcli");
         let edited = before.replace("Codex rule.", "Edited Codex rule.");
 
         assert!(master
@@ -2386,6 +2662,7 @@ mod tests {
     #[test]
     fn promotion_maps_edits_after_an_accepted_local_insertion() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Cursor rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
@@ -2394,7 +2671,7 @@ mod tests {
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let base = master.base_rule_text("cursor", &[]);
+        let base = master.authored_rule_text("cursor");
         let local = "Shared rule.\nAccepted local insertion.\nCursor rule.\n";
         master.overrides.insert(
             "cursor".into(),
@@ -2403,7 +2680,7 @@ mod tests {
                 edited: local.into(),
             },
         );
-        let before = master.rule_text("cursor", &[]).unwrap();
+        let before = master.rule_text("cursor", &[], Path::new("/home")).unwrap();
         let edited = before.replace("Cursor rule.", "Edited Cursor rule.");
 
         assert!(master
@@ -2416,6 +2693,7 @@ mod tests {
     #[test]
     fn promotion_keeps_multiple_appended_overlay_edits_in_file_order() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([(
                 "cursor".into(),
@@ -2427,7 +2705,7 @@ mod tests {
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("cursor", &[]);
+        let before = master.authored_rule_text("cursor");
         let edited = before
             .replace("First rule.", "Edited first rule.")
             .replace("Last rule.", "Edited last rule.");

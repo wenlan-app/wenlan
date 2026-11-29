@@ -8,7 +8,13 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PersonalRuleLayer {
     Shared,
-    Tool { tool: String },
+    Tool {
+        tool: String,
+    },
+    /// A personal rule whose full text is read only when its `when` applies.
+    ReadWhenNeeded {
+        name: String,
+    },
 }
 
 /// A line's origin, when the evidence for that line is still available.
@@ -81,6 +87,22 @@ pub struct PersonalRuleShow {
 pub struct PersonalRulesOverview {
     pub shared: String,
     pub tools: Vec<PersonalRuleToolText>,
+    #[serde(default)]
+    pub read_when_needed: Vec<PersonalRuleReadWhenNeeded>,
+}
+
+/// One read-when-needed rule: `path` is where its full text is delivered.
+/// `only` holds personal tool ids; empty means every tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalRuleReadWhenNeeded {
+    pub name: String,
+    pub when: String,
+    #[serde(default)]
+    pub only: Vec<String>,
+    pub path: String,
+    /// The full text, so the Rules page can show it read-only.
+    #[serde(default)]
+    pub body: String,
 }
 
 /// One tool's own lines. `tool` is the tool's agent id (for example
@@ -92,11 +114,14 @@ pub struct PersonalRuleToolText {
 }
 
 /// Replacement text for one named layer. A proposal may contain several.
+/// `remove` deletes a read-when-needed rule; its `text` must then be empty.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleEdit {
     pub layer: PersonalRuleLayer,
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

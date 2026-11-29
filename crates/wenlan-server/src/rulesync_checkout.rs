@@ -1300,7 +1300,7 @@ impl Job<'_> {
             }
             skills.stage(&project_root)?;
             let personal = stage.path().join("personal");
-            let mut source = master.rule_text(target, generated)?;
+            let mut source = master.rule_text(target, generated, &self.setup.home)?;
             if target == "claudecode" {
                 let native = wenlan_core::rulesync_adopt::without_shared(&master.shared, &source);
                 source = wenlan_core::rulesync_adopt::checkout_claude_imports(

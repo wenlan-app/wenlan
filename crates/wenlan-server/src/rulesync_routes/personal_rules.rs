@@ -22,9 +22,9 @@ use wenlan_core::rulesync_rule_plan::{
 };
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
-    PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleShow,
-    PersonalRuleShowRequest, PersonalRuleToolText, PersonalRuleVersion, PersonalRuleVersionSummary,
-    PersonalRulesOverview,
+    PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
+    PersonalRuleShow, PersonalRuleShowRequest, PersonalRuleToolText, PersonalRuleVersion,
+    PersonalRuleVersionSummary, PersonalRulesOverview,
 };
 
 use super::*;
@@ -110,6 +110,7 @@ fn proposer(headers: &HeaderMap) -> Result<Option<String>, ServerError> {
 
 fn empty_master() -> PersonalMaster {
     PersonalMaster {
+        read_when_needed: Default::default(),
         shared: String::new(),
         overlays: BTreeMap::new(),
         unenrolled_overlays: BTreeSet::new(),
@@ -125,8 +126,13 @@ fn empty_manifest() -> Manifest {
 }
 
 fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
-    let PersonalRuleLayer::Tool { tool } = layer else {
-        return Ok(PersonalRuleLayer::Shared);
+    let tool = match layer {
+        PersonalRuleLayer::Shared => return Ok(PersonalRuleLayer::Shared),
+        PersonalRuleLayer::ReadWhenNeeded { name } => {
+            check_read_when_needed_name(&name)?;
+            return Ok(PersonalRuleLayer::ReadWhenNeeded { name });
+        }
+        PersonalRuleLayer::Tool { tool } => tool,
     };
     let alias = match tool.to_ascii_lowercase().as_str() {
         "claude" => "claudecode",
@@ -154,6 +160,7 @@ fn canonical_edits(edits: Vec<PersonalRuleEdit>) -> Result<Vec<PersonalRuleEdit>
             Ok(PersonalRuleEdit {
                 layer: canonical_layer(edit.layer)?,
                 text: edit.text,
+                remove: edit.remove,
             })
         })
         .collect()
@@ -182,33 +189,44 @@ fn origin_lines(
         .map_or_else(|| vec![None; count], |record| record.lines.clone()))
 }
 
-fn show_layer(manifest: &Manifest, layer: &PersonalRuleLayer) -> Result<PersonalRuleShow> {
+fn show_layer(
+    manifest: &Manifest,
+    home: &Path,
+    layer: &PersonalRuleLayer,
+) -> Result<PersonalRuleShow> {
     let pending_scope = match layer {
         PersonalRuleLayer::Tool { tool } => personal_target(tool).is_some_and(|target| {
             manifest
                 .current_scope_reviews()
                 .any(|review| review.path == Path::new(target.rules.destination))
         }),
-        PersonalRuleLayer::Shared => false,
+        PersonalRuleLayer::Shared | PersonalRuleLayer::ReadWhenNeeded { .. } => false,
     };
-    let master = materialize_confirmed_tool_overrides(manifest);
+    let master = materialize_confirmed_tool_overrides(manifest, home);
     let text = match layer {
-        PersonalRuleLayer::Shared => &master.shared,
+        PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
             ensure!(
                 pending_scope || !master.overrides.contains_key(tool),
                 "This tool has an older tool-only edit that cannot be shown as a separate layer. It was kept unchanged; reconcile it before changing personal rules."
             );
-            master.overlays.get(tool).map_or("", String::as_str)
+            master.overlays.get(tool).cloned().unwrap_or_default()
         }
+        PersonalRuleLayer::ReadWhenNeeded { name } => master
+            .read_when_needed
+            .get(name)
+            .context("That read-when-needed rule does not exist.")?
+            .document(),
     };
-    let origins = origin_lines(manifest, layer, text)?;
+    let origins = origin_lines(manifest, layer, &text)?;
     let mut tools = BTreeSet::new();
     for (_, delivery) in manifest.active_deliveries() {
         if let Kind::Rule { target, .. } = &delivery.kind {
             if matches!(layer, PersonalRuleLayer::Shared)
                 || matches!(layer, PersonalRuleLayer::Tool { tool } if tool == target)
+                || matches!(layer, PersonalRuleLayer::ReadWhenNeeded { name }
+                    if master.read_when_needed[name].applies_to(target))
             {
                 tools.insert(target.clone());
             }
@@ -216,7 +234,7 @@ fn show_layer(manifest: &Manifest, layer: &PersonalRuleLayer) -> Result<Personal
     }
     Ok(PersonalRuleShow {
         layer: layer.clone(),
-        text: text.to_owned(),
+        text,
         origins,
         affected_tools: tools.into_iter().collect(),
     })
@@ -228,6 +246,7 @@ struct PlanBinding<'a> {
     overlays: &'a BTreeMap<String, String>,
     unenrolled_overlays: &'a BTreeSet<String>,
     overrides: &'a BTreeMap<String, LocalText>,
+    read_when_needed: &'a BTreeMap<String, ReadWhenNeeded>,
     codex_sync_replaced: bool,
     claude_imported_rules: &'a Option<BTreeSet<String>>,
     generated: &'a [String],
@@ -293,7 +312,7 @@ impl Setup {
             manifest.current_scope_reviews().next().is_none(),
             "A tool rule edit is waiting for review. Resolve it before changing personal rules."
         );
-        let current_master = materialize_confirmed_tool_overrides(manifest);
+        let current_master = materialize_confirmed_tool_overrides(manifest, &self.home);
         ensure!(
             current_master.overrides.is_empty(),
             "An older tool-only edit cannot be represented as a separate rule layer. It was kept unchanged; reconcile it before changing personal rules."
@@ -306,6 +325,7 @@ impl Setup {
             page_edit = [PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text,
+                remove: false,
             }];
             &page_edit
         } else {
@@ -321,7 +341,7 @@ impl Setup {
                 if changes.iter().any(|change| change.layer == rule.layer) {
                     continue;
                 }
-                let current = show_layer(manifest, &rule.layer)?;
+                let current = show_layer(manifest, &self.home, &rule.layer)?;
                 if current.text == rule.text && current.origins != rule.origins {
                     changes.push(provenance_change(rule.layer.clone(), &rule.text));
                 }
@@ -343,8 +363,13 @@ impl Setup {
         let mut next_master = current_master.clone();
         let mut changed_tools = BTreeSet::new();
         let mut shared_changed = false;
+        let mut items_changed = BTreeSet::new();
         for change in &changes {
             match &change.layer {
+                PersonalRuleLayer::ReadWhenNeeded { name } => {
+                    next_master.set_read_when_needed(name, &change.after)?;
+                    items_changed.insert(name.clone());
+                }
                 PersonalRuleLayer::Shared => {
                     next_master.shared.clone_from(&change.after);
                     shared_changed = true;
@@ -374,6 +399,15 @@ impl Setup {
         let mut operations = Vec::new();
         let mut blocked = Vec::new();
         let mut next_authored = manifest.authored_rules.clone();
+        // A rule file changes when its pointers do, even if no text of its own does.
+        let pointer_changed: BTreeSet<_> = PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                current_master.read_when_needed_pointers(target.id, &self.home)
+                    != next_master.read_when_needed_pointers(target.id, &self.home)
+            })
+            .map(|target| target.id)
+            .collect();
         // A legacy override can be folded by this plan even when its tool is
         // not being delivered. Preserve its old donor before normalizing it.
         for (path, receipt) in manifest.active_deliveries() {
@@ -398,8 +432,8 @@ impl Setup {
             else {
                 continue;
             };
-            let before = current_master.rule_text(target, &[])?;
-            let after = next_master.rule_text(target, &[])?;
+            let before = current_master.rule_text(target, &[], &self.home)?;
+            let after = next_master.rule_text(target, &[], &self.home)?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
                 {
@@ -419,11 +453,17 @@ impl Setup {
                 );
             }
         }
+        // An item whose body cannot be delivered gets no pointer in any tool.
+        let held = read_when_needed::plan(&root, manifest, &next_master, None)?.refused_names();
+        let pointing_master = read_when_needed::pointing_to_bodies(&next_master, &held);
         for (path, receipt) in manifest.active_deliveries() {
             let Kind::Rule { target, .. } = &receipt.kind else {
                 continue;
             };
-            if !shared_changed && !changed_tools.contains(target) {
+            if !shared_changed
+                && !changed_tools.contains(target)
+                && !pointer_changed.contains(target.as_str())
+            {
                 continue;
             }
             let target_name =
@@ -440,8 +480,8 @@ impl Setup {
                 ));
                 continue;
             }
-            let source_text = next_master
-                .rule_text(target, delivery_generated)
+            let source_text = pointing_master
+                .rule_text(target, delivery_generated, &self.home)
                 .map_err(|_| {
                     anyhow::anyhow!("{target_name}: the rule change conflicts with a local edit.")
                 })?;
@@ -483,21 +523,39 @@ impl Setup {
                 seen: expected.clone(),
                 desired,
                 kind: Some(Kind::rule(
-                    &next_master,
+                    &pointing_master,
                     target,
                     delivery_generated,
                     source_text,
+                    &self.home,
                 )),
                 allow_link: false,
             });
         }
+        let mut bodies = read_when_needed::Bodies::default();
+        if !items_changed.is_empty() {
+            bodies = read_when_needed::plan(&root, manifest, &next_master, Some(&items_changed))?;
+            blocked.extend(bodies.refused.iter().map(|(_, reason)| reason.clone()));
+        }
+        let tool_operations = std::mem::take(&mut operations);
+        operations = with_missing_parents(&root, bodies.writes, None)?;
+        operations.extend(tool_operations);
+        operations.extend(bodies.removals);
+        let item_applies = |name: &str, target: &str| {
+            next_master
+                .read_when_needed
+                .get(name)
+                .or_else(|| current_master.read_when_needed.get(name))
+                .is_some_and(|item| item.applies_to(target))
+        };
         for change in &mut changes {
             change.affected_tools = manifest
                 .active_deliveries()
                 .filter_map(|(_, receipt)| match &receipt.kind {
                     Kind::Rule { target, .. }
                         if matches!(change.layer, PersonalRuleLayer::Shared)
-                            || matches!(&change.layer, PersonalRuleLayer::Tool { tool } if tool == target) =>
+                            || matches!(&change.layer, PersonalRuleLayer::Tool { tool } if tool == target)
+                            || matches!(&change.layer, PersonalRuleLayer::ReadWhenNeeded { name } if item_applies(name, target)) =>
                     {
                         Some(target.clone())
                     }
@@ -509,10 +567,23 @@ impl Setup {
         }
         let mut unmanaged = BTreeSet::new();
         for change in &changes {
-            if let PersonalRuleLayer::Tool { tool } = &change.layer {
-                if change.affected_tools.is_empty() {
+            match &change.layer {
+                PersonalRuleLayer::Tool { tool } if change.affected_tools.is_empty() => {
                     unmanaged.insert(tool.clone());
                 }
+                PersonalRuleLayer::ReadWhenNeeded { name } => {
+                    let item = next_master
+                        .read_when_needed
+                        .get(name)
+                        .or_else(|| current_master.read_when_needed.get(name));
+                    unmanaged.extend(
+                        item.into_iter()
+                            .flat_map(|item| &item.only)
+                            .filter(|tool| !change.affected_tools.contains(tool))
+                            .cloned(),
+                    );
+                }
+                _ => {}
             }
         }
         if shared_changed {
@@ -531,6 +602,7 @@ impl Setup {
             overlays: &manifest.master.overlays,
             unenrolled_overlays: &manifest.master.unenrolled_overlays,
             overrides: &manifest.master.overrides,
+            read_when_needed: &manifest.master.read_when_needed,
             codex_sync_replaced: manifest.master.codex_sync_replaced,
             claude_imported_rules: &manifest.master.claude_imported_rules,
             generated,
@@ -597,8 +669,9 @@ fn server_error(error: anyhow::Error) -> ServerError {
         error.downcast_ref::<wenlan_core::rulesync_rule_plan::PersonalRuleCredential>()
     {
         let layer = match &credential.layer {
-            PersonalRuleLayer::Shared => "shared",
-            PersonalRuleLayer::Tool { tool } => tool.as_str(),
+            PersonalRuleLayer::Shared => "shared".to_owned(),
+            PersonalRuleLayer::Tool { tool } => tool.clone(),
+            PersonalRuleLayer::ReadWhenNeeded { name } => format!("read-when-needed:{name}"),
         };
         return ServerError::Conflict(format!(
             "personal_rule_credential: layer={layer} line={}",
@@ -616,7 +689,7 @@ pub(super) async fn show(
     tokio::task::spawn_blocking(move || {
         let setup = Setup::system()?;
         let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
-        show_layer(&manifest, &canonical_layer(request.layer)?)
+        show_layer(&manifest, &setup.home, &canonical_layer(request.layer)?)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -631,7 +704,7 @@ pub(super) async fn overview(
     tokio::task::spawn_blocking(move || {
         let setup = Setup::system()?;
         let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
-        anyhow::Ok(rules_overview(&manifest))
+        anyhow::Ok(rules_overview(&manifest, &setup.home))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -641,8 +714,8 @@ pub(super) async fn overview(
 
 /// Shared rules plus each tool's own lines, in the order the tools are known.
 /// A tool whose own lines are only a generated comment is left out.
-fn rules_overview(manifest: &Manifest) -> PersonalRulesOverview {
-    let master = materialize_confirmed_tool_overrides(manifest);
+fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
+    let master = materialize_confirmed_tool_overrides(manifest, home);
     let tools = PERSONAL_TARGETS
         .iter()
         .filter_map(|target| {
@@ -656,6 +729,17 @@ fn rules_overview(manifest: &Manifest) -> PersonalRulesOverview {
     PersonalRulesOverview {
         shared: master.shared.clone(),
         tools,
+        read_when_needed: master
+            .read_when_needed
+            .iter()
+            .map(|(name, item)| PersonalRuleReadWhenNeeded {
+                name: name.clone(),
+                when: item.when.clone(),
+                only: item.only.iter().cloned().collect(),
+                path: home.join(read_when_needed_path(name)).display().to_string(),
+                body: item.body.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -921,6 +1005,7 @@ pub(crate) async fn propose_shared_line(
         let edits = vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text,
+            remove: false,
         }];
         Ok(build_plan(&setup, edits, &generated, tool, None)?.id)
     })
@@ -1316,11 +1401,13 @@ pub(super) fn stage_team_rules_moved_history(setup: &Setup, manifest: &mut Manif
     if manifest.personal_rule_history.is_empty() {
         versions.push(snapshot_baseline(
             manifest,
+            &setup.home,
             Uuid::new_v4().simple().to_string(),
         )?);
     }
     versions.push(snapshot_version(
         manifest,
+        &setup.home,
         PersonalRuleVersionSummary {
             id: Uuid::new_v4().simple().to_string(),
             time: Some(chrono::Utc::now().timestamp()),
@@ -1575,21 +1662,31 @@ fn validate_version(version: &PersonalRuleVersion) -> Result<()> {
 
 fn snapshot_version(
     manifest: &Manifest,
+    home: &Path,
     summary: PersonalRuleVersionSummary,
 ) -> Result<PersonalRuleVersion> {
-    let mut rules = vec![show_layer(manifest, &PersonalRuleLayer::Shared)?];
+    let mut rules = vec![show_layer(manifest, home, &PersonalRuleLayer::Shared)?];
     for tool in manifest.master.overlays.keys() {
         rules.push(show_layer(
             manifest,
+            home,
             &PersonalRuleLayer::Tool { tool: tool.clone() },
+        )?);
+    }
+    for name in manifest.master.read_when_needed.keys() {
+        rules.push(show_layer(
+            manifest,
+            home,
+            &PersonalRuleLayer::ReadWhenNeeded { name: name.clone() },
         )?);
     }
     Ok(PersonalRuleVersion { summary, rules })
 }
 
-fn snapshot_baseline(manifest: &Manifest, id: String) -> Result<PersonalRuleVersion> {
+fn snapshot_baseline(manifest: &Manifest, home: &Path, id: String) -> Result<PersonalRuleVersion> {
     snapshot_version(
         manifest,
+        home,
         PersonalRuleVersionSummary {
             id,
             cause: "baseline".into(),
@@ -1625,9 +1722,29 @@ fn restore_edits(
             .entry(PersonalRuleLayer::Tool { tool: tool.clone() })
             .or_default();
     }
+    let removed: BTreeSet<_> = manifest
+        .master
+        .read_when_needed
+        .keys()
+        .filter(|name| {
+            !wanted.contains_key(&PersonalRuleLayer::ReadWhenNeeded {
+                name: (*name).clone(),
+            })
+        })
+        .map(|name| PersonalRuleLayer::ReadWhenNeeded { name: name.clone() })
+        .collect();
     Ok(wanted
         .into_iter()
-        .map(|(layer, text)| PersonalRuleEdit { layer, text })
+        .map(|(layer, text)| PersonalRuleEdit {
+            layer,
+            text,
+            remove: false,
+        })
+        .chain(removed.into_iter().map(|layer| PersonalRuleEdit {
+            layer,
+            text: String::new(),
+            remove: true,
+        }))
         .collect())
 }
 
@@ -1705,23 +1822,47 @@ fn stage_master_history_with_origin(
             .chain(next.overlays.keys())
             .map(|tool| PersonalRuleLayer::Tool { tool: tool.clone() }),
     );
+    layers.extend(
+        manifest
+            .master
+            .read_when_needed
+            .keys()
+            .chain(next.read_when_needed.keys())
+            .map(|name| PersonalRuleLayer::ReadWhenNeeded { name: name.clone() }),
+    );
     let mut edits = Vec::new();
     for layer in layers {
         let (before, after) = match &layer {
-            PersonalRuleLayer::Shared => (manifest.master.shared.as_str(), next.shared.as_str()),
+            PersonalRuleLayer::Shared => (manifest.master.shared.clone(), next.shared.clone()),
             PersonalRuleLayer::Tool { tool } => (
                 manifest
                     .master
                     .overlays
                     .get(tool)
-                    .map_or("", String::as_str),
-                next.overlays.get(tool).map_or("", String::as_str),
+                    .cloned()
+                    .unwrap_or_default(),
+                next.overlays.get(tool).cloned().unwrap_or_default(),
+            ),
+            PersonalRuleLayer::ReadWhenNeeded { name } => (
+                manifest
+                    .master
+                    .read_when_needed
+                    .get(name)
+                    .map(ReadWhenNeeded::document)
+                    .unwrap_or_default(),
+                next.read_when_needed
+                    .get(name)
+                    .map(ReadWhenNeeded::document)
+                    .unwrap_or_default(),
             ),
         };
         if before != after {
+            let remove =
+                matches!(layer, PersonalRuleLayer::ReadWhenNeeded { .. }) && after.is_empty();
             edits.push(PersonalRuleEdit {
                 layer,
-                text: after.to_owned(),
+                text: after,
+                remove,
             });
         }
     }
@@ -1775,7 +1916,7 @@ fn stage_master_history_with_origin(
     let mut versions = Vec::new();
     if history.is_empty() {
         let id = Uuid::new_v4().simple().to_string();
-        versions.push(snapshot_baseline(manifest, id.clone())?);
+        versions.push(snapshot_baseline(manifest, &setup.home, id.clone())?);
         history.push(id);
     }
     let id = Uuid::new_v4().simple().to_string();
@@ -1783,6 +1924,7 @@ fn stage_master_history_with_origin(
     let old_origins = std::mem::replace(&mut manifest.personal_rule_origins, origins.clone());
     let version = snapshot_version(
         manifest,
+        &setup.home,
         PersonalRuleVersionSummary {
             id: id.clone(),
             cause: "change".into(),
@@ -1944,7 +2086,12 @@ fn next_origins(
             )?
         };
         records.retain(|old| old.layer != change.layer);
-        records.push(record);
+        // A removed item has no lines left to account for.
+        let removed = matches!(change.layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+            && change.after.is_empty();
+        if !removed {
+            records.push(record);
+        }
     }
     Ok(records)
 }
@@ -2034,7 +2181,7 @@ impl Setup {
         let mut versions = Vec::new();
         if history.is_empty() {
             let id = Uuid::new_v4().simple().to_string();
-            let baseline = snapshot_baseline(&manifest, id.clone())?;
+            let baseline = snapshot_baseline(&manifest, &self.home, id.clone())?;
             history.push(id);
             versions.push(baseline);
         }
@@ -2043,6 +2190,7 @@ impl Setup {
         let old_origins = std::mem::replace(&mut manifest.personal_rule_origins, origins.clone());
         let version = snapshot_version(
             &manifest,
+            &self.home,
             PersonalRuleVersionSummary {
                 id: next_id.clone(),
                 description: None,

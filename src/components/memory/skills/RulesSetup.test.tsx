@@ -9,6 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
+import { toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -115,7 +116,7 @@ it("names a known proposer the way the tool chips do", async () => {
     id: "plan-two", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "After") }],
     blocked_tools: [], unmanaged_tools: [],
   } }], review_tools: {} } as never} />);
-  expect(await screen.findByText("Proposed by ChatGPT · Codex")).toBeInTheDocument();
+  expect(await screen.findByText("Proposed by Codex")).toBeInTheDocument();
 });
 
 it("on the Skills page a delivered tool reads up to date, not rules delivered", async () => {
@@ -186,11 +187,93 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
   const card = await screen.findByRole("article", { name: "Review this change to your rules" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).toHaveTextContent("Apply updates your rules in every AI tool. No leaves them as they are.");
-  expect(card).toHaveTextContent("Proposed by ChatGPT · Codex");
+  expect(card).toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(card).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
   await waitFor(() => expect(screen.queryByRole("article", { name: "Review this change to your rules" })).toBeNull());
+});
+
+const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
+  diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
+  layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,
+});
+
+it.each([
+  ["en", "Add “Before opening a pull request”", "Remove “Before opening a pull request”", "Add rule", "Remove rule"],
+  ["zh-Hant", "新增「Before opening a pull request」", "移除「Before opening a pull request」", "新增規則", "移除規則"],
+  ["zh-Hans", "新增“Before opening a pull request”", "移除“Before opening a pull request”", "新增规则", "移除规则"],
+])("UX-SKILL-29: titles a read-when-needed add and removal by what they do in %s", async (locale, addTitle, removeTitle, add, remove) => {
+  await i18n.changeLanguage(locale);
+  const doc = "When: Before opening a pull request\n\nShow the evidence.\n";
+  const item = (change: ReturnType<typeof readWhenNeededChange>, id: string) => ({
+    id, kind: "personal_plan" as const, answers: [], plan: { id, proposer: "claude-code", changes: [change], blocked_tools: [] },
+  });
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    item(readWhenNeededChange("", doc, ["codexcli", "cursor"]), "added"),
+    item(readWhenNeededChange(doc, "", ["codexcli"]), "removed"),
+  ] }} />);
+  const [added, removed] = screen.getAllByRole("article");
+  expect(within(added).getByRole("heading", { level: 2 })).toHaveTextContent(addTitle);
+  expect(added).toHaveTextContent("Show the evidence.");
+  expect(within(added).getAllByRole("button")[0]).toHaveTextContent(add);
+  expect(within(removed).getByRole("heading", { level: 2 })).toHaveTextContent(removeTitle);
+  expect(within(removed).getAllByRole("button")[0]).toHaveTextContent(remove);
+});
+
+it("UX-SKILL-29: a read-when-needed plan does not claim it updates every tool", async () => {
+  const doc = "When: Before opening a pull request\n\nShow the evidence.\n";
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [{
+    id: "p", kind: "personal_plan", answers: [],
+    plan: { id: "p", proposer: null, changes: [readWhenNeededChange("", doc, ["cursor"])], blocked_tools: [] },
+  }] }} />);
+  const card = screen.getByRole("article");
+  expect(card).not.toHaveTextContent("in every AI tool");
+  expect(card).toHaveTextContent("Nothing changes until you choose.");
+});
+
+it.each([
+  ["en", "“Before opening a pull request” was changed outside Wenlan", "Keep new wording", "Go back"],
+  ["zh-Hant", "「Before opening a pull request」在 Wenlan 外被改了", "保留新寫法", "改回原本的寫法"],
+  ["zh-Hans", "“Before opening a pull request”在 Wenlan 外被改了", "保留新写法", "改回原来的写法"],
+])("UX-SKILL-29: a hand-edited body file card names the rule and offers two answers in %s", async (locale, title, keep, back) => {
+  await i18n.changeLanguage(locale);
+  const body = ".wenlan/rules/pr-proof.md";
+  mock.mockImplementation(async (command) => command === "rules_setup_personal_overview" ? {
+    shared: "", tools: [], read_when_needed: [{ name: "pr-proof", when: "Before opening a pull request", only: ["codexcli", "cursor"], path: `/home/test/${body}`, body: "Show the evidence." }],
+  } : undefined);
+  const card: PullbackCard = { id: "body", kind: "conflict", files: [body], reason: raw, reason_code: "read_when_needed_edit",
+    diff: diff(body, "Show the evidence.", "Show the evidence and the diff.") };
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [{ id: "body", kind: "tool_edit", card, answers: ["all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article", { name: title });
+  expect(within(article).getAllByRole("button").map((button) => button.textContent)).toEqual([keep, back]);
+  expect(article).not.toHaveTextContent(/could not be verified|無法確認|无法确认|This tool|這個工具|Wenlan's text|its file/);
+  expect(article).toHaveTextContent("Show the evidence and the diff.");
+  expect(article).toHaveTextContent(locale === "en" ? "Only for Codex and Cursor" : /Codex 和 Cursor/);
+});
+
+it("UX-SKILL-29: a plan card says its tools once and shows only the rule's text in the diff", async () => {
+  const doc = "When: Before merging\nOnly: codexcli, cursor\n\nCheck.\n";
+  const change = {
+    diff: "--- pr-proof\n+++ pr-proof\n@@ -0,0 +1,5 @@\n+When: Before merging\n+Only: codexcli, cursor\n+\n+Check.\n+\n",
+    layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before: "", after: doc, affected_tools: ["codexcli", "cursor"],
+  };
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [{
+    id: "p", kind: "personal_plan", answers: [], plan: { id: "p", proposer: null, changes: [change], blocked_tools: [] },
+  }] }} />);
+  const card = screen.getByRole("article");
+  expect(card).toHaveTextContent("Only for Codex and Cursor");
+  expect(card).not.toHaveTextContent("codexcli");
+  const rows = [...card.querySelectorAll(".rules-setup-diff > div")].map((row) => row.textContent);
+  expect(rows).toEqual(["+ Check."]);
+});
+
+it.each([
+  ["zh-Hant", ["Codex", "Cursor"], "Codex 和 Cursor"],
+  ["zh-Hans", ["Codex", "Cursor"], "Codex 和 Cursor"],
+  ["zh-Hant", ["Cursor", "Claude Code"], "Cursor 和 Claude Code"],
+])("UX-SKILL-29: a tool list in %s puts a space around 和/与 next to Latin names", (locale, names, expected) => {
+  expect(toolList(locale, names)).toBe(expected);
 });
 
 it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", async () => {

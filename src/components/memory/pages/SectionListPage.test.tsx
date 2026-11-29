@@ -100,7 +100,7 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.queryByText(/Last check/)).toBeNull();
     await userEvent.click(line);
     expect(screen.getByText(/Last check/)).toBeInTheDocument();
-    expect(within(screen.getByTestId("rules-tools")).getByRole("button", { name: "ChatGPT · Codex" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("rules-tools")).getByRole("button", { name: "Codex" })).toBeInTheDocument();
     // Everything is current, so there is nothing to sync.
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
@@ -158,7 +158,7 @@ describe("personal rules setup in the section lists", () => {
     setup({ section });
     const header = await openToolsLine();
     const link = await within(header).findByRole("button", { name: "+1 other connection" });
-    expect(within(header).getByRole("button", { name: "ChatGPT · Codex" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Codex" })).toBeInTheDocument();
     expect(header).not.toHaveTextContent("Used in");
     await userEvent.click(link);
     expect(header).toHaveTextContent("Example Client");
@@ -177,7 +177,7 @@ describe("personal rules setup in the section lists", () => {
     });
     setup({ section });
     const header = await openToolsLine();
-    await within(header).findByRole("button", { name: "ChatGPT · Codex" });
+    await within(header).findByRole("button", { name: "Codex" });
     expect(within(header).queryByRole("button", { name: /other connection/ })).toBeNull();
   });
 
@@ -206,7 +206,7 @@ describe("personal rules setup in the section lists", () => {
       if (command === "rules_setup_skill_updates") return [];
       if (command === "get_rules_delivery") return { tools: [
         { id: "cursor", display_name: "Cursor", connected: true, method: "file", state: "delivered", rule_count: 1 },
-        { id: "codex", display_name: "ChatGPT · Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+        { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
       ] };
       return undefined;
     });
@@ -222,7 +222,7 @@ describe("personal rules setup in the section lists", () => {
     const banner = screen.getByRole("region", { name: "To review" });
     expect(banner).toHaveTextContent("1 change is waiting for you");
     expect(within(banner).getByRole("button", { name: "Hide" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "ChatGPT · Codex" }).querySelector('.rules-tools-dot')).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex" }).querySelector('.rules-tools-dot')).toBeNull();
     cleanup();
     setup({ section: "skills" });
     expect(await openToolsLine()).not.toHaveTextContent("1 change to review");
@@ -519,6 +519,47 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(store).queryByRole("button")).toBeNull();
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(screen.queryByText("Rules on pages")).toBeNull();
+  });
+
+  const readWhenNeeded = [
+    { name: "pr-proof", when: "Before opening a pull request", only: [], path: "/home/test/.wenlan/rules/pr-proof.md", body: "Show the evidence.\n\n- Link the test run.\n" },
+    { name: "codex-notes", when: "Before editing Codex config", only: ["codexcli", "cursor"], path: "/home/test/.wenlan/rules/codex-notes.md", body: "Keep the config small.\n" },
+  ];
+
+  it("UX-SKILL-29: lists read-when-needed rules after the other groups, with the tool-only count slot and the body when opened", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ ...overview, read_when_needed: readWhenNeeded });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
+    expect(groups).toEqual([
+      "Working together2 rules", "Evidence1 rule", "Only for Claude Code1 rule",
+      "Before opening a pull request", "Before editing Codex configOnly for Codex and Cursor",
+    ]);
+    const section = within(store).getByRole("group", { name: "Read when needed" });
+    expect(section).toHaveTextContent("AI tools see only these titles. They read the full rule when that moment comes.");
+    // The text is in the page for the reader to open; nothing is editable.
+    expect(section).toHaveTextContent("Show the evidence.");
+    expect(within(store).queryByRole("textbox")).toBeNull();
+    expect(within(store).queryByRole("button")).toBeNull();
+    expect(store).not.toHaveTextContent("/home/test");
+  });
+
+  it("UX-SKILL-29: read-when-needed rules alone are enough to show the list, and an older daemon without them is unchanged", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ shared: "<!-- generated -->\n", tools: [], read_when_needed: readWhenNeeded.slice(0, 1) });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    expect(store.querySelectorAll("details")).toHaveLength(1);
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-SKILL-29: does not show the generated pointer section as a rule group", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ ...overview, read_when_needed: readWhenNeeded.slice(0, 1) });
+    setup({ section: "rules" });
+    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    expect(store).not.toHaveTextContent(/read .*pr-proof\.md/);
   });
 
   it("labels page rules separately when the store and pages both hold rules", async () => {

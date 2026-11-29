@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
@@ -12,8 +13,9 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff } from "./RulesSetupDiff";
-import { toolDisplayName } from "./RulesToolsHeader";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice } from "./rulesSetupText";
+import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
+import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
+import { useRulesOverview } from "./RulesStoreList";
 import "./rulesSetup.css";
 
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
@@ -170,6 +172,9 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const move = plan.page_merge;
+  const onlyReadWhenNeeded = plan.changes.length > 0 && plan.changes.every(({ layer }) => layer?.kind === "read_when_needed");
+  const single = onlyReadWhenNeeded && plan.changes.length === 1 ? readWhenNeededKind(plan.changes[0]) : undefined;
+  const singleWhen = single ? readWhenNeededWhen(single === "remove" ? plan.changes[0].before : plan.changes[0].after) : "";
 
   async function answer(apply: boolean) {
     setBusy(true);
@@ -186,26 +191,65 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   }
 
   return <article className="rules-setup-review" aria-labelledby={heading}>
-    <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count }) : t("rulesSetup.reviewPersonalRule")}</h2>
+    <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count })
+      : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
-    {plan.changes.map(({ diff }, index) => diff && <RulesSetupDiff key={index} diff={diff} />)}
+    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} />)}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
       <ul className="rules-setup-files">{move.excluded.map(({ page_id, line }) => (
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!move && <p>{t("rulesSetup.personalRuleEffect")}</p>}
+    {!move && <p>{t(onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
-        {t(move ? "rulesSetup.moveRules" : "rulesSetup.applyPersonalRule")}
+        {t(move ? "rulesSetup.moveRules" : single === "add" ? "rulesSetup.addRule" : single === "remove" ? "rulesSetup.removeRule" : "rulesSetup.applyPersonalRule")}
       </Button>
       <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t(move ? "rulesSetup.keepPageRules" : "rulesSetup.no")}</Button>
     </div>
     {failed && <p className="rules-setup-note" role="alert">{t("rulesSetup.changeFailed")}</p>}
   </article>;
+}
+
+/** The `When:` sentence of a read-when-needed rule's canonical document. */
+function readWhenNeededWhen(text: string | undefined): string {
+  return /^When:[ \t]*(.*)$/mu.exec(text ?? "")?.[1].trim() ?? "";
+}
+
+/** The tools named on a read-when-needed rule's `Only:` line; none means every tool. */
+function readWhenNeededOnly(text: string | undefined): string[] {
+  const line = /^Only:[ \t]*(.*)$/mu.exec(text ?? "")?.[1] ?? "";
+  return line.split(",").map((id) => id.trim()).filter(Boolean);
+}
+
+/** What a read-when-needed change does: add, remove, or edit. */
+function readWhenNeededKind(change: PersonalRulePlan["changes"][number]): "add" | "remove" | "edit" {
+  if (!change.before?.trim()) return "add";
+  return change.after?.trim() ? "edit" : "remove";
+}
+
+/** Which tools a read-when-needed rule reaches, said the same way on every card. */
+export function readWhenNeededScope(t: TFunction, language: string | undefined, only: readonly string[]): string {
+  return only.length
+    ? t("rulesSetup.store.onlyFor", { tool: toolList(language, only.map(targetDisplayName)) })
+    : t("rulesSetup.readWhenNeededAllTools");
+}
+
+function PersonalRuleChange({ change, titled }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean }) {
+  const { t, i18n } = useTranslation();
+  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} /> : null;
+  const kind = readWhenNeededKind(change);
+  const text = kind === "remove" ? change.before : change.after;
+  const when = readWhenNeededWhen(text);
+  // The heading and the scope line already say the When and Only fields, so the diff shows only the rule's text.
+  return <section>
+    {titled && <h3>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
+    <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, readWhenNeededOnly(text))}</p>
+    {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} />}
+  </section>;
 }
 
 function ReviewCard({ card, answers, tools, busy, onChoice }: {
@@ -223,21 +267,25 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
   const [file] = card.files;
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
   const scope = card.kind === "scope";
-  const all = t("rulesSetup.allTools");
+  const edited = card.reason_code === "read_when_needed_edit";
+  const overview = useRulesOverview(edited);
+  const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
+  const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
   const only = t("rulesSetup.toolOnly", { tool });
-  const no = t("rulesSetup.no");
+  const no = edited ? t("rulesSetup.useWenlansText") : t("rulesSetup.no");
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label);
 
   return (
     <article className="rules-setup-review" aria-labelledby={headingId}>
-      <h2 id={headingId}>{names.length === 1
+      <h2 id={headingId}>{edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
         ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>
+      {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
         <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
-      {card.files.length > 1 ? (
+      {edited ? null : card.files.length > 1 ? (
         <label className="rules-setup-source">
           {t("rulesSetup.chooseSource")}
           <select value={source} disabled={busy} onChange={(event) => setSource(event.target.value)}>
@@ -251,8 +299,8 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
         {!scope && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!scope && <p className="rules-setup-note">{names.length > 1
-        ? t("rulesSetup.noEffectMany", { tools: new Intl.ListFormat(i18n.resolvedLanguage).format(names) })
+      {!edited && !scope && <p className="rules-setup-note">{names.length > 1
+        ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>
   );
