@@ -166,6 +166,33 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
   await waitFor(() => expect(screen.queryByRole("article", { name: /Move 1 rule/ })).toBeNull());
 });
 
+it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
+  const plan = {
+    id: "ai-plan", kind: "personal_plan", answers: [], plan: {
+      id: "ai-plan", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "Reply in my language.") }],
+      blocked_tools: [], unmanaged_tools: [],
+    },
+  };
+  let kept = false;
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: kept ? [] : [plan], review_tools: {} };
+    if (command === "rules_setup_decline_page_merge") { kept = true; return; }
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const banner = await screen.findByRole("region", { name: "To review" });
+  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
+  expect(card).toHaveTextContent("Reply in my language.");
+  expect(card).toHaveTextContent("Apply updates your rules in every AI tool. No leaves them as they are.");
+  expect(card).toHaveTextContent("Proposed by ChatGPT · Codex");
+  await userEvent.click(within(card).getByRole("button", { name: "No" }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "Review this change to your rules" })).toBeNull());
+});
+
 it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", async () => {
   function OpenRulesReviews() {
     const review = useRulesSetupReview(true);

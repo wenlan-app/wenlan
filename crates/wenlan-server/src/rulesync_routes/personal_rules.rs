@@ -864,7 +864,8 @@ impl Setup {
         let _lock = self.lock()?;
         let held = find_plan(self, id, true)?;
         let Some(PagePlan::Merge(previous)) = held.pages else {
-            bail!("This is not a page rule move.")
+            // Any other plan: "Keep as is" just drops it. Nothing was written.
+            return Ok(());
         };
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         settled(&manifest)?;

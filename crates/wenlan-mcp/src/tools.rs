@@ -4908,10 +4908,9 @@ impl WenlanMcpServer {
                     format!(
                         "Memory {memory_id} is not confirmed: a preference is the person's to \
                          confirm. It was proposed as a rule instead (plan {plan}), which waits \
-                         for the person. In a terminal they run `wenlan rules review`, then \
-                         `wenlan rules shared apply {plan}` and type yes themselves; with the \
-                         Wenlan app installed they can confirm it there. The plan expires in \
-                         about five minutes; confirming the memory again makes a new one."
+                         for the person. They confirm it in the Wenlan app's Rules screen, or \
+                         in a terminal with `wenlan rules shared apply {plan}` and a typed yes. \
+                         The plan waits for about a day; confirming the memory again makes a new one."
                     )
                 } else if resp.updated {
                     format!("Memory {} confirmed.", memory_id)
@@ -10108,6 +10107,8 @@ mod tests {
 
     #[test]
     fn web_write_exposes_exactly_the_allowlist_on_every_transport() {
+        // read_personal_rules depends on the process-wide Space lock.
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         for transport in [TransportMode::Stdio, TransportMode::Http] {
             let mut actual: Vec<String> = visible_web_write_tools(transport)
                 .into_iter()
@@ -10164,6 +10165,8 @@ mod tests {
 
     #[test]
     fn web_write_lifts_the_http_refusal_for_exactly_the_destructive_tools() {
+        // read_personal_rules depends on the process-wide Space lock.
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
         let web =
             make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
         for name in LOCAL_ONLY_TOOL_NAMES {
@@ -12433,12 +12436,11 @@ mod tests {
             None,
         );
         let text = text_of(&server.confirm_memory_impl("mem_pref").await.unwrap());
-        assert!(text.contains("`wenlan rules review`"), "{text}");
         assert!(
             text.contains("`wenlan rules shared apply plan_1`"),
             "{text}"
         );
-        assert!(text.contains("Wenlan app installed"), "{text}");
+        assert!(text.contains("Wenlan app's Rules screen"), "{text}");
         assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
     }
 

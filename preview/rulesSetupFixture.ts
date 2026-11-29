@@ -9,6 +9,7 @@ export const rulesSetupStates = [
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "merged", label: "All review items" },
+  { id: "personal", label: "AI-proposed rule change" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "restore", label: "Restore" },
@@ -106,6 +107,12 @@ export function createRulesSetupFixture() {
       }, { id: "preview-update", kind: "skill_update", update: updates[0], answers: ["dismiss"] },
       { id: "preview-settings", kind: "settings", plan: settings, answers: ["all_tools"] });
     }
+    if (state === "personal" && !resolved.has("preview-personal")) {
+      items.push({ id: "preview-personal", kind: "personal_plan", answers: [], plan: {
+        id: "preview-personal", proposer: "codex", blocked_tools: [], changes: [{ diff:
+          "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- For Chinese-language work, use Traditional Chinese unless asked otherwise.\n+- Reply in the language I write in; for Chinese, match the script I use.\n+- Say the one thing that matters first, in a few short lines.\n" }],
+      } });
+    }
     const adopted = adoptionChanged ?? (state !== "adopt" && state !== "off");
     switch (command) {
       case "rules_setup_status": {
@@ -169,6 +176,10 @@ export function createRulesSetupFixture() {
         adoptionChanged = false;
         return report;
       case "rules_setup_sync": return report;
+      case "rules_setup_apply_personal_plan":
+      case "rules_setup_decline_page_merge":
+        resolved.add(args?.planId as string);
+        return null;
       case "list_space_rules_suggestions": return state ? [] : undefined;
       case "get_rules_delivery": return state ? { tools } : undefined;
       default: return undefined;
