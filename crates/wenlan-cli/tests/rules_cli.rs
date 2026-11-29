@@ -141,7 +141,11 @@ fn setup_fixture_with(
 fn setup_home(state: &Path) -> AdoptionPlan {
     let home = state.join("ai-tools/home");
     fs::create_dir_all(home.join(".codex")).unwrap();
-    fs::write(home.join(".codex/AGENTS.md"), "Fixture rules.\n").unwrap();
+    fs::write(
+        home.join(".codex/AGENTS.md"),
+        "First fixture rule.\n\nSecond fixture rule.\nThird fixture rule.\n",
+    )
+    .unwrap();
     let skill = home.join(".codex/skills/example/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
     fs::write(
@@ -171,12 +175,9 @@ fn ux_cli_8_setup_turns_sync_on_adopts_and_reports_the_counts() {
         .stdout
         .clone();
     let text = String::from_utf8(output).unwrap();
-    let copied = plan
-        .skills
-        .iter()
-        .filter(|skill| matches!(skill.outcome, AdoptionSkillOutcome::PlainCopy))
-        .count();
-    assert!(text.contains(&format!("{copied} copied)")), "{text}");
+    assert!(text.contains("3 rules, 1 skill."), "{text}");
+    assert!(!text.contains("follow their source"), "{text}");
+    assert!(!text.contains(" copied)"), "{text}");
     assert!(text.contains("To undo: wenlan rules restore"), "{text}");
     assert!(!text.contains(state.path().to_str().unwrap()), "{text}");
     assert!(state.path().join("unused-data-root/rulesync.on").is_file());
@@ -188,6 +189,7 @@ fn ux_cli_8_setup_turns_sync_on_adopts_and_reports_the_counts() {
     ] {
         assert!(seen.iter().any(|seen| seen == route), "{route}: {seen:?}");
     }
+    assert!(seen.iter().all(|path| !path.contains("/share")), "{seen:?}");
 }
 
 #[cfg(unix)]
@@ -231,6 +233,20 @@ fn setup_in_an_ai_session_adopts_only_the_plan_it_previewed() {
         .expect("setup adopts");
     let request: wenlan_types::rulesync::AdoptRequest = serde_json::from_str(&adopt.1).unwrap();
     assert_eq!(request.confirmed_plan_id.as_deref(), Some("0123456789ab"));
+    assert!(requests
+        .try_iter()
+        .all(|(path, _)| !path.contains("/share")));
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_8_setup_noninteractive_yes_never_requests_share() {
+    let state = tempfile::tempdir().unwrap();
+    let plan = setup_home(state.path());
+    let (mut cmd, requests) = setup_fixture(state.path(), false, &plan);
+    cmd.arg("--yes").assert().success();
+    let seen = requested(&requests);
+    assert!(seen.iter().all(|path| !path.contains("/share")), "{seen:?}");
 }
 
 #[cfg(unix)]
@@ -257,6 +273,7 @@ fn setup_json_carries_the_same_counts() {
     ] {
         assert!(value.get(field).is_some(), "{field}: {value}");
     }
+    assert_eq!(value["rules"], 3);
 }
 
 #[cfg(unix)]
@@ -294,7 +311,10 @@ fn setup_leaves_a_blocked_plan_alone_and_still_succeeds() {
     let (mut cmd, requests) = setup_fixture(state.path(), false, &plan);
     let output = cmd.assert().success().get_output().stdout.clone();
     let text = String::from_utf8(output).unwrap();
-    assert!(text.contains("Your tool setup was left as it is"), "{text}");
+    assert!(
+        text.contains("Your tool setup could not be fully set up"),
+        "{text}"
+    );
     assert!(!text.contains("To undo"), "{text}");
     let seen = requested(&requests);
     assert!(
@@ -349,32 +369,88 @@ fn personal_rules_dry_run_previews_safe_settings_only_with_the_flag() {
 
 #[test]
 fn personal_rules_dry_run_reads_existing_files_without_daemon_or_data_root() {
+    const SKILL: &str = ".agents/skills/only-skill/SKILL.md";
+    for files in [
+        &[(".claude/CLAUDE.md", "Claude-only rule.\n")][..],
+        &[(".codex/AGENTS.md", "Codex-only rule.\n")],
+        &[],
+        &[(SKILL, "---\nname: only-skill\ndescription: Fixture\n---\n")],
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let home = state.path().join("ai-tools/home");
+        fs::create_dir_all(&home).unwrap();
+        let has_skill = files.first().is_some_and(|(path, _)| *path == SKILL);
+        if has_skill {
+            fs::create_dir(home.join(".codex")).unwrap();
+        }
+        for (path, body) in files {
+            let path = home.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+
+        let preview = |format| {
+            personal_rules_cli(state.path())
+                .env("WENLAN_DEFAULT_SPACE", "Clinic")
+                .args(["rules", "adopt", "--dry-run", "--format", format])
+                .assert()
+                .success()
+        };
+        let json = preview("json");
+        let plan: AdoptionPlan = serde_json::from_slice(&json.get_output().stdout).unwrap();
+        assert!(plan.rule_sources.is_empty(), "{plan:?}");
+        assert!(plan.new_files.is_empty(), "{plan:?}");
+        assert_eq!(
+            plan.rule_lines,
+            Some(if has_skill { 0 } else { files.len() })
+        );
+        assert_eq!(plan.skills.len(), usize::from(has_skill));
+        for path in plan
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .chain(plan.skills.iter().map(|skill| skill.path.as_str()))
+        {
+            assert!(home.join(path).exists(), "{plan:?}");
+        }
+        let table = preview("table");
+        let table = std::str::from_utf8(&table.get_output().stdout).unwrap();
+        assert!(!table.contains("leaves the file in place."), "{table}");
+        if has_skill {
+            assert!(table.contains(".agents/skills/only-skill"), "{table}");
+            assert!(!home.join(".codex/AGENTS.md").exists());
+            assert!(!home.join(".agents/AGENTS.md").exists());
+        } else {
+            assert!(!table.contains(".agents"), "{table}");
+            assert!(!home.join(".agents").exists());
+        }
+        for (path, body) in files {
+            assert_eq!(fs::read_to_string(home.join(path)).unwrap(), *body);
+        }
+        assert!(!state.path().join("unused-data-root").exists());
+    }
+}
+
+#[test]
+fn personal_rules_dry_run_names_the_discovered_source() {
     let state = tempfile::tempdir().unwrap();
     let home = state.path().join("ai-tools/home");
-    fs::create_dir_all(home.join(".agents")).unwrap();
-    fs::create_dir_all(home.join(".codex")).unwrap();
-    let master = home.join(".agents/AGENTS.md");
-    let codex = home.join(".codex/AGENTS.md");
-    fs::write(&master, "Keep shared rules.\n").unwrap();
-    fs::write(&codex, "Keep Codex rules.\n").unwrap();
-
-    let output = personal_rules_cli(state.path())
-        .env("WENLAN_DEFAULT_SPACE", "Clinic")
-        .args(["rules", "adopt", "--dry-run", "--format", "json"])
+    for (path, text) in [
+        (".claude/CLAUDE.md", "@~/notes/team-rules.md\n"),
+        ("notes/team-rules.md", "Use the team glossary.\n"),
+    ] {
+        let path = home.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    personal_rules_cli(state.path())
+        .args(["rules", "adopt", "--dry-run", "--format", "table"])
         .assert()
-        .success();
-    let plan: AdoptionPlan = serde_json::from_slice(&output.get_output().stdout).unwrap();
-    let change = plan
-        .files
-        .iter()
-        .find(|change| Path::new(&change.path) == Path::new(".codex/AGENTS.md"))
-        .expect("Codex migration plan");
-    assert_eq!((change.added, change.removed), (1, 0));
-    assert!(change.diff.contains("+Keep shared rules."));
-    assert_eq!(fs::read_to_string(master).unwrap(), "Keep shared rules.\n");
-    assert_eq!(fs::read_to_string(codex).unwrap(), "Keep Codex rules.\n");
-    assert!(!home.join(".claude").exists());
-    assert!(!state.path().join("unused-data-root").exists());
+        .success()
+        .stdout(predicate::str::contains(
+            "Wenlan imports ~/notes/team-rules.md once and leaves the file in place.",
+        ))
+        .stdout(predicate::str::contains(".agents").not());
 }
 
 #[test]
@@ -495,7 +571,7 @@ fn personal_rules_dry_run_labels_skill_sources() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            ".agents/skills/locked — skipped (Wenlan reads this shared source",
+            ".agents/skills/locked — tracked upstream from GitHub owner/project",
         ))
         .stdout(predicate::str::contains(
             ".codex/skills/handmade — plain copy in the personal master",
@@ -524,14 +600,15 @@ fn personal_rules_dry_run_shows_the_rendered_skill() {
 }
 
 #[test]
-fn personal_rules_dry_run_announces_retired_codex_script() {
+fn personal_rules_dry_run_previews_the_generated_codex_header_change() {
     let state = tempfile::tempdir().unwrap();
     let home = state.path().join("ai-tools/home");
     let script = home.join(".agents/scripts/sync-codex-agents.sh");
     let codex = home.join(".codex/AGENTS.md");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::create_dir_all(codex.parent().unwrap()).unwrap();
-    let old = "<!-- Generated by ~/.agents/scripts/sync-codex-agents.sh. Edit the adapter, then rerun. -->";
+    let old = "<!-- Generated by a script. Source: `~/my-rules.md` -->";
+    fs::write(home.join("my-rules.md"), "A common rule.\n").unwrap();
     fs::write(&script, "#!/bin/sh\n").unwrap();
     let original = format!("{old}\nKeep my Codex rules.\n");
     fs::write(&codex, &original).unwrap();
@@ -571,16 +648,14 @@ fn personal_rules_dry_run_announces_retired_codex_script() {
     assert!(
         plan.notes
             .first()
-            .is_some_and(|note| note.contains("sync-codex-agents.sh becomes unused")),
-        "retired script not announced\n{context}"
+            .is_some_and(|note| note.contains("update the generated header")),
+        "header change not announced\n{context}"
     );
     personal_rules_cli(state.path())
         .args(["rules", "adopt", "--dry-run", "--format", "table"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "script stays in place for you to keep or remove",
-        ));
+        .stdout(predicate::str::contains("update the generated header"));
     assert_eq!(fs::read_to_string(codex).unwrap(), original);
     assert_eq!(fs::read_to_string(script).unwrap(), "#!/bin/sh\n");
 }
@@ -812,10 +887,19 @@ fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, S
         "plan_id": "0123456789ab",
         "token": "fixture-token",
         "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": ["docs"]}],
-        "stays": [{"tool": "Claude Code", "item": "MCP server (entry 1 in .claude.json)", "reason": "its name may contain a key"}],
+        "stays": [{"tool": "Claude Code", "item": "an MCP server in .claude.json", "reason": "its name may contain a key"}],
         "already_there": 2,
         "key_servers": ["billing", "search"],
-        "key_tools": ["Codex", "Cursor"]
+        "key_tools": ["Codex", "Cursor"],
+        "rules": [
+            {"number": 1, "line": "Run the release checklist.", "tools": ["Claude Code"], "kept": false},
+            {"number": 2, "line": format!("Review {} for changes.", "規".repeat(60)), "tools": ["Claude Code"], "kept": false},
+            {"number": 3, "line": "Keep the draft checklist here.", "tools": ["Claude Code"], "kept": true}
+        ],
+        "rule_stays": [
+            {"tool": "Claude Code", "reason": "This line may hold a credential."},
+            {"tool": "Codex", "line": "Use Codex for local work.", "reason": "This line names a tool."}
+        ]
     });
     let (base, requests) = spawn_stub(vec![
         ("GET /api/health", "{}".into()),
@@ -868,18 +952,36 @@ fn rules_share_in_session_without_confirm_only_previews() {
         .success()
         .stdout(predicate::str::contains("Share with your other tools"))
         .stdout(predicate::str::contains("Codex: 1 command, 1 MCP server"))
-        .stdout(predicate::str::contains("  + command hello"))
+        .stdout(predicate::str::contains("  + command hello").not())
         .stdout(predicate::str::contains("2 items already in every tool"))
         .stdout(predicate::str::contains(
-            "Stays in Claude Code: MCP server (entry 1 in .claude.json): its name may contain a key",
+            "1 item stays in its own tool: 1 may hold credentials.",
         ))
         .stdout(predicate::str::contains(
             "These 2 servers may contain a key. Sharing copies the key into: Codex, Cursor.",
         ))
         .stdout(predicate::str::contains("  ? MCP server billing"))
+        .stdout(predicate::str::contains("Add --details to see every item."))
         .stdout(predicate::str::contains(
             "wenlan rules share --confirm 0123456789ab",
         ));
+    assert!(shared(&requests).is_none());
+
+    let (mut cmd, requests) = share_fixture(state.path());
+    cmd.args([
+        "rules",
+        "share",
+        "--dry-run",
+        "--details",
+        "--format",
+        "table",
+    ])
+    .assert()
+    .success()
+    .stdout(predicate::str::contains("  + command hello"))
+    .stdout(predicate::str::contains(
+        "Stays in Claude Code: an MCP server in .claude.json: its name may contain a key",
+    ));
     assert!(shared(&requests).is_none());
 
     let (mut cmd, requests) = share_fixture(state.path());
@@ -899,12 +1001,81 @@ fn rules_share_in_session_applies_the_confirmed_plan() {
     for_agent_session(cmd.args(["rules", "share", "--confirm", "0123456789ab"]))
         .assert()
         .success();
-    let request: wenlan_types::rulesync::AdoptRequest =
+    let request: wenlan_types::rulesync::ShareRequest =
         serde_json::from_str(&shared(&requests).unwrap()).unwrap();
-    assert_eq!(request.confirmed_plan_id.as_deref(), Some("0123456789ab"));
-    assert_eq!(request.token, "fixture-token");
+    assert_eq!(
+        request.approval.confirmed_plan_id.as_deref(),
+        Some("0123456789ab")
+    );
+    assert_eq!(request.approval.token, "fixture-token");
+    assert_eq!(request.keep_rule, Some(vec![]));
     // The AI confirm route never asks for the servers that may hold a key.
-    assert!(!request.include_keys);
+    assert!(!request.approval.include_keys);
+}
+
+#[test]
+fn rules_share_short_preview_shows_each_moving_line_at_terminal_width() {
+    let state = tempfile::tempdir().unwrap();
+    let (mut cmd, requests) = share_fixture(state.path());
+    let assertion =
+        for_agent_session(cmd.args(["rules", "share", "--dry-run", "--format", "table"]))
+            .assert()
+            .success();
+    let output = std::str::from_utf8(&assertion.get_output().stdout).unwrap();
+    let lines: Vec<_> = output.lines().collect();
+    assert!(
+        lines.contains(&"  1. Run the release checklist."),
+        "{output}"
+    );
+    let long = lines
+        .iter()
+        .find(|line| line.starts_with("  2. Review "))
+        .unwrap();
+    assert!(
+        long.ends_with('…') && console::measure_text_width(long) <= 100,
+        "{long}"
+    );
+    assert!(
+        lines.contains(
+            &"2 rule lines stay in their own tools (1 tool-only, 1 with possible credentials)."
+        ),
+        "{output}"
+    );
+    assert!(
+        !output.contains("Keep the draft checklist here."),
+        "{output}"
+    );
+    assert!(!output.contains("Use Codex for local work."), "{output}");
+    assert!(shared(&requests).is_none());
+}
+
+#[test]
+fn ux_skill_26_rules_share_keep_rule_reaches_preview_and_confirm() {
+    let state = tempfile::tempdir().unwrap();
+    let (mut cmd, requests) = share_fixture(state.path());
+    cmd.args([
+        "--session",
+        "claude-code:synthetic-rule-share",
+        "rules",
+        "share",
+        "--confirm",
+        "0123456789ab",
+        "--keep-rule",
+        "1,3",
+    ])
+    .assert()
+    .success();
+    let requests: Vec<_> = requests.try_iter().collect();
+    for endpoint in [
+        "POST /api/rules/setup/share/preview",
+        "POST /api/rules/setup/share",
+    ] {
+        let (_, body) = requests.iter().find(|(path, _)| path == endpoint).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap()["keep_rule"],
+            json!([1, 3])
+        );
+    }
 }
 
 #[test]
@@ -997,6 +1168,36 @@ fn personal_rules_setup_requires_interactive_confirmation() {
             .failure()
             .stderr(predicate::str::contains("unexpected argument '--yes'"));
     }
+}
+
+#[test]
+fn personal_rule_changes_refuse_piped_or_ai_confirmation() {
+    let state = tempfile::tempdir().unwrap();
+    for args in [
+        &["rules", "shared", "apply", "plan-1"][..],
+        &["rules", "tool", "codex", "apply", "plan-1"][..],
+        &["rules", "history", "restore", "version-1"][..],
+    ] {
+        personal_rules_cli(state.path())
+            .args(args)
+            .write_stdin("yes\n")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "There is no flag or piped approval",
+            ));
+        personal_rules_cli(state.path())
+            .env("WENLAN_AGENT_NAME", "fixture-agent")
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("outside an AI session"));
+        for_agent_session(personal_rules_cli(state.path()).args(args))
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("outside an AI session"));
+    }
+    assert!(!state.path().join("unused-data-root").exists());
 }
 
 #[test]
@@ -1340,9 +1541,9 @@ fn personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacemen
         .args(["rules", "adopt", "--dry-run", "--format", "table"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("~/.agents is left untouched."))
+        .stdout(predicate::str::contains("leaves the file in place.").not())
         .stdout(predicate::str::contains(
-            "~/.agents/skills is inside the Git repository agents-harness. Wenlan reads the shared skills there and leaves that directory in place.",
+            "~/.agents/skills is inside the Git repository agents-harness. Wenlan will manage 1 skill folder there, and its writes can appear as changes in that repository.",
         ))
         .stdout(predicate::str::contains(
             "~/.claude/skills is inside the Git repository claude-config. Wenlan will manage 1 skill folder there, and its writes can appear as changes in that repository.",

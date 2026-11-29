@@ -13,6 +13,7 @@
 //! every computer.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// What a member may do in one Space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -196,6 +197,10 @@ pub struct TeamMembershipInfo {
     /// This person owns the team and manages it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// Team-only library Spaces open to this person, as the server last
+    /// said (`TeamMe::library_spaces`). Not synced here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_spaces: Vec<TeamSpaceAccess>,
 }
 
 /// Body of `POST /api/team/members`.
@@ -336,6 +341,13 @@ pub struct TeamMe {
     pub member_id: String,
     pub name: String,
     pub spaces: Vec<TeamSpaceAccess>,
+    /// Team-only Spaces in the team library open to this member, each with
+    /// its library id. Their pages are read through the team server (AI
+    /// tools, the web app); they are not copied to members' computers, so
+    /// they are kept apart from `spaces`, which computers sync. Left out
+    /// when there are none (and by an older server).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_spaces: Vec<TeamSpaceAccess>,
     /// The team. Left out by an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamInfo>,
@@ -399,6 +411,9 @@ pub struct TeamRulesManifest {
     pub project: Option<TeamRulesProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<TeamProjectSkill>,
+    /// Decisions on this member's proposals, keyed by proposal id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proposal_decisions: BTreeMap<String, bool>,
 }
 
 /// A project master follows the Space's grant and is rendered for its bound repo.
@@ -438,6 +453,39 @@ pub struct TeamRulesProposal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRulesDecisionRequest {
     pub accept: bool,
+}
+
+/// A pending change to one of the Rules pages kept on the team host:
+/// the team-wide page (`space` is `everyone`) or a Space's page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesHostProposal {
+    pub space: String,
+    /// The proposer's recorded member name. None when no person is
+    /// recorded, as for an edit made in a tool's rules file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    #[serde(flatten)]
+    pub proposal: TeamRulesProposal,
+}
+
+/// Body of `POST /api/team/rules/propose` on the team host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRulesHostProposeRequest {
+    pub space: String,
+    pub markdown: String,
+}
+
+/// Answer to `POST /api/team/rules/proposals/{id}/decision`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesHostDecision {
+    pub space: String,
+    pub accepted: bool,
+    /// Set when an accepted change did not reach the tool files it goes to:
+    /// no repository is bound yet, this computer has no checkout of it, or
+    /// the files were not (all) updated, with the reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Body of `POST /api/team/join` on a member's computer.

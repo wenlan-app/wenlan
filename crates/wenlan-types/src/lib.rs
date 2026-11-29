@@ -35,6 +35,7 @@ pub mod page_map;
 pub mod pages;
 pub mod palace;
 pub mod person_key;
+pub mod personal_rules;
 pub mod repair;
 pub mod repair_current;
 pub mod repair_operation;
@@ -71,7 +72,8 @@ pub mod zotero;
 pub use brief::*;
 pub use briefing::{BriefingResponse, ContradictionItem};
 pub use code_basis::{
-    CodeBasisCitedResponse, CodeBasisInput, CodeBasisLocator, CodeBasisRecheckEntry, CodeBasisRef,
+    CodeBasisCitedResponse, CodeBasisInput, CodeBasisLinesRequest, CodeBasisLinesResponse,
+    CodeBasisLocator, CodeBasisRecheckEntry, CodeBasisRef,
 };
 pub use communities::{
     CommunityListResponse, CommunityMember, CommunityMemberCursor, CommunityMembersResponse,

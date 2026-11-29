@@ -66,6 +66,17 @@ enum Commands {
         /// Skip confirmation prompts where possible.
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Show the full Codex hooks preview and share details.
+        #[arg(long)]
+        details: bool,
+        /// Keep numbered rule lines in their own tools during sharing.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            value_name = "N[,N]",
+            conflicts_with = "config_only"
+        )]
+        keep_rule: Vec<usize>,
         /// Write the settings only: connect no AI tool and ask nothing.
         #[arg(long)]
         config_only: bool,
@@ -213,7 +224,10 @@ enum Commands {
     },
     /// Connect an AI tool on this computer to a team with a short code you allow in a browser.
     Login(commands::login::LoginArgs),
-    /// Work with a team: start one here, invite people, or join with an invite link (start, share, invite, join, status, leave, update, remove, new-key, stop).
+    /// Work with a team: start one here, invite people, or join with an invite link.
+    #[command(
+        long_about = "Work with a team: start one here, invite people, or join with an invite link.\n\nPublication commands:\n  draft         Prepare a private publication draft.\n  publish       Review and publish a personal item.\n  withdraw      Withdraw a team item and its revisions.\n  create-space  Create a team Space for published pages.\n  grant         Set a member's team-library access."
+    )]
     Team {
         #[command(subcommand)]
         cmd: commands::team::TeamCmd,
@@ -421,6 +435,21 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     let environment_agent = std::env::var("WENLAN_AGENT_NAME").ok();
     let agent_name = resolve_agent_name(cli.agent_name.as_deref(), environment_agent.as_deref());
+    if let Commands::Rules {
+        command: Some(commands::skills::RulesCmd::Personal(command)),
+    } = &cli.command
+    {
+        if cli.space.is_some() || cli.all_spaces {
+            anyhow::bail!("Personal rules do not take --space or --all-spaces");
+        }
+        commands::rulesync::run_personal_rules(
+            command,
+            agent_name.as_deref(),
+            cli.session.as_deref(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // A personal adoption preview reads only the tool files. It does not look
     // up a Space, build a daemon client or recover a stopped daemon.
     if let Commands::Rules {
@@ -555,6 +584,24 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             anyhow::bail!("The checkout selects its own readable project layers. Run without --space or WENLAN_SPACE.");
         }
         command.require_project_rules_caller(agent_name.is_some() || session.is_some())?;
+        client::WenlanClient::for_local_rules()?
+    } else if let Commands::Team {
+        cmd: commands::team::TeamCmd::Rules { command },
+    } = &cli.command
+    {
+        // `propose --space` names the Rules page itself; no other team
+        // Rules command reads or writes one Space.
+        if cli.all_spaces || (cli.space.is_some() && !command.names_a_space()) {
+            anyhow::bail!("--space/--all-spaces are not supported by this command");
+        }
+        if std::env::var_os("WENLAN_SPACE")
+            .is_some_and(|space| !space.to_string_lossy().trim().is_empty())
+        {
+            anyhow::bail!(
+                "The team's Rules are reviewed outside one Space. Run without WENLAN_SPACE."
+            );
+        }
+        command.require_person(agent_name.is_some() || session.is_some())?;
         client::WenlanClient::for_local_rules()?
     } else {
         client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
@@ -745,7 +792,13 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         )?;
         base_client
     } else {
-        if cli.space.is_some() || cli.all_spaces {
+        let team_rules = matches!(
+            &cli.command,
+            Commands::Team {
+                cmd: commands::team::TeamCmd::Rules { .. }
+            }
+        );
+        if !team_rules && (cli.space.is_some() || cli.all_spaces) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
         base_client
@@ -760,6 +813,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             model,
             anthropic_api_key_env,
             yes,
+            details,
+            keep_rule,
             config_only,
             finish,
         } => {
@@ -770,6 +825,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     model,
                     anthropic_api_key_env,
                     yes,
+                    details,
+                    keep_rule,
+                    person: agent_name.is_none() && session.is_none(),
                     config_only,
                     finish,
                     format,
@@ -817,7 +875,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::setup::run_enrichment(&client, command, format).await?
         }
         Commands::Connect(args) => {
-            commands::mcp::run_connect(&client, args, cli.quiet).await?;
+            if let Err(error) = commands::mcp::run_connect(&client, args, cli.quiet).await {
+                // A missing tool is one plain line, not an error chain.
+                if let Some(missing) = error.downcast_ref::<commands::mcp::ToolNotFound>() {
+                    eprintln!("wenlan: {missing}");
+                    return Ok(ExitCode::FAILURE);
+                }
+                return Err(error);
+            }
         }
         Commands::Recall { query, limit } => {
             commands::recall::run(&client, format, cli.quiet, query, limit).await?
@@ -1027,6 +1092,73 @@ mod catalog_tests {
         for alias in ["pending", "review"] {
             assert!(skills.find_subcommand(alias).unwrap().is_hide_set());
         }
+    }
+
+    #[test]
+    fn personal_rules_cli_exposes_shared_tool_and_history_and_requires_named_edits() {
+        use super::commands;
+        use super::commands::skills::RulesCmd;
+        use clap::Parser;
+
+        let shared = Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "shared",
+            "propose",
+            "--edit",
+            "shared=shared.md",
+            "--edit",
+            "tool:claude=claude.md",
+        ])
+        .unwrap();
+        assert!(matches!(
+            shared.command,
+            super::Commands::Rules {
+                command: Some(RulesCmd::Personal(
+                    commands::rulesync::PersonalRulesCmd::Shared {
+                        command: commands::rulesync::PersonalRulesAction::Propose { edits }
+                    }
+                ))
+            } if edits.len() == 2
+        ));
+
+        assert!(Cli::try_parse_from(["wenlan", "rules", "shared", "propose"]).is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "shared", "source", "off"]).is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "claude", "show"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "codex", "show"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "history", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "read-when-needed", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose",
+            "--file",
+            "x.md"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "remove"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages", "--yes"]).is_err());
     }
 
     #[test]

@@ -8,7 +8,8 @@ use clap::Subcommand;
 use wenlan_types::shared_space::{SharedHost, SharedSyncRequest, SharedSyncStatus};
 use wenlan_types::team::{
     TeamAccess, TeamAddMemberRequest, TeamEveryone, TeamJoinResponse, TeamMember, TeamMemberKey,
-    TeamMembershipInfo, TeamSpaceAccess, TeamStartRequest, TeamStatus, TeamUpdateMemberRequest,
+    TeamMembershipInfo, TeamRole, TeamSpaceAccess, TeamStartRequest, TeamStatus,
+    TeamUpdateMemberRequest,
 };
 
 use crate::client::WenlanClient;
@@ -17,6 +18,8 @@ use wenlan_types::team_library::TeamTerminalAction;
 
 #[path = "team_library.rs"]
 mod library;
+#[path = "team_rules.rs"]
+pub mod rules;
 
 #[derive(Subcommand)]
 pub enum TeamCmd {
@@ -130,8 +133,9 @@ pub enum TeamCmd {
         #[arg(long, value_name = "ACCESS", num_args = 0..=1, default_missing_value = "write", value_parser = parse_everyone)]
         everyone: Option<TeamEveryone>,
     },
-    /// Join a team with an invite link: every Space open to you is synced
-    /// to this computer, and Spaces opened to you later follow.
+    /// Join a team with an invite link: its published pages show in the
+    /// Wenlan app right away, read live from the team. Older shared Spaces
+    /// open to you are synced to this computer.
     Join {
         /// The invite link you were sent (`https://…/join#wlt_…`).
         #[arg(value_name = "INVITE LINK")]
@@ -174,6 +178,11 @@ pub enum TeamCmd {
         /// computer is on one team.
         #[arg(long, value_name = "TEAM")]
         team: Option<String>,
+    },
+    /// Review the team-wide Rules and each Space's Rules this team host keeps.
+    Rules {
+        #[command(subcommand)]
+        command: rules::TeamRulesCmd,
     },
 }
 
@@ -336,6 +345,7 @@ pub async fn run(
         TeamCmd::Leave { team } => leave(client, format, quiet, team).await,
         TeamCmd::Keys { team } => tool_keys(client, format, quiet, team).await,
         TeamCmd::RevokeKey { id, team } => revoke_tool_key(client, format, quiet, id, team).await,
+        TeamCmd::Rules { command } => rules::run(client, format, quiet, command).await,
     }
 }
 
@@ -444,7 +454,7 @@ async fn start(
         if firewall.is_some_and(|firewall| !firewall.open) {
             println!("Windows Firewall is keeping other computers out. In the Wenlan app, open Settings › Team and choose Allow.");
         }
-        println!("Next: wenlan team share <SPACE> --everyone, then wenlan team invite <NAME>");
+        println!("Next: wenlan team invite <NAME>, then share from the app (Share → \"With <team>\") or run wenlan team create-space <NAME> and wenlan team publish page <ID> --space-id <ID>.");
     })
 }
 
@@ -563,6 +573,7 @@ fn joined_teams(
                 url: host.clone(),
                 team: share.team.clone(),
                 owner: false,
+                library_spaces: Vec::new(),
             });
         }
     }
@@ -623,13 +634,14 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         }
         println!("Joined: {}", team_label(team));
         let spaces = team_shares(&shares, &team.url);
-        if spaces.is_empty() {
-            println!("  No Spaces are open to you yet. They sync here when the team opens one.");
+        if spaces.is_empty() && team.library_spaces.is_empty() {
+            println!("  No legacy Spaces are open to you yet. Published pages are read-only in the team library and appear in the app when the server is reachable.");
         }
         for share in spaces {
             let access = if share.read_only { " (read)" } else { "" };
             println!("  {}{access}", share.target);
         }
+        print_library_spaces(&team.library_spaces, "  ");
     }
     Ok(())
 }
@@ -650,26 +662,47 @@ fn print_own_team(status: &TeamStatus) {
         println!("Invite links use: {url}");
     }
     if status.spaces.is_empty() {
-        println!("Hosted Spaces: none (wenlan team share <SPACE>)");
+        println!("Hosted Spaces: none (share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>)");
     } else {
         println!("Hosted Spaces: {}", status.spaces.join(", "));
     }
     if !status.everyone.is_empty() {
         println!("Open to everyone: {}", access_list(&status.everyone));
     }
-    let active: Vec<&TeamMember> = status
+    let (owners, active): (Vec<&TeamMember>, Vec<&TeamMember>) = status
         .members
         .iter()
         .filter(|member| member.removed_at.is_none())
-        .collect();
+        .partition(|member| member.role == TeamRole::Owner);
+    if let Some(owner) = owners.first() {
+        println!("Owner: {}", owner.name);
+    }
     if active.is_empty() {
         println!("No one invited yet (wenlan team invite <NAME>)");
         return;
     }
     println!("{:<20} SPACES", "NAME");
     for member in active {
-        println!("{:<20} {}", member.name, access_list(&member.spaces));
+        let link_only = if link_only(member) {
+            "  [invite link: read only until they add Google or GitHub]"
+        } else {
+            ""
+        };
+        println!(
+            "{:<20} {}{link_only}",
+            member.name,
+            access_list(&member.spaces)
+        );
     }
+}
+
+/// Joined, or will join, with only an invite link's key: no Google or
+/// GitHub account linked and no sign-in invite open. Writing needs sign-in,
+/// so they read.
+fn link_only(member: &TeamMember) -> bool {
+    member.sign_in.as_ref().is_none_or(|sign_in| {
+        sign_in.providers.is_empty() && !sign_in.invited && sign_in.waiting_email.is_none()
+    })
 }
 
 /// Prints the invite link (or the key). It is shown only this once.
@@ -700,6 +733,9 @@ fn print_key(
                 }
             }
             println!("This is shown only once. Send it to them privately.");
+            if link_only(&issued.member) {
+                println!("With the link only they can read. To write, they add Google or GitHub on the team's web page.");
+            }
             if let Some(everyone) = everyone {
                 let mut spaces = issued.member.spaces.clone();
                 for space in everyone {
@@ -709,8 +745,7 @@ fn print_key(
                 }
                 if spaces.is_empty() {
                     println!(
-                        "No Spaces are open to them yet. Open one to everyone: wenlan team share <SPACE> --everyone. Or to them: wenlan team update \"{}\" --access <SPACE>",
-                        issued.member.name
+                        "No Spaces are open to them yet. Share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>.",
                     );
                 } else {
                     println!("They can use: {}", access_list(&spaces));
@@ -724,17 +759,36 @@ fn print_key(
 fn print_open_spaces(joined: &TeamJoinResponse) {
     println!("Server: {}", joined.url);
     println!("You are {}.", joined.me.name);
-    if joined.me.spaces.is_empty() {
+    if joined.me.spaces.is_empty() && joined.me.library_spaces.is_empty() {
         println!("No Spaces are open to you yet.");
         return;
     }
-    println!("Spaces you can use:");
+    if !joined.me.spaces.is_empty() {
+        println!("Spaces you can use:");
+    }
     for s in &joined.me.spaces {
-        let access = match s.access {
-            TeamAccess::Read => "read only",
-            TeamAccess::Write => "read and write",
-        };
-        println!("  {} ({access})", s.space);
+        println!("  {} ({})", s.space, access_words(s.access));
+    }
+    print_library_spaces(&joined.me.library_spaces, "");
+}
+
+fn access_words(access: TeamAccess) -> &'static str {
+    match access {
+        TeamAccess::Read => "read only",
+        TeamAccess::Write => "read and write",
+    }
+}
+
+/// Team-only Spaces in the team library: open to this person, read through
+/// the team server, never copied to this computer. Says so, so nobody is
+/// told nothing is open to them.
+fn print_library_spaces(spaces: &[TeamSpaceAccess], indent: &str) {
+    if spaces.is_empty() {
+        return;
+    }
+    println!("{indent}In the team library (shown in the Wenlan app under the team's name and read from the team server):");
+    for s in spaces {
+        println!("{indent}  {} ({})", s.space, access_words(s.access));
     }
 }
 
@@ -833,10 +887,15 @@ async fn join_all(
         me,
         spaces,
     };
+    let library = if quiet || format == ResolvedFormat::Json {
+        None
+    } else {
+        client.team_joined_library().await.ok()
+    };
     output(format, quiet, &joined, || {
         println!("Joined {team} as {}.", joined.me.name);
-        if joined.spaces.is_empty() {
-            println!("No Spaces are open to you yet. They sync here when the team opens one.");
+        if joined.spaces.is_empty() && joined.me.library_spaces.is_empty() {
+            println!("No legacy Spaces are open to you yet. Published pages are read-only in the team library and appear here when the server is reachable.");
         }
         for space in &joined.spaces {
             let access = match space.access {
@@ -856,7 +915,47 @@ async fn join_all(
                 );
             }
         }
+        print_library_spaces(&joined.me.library_spaces, "");
+        print_joined_library_summary(&joined, library.as_ref());
     })
+}
+
+fn print_joined_library_summary(
+    joined: &JoinedTeam,
+    library: Option<&wenlan_types::team_library::JoinedTeamLibraries>,
+) {
+    let team_id = joined.me.team.as_ref().map(|team| team.id.as_str());
+    let entry = library.and_then(|all| {
+        all.teams
+            .iter()
+            .find(|candidate| candidate.team.as_ref().map(|team| team.id.as_str()) == team_id)
+    });
+    match entry.map(|entry| &entry.library) {
+        Some(wenlan_types::team_library::JoinedTeamLibraryState::Ready {
+            spaces,
+            team_pages,
+            ..
+        }) => {
+            println!("Published pages open in the team library:");
+            if spaces.is_empty() && team_pages.is_empty() {
+                println!("  No published pages are open yet.");
+            } else {
+                if !team_pages.is_empty() {
+                    println!("  Whole team: {}", page_count(team_pages.len()));
+                }
+                for space in spaces {
+                    println!("  {}: {}", space.space.name, page_count(space.pages.len()));
+                }
+            }
+        }
+        _ => println!(
+            "Published pages will show in the Wenlan app when the team server is reachable."
+        ),
+    }
+    println!(
+        "Connect your AI tool too: `wenlan login {} --tool <TOOL>`.",
+        joined.url
+    );
 }
 
 fn host_request(code: &str, server_space: &str) -> SharedSyncRequest {
@@ -980,6 +1079,14 @@ async fn leave(
     })
 }
 
+fn page_count(count: usize) -> String {
+    if count == 1 {
+        "1 page".to_string()
+    } else {
+        format!("{count} pages")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1037,6 +1144,29 @@ mod tests {
     }
 
     #[test]
+    fn only_someone_with_just_the_invite_link_is_shown_read_only() {
+        let member = |sign_in: Option<wenlan_types::team::TeamMemberSignIn>| TeamMember {
+            sign_in,
+            ..serde_json::from_value(serde_json::json!({
+                "id": "m1", "name": "Bo", "spaces": [], "added_at": "2026-11-25T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        let signed = |providers: &[&str], invited: bool| {
+            Some(wenlan_types::team::TeamMemberSignIn {
+                providers: providers.iter().map(|p| p.to_string()).collect(),
+                invited,
+                ..Default::default()
+            })
+        };
+        assert!(link_only(&member(None)));
+        assert!(link_only(&member(signed(&[], false))));
+        assert!(!link_only(&member(signed(&["google"], false))));
+        // A sign-in invite not used yet: they will sign in to join.
+        assert!(!link_only(&member(signed(&[], true))));
+    }
+
+    #[test]
     fn a_teams_space_goes_beside_an_own_space_of_the_same_name() {
         let here = vec!["Product".to_string()];
         let server = "http://team.test:7879";
@@ -1072,6 +1202,7 @@ mod tests {
                 name: Some(name.into()),
             }),
             owner: false,
+            library_spaces: Vec::new(),
         }
     }
 

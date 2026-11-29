@@ -4,18 +4,24 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast }));
 import { JoinSharedDialog } from "./JoinSharedDialog";
 import { ShareDialog } from "./ShareDialog";
 import { groupTeamSpaces } from "./sharing";
 import { teamGroups } from "../team/TeamPage";
 import { StartTeamDialog } from "../team/StartTeamDialog";
+import { JOINED_TEAM_LIBRARY_QUERY_KEY, JoinedTeamLibraryGroups } from "../team/joinedLibrary";
 import {
   joinTeamSpace,
+  listPages,
   listShares,
   listSpaces,
   teamAddMember,
-  teamHostSpace,
+  teamLibraryCreateSpace,
   teamJoin,
+  teamJoinedLibrary,
   teamRememberMembership,
   teamSetEveryone,
   teamStart,
@@ -32,8 +38,10 @@ vi.mock("../../../lib/tauri", async () => {
   return {
     ...actual,
     listShares: vi.fn(),
+    listPages: vi.fn(),
     listSpaces: vi.fn(),
     teamJoin: vi.fn(),
+    teamJoinedLibrary: vi.fn(),
     teamRememberMembership: vi.fn(),
     teamStart: vi.fn(),
     getProfile: vi.fn(),
@@ -42,7 +50,7 @@ vi.mock("../../../lib/tauri", async () => {
     teamUpdateMember: vi.fn(),
     teamNewMemberKey: vi.fn(),
     teamRemoveMember: vi.fn(),
-    teamHostSpace: vi.fn(),
+    teamLibraryCreateSpace: vi.fn(),
     teamSetEveryone: vi.fn(),
     joinTeamSpace: vi.fn(),
     createSpace: vi.fn(),
@@ -92,8 +100,10 @@ beforeEach(async () => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   vi.mocked(listShares).mockResolvedValue([]);
+  vi.mocked(listPages).mockResolvedValue([]);
   vi.mocked(listSpaces).mockResolvedValue([]);
   vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
+  vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [] });
   localStorage.clear();
 });
 afterEach(() => vi.clearAllMocks());
@@ -122,6 +132,82 @@ describe("JoinSharedDialog code mode", () => {
     expect(onJoined).toHaveBeenCalledWith("team", "t1");
     // The team is kept even if nothing were open yet.
     expect(teamRememberMembership).toHaveBeenCalledWith(link);
+  });
+
+  it("lists team-only library Spaces instead of saying nothing is open, and never syncs them", async () => {
+    vi.mocked(teamJoin).mockResolvedValue({
+      url: "https://team.example.com",
+      me: { member_id: "me", name: "Bo", team: { id: "t1", name: "Acme" }, spaces: [], library_spaces: [{ space: "Roadmap", access: "write", id: "g1" }, { space: "Notes", access: "read", id: "g2" }] },
+    });
+    wrap(<JoinSharedDialog onClose={() => undefined} />);
+    const link = "https://team.example.com/join#wlt_lib";
+    await userEvent.click(screen.getByLabelText("Invite link"));
+    await userEvent.paste(link);
+    expect(await screen.findByText("You're joining as Bo. You'll get:")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is open to you yet/)).not.toBeInTheDocument();
+    expect(screen.getByText("Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("Notes · Read only")).toBeInTheDocument();
+    expect(screen.getByText("Your AI tools read these from the team server. Pages show in this app right after you join.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Join Acme" }));
+    await waitFor(() => expect(teamRememberMembership).toHaveBeenCalledWith(link));
+    expect(joinTeamSpace).not.toHaveBeenCalled();
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    const lastToast = toast.mock.calls[toast.mock.calls.length - 1]?.[0] as string;
+    expect(lastToast).not.toContain("team.example.com");
+    expect(lastToast).toContain("Connect your AI tool from its setup screen too.");
+  });
+
+  it("counts whole-team library pages in the success toast", async () => {
+    vi.mocked(teamJoin).mockResolvedValue({
+      url: "https://team.example.com",
+      me: { member_id: "me", name: "Bo", team: { id: "t1", name: "Acme" }, spaces: [] },
+    });
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({
+      teams: [{
+        team: { id: "t1", name: "Acme" },
+        library: {
+          state: "ready",
+          team_pages: [{ id: "p1", title: "Announcement", space: null, published_by: null, published_at: null }],
+          spaces: [],
+        },
+      }],
+    });
+    wrap(<JoinSharedDialog onClose={() => undefined} />);
+    await userEvent.click(screen.getByLabelText("Invite link"));
+    await userEvent.paste("https://team.example.com/join#wlt_whole");
+    await screen.findByRole("heading", { name: "Join Acme" });
+    await userEvent.click(screen.getByRole("button", { name: "Join Acme" }));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    const lastToast = toast.mock.calls[toast.mock.calls.length - 1]?.[0] as string;
+    expect(lastToast).toContain("Whole team · 1 page");
+    expect(lastToast).not.toContain("no published pages yet");
+  });
+
+  it("UX-TEAM-MEMBER-4: invalidates the joined-library query after a successful join", async () => {
+    vi.mocked(teamJoin).mockResolvedValue({
+      url: "https://team.example.com",
+      me: { member_id: "me", name: "Dee", team: { id: "t1", name: "Acme" }, spaces: [] },
+    });
+    let libraryReads = 0;
+    vi.mocked(teamJoinedLibrary).mockImplementation(async () => {
+      libraryReads += 1;
+      return libraryReads === 1
+        ? { teams: [] }
+        : { teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", spaces: [{ space: { id: "roadmap", name: "Roadmap", restricted: false }, pages: [{ id: "p1", title: "Launch plan", space: "Roadmap", published_by: null, published_at: null }] }] } }] };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(<QueryClientProvider client={client}>
+      <JoinSharedDialog onClose={() => undefined} />
+      <JoinedTeamLibraryGroups />
+    </QueryClientProvider>);
+    const link = "https://team.example.com/join#wlt_refetch";
+    await userEvent.click(screen.getByLabelText("Invite link"));
+    await userEvent.paste(link);
+    await screen.findByRole("heading", { name: "Join Acme" });
+    await userEvent.click(screen.getByRole("button", { name: "Join Acme" }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY }));
+    expect(await screen.findByRole("button", { name: "Launch plan" })).toBeInTheDocument();
   });
 
   it("puts a team Space beside a personal one of the same name, never into it", async () => {
@@ -236,14 +322,13 @@ describe("ShareDialog share mode", () => {
     expect(screen.queryByRole("button", { name: "‹ Back" })).not.toBeInTheDocument();
   });
 
-  it("hosts the Space for the team and then shows its members", async () => {
-    vi.mocked(listShares).mockResolvedValueOnce([]).mockResolvedValue([hostedShare]);
+  it("creates the team Space before showing its empty page walk", async () => {
     vi.mocked(teamStatus).mockResolvedValue(hostedStatus);
-    vi.mocked(teamHostSpace).mockResolvedValue({ exported: 0, applied: 0, conflicts: 0, skipped: 0 });
+    vi.mocked(teamLibraryCreateSpace).mockResolvedValue({ result: "space", space: { id: "team-space", name: "Product", restricted: false } });
     wrap(<ShareDialog kind="space" target="Product" title="Product" onClose={() => undefined} />);
     await userEvent.click(await screen.findByRole("button", { name: /With Team/ }));
-    await waitFor(() => expect(teamHostSpace).toHaveBeenCalledWith("Product"));
-    expect(await screen.findByRole("radio", { name: "Only some people" }, { timeout: 3000 })).toBeInTheDocument();
+    await waitFor(() => expect(teamLibraryCreateSpace).toHaveBeenCalledWith("Product", false));
+    expect(await screen.findByText("There are no pages in this Space yet.")).toBeInTheDocument();
   });
 });
 

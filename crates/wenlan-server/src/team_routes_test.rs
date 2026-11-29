@@ -8,6 +8,8 @@ use axum::http::Method;
 use wenlan_core::shared_space::{version, SpaceMember};
 use wenlan_types::team::{TeamFileList, TeamSpaceAccess};
 
+#[path = "team_library_rules_test.rs"]
+mod library_rules;
 #[path = "team_member_view_test.rs"]
 mod member_view;
 #[path = "team_legacy_deletion_test.rs"]
@@ -17,6 +19,8 @@ mod team_library_acceptance;
 
 #[path = "team_device_test.rs"]
 mod device_flow;
+#[path = "team_joined_library_test.rs"]
+mod joined_library;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -52,6 +56,12 @@ fn fixture_in(dir: tempfile::TempDir) -> Fixture {
 
 fn fixture_in_profile(dir: tempfile::TempDir, profile: &str) -> Fixture {
     let root = dir.path().join(profile);
+    fixture_at(dir, &root)
+}
+
+/// The fixture's team, settings and hosted Space kept in `root`, for a
+/// test whose routes read them from the data root; `dir` holds the rest.
+fn fixture_at(dir: tempfile::TempDir, root: &std::path::Path) -> Fixture {
     let team_path = root.join(team::TEAM_FILE);
     let settings_path = root.join(shared_space::SETTINGS_FILE);
     let folder = root.join("team-spaces").join("design");
@@ -172,11 +182,47 @@ async fn fixture_with_hosted_mode(mode: HostedMode) -> (Fixture, Arc<wenlan_core
     (fixture, db)
 }
 
-async fn with_daemon(mut fixture: Fixture) -> (Fixture, Arc<wenlan_core::db::MemoryDB>) {
+/// [`fixture_with_hosted_mode`] whose database never loads the embedding
+/// model, for tests that embed nothing: they run with no model cache and
+/// no network.
+async fn fixture_without_embedder(mode: HostedMode) -> (Fixture, Arc<wenlan_core::db::MemoryDB>) {
+    let (mut fixture, db) = with_daemon_db(
+        fixture(),
+        wenlan_core::db::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await;
+    fixture.set_hosted_mode(mode);
+    (fixture, db)
+}
+
+/// [`fixture_without_embedder`] kept in this process's data root, where the
+/// daemon's own routes look for the team. Only for a test run in an
+/// isolated child, whose data root is scratch.
+async fn fixture_in_data_root(mode: HostedMode) -> (Fixture, Arc<wenlan_core::db::MemoryDB>) {
+    let root = wenlan_core::config::data_root();
+    std::fs::create_dir_all(&root).unwrap();
+    let (mut fixture, db) = with_daemon_db(
+        fixture_at(tempfile::tempdir().unwrap(), &root),
+        wenlan_core::db::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await;
+    fixture.set_hosted_mode(mode);
+    (fixture, db)
+}
+
+async fn with_daemon(fixture: Fixture) -> (Fixture, Arc<wenlan_core::db::MemoryDB>) {
+    with_daemon_db(fixture, wenlan_core::db::MemoryEmbeddingRecovery::AtOpen).await
+}
+
+async fn with_daemon_db(
+    mut fixture: Fixture,
+    recovery: wenlan_core::db::MemoryEmbeddingRecovery,
+) -> (Fixture, Arc<wenlan_core::db::MemoryDB>) {
     let db = Arc::new(
-        wenlan_core::db::MemoryDB::new(
+        wenlan_core::db::MemoryDB::new_with_embedding_recovery(
             &fixture.state.team_path.parent().unwrap().join("daemon"),
             Arc::new(wenlan_core::events::NoopEmitter),
+            recovery,
         )
         .await
         .unwrap(),
@@ -191,6 +237,130 @@ async fn with_daemon(mut fixture: Fixture) -> (Fixture, Arc<wenlan_core::db::Mem
         tokio::sync::RwLock::new(state),
     )));
     (fixture, db)
+}
+
+#[tokio::test]
+async fn team_library_draft_builds_cited_memories_and_marks_omitted_sources() {
+    let (_fixture, db) = fixture_with_daemon().await;
+    db.upsert_documents(vec![
+        wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "memory-1".into(),
+            title: "First memory".into(),
+            content: "First source text".into(),
+            confirmed: Some(true),
+            ..Default::default()
+        },
+        wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "memory-2".into(),
+            title: "Second memory".into(),
+            content: "Second source text".into(),
+            confirmed: Some(true),
+            ..Default::default()
+        },
+    ])
+    .await
+    .unwrap();
+    let page = wenlan_core::post_write::create_page_with_floor(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Shareable page".into(),
+            content: "A page with [1] and [2].".into(),
+            summary: None,
+            entity_id: None,
+            space: Some("Design".into()).into(),
+            source_memory_ids: vec!["memory-1".into(), "memory-2".into()],
+            creation_kind: Some("distilled".into()),
+            workspace: Some("Design".into()),
+        },
+        "fixture",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let citations = serde_json::json!([
+        {"occurrence":1,"marker":1,"source_kind":"memory","locator":"wenlan:memory-1@1","score":1.0,"status":"verified","historical":false},
+        {"occurrence":2,"marker":2,"source_kind":"memory","locator":"memory-2@1","score":1.0,"status":"verified","historical":false},
+        {"occurrence":3,"marker":3,"source_kind":"external_url","locator":"https://example.com/source","score":0.0,"status":"unevaluated","historical":false}
+    ])
+    .to_string();
+    db.set_page_citations(&page.id, Some(&citations))
+        .await
+        .unwrap();
+
+    let draft = library::build_draft(
+        &db,
+        wenlan_types::team_library::TeamItemKind::Page,
+        &page.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(draft.item.original.id, page.id);
+    assert_eq!(
+        draft
+            .sources
+            .iter()
+            .map(|source| source.original.id.as_str())
+            .collect::<Vec<_>>(),
+        ["memory-1", "memory-2"]
+    );
+    assert!(draft.omitted_sources);
+    assert_eq!(
+        draft.authorship,
+        Some(wenlan_types::team_library::TeamAuthorship::Ai)
+    );
+}
+
+#[tokio::test]
+async fn team_library_create_space_is_idempotent_for_the_same_group() {
+    let (mut fixture, db) = fixture_with_daemon().await;
+    fixture.set_hosted_mode(HostedMode::Migrated);
+    team::ensure_owner(&fixture.state.team_path, "Owner").unwrap();
+    let host = fixture.state.library.as_ref().unwrap().clone();
+    let first = library::terminal_action(
+        &host,
+        &fixture.state,
+        &db,
+        wenlan_types::team_library::TeamTerminalAction::CreateSpace {
+            name: "Roadmap".into(),
+            restricted: false,
+        },
+    )
+    .await
+    .unwrap();
+    let second = library::terminal_action(
+        &host,
+        &fixture.state,
+        &db,
+        wenlan_types::team_library::TeamTerminalAction::CreateSpace {
+            name: "Roadmap".into(),
+            restricted: false,
+        },
+    )
+    .await
+    .unwrap();
+    let wenlan_types::team_library::TeamTerminalReply::Space { space: first, .. } = first else {
+        panic!("expected first Space");
+    };
+    let wenlan_types::team_library::TeamTerminalReply::Space { space: second, .. } = second else {
+        panic!("expected retry Space");
+    };
+    assert_eq!(first, second);
+    assert!(matches!(
+        library::terminal_action(
+            &host,
+            &fixture.state,
+            &db,
+            wenlan_types::team_library::TeamTerminalAction::CreateSpace {
+                name: "Roadmap".into(),
+                restricted: true,
+            },
+        )
+        .await,
+        Err(wenlan_core::team_library::LibraryError::Conflict(_))
+    ));
 }
 
 async fn create_folder_test_page(
@@ -232,6 +402,7 @@ async fn sync_hosted_test_folder(
             knowledge_path: None,
             member_id: None,
             host: None,
+            rules_edit_proposals: &[],
         },
     )
     .await
@@ -2787,4 +2958,90 @@ async fn a_cloud_wenlan_opens_only_to_its_own_accounts_pass() {
         let (status, _) = me(refused.clone()).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused:?}");
     }
+}
+
+#[tokio::test]
+async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
+    // `wenlan team create-space Roadmap` makes a team-only library Space;
+    // `team invite Bo --access Roadmap` opens it to Bo. Bo's computer syncs
+    // only hosted Spaces, so it must not be in `spaces`, but it must be
+    // listed: before, /me said nothing was open to Bo at all.
+    let mut f = fixture();
+    f.set_hosted_mode(HostedMode::Migrated);
+    let (owner, _) = team::owner_key(&f.state.team_path, "Owner").unwrap();
+    let library = wenlan_core::team_library::Library::new(f.state.team_path.clone(), false);
+    let roadmap = library.create_group(&owner.id, "Roadmap", false).unwrap();
+    let secret = library.create_group(&owner.id, "Secret", true).unwrap();
+    let grant = |space: &str| TeamSpaceAccess {
+        space: space.into(),
+        access: TeamAccess::Write,
+        id: None,
+    };
+    let (bo_member, bo) =
+        team::invite_with_key(&f.state.team_path, "Bo", &[grant("Roadmap")]).unwrap();
+
+    let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let me: wenlan_types::team::TeamMe = serde_json::from_slice(&body).unwrap();
+    assert!(me.spaces.is_empty(), "{me:?}");
+    // Bo joined with the link only: the grant says Write, but writing
+    // needs Google or GitHub sign-in, so Bo is told Read.
+    assert_eq!(
+        me.library_spaces,
+        vec![TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: Some(roadmap.id.clone()),
+        }]
+    );
+    let me_now = || async {
+        let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_slice::<wenlan_types::team::TeamMe>(&body).unwrap()
+    };
+    // Once Bo links an account, the Write grant is theirs to use.
+    team::link_identity(
+        &f.state.team_path,
+        &bo_member.id,
+        team::Identity {
+            issuer: "https://accounts.google.com".into(),
+            subject: "bo-1".into(),
+            email: None,
+            linked_at: "2026-11-25T00:00:00Z".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(me_now().await.library_spaces[0].access, TeamAccess::Write);
+
+    // The library agrees with what /me says Bo can use (the HTTP library
+    // route also migrates hosted Spaces, which needs the host database).
+    let info = library.reader(&bo_member.id, None).unwrap().info();
+    let names: Vec<_> = info
+        .spaces
+        .iter()
+        .map(|group| group.name.as_str())
+        .collect();
+    assert_eq!(names, ["Roadmap"]);
+    assert!(!String::from_utf8_lossy(&body).contains(&secret.id));
+
+    // A member of the whole team reads every unrestricted library Space,
+    // never a restricted one they were not added to; synced hosted Spaces
+    // stay where they were.
+    let (status, body) = call(
+        &f.state,
+        Method::GET,
+        "/team/v1/me",
+        Some(&f.writer.1),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let me: wenlan_types::team::TeamMe = serde_json::from_slice(&body).unwrap();
+    assert!(
+        me.library_spaces
+            .iter()
+            .all(|space| space.space != "Secret"),
+        "{me:?}"
+    );
+    assert!(me.spaces.iter().all(|space| space.id.is_some()), "{me:?}");
 }

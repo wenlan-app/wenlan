@@ -10,6 +10,7 @@ import { teamGroups } from "./TeamPage";
 import { IssuedCode } from "../sharing/TeamMembers";
 import { ScopeProvider, useScopeState } from "./scope";
 import { ScopeSwitcher } from "./ScopeSwitcher";
+import { JoinedTeamLibraryGroups } from "./joinedLibrary";
 import {
   listShares,
   listSpaces,
@@ -22,6 +23,9 @@ import {
   teamNewMemberKey,
   teamRename,
   teamStatus,
+  teamMemberships,
+  teamForgetMembership,
+  teamJoinedLibrary,
   type SharedStatus,
   type TeamMember,
   type TeamStatus,
@@ -46,8 +50,10 @@ vi.mock("../../../lib/tauri", async () => {
     teamUpdateMember: vi.fn(),
     teamSetEveryone: vi.fn(),
     teamRename: vi.fn(),
-    teamHostSpace: vi.fn(),
+    teamMemberships: vi.fn(),
+    teamForgetMembership: vi.fn(),
     stopSharingSpace: vi.fn(),
+    teamJoinedLibrary: vi.fn(),
   };
 });
 vi.mock("../../../lib/confirmAction", () => ({ confirmAction: vi.fn() }));
@@ -82,6 +88,9 @@ beforeEach(async () => {
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   vi.mocked(listSpaces).mockResolvedValue([]);
   vi.mocked(teamStatus).mockRejectedValue(new Error("off"));
+  vi.mocked(teamMemberships).mockResolvedValue([]);
+  vi.mocked(teamForgetMembership).mockResolvedValue();
+  vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [] });
   localStorage.clear();
 });
 afterEach(() => vi.clearAllMocks());
@@ -103,6 +112,13 @@ describe("teamGroups", () => {
     );
     expect(groups.map((group) => [group.hosted, group.team?.name ?? null, group.shares.length])).toEqual([[true, null, 1], [false, "Acme", 2]]);
   });
+
+  it("includes a library-only remembered membership once", () => {
+    const groups = teamGroups([], undefined, [{ url: "https://team.example.com", team: { id: "t1", name: "Acme" }, owner: false }]);
+    expect(groups.map((group) => [group.key, group.team?.id, group.host, group.shares.length])).toEqual([
+      ["team:t1", "t1", "https://team.example.com", 0],
+    ]);
+  });
 });
 
 function Shell() {
@@ -110,6 +126,7 @@ function Shell() {
   return (
     <ScopeProvider value={scope}>
       <ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} />
+      <JoinedTeamLibraryGroups />
       <p data-testid="side">{scope.team?.key ?? "private"}</p>
     </ScopeProvider>
   );
@@ -215,6 +232,55 @@ describe("the team's own things on a member's computer", () => {
     await waitFor(() => expect(screen.getByTestId("side")).toHaveTextContent("private"));
   });
 
+  it("removes the departed team's live library and refreshes membership", async () => {
+    vi.mocked(confirmAction).mockResolvedValue(true);
+    vi.mocked(stopSharingSpace).mockResolvedValue();
+    vi.mocked(teamJoinedLibrary).mockResolvedValueOnce({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [], spaces: [{ space: { id: "s1", name: "Roadmap", restricted: false }, pages: [] }] } }] });
+    wrap(<Shell />);
+    expect(await screen.findByTestId("team-joined-library")).toBeInTheDocument();
+    await userEvent.click(within(await openMenu("Acme")).getByRole("menuitem", { name: "Leave Acme…" }));
+    await waitFor(() => expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument());
+    await waitFor(() => expect(teamJoinedLibrary).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows and leaves a library-only remembered membership", async () => {
+    vi.mocked(listShares).mockResolvedValue([]);
+    vi.mocked(teamMemberships)
+      .mockResolvedValueOnce([{ url: "https://team.example.com", team: { id: "t1", name: "Acme" }, owner: false }])
+      .mockResolvedValueOnce([]);
+    vi.mocked(confirmAction).mockResolvedValue(true);
+    vi.mocked(teamJoinedLibrary)
+      .mockResolvedValueOnce({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [], spaces: [] } }] })
+      .mockResolvedValue({ teams: [] });
+    localStorage.removeItem("wenlan-scope");
+    wrap(<Shell />);
+    const menu = await openMenu("Private");
+    expect(within(menu).getByRole("menuitemradio", { name: "Acme" })).toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Acme" }));
+    await userEvent.click(within(await openMenu("Acme")).getByRole("menuitem", { name: "Leave Acme…" }));
+    await waitFor(() => expect(teamForgetMembership).toHaveBeenCalledWith("https://team.example.com"));
+    await waitFor(() => expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument());
+  });
+
+  it("does not restore a departed team when the old library response resolves after leave", async () => {
+    let resolveOld: (value: Awaited<ReturnType<typeof teamJoinedLibrary>>) => void = () => undefined;
+    const oldResponse = new Promise<Awaited<ReturnType<typeof teamJoinedLibrary>>>((resolve) => { resolveOld = resolve; });
+    vi.mocked(listShares).mockResolvedValue([]);
+    vi.mocked(teamMemberships)
+      .mockResolvedValueOnce([{ url: "https://team.example.com", team: { id: "t1", name: "Acme" }, owner: false }])
+      .mockResolvedValueOnce([]);
+    vi.mocked(confirmAction).mockResolvedValue(true);
+    vi.mocked(teamJoinedLibrary).mockReturnValueOnce(oldResponse);
+    localStorage.removeItem("wenlan-scope");
+    wrap(<Shell />);
+    const menu = await openMenu("Private");
+    await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Acme" }));
+    await userEvent.click(within(await openMenu("Acme")).getByRole("menuitem", { name: "Leave Acme…" }));
+    await waitFor(() => expect(teamForgetMembership).toHaveBeenCalledWith("https://team.example.com"));
+    resolveOld({ teams: [{ team: { id: "t1", name: "Acme" }, library: { state: "ready", team_pages: [], spaces: [] } }] });
+    await waitFor(() => expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument());
+  });
+
   it("stays on the team when leaving is cancelled", async () => {
     vi.mocked(confirmAction).mockResolvedValue(false);
     wrap(<Shell />);
@@ -258,7 +324,7 @@ describe("how each person signs in, in the people box of the owner", () => {
     const box = await peopleBox();
     const tags = Object.fromEntries(["Ben", "Chen Wei", "Dana", "Eli", "Farah"].map((name) => [name, within(row(box, name)).getByTestId("team-member-tag").textContent]));
     expect(tags).toEqual({
-      Ben: "Invite link",
+      Ben: "Invite link · read only",
       "Chen Wei": "Google",
       Dana: "GitHub",
       Eli: "Waiting for you · e•••@studio.io",
@@ -375,7 +441,7 @@ describe("the invite form of the owner", () => {
     expect(account).toBeChecked();
     expect(link).not.toBeChecked();
     expect(within(box).getByText("They sign in with their own account. No key to keep.")).toBeInTheDocument();
-    expect(within(box).getByText("For someone without Google or GitHub. The link is their key.")).toBeInTheDocument();
+    expect(within(box).getByText("For someone without Google or GitHub. The link is their key. They can read, and write once they add Google or GitHub.")).toBeInTheDocument();
     // The form is the box's whole view.
     expect(within(box).queryByText("Amy")).toBeNull();
   });

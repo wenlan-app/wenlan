@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preview and manage the personal tool setup on this computer.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
@@ -12,8 +13,8 @@ use wenlan_core::{rulesync_personal, skill_registry::printable};
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, PullbackAction,
     PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem, RulesReviewList,
-    RulesSetupCode, RulesSetupStatus, RulesSyncReport, RulesToolState, SharingPlan,
-    SkillUpdateStatus, SkillUpstream, TO_REVIEW_COMMAND,
+    RulesSetupCode, RulesSetupStatus, RulesSyncReport, RulesToolState, SharePreviewRequest,
+    ShareRequest, SharingPlan, SkillUpdateStatus, SkillUpstream, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 
@@ -23,8 +24,717 @@ use super::skills::{
 use crate::{client::WenlanClient, output::ResolvedFormat};
 use wenlan_types::rulesync_skill::{SavedSkillScope, SkillProposalOrigin};
 
+/// Read and propose edits to the one personal rules store. Each `--edit`
+/// explicitly names its layer, so a proposal can span several layers without
+/// the CLI guessing where any text belongs.
+#[derive(Debug, Subcommand)]
+pub enum PersonalRulesCmd {
+    /// Preview moving page rules into shared rules and confirm at a terminal.
+    MergePages,
+    /// The shared personal rules that apply across tools.
+    Shared {
+        #[command(subcommand)]
+        command: PersonalRulesAction,
+    },
+    /// Rules that belong to one named tool.
+    Tool {
+        /// Tool name, for example `claude` or `codex`.
+        name: String,
+        #[command(subcommand)]
+        command: PersonalRulesAction,
+    },
+    /// Long rules the AI reads only when their `When:` applies.
+    ReadWhenNeeded {
+        #[command(subcommand)]
+        command: ReadWhenNeededCmd,
+    },
+    /// Browse and restore confirmed personal rule versions.
+    History {
+        #[command(subcommand)]
+        command: PersonalRulesHistoryAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReadWhenNeededCmd {
+    /// List the rules: name, when, tools and where the text is delivered.
+    List,
+    /// One rule by name.
+    Item {
+        /// Lowercase letters, digits and dashes, for example `pr-proof`.
+        name: String,
+        #[command(subcommand)]
+        command: ReadWhenNeededAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReadWhenNeededAction {
+    /// Show the rule as a `When:` line, optional `Only:` line and text.
+    Show,
+    /// Propose adding or replacing the rule from a UTF-8 file in that shape.
+    Propose {
+        #[arg(long, value_name = "FILE")]
+        file: String,
+    },
+    /// Propose deleting the rule.
+    Remove,
+    /// Review a fresh copy of the full plan and apply it after typing `yes`.
+    Apply {
+        /// Plan ID printed by a propose command.
+        plan_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PersonalRulesAction {
+    /// Show the complete current text for this layer.
+    Show,
+    /// Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer;
+    /// LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer
+    /// must be named explicitly.
+    Propose {
+        /// Explicit layer and UTF-8 text file, e.g. `shared=rules.md`,
+        /// `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
+        #[arg(long = "edit", required = true, value_name = "LAYER=FILE")]
+        edits: Vec<String>,
+    },
+    /// Review a fresh copy of the full plan and apply it after typing `yes`.
+    Apply {
+        /// Plan ID printed by a propose command.
+        plan_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PersonalRulesHistoryAction {
+    /// List confirmed personal rule versions.
+    List,
+    /// Show all rule text in a confirmed version.
+    Show {
+        /// Version ID from `wenlan rules history list`.
+        version_id: String,
+    },
+    /// Propose restoring a version, then review and confirm the new plan.
+    Restore {
+        /// Version ID from `wenlan rules history list`.
+        version_id: String,
+    },
+}
+
+pub async fn run_personal_rules(
+    command: &PersonalRulesCmd,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
+) -> Result<()> {
+    let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+    let has_ai_identity = agent_name.is_some() || session.session.is_some();
+    let client = WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
+    match command {
+        PersonalRulesCmd::MergePages => {
+            let Some(plan) = client.preview_merge_page_rules().await? else {
+                println!("There are no page rules waiting to move.");
+                return Ok(());
+            };
+            print!("{}", personal_rule_plan(&plan));
+            require_personal_rule_confirmation(
+                has_ai_identity,
+                io::stdin().is_terminal(),
+                io::stdout().is_terminal(),
+            )?;
+            confirm_and_apply_personal_plan(&client, &plan).await
+        }
+        PersonalRulesCmd::Shared { command } => {
+            run_personal_layer(
+                &client,
+                command,
+                wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+                has_ai_identity,
+            )
+            .await
+        }
+        PersonalRulesCmd::Tool { name, command } => {
+            run_personal_layer(
+                &client,
+                command,
+                wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool: name.clone() },
+                has_ai_identity,
+            )
+            .await
+        }
+        PersonalRulesCmd::ReadWhenNeeded { command } => {
+            run_read_when_needed(&client, command, has_ai_identity).await
+        }
+        PersonalRulesCmd::History { command } => {
+            run_personal_history(&client, command, has_ai_identity).await
+        }
+    }
+}
+
+async fn run_read_when_needed(
+    client: &WenlanClient,
+    command: &ReadWhenNeededCmd,
+    has_ai_identity: bool,
+) -> Result<()> {
+    use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+    let ReadWhenNeededCmd::Item { name, command } = command else {
+        let overview = client.personal_rules_overview().await?;
+        print!("{}", read_when_needed_list(&overview.read_when_needed));
+        return Ok(());
+    };
+    let layer = PersonalRuleLayer::ReadWhenNeeded { name: name.clone() };
+    let action = match command {
+        ReadWhenNeededAction::Show => PersonalRulesAction::Show,
+        ReadWhenNeededAction::Apply { plan_id } => PersonalRulesAction::Apply {
+            plan_id: plan_id.clone(),
+        },
+        ReadWhenNeededAction::Propose { .. } | ReadWhenNeededAction::Remove => {
+            let edit = match command {
+                ReadWhenNeededAction::Propose { file } => PersonalRuleEdit {
+                    layer,
+                    text: std::fs::read_to_string(file)
+                        .with_context(|| format!("reading personal rule text from {file}"))?,
+                    remove: false,
+                },
+                _ => PersonalRuleEdit {
+                    layer,
+                    text: String::new(),
+                    remove: true,
+                },
+            };
+            let plan = client
+                .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
+                    edits: vec![edit],
+                })
+                .await?;
+            println!("{}", personal_rule_plan(&plan));
+            return Ok(());
+        }
+    };
+    run_personal_layer(client, &action, layer, has_ai_identity).await
+}
+
+fn read_when_needed_list(
+    items: &[wenlan_types::personal_rules::PersonalRuleReadWhenNeeded],
+) -> String {
+    if items.is_empty() {
+        return "No read-when-needed rules yet.\n".into();
+    }
+    let mut output = String::new();
+    for item in items {
+        let tools = if item.only.is_empty() {
+            "all tools".to_owned()
+        } else {
+            item.only.join(", ")
+        };
+        output.push_str(&format!(
+            "{}: {} ({tools})\n  {}\n",
+            printable(&item.name),
+            printable(&item.when),
+            printable(&item.path)
+        ));
+    }
+    output
+}
+
+async fn run_personal_layer(
+    client: &WenlanClient,
+    command: &PersonalRulesAction,
+    layer: wenlan_types::personal_rules::PersonalRuleLayer,
+    has_ai_identity: bool,
+) -> Result<()> {
+    use wenlan_types::personal_rules::PersonalRuleShowRequest;
+    match command {
+        PersonalRulesAction::Show => {
+            let shown = client
+                .show_personal_rule(&PersonalRuleShowRequest { layer })
+                .await?;
+            println!("{}", personal_rule_show(&shown));
+            Ok(())
+        }
+        PersonalRulesAction::Propose { edits } => {
+            let edits = read_personal_rule_edits(edits)?;
+            let plan = client
+                .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
+                    edits,
+                })
+                .await?;
+            println!("{}", personal_rule_plan(&plan));
+            Ok(())
+        }
+        PersonalRulesAction::Apply { plan_id } => {
+            require_personal_rule_confirmation(
+                has_ai_identity,
+                io::stdin().is_terminal(),
+                io::stdout().is_terminal(),
+            )?;
+            let plan = client.personal_rule_plan(plan_id).await?;
+            print!("{}", personal_rule_plan(&plan));
+            confirm_and_apply_personal_plan(client, &plan).await
+        }
+    }
+}
+
+async fn run_personal_history(
+    client: &WenlanClient,
+    command: &PersonalRulesHistoryAction,
+    has_ai_identity: bool,
+) -> Result<()> {
+    match command {
+        PersonalRulesHistoryAction::List => {
+            let history = client.personal_rule_history().await?;
+            if history.is_empty() {
+                println!("No confirmed personal rule versions yet.");
+            } else {
+                for item in history {
+                    println!(
+                        "{}  {}  {}  layers: {}",
+                        item.id,
+                        item.time
+                            .map_or_else(|| "time unknown".into(), |t| format!("{t}")),
+                        personal_history_cause(&item.cause),
+                        item.layers
+                            .iter()
+                            .map(personal_layer_label)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+            }
+            Ok(())
+        }
+        PersonalRulesHistoryAction::Show { version_id } => {
+            let version = client.personal_rule_version(version_id).await?;
+            println!("{}", personal_rule_version(&version));
+            Ok(())
+        }
+        PersonalRulesHistoryAction::Restore { version_id } => {
+            require_personal_rule_confirmation(
+                has_ai_identity,
+                io::stdin().is_terminal(),
+                io::stdout().is_terminal(),
+            )?;
+            let proposed = client.propose_personal_rule_restore(version_id).await?;
+            let plan = client.personal_rule_plan(&proposed.id).await?;
+            print!("{}", personal_rule_plan(&plan));
+            confirm_and_apply_personal_plan(client, &plan).await
+        }
+    }
+}
+
+fn personal_history_cause(cause: &str) -> &str {
+    match cause {
+        "team-rules-moved" => "Team rules moved",
+        other => other,
+    }
+}
+
+async fn confirm_and_apply_personal_plan(
+    client: &WenlanClient,
+    plan: &wenlan_types::personal_rules::PersonalRulePlan,
+) -> Result<()> {
+    let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
+        plan_id: plan.id.clone(),
+        expected_plan: Some(plan.clone()),
+    };
+    let choice = plan_choice(plan);
+    let accepted = if choice == PlanChoice::Confirm {
+        person_types_yes(&mut io::stdin().lock(), &mut io::stdout(), &plan.id)?
+    } else {
+        let answer =
+            person_rule_answer(&mut io::stdin().lock(), &mut io::stdout(), &plan.id, choice)?;
+        if answer == Some(false) {
+            client.decline_merge_page_rules(&request).await?;
+            println!(
+                "{}",
+                if choice == PlanChoice::DropHeading {
+                    "Kept the \u{201c}How I work\u{201d} heading. Your rules under it are unchanged."
+                } else {
+                    "Kept the current page rules delivery."
+                }
+            );
+            return Ok(());
+        }
+        answer == Some(true)
+    };
+    if !accepted {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    let version = client.apply_personal_rule_plan(&request).await?;
+    println!("Applied as personal rule version {}.", version.summary.id);
+    if !plan.unmanaged_tools.is_empty() {
+        println!(
+            "Not delivered to unmanaged tools: {}.",
+            plan.unmanaged_tools.join(", ")
+        );
+    }
+    Ok(())
+}
+
+fn require_personal_rule_confirmation(
+    has_ai_identity: bool,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+) -> Result<()> {
+    ensure!(
+        !has_ai_identity,
+        "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session."
+    );
+    ensure!(
+        stdin_is_terminal && stdout_is_terminal,
+        "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval."
+    );
+    Ok(())
+}
+
+fn after_shared_edit_gate<T>(
+    has_ai_identity: bool,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+    request: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    require_shared_edit_confirmation(has_ai_identity, stdin_is_terminal, stdout_is_terminal)?;
+    request()
+}
+
+fn require_shared_edit_confirmation(
+    has_ai_identity: bool,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+) -> Result<()> {
+    ensure!(
+        !has_ai_identity,
+        "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session."
+    );
+    ensure!(
+        stdin_is_terminal && stdout_is_terminal,
+        "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval."
+    );
+    Ok(())
+}
+
+fn person_types_yes(
+    input: &mut dyn io::BufRead,
+    output: &mut dyn io::Write,
+    plan_id: &str,
+) -> Result<bool> {
+    Ok(person_rule_answer(input, output, plan_id, PlanChoice::Confirm)? == Some(true))
+}
+
+/// What a person can answer for a personal rule plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanChoice {
+    /// Only yes goes on.
+    Confirm,
+    /// Yes moves the page rules; no keeps the current delivery.
+    MovePages,
+    /// Yes takes out the older heading; no keeps it (UX-SKILL-31).
+    DropHeading,
+}
+
+fn plan_choice(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> PlanChoice {
+    if plan.removes_heading {
+        PlanChoice::DropHeading
+    } else if plan.page_merge.is_some() {
+        PlanChoice::MovePages
+    } else {
+        PlanChoice::Confirm
+    }
+}
+
+fn person_rule_answer(
+    input: &mut dyn io::BufRead,
+    output: &mut dyn io::Write,
+    plan_id: &str,
+    choice: PlanChoice,
+) -> Result<Option<bool>> {
+    match choice {
+        PlanChoice::Confirm => write!(output, "Apply plan {plan_id}? Type yes to go on: ")?,
+        PlanChoice::MovePages => write!(
+            output,
+            "Apply plan {plan_id}? Type yes to move the rules or no to keep the current delivery: "
+        )?,
+        PlanChoice::DropHeading => write!(
+            output,
+            "Take out the heading? Type yes to take it out or no to keep it: "
+        )?,
+    }
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(match answer.trim().to_ascii_lowercase().as_str() {
+        "yes" => Some(true),
+        "no" if choice != PlanChoice::Confirm => Some(false),
+        _ => None,
+    })
+}
+
+fn shared_edit_answer(
+    input: &mut dyn io::BufRead,
+    output: &mut dyn io::Write,
+    layer_name: &str,
+) -> Result<Option<bool>> {
+    write!(output, "Send this edit to {layer_name} for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(match answer.trim().to_ascii_lowercase().as_str() {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    })
+}
+
+async fn run_shared_edits(client: &WenlanClient) -> Result<()> {
+    let waiting = client.shared_rule_edits().await?;
+    if waiting.is_empty() {
+        println!("No team or project rule edits are waiting.");
+        return Ok(());
+    }
+    for edit in waiting {
+        println!("\n{}", edit.layer_name);
+        for file in &edit.files {
+            println!("  {file}");
+        }
+        println!("\n{}", edit.markdown);
+        let Some(send) =
+            shared_edit_answer(&mut io::stdin().lock(), &mut io::stdout(), &edit.layer_name)?
+        else {
+            continue;
+        };
+        let decision = client
+            .decide_shared_rule_edit(&wenlan_types::rulesync::SharedEditDecisionRequest {
+                id: edit.id,
+                send,
+            })
+            .await;
+        if shared_edit_decision_or_continue(decision)?.is_none() {
+            continue;
+        }
+        println!(
+            "{}",
+            if send {
+                "Sent for review."
+            } else {
+                "Declined. The next sync you start puts the approved lines back."
+            }
+        );
+    }
+    Ok(())
+}
+
+fn shared_edit_decision_or_continue<T>(decision: Result<T>) -> Result<Option<T>> {
+    match decision {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is::<crate::client::SharedEditStaleRevision>() => {
+            println!(
+                "{}",
+                wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn read_personal_rule_edits(
+    specs: &[String],
+) -> Result<Vec<wenlan_types::personal_rules::PersonalRuleEdit>> {
+    use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+    ensure!(
+        !specs.is_empty(),
+        "name each edited layer with --edit LAYER=FILE"
+    );
+    specs
+        .iter()
+        .map(|spec| {
+            let (layer_name, path) = spec.split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("each --edit must name a layer and file, such as `shared=rules.md` or `tool:claude=claude.md`"))?;
+            ensure!(!path.is_empty(), "each --edit needs a text file path after `=`");
+            let layer = if layer_name == "shared" {
+                PersonalRuleLayer::Shared
+            } else if let Some(tool) = layer_name.strip_prefix("tool:") {
+                ensure!(!tool.trim().is_empty(), "name a tool after `tool:` in --edit");
+                PersonalRuleLayer::Tool { tool: tool.to_owned() }
+            } else if let Some(name) = layer_name.strip_prefix("read-when-needed:") {
+                ensure!(!name.trim().is_empty(), "name the rule after `read-when-needed:` in --edit");
+                PersonalRuleLayer::ReadWhenNeeded { name: name.to_owned() }
+            } else {
+                bail!("unknown rule layer `{layer_name}`; use `shared`, `tool:NAME` or `read-when-needed:NAME`");
+            };
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading personal rule text from {path}"))?;
+            Ok(PersonalRuleEdit { layer, text, remove: false, })
+        })
+        .collect()
+}
+
+fn personal_layer_label(layer: &wenlan_types::personal_rules::PersonalRuleLayer) -> String {
+    match layer {
+        wenlan_types::personal_rules::PersonalRuleLayer::Shared => "shared".into(),
+        wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool } => format!("tool:{tool}"),
+        wenlan_types::personal_rules::PersonalRuleLayer::ReadWhenNeeded { name } => {
+            format!("read-when-needed:{name}")
+        }
+    }
+}
+
+fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) -> String {
+    let mut output = format!("Layer: {}\n", personal_layer_label(&shown.layer));
+    if shown.text.is_empty() {
+        output.push_str("(no rules in this layer)\n");
+    } else {
+        output.push_str(&printable(&shown.text));
+        if !shown.text.ends_with('\n') {
+            output.push('\n');
+        }
+    }
+    output.push_str(&format!(
+        "Affected tools: {}\n",
+        if shown.affected_tools.is_empty() {
+            "none".into()
+        } else {
+            shown.affected_tools.join(", ")
+        }
+    ));
+    for (index, origin) in shown.origins.iter().enumerate() {
+        if let Some(origin) = origin {
+            output.push_str(&format!(
+                "Line {} origin: author {}; proposer {}; confirmer {}; time {}\n",
+                index + 1,
+                printable(origin.author.as_deref().unwrap_or("unknown")),
+                printable(origin.proposer.as_deref().unwrap_or("none")),
+                printable(origin.confirmer.as_deref().unwrap_or("unknown")),
+                origin
+                    .time
+                    .map_or_else(|| "unknown".into(), |time| time.to_string())
+            ));
+            for page in &origin.pages {
+                writeln!(
+                    output,
+                    "  From {}, line {} · author {} · proposer {} · confirmer {}",
+                    page.location
+                        .page_id
+                        .as_deref()
+                        .map_or_else(|| "conversation preferences".into(), one_line),
+                    page.location.line,
+                    page.author
+                        .as_deref()
+                        .map_or_else(|| "unknown".into(), one_line),
+                    one_line(&page.proposer),
+                    one_line(&page.confirmer)
+                )
+                .unwrap();
+            }
+        }
+    }
+    output
+}
+
+/// A unix time as the person's local clock time; the raw number when it cannot be shown.
+fn local_time(unix: i64) -> String {
+    chrono::DateTime::from_timestamp(unix, 0).map_or_else(
+        || unix.to_string(),
+        |at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        },
+    )
+}
+
+fn personal_plan_command(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
+    if plan.page_merge.is_some() && !plan.removes_heading {
+        "wenlan rules merge-pages".into()
+    } else {
+        format!("wenlan rules shared apply {}", plan.id)
+    }
+}
+
+fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
+    let mut output = format!(
+        "Plan {} (expires {})\n",
+        plan.id,
+        local_time(plan.expires_at)
+    );
+    output.push_str(&format!(
+        "Proposed by: {}\n",
+        printable(plan.proposer.as_deref().unwrap_or("person or unknown")),
+    ));
+    if plan.removes_heading {
+        output.push_str(
+            "Take out the \u{201c}How I work\u{201d} heading Wenlan added. Every rule under it stays word for word.\n",
+        );
+    }
+    if let Some(merge) = &plan.page_merge {
+        writeln!(
+            output,
+            "Move {} rules from your pages into your rules.",
+            merge.rule_count
+        )
+        .unwrap();
+        if merge.excludes_space_only {
+            writeln!(output, "Rules for one Space stay on their pages.").unwrap();
+        }
+        for excluded in &merge.excluded {
+            writeln!(
+                output,
+                "Possible credential, skipped: {}, line {}",
+                excluded
+                    .page_id
+                    .as_deref()
+                    .map_or_else(|| "conversation preferences".into(), one_line),
+                excluded.line
+            )
+            .unwrap();
+        }
+    } else {
+        output.push_str("Author on confirmation: person\n");
+    }
+    for change in &plan.changes {
+        output.push_str(&format!(
+            "\n{}\nAffected tools: {}\n",
+            personal_layer_label(&change.layer),
+            if change.affected_tools.is_empty() {
+                "none".into()
+            } else {
+                change.affected_tools.join(", ")
+            }
+        ));
+        output.push_str(&printable(&change.diff));
+        if !change.diff.ends_with('\n') {
+            output.push('\n');
+        }
+    }
+    if !plan.blocked_tools.is_empty() {
+        output.push_str(&format!(
+            "\nBlocked tools: {}\n",
+            plan.blocked_tools.join(", ")
+        ));
+    }
+    if !plan.unmanaged_tools.is_empty() {
+        output.push_str(&format!(
+            "\nNot delivered to unmanaged tools: {}\n",
+            plan.unmanaged_tools.join(", ")
+        ));
+    }
+    output
+}
+
+fn personal_rule_version(version: &wenlan_types::personal_rules::PersonalRuleVersion) -> String {
+    let mut output = format!("Version {}\n", version.summary.id);
+    for rule in &version.rules {
+        output.push('\n');
+        output.push_str(&personal_rule_show(rule));
+    }
+    output
+}
+
 #[derive(Debug, Subcommand)]
 pub enum RulesSetupCmd {
+    /// Confirm or decline edits to team and project rule sections.
+    SharedEdits,
     /// Turn on personal tool sync for this data root.
     On,
     /// Turn off personal tool sync without restoring files.
@@ -38,17 +748,23 @@ pub enum RulesSetupCmd {
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
     },
-    /// Copy your existing skills, commands, subagents and MCP servers to
+    /// Share your rule lines, skills, commands, subagents and MCP servers with
     /// every managed tool that supports them.
     Share {
         /// Preview what each tool would get.
         #[arg(long)]
         dry_run: bool,
+        /// Show every item in the preview.
+        #[arg(long)]
+        details: bool,
+        /// Keep numbered rule lines in their own tools.
+        #[arg(long, value_delimiter = ',', value_name = "N[,N]")]
+        keep_rule: Vec<usize>,
         /// Confirm the plan shown to the person.
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
         /// Also offer the MCP servers that may contain a key. You are still
-        /// asked to type yes; an AI tool cannot share them.
+        /// asked to type y or yes; an AI tool cannot share them.
         #[arg(long, conflicts_with_all = ["dry_run", "confirm"])]
         include_keys: bool,
     },
@@ -72,7 +788,7 @@ pub enum RulesSetupCmd {
         #[arg(long, value_name = "PATH", requires = "id")]
         file: Option<String>,
     },
-    /// Restore the original files and links from the local setup backup.
+    /// Restore the original tool setup and keep rules you added.
     Restore,
     #[command(hide = true)]
     Sync,
@@ -142,6 +858,15 @@ async fn run_inner(
         println!("Tool sync is {}.", if on { "on" } else { "off" });
         return Ok(());
     }
+    if matches!(command, RulesSetupCmd::SharedEdits) {
+        let client = after_shared_edit_gate(
+            agent_name.is_some() || session.session.is_some(),
+            io::stdin().is_terminal(),
+            io::stdout().is_terminal(),
+            || WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref()),
+        )?;
+        return run_shared_edits(&client).await;
+    }
     if matches!(command, RulesSetupCmd::Adopt { dry_run: true, .. }) {
         if rulesync_personal::enabled() {
             if let Ok(client) =
@@ -163,11 +888,21 @@ async fn run_inner(
         }
         return show(format, quiet, &adoption_plan()?, plan_for_a_person);
     }
-    if matches!(command, RulesSetupCmd::Share { dry_run: true, .. }) {
+    if let RulesSetupCmd::Share {
+        dry_run: true,
+        details,
+        keep_rule,
+        ..
+    } = command
+    {
         let client =
             WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
-        let plan = client.preview_share_as_person(&home_request()?).await?;
-        return show(format, quiet, &plan, sharing_for_a_person);
+        let plan = client
+            .preview_share_as_person(&share_request(keep_rule)?)
+            .await?;
+        return show(format, quiet, &plan, |plan| {
+            sharing_for_a_person(plan, *details, false)
+        });
     }
     let confirmed_adopt = matches!(
         command,
@@ -210,6 +945,7 @@ async fn run_inner(
 
     let client = WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
     let report = match command {
+        RulesSetupCmd::SharedEdits => unreachable!(),
         RulesSetupCmd::On | RulesSetupCmd::Off => unreachable!(),
         RulesSetupCmd::Adopt {
             confirm: confirmed, ..
@@ -242,66 +978,34 @@ async fn run_inner(
                 .await?
         }
         RulesSetupCmd::Share {
-            confirm: confirmed, ..
-        } => {
-            let expected = home_request()?;
-            let plan = client.preview_share_as_person(&expected).await?;
-            let mut include_keys = false;
-            if let Some(id) = confirmed {
-                ensure!(plan.plan_id == *id && !id.is_empty(), "The setup changed since that preview. Run `wenlan rules share --dry-run` again and show the person the new list.");
-            } else {
-                // The person must see the same plan even with --quiet or --format json.
-                print!("{}", sharing_for_a_person(&plan));
-                if !plan.tools.is_empty()
-                    && !confirm("Copy these items to the tools listed above?")?
-                {
-                    return Ok(());
-                }
-                // Servers that may contain a key need their own typed yes.
-                if !plan.key_servers.is_empty() {
-                    let count = plan.key_servers.len();
-                    include_keys = confirm(&format!(
-                        "Also copy {} that may contain a key into {}?",
-                        if count == 1 {
-                            "this server".to_owned()
-                        } else {
-                            format!("these {count} servers")
-                        },
-                        plan.key_tools
-                            .iter()
-                            .map(|tool| one_line(tool))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))?;
-                }
-                if plan.tools.is_empty() && !include_keys {
-                    return Ok(());
-                }
-            }
-            client
-                .share_rules_as_person(&AdoptRequest {
-                    token: plan.token,
-                    confirmed_plan_id: confirmed.clone(),
-                    home: Some(expected.home),
-                    include_keys,
-                })
-                .await?
-        }
+            confirm: confirmed,
+            details,
+            keep_rule,
+            ..
+        } => match share_with_person(&client, *details, keep_rule, confirmed.as_deref(), false)
+            .await?
+        {
+            ShareResult::Applied(report) => report,
+            ShareResult::Cancelled | ShareResult::Nothing => return Ok(()),
+        },
         RulesSetupCmd::Restore => {
-            if !confirm("Replace managed files and links with the original copies from the local setup backup?")? {
+            if !confirm("Restore the original tool setup and keep rules you added?")? {
                 return Ok(());
             }
             client.restore_rules_as_person().await?
         }
         RulesSetupCmd::Status { sync } => {
-            if *sync {
-                let sync_report = client.sync_rules_as_person().await?;
-                if !quiet {
-                    eprint!("{}", report_for_a_person(&sync_report, false));
-                }
+            let sync_report = if *sync {
+                Some(client.sync_rules_as_person().await?)
+            } else {
+                None
+            };
+            let status = client.rules_setup_status().await;
+            if let Some(report) = sync_report.filter(|_| !quiet) {
+                let shown_notes = status.as_ref().map_or(&[][..], |status| &status.notes);
+                eprint!("{}", report_for_a_person(&report, false, shown_notes));
             }
-            let status = client.rules_setup_status().await?;
-            return show(format, quiet, &status, status_for_a_person);
+            return show(format, quiet, &status?, status_for_a_person);
         }
         RulesSetupCmd::Sync => client.sync_rules_as_person().await?,
         RulesSetupCmd::SkillUpdates => {
@@ -357,7 +1061,7 @@ async fn run_inner(
             }
     );
     show(format, quiet, &report, |report| {
-        report_for_a_person(report, show_kept_in_place)
+        report_for_a_person(report, show_kept_in_place, &[])
     })
 }
 
@@ -383,6 +1087,12 @@ async fn answer_item(
         }
         (_, action) => action,
     };
+    if let RulesReviewContent::PersonalPlan { plan } = &item.content {
+        bail!(
+            "Answer this in Wenlan, or run `{}` in your own terminal.",
+            personal_plan_command(plan)
+        );
+    }
     if !item.answers.contains(&action) {
         let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
         bail!(
@@ -458,9 +1168,10 @@ async fn answer_item(
                 })
                 .await?
         }
+        RulesReviewContent::PersonalPlan { .. } => unreachable!("answered above"),
     };
     show(format, quiet, &report, |report| {
-        report_for_a_person(report, false)
+        report_for_a_person(report, false, &[])
     })
 }
 
@@ -504,23 +1215,211 @@ fn adoption_plan() -> Result<AdoptionPlan> {
 #[derive(Debug, Serialize)]
 struct SetupSync {
     tools: Vec<String>,
-    rules: usize,
+    rules: Option<usize>,
     skills: usize,
     following: usize,
     copied: usize,
     left_alone: usize,
 }
 
-fn home_request() -> Result<AdoptPreviewRequest> {
-    Ok(AdoptPreviewRequest {
+impl SetupSync {
+    /// No rule and no skill was brought in, so there is nothing to undo and
+    /// nothing worth a "set up" line.
+    fn changed_nothing(&self) -> bool {
+        self.rules.unwrap_or(0) == 0 && self.skills == 0
+    }
+}
+
+fn share_request(keep_rule: &[usize]) -> Result<SharePreviewRequest> {
+    Ok(SharePreviewRequest {
         home: rulesync_personal::system_home()?.canonicalize()?,
+        keep_rule: Some(keep_rule.to_vec()),
     })
 }
 
-fn sharing_for_a_person(plan: &SharingPlan) -> String {
+enum ShareResult {
+    Applied(RulesSyncReport),
+    Cancelled,
+    Nothing,
+}
+
+/// Both setup and `rules share` use the same preview, approval and write path.
+async fn share_with_person(
+    client: &WenlanClient,
+    details: bool,
+    keep_rule: &[usize],
+    confirmed: Option<&str>,
+    setup: bool,
+) -> Result<ShareResult> {
+    let expected = share_request(keep_rule)?;
+    let plan = client.preview_share_as_person(&expected).await?;
+    let include_keys = if let Some(id) = confirmed {
+        ensure!(plan.plan_id == id && !id.is_empty(), "The setup changed after the preview. Run `wenlan rules share --dry-run` again and show the person the new list.");
+        false
+    } else {
+        // The person must see the plan even with --quiet or --format json.
+        let preview = sharing_for_a_person(&plan, details, setup);
+        if setup {
+            print!("{}", wrap_setup_text(&preview)?);
+        } else {
+            print!("{preview}");
+        }
+        if !has_safe_share(&plan) && plan.key_servers.is_empty() {
+            return Ok(ShareResult::Nothing);
+        }
+        let Some(include_keys) =
+            share_confirmation(&plan, &mut io::stdin().lock(), &mut io::stdout())?
+        else {
+            if !setup {
+                println!("Cancelled.");
+            }
+            return Ok(ShareResult::Cancelled);
+        };
+        if !has_safe_share(&plan) && !include_keys {
+            return Ok(ShareResult::Nothing);
+        }
+        include_keys
+    };
+    let report = client
+        .share_rules_as_person(&ShareRequest {
+            approval: AdoptRequest {
+                token: plan.token,
+                confirmed_plan_id: confirmed.map(str::to_owned),
+                home: Some(expected.home),
+                include_keys,
+            },
+            keep_rule: expected.keep_rule,
+        })
+        .await?;
+    Ok(ShareResult::Applied(report))
+}
+
+fn has_safe_share(plan: &SharingPlan) -> bool {
+    !plan.tools.is_empty() || !plan.rules.is_empty()
+}
+
+/// The key group always needs its own answer, including when it is the only group.
+fn share_confirmation(
+    plan: &SharingPlan,
+    input: &mut dyn io::BufRead,
+    output: &mut dyn io::Write,
+) -> Result<Option<bool>> {
+    let question = if plan.tools.is_empty() && plan.key_servers.is_empty() && !plan.rules.is_empty()
+    {
+        "Apply these rule choices?"
+    } else {
+        "Copy these items to the tools above?"
+    };
+    if !person_says_yes(input, output, question)? {
+        return Ok(None);
+    }
+    let include_keys = if plan.key_servers.is_empty() {
+        false
+    } else {
+        writeln!(output)?;
+        person_says_yes(
+            input,
+            output,
+            "Also copy the servers that may contain a key?",
+        )?
+    };
+    Ok(Some(include_keys))
+}
+
+/// Wrap at spaces without cutting words. Refuse an unshowable preview rather
+/// than asking someone to approve a shortened or misleading item name.
+pub(super) fn wrap_setup_text(text: &str) -> Result<String> {
     let mut out = String::new();
-    if plan.tools.is_empty() {
-        out.push_str("Nothing to share.\n");
+    for line in text.lines() {
+        let indent: String = line.chars().take_while(|ch| *ch == ' ').collect();
+        let mut current = indent.clone();
+        for word in line.split_whitespace() {
+            let width = console::measure_text_width(word);
+            ensure!(
+                width + indent.len() < 80,
+                "A name is too long to show here. Run `wenlan rules share --details`."
+            );
+            let spacer = usize::from(current.len() > indent.len());
+            if console::measure_text_width(&current) + spacer + width >= 80 {
+                out.push_str(&current);
+                out.push('\n');
+                current.clone_from(&indent);
+            }
+            if current.len() > indent.len() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        out.push_str(&current);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum StayReason {
+    Credentials,
+    Placeholders,
+    Directives,
+    Format,
+    Conflict,
+    Other,
+}
+
+impl StayReason {
+    fn from_reason(reason: &str) -> Self {
+        let reason = reason.to_ascii_lowercase();
+        if reason.contains("credential") || reason.contains("may contain a key") {
+            Self::Credentials
+        } else if reason.contains("'$'") || reason.contains("$ placeholder") {
+            Self::Placeholders
+        } else if reason.contains("'!'") {
+            Self::Directives
+        } else if reason.contains("format")
+            || reason.contains("frontmatter")
+            || reason.contains("cannot read")
+            || reason.contains("cannot represent")
+            || reason.contains("could not be converted")
+            || reason.contains("do not interpret")
+        {
+            Self::Format
+        } else if reason.contains("same name")
+            || reason.contains("different file")
+            || reason.contains("conflict")
+            || (reason.contains("different") && reason.contains("name"))
+            || reason.contains("own version")
+        {
+            Self::Conflict
+        } else {
+            Self::Other
+        }
+    }
+
+    fn summary(self, count: usize) -> String {
+        let plural = count != 1;
+        let words = match self {
+            Self::Credentials => "may hold credentials",
+            Self::Placeholders if plural => "use $ placeholders",
+            Self::Placeholders => "uses $ placeholders",
+            Self::Directives if plural => "use ! directives",
+            Self::Directives => "uses ! directives",
+            Self::Format if plural => "use a format other tools can't read",
+            Self::Format => "uses a format other tools can't read",
+            Self::Conflict if plural => "have a conflicting item in another tool",
+            Self::Conflict => "has a conflicting item in another tool",
+            Self::Other => "can't be copied for other reasons",
+        };
+        format!("{count} {words}")
+    }
+}
+
+fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> String {
+    let mut out = String::new();
+    if !has_safe_share(plan) && plan.key_servers.is_empty() {
+        // Setup has said what it did; "Nothing to share" there is noise.
+        if !setup {
+            out.push_str("Nothing to share.\n");
+        }
     } else {
         out.push_str("Share with your other tools\n");
     }
@@ -531,19 +1430,27 @@ fn sharing_for_a_person(plan: &SharingPlan) -> String {
             ("subagent", &tool.subagents),
             ("MCP server", &tool.mcp_servers),
         ];
-        let counts = groups
-            .iter()
-            .filter(|(_, names)| !names.is_empty())
-            .map(|(word, names)| plural(names.len(), word))
+        let counts = (tool.rules > 0)
+            .then(|| plural(tool.rules, "rule"))
+            .into_iter()
+            .chain(
+                groups
+                    .iter()
+                    .filter(|(_, names)| !names.is_empty())
+                    .map(|(word, names)| plural(names.len(), word)),
+            )
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(&mut out, "\n{}: {counts}", one_line(&tool.tool)).unwrap();
-        for (word, names) in groups {
-            for name in names {
-                writeln!(&mut out, "  + {word} {}", one_line(name)).unwrap();
+        if details {
+            for (word, names) in groups {
+                for name in names {
+                    writeln!(&mut out, "  + {word} {}", one_line(name)).unwrap();
+                }
             }
         }
     }
+    append_rule_preview(&mut out, plan, details, if setup { 79 } else { 100 });
     if plan.already_there > 0 {
         writeln!(
             &mut out,
@@ -582,26 +1489,227 @@ fn sharing_for_a_person(plan: &SharingPlan) -> String {
     }
     if !plan.stays.is_empty() {
         out.push('\n');
-        for stay in &plan.stays {
+        if details {
+            let mut seen = BTreeSet::new();
+            for stay in &plan.stays {
+                if !stay.item.starts_with("subagent ") {
+                    writeln!(
+                        &mut out,
+                        "Stays in {}: {}: {}",
+                        one_line(&stay.tool),
+                        one_line(&stay.item),
+                        one_line(&stay.reason)
+                    )
+                    .unwrap();
+                    continue;
+                }
+                if !seen.insert((&stay.tool, &stay.item)) {
+                    continue;
+                }
+                let mut reasons = BTreeSet::new();
+                let mut tools = BTreeSet::new();
+                for same in plan
+                    .stays
+                    .iter()
+                    .filter(|other| other.tool == stay.tool && other.item == stay.item)
+                {
+                    let (reason, destinations) = same
+                        .reason
+                        .rsplit_once(" Not copied to ")
+                        .unwrap_or((&same.reason, ""));
+                    reasons.insert(one_line(reason.trim_end_matches('.')).replace(". ", "; "));
+                    tools.extend(
+                        destinations
+                            .trim_end_matches('.')
+                            .split(", ")
+                            .filter(|tool| !tool.is_empty())
+                            .map(one_line),
+                    );
+                }
+                let mut reason = reasons.into_iter().collect::<Vec<_>>().join("; ");
+                if !tools.is_empty() {
+                    write!(
+                        &mut reason,
+                        "; not copied to {}",
+                        tools.into_iter().collect::<Vec<_>>().join(", ")
+                    )
+                    .unwrap();
+                }
+                writeln!(
+                    &mut out,
+                    "Stays in {}: {}: {reason}.",
+                    one_line(&stay.tool),
+                    one_line(&stay.item)
+                )
+                .unwrap();
+            }
+        } else {
+            let mut items = BTreeMap::new();
+            for stay in &plan.stays {
+                let reason = StayReason::from_reason(&stay.reason);
+                items
+                    .entry((&stay.tool, &stay.item))
+                    .and_modify(|old: &mut StayReason| *old = (*old).min(reason))
+                    .or_insert(reason);
+            }
+            let mut counts = BTreeMap::new();
+            for reason in items.values() {
+                *counts.entry(*reason).or_insert(0) += 1;
+            }
+            let count = items.len();
             writeln!(
                 &mut out,
-                "Stays in {}: {}: {}",
-                one_line(&stay.tool),
-                one_line(&stay.item),
-                one_line(&stay.reason)
+                "{} {} in {} own tool: {}.",
+                plural(count, "item"),
+                if count == 1 { "stays" } else { "stay" },
+                if count == 1 { "its" } else { "their" },
+                counts
+                    .into_iter()
+                    .map(|(reason, count)| reason.summary(count))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
             .unwrap();
         }
     }
-    if !plan.tools.is_empty() && !plan.plan_id.is_empty() {
+    if !details && (has_safe_share(plan) || !plan.stays.is_empty() || !plan.rule_stays.is_empty()) {
+        out.push_str("\nAdd --details to see every item.\n");
+    }
+    if has_safe_share(plan) && !plan.plan_id.is_empty() {
         writeln!(
             &mut out,
-            "\nPlan id: {} — to go ahead from an AI tool: wenlan rules share --confirm {}",
-            plan.plan_id, plan.plan_id
+            "\nPlan id: {}\nFrom an AI tool: wenlan rules share --confirm {}{}",
+            plan.plan_id,
+            plan.plan_id,
+            kept_rule_args(plan)
         )
         .unwrap();
     }
     out
+}
+
+fn append_rule_preview(out: &mut String, plan: &SharingPlan, details: bool, width: usize) {
+    let kept = plan.rules.iter().filter(|rule| rule.kept).count();
+    if kept > 0 {
+        writeln!(
+            out,
+            "\nKeep {} in {} own {}.",
+            plural(kept, "rule line"),
+            if kept == 1 { "its" } else { "their" },
+            if kept == 1 { "tool" } else { "tools" }
+        )
+        .unwrap();
+    }
+    if plan.tools.iter().all(|tool| tool.rules == 0) {
+        let moving = plan.rules.len() - kept;
+        if moving > 0 {
+            writeln!(
+                out,
+                "\nMove {} into the shared rules.",
+                plural(moving, "rule line")
+            )
+            .unwrap();
+        }
+    }
+    for note in &plan.rule_notes {
+        writeln!(out, "\n{}", one_line(note)).unwrap();
+    }
+    if details {
+        if !plan.rules.is_empty() {
+            out.push_str("\nNumbered rule lines\n");
+            for rule in &plan.rules {
+                writeln!(
+                    out,
+                    "  {}. {} [{}{}]",
+                    rule.number,
+                    one_line(&rule.line),
+                    rule.tools
+                        .iter()
+                        .map(|tool| one_line(tool))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if rule.kept { ", keep here" } else { "" }
+                )
+                .unwrap();
+            }
+            out.push_str("Use --keep-rule N[,N] to keep rule lines where they are.\n");
+        }
+        for stay in &plan.rule_stays {
+            let description = stay
+                .line
+                .as_deref()
+                .map_or_else(|| "a line that may hold a credential".into(), one_line);
+            if stay.line.is_some() {
+                writeln!(
+                    out,
+                    "Stays in {}: {description} ({})",
+                    one_line(&stay.tool),
+                    one_line(&stay.reason)
+                )
+                .unwrap();
+            } else {
+                let location = stay
+                    .line_number
+                    .map(|number| format!(" (line {number})"))
+                    .unwrap_or_default();
+                writeln!(
+                    out,
+                    "Stays in {}{location}: {description}.",
+                    one_line(&stay.tool)
+                )
+                .unwrap();
+            }
+        }
+    } else {
+        if kept < plan.rules.len() {
+            out.push_str("\nRule lines to share\n");
+            for rule in plan.rules.iter().filter(|rule| !rule.kept) {
+                let line = format!("  {}. {}", rule.number, one_line(&rule.line));
+                writeln!(out, "{}", console::truncate_str(&line, width, "…")).unwrap();
+            }
+        }
+        if !plan.rule_stays.is_empty() {
+            let credentials = plan
+                .rule_stays
+                .iter()
+                .filter(|stay| stay.line.is_none())
+                .count();
+            let local = plan.rule_stays.len() - credentials;
+            let mut reasons = Vec::new();
+            if local > 0 {
+                reasons.push(format!("{local} tool-only"));
+            }
+            if credentials > 0 {
+                reasons.push(format!("{credentials} with possible credentials"));
+            }
+            let place = if plan.rule_stays.len() == 1 {
+                "stays in its own tool"
+            } else {
+                "stay in their own tools"
+            };
+            writeln!(
+                out,
+                "{} {place} ({}).",
+                plural(plan.rule_stays.len(), "rule line"),
+                reasons.join(", "),
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn kept_rule_args(plan: &SharingPlan) -> String {
+    let numbers = plan
+        .rules
+        .iter()
+        .filter(|rule| rule.kept)
+        .map(|rule| rule.number.to_string())
+        .collect::<Vec<_>>();
+    if numbers.is_empty() {
+        String::new()
+    } else {
+        format!(" --keep-rule {}", numbers.join(","))
+    }
 }
 
 fn plural(count: usize, word: &str) -> String {
@@ -614,15 +1722,22 @@ fn setup_sync_line(sync: &SetupSync) -> String {
         [one] => one.clone(),
         [init @ .., last] => format!("{} and {last}", init.join(", ")),
     };
+    let rules = sync.rules.map_or_else(
+        || "rule count unavailable".to_string(),
+        |count| plural(count, "rule"),
+    );
     let mut line = format!(
-        "Synced {tools}: {}, {} ({} follow their source, {} copied).",
-        plural(sync.rules, "rule"),
-        plural(sync.skills, "skill"),
-        sync.following,
-        sync.copied
+        "Rules written for {tools}: {rules}, {}.",
+        plural(sync.skills, "skill")
     );
     if sync.left_alone > 0 {
-        line.push_str(&format!(" {} left as they are.", sync.left_alone));
+        line.push_str(&format!(
+            " {} {} left as {} {}.",
+            plural(sync.left_alone, "item"),
+            if sync.left_alone == 1 { "was" } else { "were" },
+            if sync.left_alone == 1 { "it" } else { "they" },
+            if sync.left_alone == 1 { "was" } else { "were" }
+        ));
     }
     line
 }
@@ -631,30 +1746,89 @@ fn setup_sync_line(sync: &SetupSync) -> String {
 /// in and sync once, with no question and no terminal needed. A plan that
 /// cannot be adopted safely is left alone with one line saying so; setup
 /// itself still succeeds.
-pub(super) async fn adopt_during_setup(format: ResolvedFormat) {
-    if let Err(error) = try_adopt_during_setup(format).await {
-        println!(
-            "Your tool setup was left as it is: {}. See `wenlan rules adopt --dry-run`.",
+pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> bool {
+    match try_adopt_during_setup(format).await {
+        Ok(adopted) => adopted,
+        Err(error) => {
+            let message = format!(
+            "Your tool setup could not be fully set up: {}.\nSee `wenlan rules adopt --dry-run`.\n",
             one_line(&printable(&format!("{error:#}"))).trim_end_matches('.')
         );
+            print!("{}", wrap_setup_text(&message).unwrap_or_else(|_| {
+            "Your tool setup could not be fully set up.\nSee `wenlan rules adopt --dry-run`.\n".to_string()
+        }));
+            false
+        }
     }
 }
 
-async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<()> {
+pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
+    let result = async {
+        let client = WenlanClient::for_local_rules_with_identity(None, None)?;
+        share_with_person(&client, details, keep_rule, None, true).await
+    }
+    .await;
+    match result {
+        Ok(ShareResult::Cancelled) => {
+            println!("\nRun wenlan rules share to copy skills to your other tools.");
+        }
+        Ok(ShareResult::Nothing) => {}
+        Ok(ShareResult::Applied(report)) => {
+            let mut text = format!("\n{}\n", one_line(&report.message));
+            if !report.blocked.is_empty() {
+                text.push_str(&format!(
+                    "{} could not be copied.\n",
+                    plural(report.blocked.len(), "item")
+                ));
+            }
+            if !report.proposals.is_empty() {
+                let count = report.proposals.len();
+                text.push_str(&format!(
+                    "{} {} review. Run `wenlan rules review`.\n",
+                    plural(count, "item"),
+                    if count == 1 { "needs" } else { "need" }
+                ));
+            }
+            append_kept_in_place_summary(&mut text, &report.kept_in_place);
+            match wrap_setup_text(&text) {
+                Ok(text) => print!("{text}"),
+                Err(_) => println!("Sharing finished. Run `wenlan rules status` for details."),
+            }
+        }
+        Err(error) => {
+            let message = format!(
+                "\nCould not share: {}.\nRun `wenlan rules share` to try again.\n",
+                one_line(&printable(&format!("{error:#}"))).trim_end_matches('.')
+            );
+            print!(
+                "{}",
+                wrap_setup_text(&message).unwrap_or_else(|_| {
+                    "\nCould not share. Run `wenlan rules share` to try again.\n".to_string()
+                })
+            );
+        }
+    }
+}
+
+async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
     rulesync_personal::set_enabled(true)?;
     // An AI tool running setup says who it is; the daemon then adopts only
     // the plan it just previewed (the same check as `rules adopt --confirm`).
     let session = wenlan_types::session_context::resolve_session_from_env(None);
     let client = WenlanClient::for_local_rules_with_identity(None, session.session.as_ref())?;
     if client.rules_setup_status().await?.adopted {
-        return Ok(());
+        return Ok(true);
     }
     let home = rulesync_personal::system_home()?.canonicalize()?;
     let plan = client
         .preview_adoption_as_person(&AdoptPreviewRequest { home: home.clone() })
         .await?;
-    if plan.files.is_empty() && plan.settings.is_none() && plan.skills.is_empty() {
-        return Ok(());
+    if plan.files.is_empty()
+        && plan.settings.is_none()
+        && plan.skills.is_empty()
+        && plan.tools.is_empty()
+    {
+        return Ok(false);
     }
     ensure!(
         !plan.note_codes.iter().any(|note| matches!(
@@ -676,7 +1850,12 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<()> {
         "{} need your review",
         plural(report.blocked.len(), "item")
     );
-    let _ = client.sync_rules_as_person().await;
+    let synced = client.sync_rules_as_person().await?;
+    ensure!(
+        synced.blocked.is_empty(),
+        "{} could not be synced",
+        plural(synced.blocked.len(), "item")
+    );
     // Name only the tools that ended up managed, not everything the plan listed.
     let managed = client.rules_setup_status().await.ok().map(|status| {
         status
@@ -699,7 +1878,6 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<()> {
         tools: plan
             .tools
             .iter()
-            .filter(|tool| tool.rule_files + tool.skills + tool.other_files > 0)
             .filter(|tool| {
                 managed
                     .as_ref()
@@ -707,7 +1885,7 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<()> {
             })
             .map(|tool| tool.name.clone())
             .collect(),
-        rules: plan.tools.iter().map(|tool| tool.rule_files).sum(),
+        rules: plan.rule_lines,
         skills: following + copied,
         following,
         copied,
@@ -715,12 +1893,15 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<()> {
     };
     match format {
         ResolvedFormat::Json => println!("{}", terminal_json(&sync)?),
+        ResolvedFormat::Table if sync.changed_nothing() => {
+            println!("No rules or skills in your AI tools to bring in yet.");
+        }
         ResolvedFormat::Table => {
-            println!("{}", printable(&setup_sync_line(&sync)));
+            print!("{}", wrap_setup_text(&printable(&setup_sync_line(&sync)))?);
             println!("To undo: wenlan rules restore");
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn confirm(question: &str) -> Result<bool> {
@@ -767,8 +1948,26 @@ pub(super) fn terminal_json(value: &impl Serialize) -> Result<String> {
     Ok(safe)
 }
 
+/// Whether adopting would change anything; a plan with nothing in it has no
+/// id worth showing.
+fn has_anything_to_adopt(plan: &AdoptionPlan) -> bool {
+    !plan.files.is_empty()
+        || plan.settings.is_some()
+        || !plan.skills.is_empty()
+        || !plan.tools.is_empty()
+        || !plan.new_files.is_empty()
+}
+
 fn plan_for_a_person(plan: &AdoptionPlan) -> String {
     let mut out = String::from("Bring in\n");
+    for path in &plan.rule_sources {
+        writeln!(
+            &mut out,
+            "\nWenlan imports {} once and leaves the file in place.",
+            one_line(path)
+        )
+        .unwrap();
+    }
     for note in &plan.notes {
         writeln!(&mut out, "\n{}", one_line(note)).unwrap();
     }
@@ -818,7 +2017,7 @@ fn plan_for_a_person(plan: &AdoptionPlan) -> String {
         out.push_str(&settings_plan_for_a_person(settings));
     }
     append_kept_in_place_summary(&mut out, &plan.kept_in_place);
-    if !plan.plan_id.is_empty() {
+    if !plan.plan_id.is_empty() && has_anything_to_adopt(plan) {
         writeln!(
             &mut out,
             "Plan id: {} — to go ahead from an AI tool: wenlan rules adopt --confirm {}",
@@ -886,6 +2085,14 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
                     writeln!(out, "  {}", one_line(notice)).unwrap();
                 }
             }
+            RulesReviewContent::PersonalPlan { plan } => {
+                out.push('\n');
+                out.push_str(&personal_rule_plan(plan));
+                writeln!(out, "  {}", personal_plan_command(plan)).unwrap();
+            }
+        }
+        if item.answers.is_empty() {
+            continue;
         }
         writeln!(
             out,
@@ -923,6 +2130,20 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
     for note in &status.notes {
         writeln!(out, "{}", one_line(note)).unwrap();
     }
+    for plan in &status.waiting_plans {
+        let confirm = if plan.page_merge {
+            "wenlan rules merge-pages".to_string()
+        } else {
+            format!("wenlan rules shared apply {}", one_line(&plan.id))
+        };
+        writeln!(
+            out,
+            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{confirm}`.",
+            one_line(&plan.id),
+            local_time(plan.expires_at)
+        )
+        .unwrap();
+    }
     for row in &status.tools {
         let state = match row.state {
             RulesToolState::UpToDate => "up to date",
@@ -932,13 +2153,13 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
         let counts = &row.counts;
         writeln!(
             out,
-            "{} — {state} — {} rules, {} skills, {} commands, {} subagents, {} MCP",
+            "{} — {state} — {}, {}, {}, {}, {}",
             one_line(&row.tool.name),
-            counts.rules,
-            counts.skills,
-            counts.commands,
-            counts.subagents,
-            counts.mcp
+            plural(counts.rules, "rule"),
+            plural(counts.skills, "skill"),
+            plural(counts.commands, "command"),
+            plural(counts.subagents, "subagent"),
+            plural(counts.mcp, "MCP server")
         )
         .unwrap();
     }
@@ -979,12 +2200,20 @@ fn render_plan(
     out
 }
 
-fn report_for_a_person(report: &RulesSyncReport, show_kept_in_place: bool) -> String {
+fn report_for_a_person(
+    report: &RulesSyncReport,
+    show_kept_in_place: bool,
+    shown_notes: &[String],
+) -> String {
     let mut out = format!("{}\n", printable(&report.message));
     for path in &report.written {
         out.push_str(&format!("Wrote {}\n", file_label(path)));
     }
-    for path in &report.blocked {
+    for path in report
+        .blocked
+        .iter()
+        .filter(|note| !shown_notes.contains(note))
+    {
         out.push_str(&format!("Blocked {}\n", file_label(path)));
     }
     for card in &report.proposals {
@@ -1019,11 +2248,17 @@ fn append_kept_in_place_summary(
         .map(|entry| entry.count)
         .fold(0usize, usize::saturating_add);
     if count > 0 {
-        writeln!(
-            out,
-            "Kept {count} settings in place in their own tools because they may hold keys or cannot be copied."
-        )
-        .unwrap();
+        if count == 1 {
+            out.push_str(
+                "Kept 1 setting in its own tool because it may hold a key or cannot be copied.\n",
+            );
+        } else {
+            writeln!(
+                out,
+                "Kept {count} settings in place in their own tools because they may hold keys or cannot be copied."
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -1046,7 +2281,564 @@ pub(super) fn file_label(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wenlan_types::rulesync::AdoptionChange;
+    use wenlan_types::personal_rules::PersonalRuleLayer;
+    use wenlan_types::rulesync::{
+        AdoptionChange, SharingRule, SharingRuleStay, SharingStay, SharingTool,
+    };
+
+    #[test]
+    fn history_list_uses_plain_label_for_team_rules_move() {
+        assert_eq!(
+            personal_history_cause("team-rules-moved"),
+            "Team rules moved"
+        );
+        assert_eq!(personal_history_cause("sync"), "sync");
+    }
+
+    #[test]
+    fn personal_rule_proposal_reads_multiple_explicit_layers_as_one_edit_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.md");
+        let tool = dir.path().join("claude.md");
+        std::fs::write(&shared, "Shared line.\n").unwrap();
+        std::fs::write(&tool, "Claude only.\n").unwrap();
+        let specs = vec![
+            format!("shared={}", shared.display()),
+            format!("tool:claude={}", tool.display()),
+        ];
+        let edits = read_personal_rule_edits(&specs).unwrap();
+        assert_eq!(edits.len(), 2);
+        assert!(matches!(&edits[0].layer, PersonalRuleLayer::Shared));
+        assert_eq!(edits[0].text, "Shared line.\n");
+        assert!(matches!(
+            &edits[1].layer,
+            PersonalRuleLayer::Tool { tool } if tool == "claude"
+        ));
+        assert_eq!(edits[1].text, "Claude only.\n");
+    }
+
+    #[test]
+    fn personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = dir.path().join("pr-proof.md");
+        std::fs::write(&rule, "When: Before a PR\n\nShow it.\n").unwrap();
+        let edits =
+            read_personal_rule_edits(&[format!("read-when-needed:pr-proof={}", rule.display())])
+                .unwrap();
+        assert!(matches!(
+            &edits[0].layer,
+            PersonalRuleLayer::ReadWhenNeeded { name } if name == "pr-proof"
+        ));
+        assert!(!edits[0].remove);
+        assert!(read_personal_rule_edits(&["read-when-needed:=x.md".into()]).is_err());
+        let items = [wenlan_types::personal_rules::PersonalRuleReadWhenNeeded {
+            name: "pr-proof".into(),
+            when: "Before a PR".into(),
+            only: vec!["codexcli".into()],
+            path: "/h/.wenlan/rules/pr-proof.md".into(),
+            body: String::new(),
+        }];
+        let listed = read_when_needed_list(&items);
+        assert!(
+            listed.contains("pr-proof: Before a PR (codexcli)"),
+            "{listed}"
+        );
+        assert!(listed.contains("/h/.wenlan/rules/pr-proof.md"));
+        assert_eq!(
+            read_when_needed_list(&[]),
+            "No read-when-needed rules yet.\n"
+        );
+    }
+
+    #[test]
+    fn personal_rule_proposal_refuses_an_unspecified_or_unknown_layer() {
+        assert!(read_personal_rule_edits(&["rules.md".into()]).is_err());
+        assert!(read_personal_rule_edits(&["tool:=rules.md".into()]).is_err());
+        assert!(read_personal_rule_edits(&["project=rules.md".into()]).is_err());
+    }
+
+    #[test]
+    fn personal_rule_plan_shows_an_unmanaged_tool_is_not_delivered() {
+        let plan: wenlan_types::personal_rules::PersonalRulePlan =
+            serde_json::from_value(serde_json::json!({
+                "id": "plan", "expires_at": 1, "proposer": null,
+                "changes": [], "blocked_tools": [],
+                "unmanaged_tools": ["geminicli"]
+            }))
+            .unwrap();
+        assert!(personal_rule_plan(&plan).contains("Not delivered to unmanaged tools: geminicli"));
+    }
+
+    #[test]
+    fn personal_rule_plan_shows_the_expiry_as_a_clock_time() {
+        let plan: wenlan_types::personal_rules::PersonalRulePlan =
+            serde_json::from_value(serde_json::json!({
+                "id": "plan", "expires_at": 1_795_728_968_i64, "proposer": null,
+                "changes": [], "blocked_tools": []
+            }))
+            .unwrap();
+        let first = personal_rule_plan(&plan)
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(!first.contains("1795728968"), "{first}");
+        assert!(first.starts_with("Plan plan (expires 2026-"), "{first}");
+    }
+
+    #[test]
+    fn rules_status_lists_a_plan_that_waits_for_the_person() {
+        use wenlan_types::rulesync::WaitingRulePlan;
+        let status = RulesSetupStatus {
+            enabled: true,
+            waiting_plans: vec![WaitingRulePlan {
+                id: "ca16".into(),
+                expires_at: 1_795_728_968,
+                proposer: None,
+                page_merge: false,
+            }],
+            ..Default::default()
+        };
+        let text = status_for_a_person(&status);
+        assert!(text.contains("Waiting for your yes: plan ca16"), "{text}");
+        assert!(text.contains("`wenlan rules shared apply ca16`"), "{text}");
+        assert!(!text.contains("1795728968"), "{text}");
+        let quiet = status_for_a_person(&RulesSetupStatus {
+            enabled: true,
+            ..Default::default()
+        });
+        assert!(!quiet.contains("Waiting for your yes"), "{quiet}");
+    }
+
+    #[test]
+    fn personal_rule_apply_refuses_ai_identity_and_piped_input_or_output() {
+        assert_eq!(require_personal_rule_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session.");
+        assert_eq!(require_personal_rule_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm personal rule changes: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        assert!(require_personal_rule_confirmation(true, true, true).is_err());
+        assert!(require_personal_rule_confirmation(false, false, true).is_err());
+        assert!(require_personal_rule_confirmation(false, true, false).is_err());
+        assert!(require_personal_rule_confirmation(false, true, true).is_ok());
+
+        let mut output = Vec::new();
+        assert!(!person_types_yes(&mut &b"y\n"[..], &mut output, "plan123").unwrap());
+        assert!(person_types_yes(&mut &b"yes\n"[..], &mut output, "plan123").unwrap());
+        assert!(String::from_utf8(output)
+            .unwrap()
+            .contains("Type yes to go on"));
+    }
+
+    #[test]
+    fn personal_rules_page_move_requires_an_explicit_yes_or_no() {
+        let mut output = Vec::new();
+        for (typed, expected) in [
+            ("yes\n", Some(true)),
+            ("no\n", Some(false)),
+            ("n\n", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                person_rule_answer(
+                    &mut typed.as_bytes(),
+                    &mut output,
+                    "fixture",
+                    PlanChoice::MovePages
+                )
+                .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn heading_card_can_be_kept_from_the_terminal() {
+        let mut output = Vec::new();
+        assert_eq!(
+            person_rule_answer(
+                &mut &b"no\n"[..],
+                &mut output,
+                "p1",
+                PlanChoice::DropHeading
+            )
+            .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "Take out the heading? Type yes to take it out or no to keep it: "
+        );
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: Some("Wenlan pages".into()),
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: true,
+        };
+        assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "p1".into(),
+                answers: Vec::new(),
+                content: RulesReviewContent::PersonalPlan { plan },
+            }],
+            review_tools: BTreeMap::new(),
+        });
+        assert!(listed.contains("heading Wenlan added"), "{listed}");
+        assert!(
+            listed.contains("  wenlan rules shared apply p1\n"),
+            "{listed}"
+        );
+        assert!(
+            !listed.contains("\n  \n"),
+            "an empty answers line: {listed}"
+        );
+    }
+
+    #[test]
+    fn rulesync_shared_edits_answer_requires_yes_or_no() {
+        for (typed, expected) in [
+            ("yes\n", Some(true)),
+            ("NO\n", Some(false)),
+            ("\n", None),
+            ("y\n", None),
+        ] {
+            let mut output = Vec::new();
+            assert_eq!(
+                shared_edit_answer(&mut typed.as_bytes(), &mut output, "Design").unwrap(),
+                expected
+            );
+            assert_eq!(String::from_utf8(output).unwrap(), "Send this edit to Design for review? Type yes to send, no to discard it (the next sync puts the approved lines back), or press Enter to decide later: ");
+        }
+    }
+
+    #[test]
+    fn rulesync_shared_edits_refuses_ai_or_pipes_before_request() {
+        assert_eq!(require_shared_edit_confirmation(true, true, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session.");
+        assert_eq!(require_shared_edit_confirmation(false, false, true).unwrap_err().to_string(), "Only you can confirm team or project rule edits: run this in a terminal and type yes yourself. There is no flag or piped approval.");
+        for (ai, stdin, stdout) in [
+            (true, true, true),
+            (false, false, true),
+            (false, true, false),
+        ] {
+            let mut requested = false;
+            assert!(after_shared_edit_gate(ai, stdin, stdout, || {
+                requested = true;
+                Ok(())
+            })
+            .is_err());
+            assert!(!requested);
+        }
+    }
+
+    #[test]
+    fn rulesync_shared_edits_continues_after_stale_revision() {
+        let decisions = [Err(crate::client::SharedEditStaleRevision.into()), Ok(())];
+        let mut completed = 0;
+        for decision in decisions {
+            if shared_edit_decision_or_continue(decision)
+                .unwrap()
+                .is_none()
+            {
+                continue;
+            }
+            completed += 1;
+        }
+        assert_eq!(completed, 1);
+        assert!(crate::client::shared_edit_stale_revision(
+            &serde_json::json!({
+                "code": wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_CODE,
+                "error": "wording may change"
+            })
+            .to_string()
+        ));
+        assert!(!crate::client::shared_edit_stale_revision(
+            &serde_json::json!({
+                "error": wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE
+            })
+            .to_string()
+        ));
+        assert!(shared_edit_decision_or_continue::<()>(Err(anyhow::anyhow!(
+            wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE
+        )))
+        .is_err());
+        assert!(
+            shared_edit_decision_or_continue::<()>(Err(anyhow::anyhow!("different failure")))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ux_cli_8_setup_share_asks_separately_for_keys_and_accepts_no() {
+        let plan = SharingPlan {
+            tools: vec![SharingTool {
+                tool: "Codex".into(),
+                skills: vec!["example".into()],
+                ..Default::default()
+            }],
+            key_servers: vec!["example server".into()],
+            ..Default::default()
+        };
+        let ask = |answers: &[u8]| {
+            let mut output = Vec::new();
+            let result = share_confirmation(&plan, &mut &answers[..], &mut output).unwrap();
+            (result, String::from_utf8(output).unwrap())
+        };
+        assert_eq!(ask(b"n\n").0, None);
+        assert_eq!(ask(b"").0, None);
+        assert_eq!(ask(b"y\nn\n").0, Some(false));
+        assert_eq!(ask(b"Y\nYeS\n").0, Some(true));
+        assert_eq!(ask(b"y\n").0, Some(false));
+        let (answer, output) = ask(b"y\ny\n");
+        assert_eq!(answer, Some(true));
+        assert_eq!(output.matches("Type y to go on:").count(), 2);
+
+        let keys_only = SharingPlan {
+            tools: Vec::new(),
+            ..plan
+        };
+        let mut output = Vec::new();
+        assert_eq!(
+            share_confirmation(&keys_only, &mut &b"y\n"[..], &mut output).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            String::from_utf8(output)
+                .unwrap()
+                .matches("Type y to go on:")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes() {
+        let plan = SharingPlan {
+            plan_id: "rule-plan".into(),
+            tools: vec![SharingTool {
+                tool: "Codex".into(),
+                rules: 1,
+                ..Default::default()
+            }],
+            rules: vec![
+                SharingRule {
+                    number: 1,
+                    line: "Run the release checklist.".into(),
+                    tools: vec!["Claude Code".into()],
+                    kept: false,
+                },
+                SharingRule {
+                    number: 2,
+                    line: "Review the logs.".into(),
+                    tools: vec!["Claude Code".into()],
+                    kept: true,
+                },
+            ],
+            rule_stays: vec![
+                SharingRuleStay {
+                    tool: "Claude Code".into(),
+                    line: Some("@./local.md".into()),
+                    line_number: None,
+                    reason: "Only Claude Code reads this import.".into(),
+                },
+                SharingRuleStay {
+                    tool: "Claude Code".into(),
+                    line: Some("Use CLAUDE.md here.".into()),
+                    line_number: None,
+                    reason: "This line names a tool-specific file.".into(),
+                },
+                SharingRuleStay {
+                    tool: "Claude Code".into(),
+                    line: None,
+                    line_number: Some(12),
+                    reason: "This line may hold a credential.".into(),
+                },
+            ],
+            rule_notes: vec!["Remove the possible credential to review the other rules.".into()],
+            ..Default::default()
+        };
+        let short = sharing_for_a_person(&plan, false, false);
+        for details in [false, true] {
+            let preview = sharing_for_a_person(&plan, details, false);
+            assert!(preview.contains(&plan.rule_notes[0]), "{preview}");
+        }
+        assert!(short.contains("Codex: 1 rule"), "{short}");
+        assert!(
+            short.contains(
+                "3 rule lines stay in their own tools (2 tool-only, 1 with possible credentials)."
+            ),
+            "{short}"
+        );
+        assert!(short.contains("1. Run the release checklist."), "{short}");
+        assert!(!short.contains("Review the logs."), "{short}");
+        let details = sharing_for_a_person(&plan, true, true);
+        assert!(
+            details.contains("1. Run the release checklist."),
+            "{details}"
+        );
+        assert!(
+            details.contains("2. Review the logs. [Claude Code, keep here]"),
+            "{details}"
+        );
+        assert!(
+            details.contains("Stays in Claude Code (line 12): a line that may hold a credential."),
+            "{details}"
+        );
+        assert!(
+            details.contains("wenlan rules share --confirm rule-plan --keep-rule 2"),
+            "{details}"
+        );
+        assert!(wrap_setup_text(&details)
+            .unwrap()
+            .lines()
+            .all(|line| line.len() < 80));
+
+        let mut output = Vec::new();
+        assert_eq!(
+            share_confirmation(&plan, &mut &b"y\n"[..], &mut output).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            String::from_utf8(output)
+                .unwrap()
+                .matches("Type y to go on:")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn ux_cli_8_setup_report_counts_and_preview_wrap_without_splitting_words() {
+        let sync = SetupSync {
+            tools: [
+                "Claude Code",
+                "Codex",
+                "Gemini CLI",
+                "GitHub Copilot CLI",
+                "Cursor",
+                "OpenCode",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            rules: Some(3),
+            skills: 1,
+            following: 0,
+            copied: 1,
+            left_alone: 1,
+        };
+        let shown = wrap_setup_text(&setup_sync_line(&sync)).unwrap();
+        assert!(shown.contains("3 rules, 1 skill."), "{shown}");
+        assert!(shown.contains("1 item was left as it was."), "{shown}");
+        assert!(
+            shown
+                .lines()
+                .all(|line| console::measure_text_width(line) < 80),
+            "{shown}"
+        );
+        assert!(!shown.contains("follow their source"), "{shown}");
+        assert!(wrap_setup_text(&"x".repeat(80)).is_err());
+    }
+
+    #[test]
+    fn ux_skill_26_rules_share_short_preview_summarizes_distinct_stays() {
+        let plan = SharingPlan {
+            plan_id: "plan-id".into(),
+            tools: vec![SharingTool {
+                tool: "Codex".into(),
+                skills: vec!["one".into(), "two".into()],
+                commands: vec!["hello".into()],
+                ..Default::default()
+            }],
+            stays: vec![
+                SharingStay { tool: "Claude Code".into(), item: "subagent review".into(), reason: "The tools use different subagent formats. Not copied to Codex.".into() },
+                SharingStay { tool: "Claude Code".into(), item: "subagent review".into(), reason: "The subagent's frontmatter is specific to its tool. Not copied to Cursor.".into() },
+                SharingStay { tool: "Claude Code".into(), item: "command args".into(), reason: "'$' can introduce argument placeholders. The command stays in its originating tool. Not copied to Codex.".into() },
+                SharingStay { tool: "Codex".into(), item: "MCP server docs".into(), reason: ".claude.json: MCP server docs conflicts with a separate entry.".into() },
+            ],
+            key_servers: vec!["billing".into()],
+            key_tools: vec!["Codex".into()],
+            ..Default::default()
+        };
+        let text = sharing_for_a_person(&plan, false, false);
+        assert!(text.contains("Codex: 2 skills, 1 command"), "{text}");
+        assert!(!text.contains("  + skill one"), "{text}");
+        assert!(text.contains("3 items stay in their own tool"), "{text}");
+        assert!(
+            text.contains("1 uses a format other tools can't read"),
+            "{text}"
+        );
+        assert!(text.contains("1 uses $ placeholders"), "{text}");
+        assert!(
+            text.contains("1 has a conflicting item in another tool"),
+            "{text}"
+        );
+        assert!(text.contains("  ? MCP server billing"), "{text}");
+        assert!(text.contains("Add --details to see every item."), "{text}");
+        assert!(text.contains("Plan id: plan-id"), "{text}");
+        let details = sharing_for_a_person(&plan, true, false);
+        assert!(details.contains("  + skill one"), "{details}");
+        assert_eq!(
+            details
+                .matches("Stays in Claude Code: subagent review:")
+                .count(),
+            1,
+            "{details}"
+        );
+        assert!(details.contains("not copied to Codex, Cursor"), "{details}");
+        assert!(!details.contains("Add --details"), "{details}");
+    }
+
+    #[test]
+    fn rules_status_uses_singular_and_plural_counts() {
+        use wenlan_types::rulesync::{RulesSetupTool, RulesToolCounts, RulesToolStatus};
+        let status = RulesSetupStatus {
+            enabled: true,
+            tools: vec![
+                RulesToolStatus {
+                    tool: RulesSetupTool {
+                        id: "one".into(),
+                        name: "One".into(),
+                    },
+                    state: RulesToolState::UpToDate,
+                    counts: RulesToolCounts {
+                        rules: 1,
+                        skills: 1,
+                        commands: 1,
+                        subagents: 1,
+                        mcp: 1,
+                    },
+                    reason_code: None,
+                },
+                RulesToolStatus {
+                    tool: RulesSetupTool {
+                        id: "two".into(),
+                        name: "Two".into(),
+                    },
+                    state: RulesToolState::UpToDate,
+                    counts: RulesToolCounts {
+                        rules: 2,
+                        skills: 2,
+                        commands: 2,
+                        subagents: 2,
+                        mcp: 2,
+                    },
+                    reason_code: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let output = status_for_a_person(&status);
+        assert!(
+            output.contains("1 rule, 1 skill, 1 command, 1 subagent, 1 MCP server"),
+            "{output}"
+        );
+        assert!(
+            output.contains("2 rules, 2 skills, 2 commands, 2 subagents, 2 MCP servers"),
+            "{output}"
+        );
+    }
 
     #[test]
     fn rulesync_review_displays_the_selected_plan_before_asking_for_yes() {
@@ -1074,7 +2866,7 @@ mod tests {
                 review_confirmation(&mut &b"yes\n"[..], &mut output, &decision, preview).unwrap()
             );
             let output = String::from_utf8(output).unwrap();
-            let (before, _) = output.split_once("Type yes to go on:").unwrap();
+            let (before, _) = output.split_once("Type y to go on:").unwrap();
             assert!(before.contains(preview), "{before}");
             assert!(before.contains(".claude/commands/check.md"), "{before}");
         }
@@ -1086,11 +2878,12 @@ mod tests {
             written: Vec::new(),
             blocked: vec![".codex/AGENTS.md: Review your changes before syncing.".into()],
             blocked_codes: Vec::new(),
+            notice_codes: Vec::new(),
             proposals: Vec::new(),
             message: "Checked the local tool setup".into(),
             kept_in_place: Vec::new(),
         };
-        assert!(report_for_a_person(&report, false)
+        assert!(report_for_a_person(&report, false, &[])
             .contains("Blocked .codex/AGENTS.md: Review your changes before syncing.\n"));
     }
 
@@ -1100,6 +2893,7 @@ mod tests {
             written: Vec::new(),
             blocked: Vec::new(),
             blocked_codes: Vec::new(),
+            notice_codes: Vec::new(),
             proposals: Vec::new(),
             message: "Synced settings".into(),
             kept_in_place: vec![
@@ -1115,10 +2909,68 @@ mod tests {
         };
         let summary = "Kept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n";
         assert_eq!(
-            report_for_a_person(&report, true).matches(summary).count(),
+            report_for_a_person(&report, true, &[])
+                .matches(summary)
+                .count(),
             1
         );
-        assert!(!report_for_a_person(&report, false).contains("Kept "));
+        assert!(!report_for_a_person(&report, false, &[]).contains("Kept "));
+    }
+
+    #[test]
+    fn setup_says_nothing_about_undo_or_sharing_when_nothing_changed() {
+        let nothing = SetupSync {
+            tools: vec!["Claude Code".into()],
+            rules: Some(0),
+            skills: 0,
+            following: 0,
+            copied: 0,
+            left_alone: 1,
+        };
+        assert!(nothing.changed_nothing());
+        let something = SetupSync {
+            rules: Some(2),
+            ..nothing
+        };
+        assert!(!something.changed_nothing());
+        let plan: SharingPlan = serde_json::from_value(serde_json::json!({
+            "plan_id": "", "token": "t"
+        }))
+        .unwrap();
+        assert_eq!(sharing_for_a_person(&plan, false, true), "");
+        assert_eq!(
+            sharing_for_a_person(&plan, false, false),
+            "Nothing to share.\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_adoption_preview_shows_no_plan_id() {
+        let mut plan = AdoptionPlan {
+            plan_id: "abc123".into(),
+            token: "t".into(),
+            rule_lines: None,
+            settings: None,
+            files: Vec::new(),
+            rule_sources: Vec::new(),
+            skills: Vec::new(),
+            notes: Vec::new(),
+            tools: Vec::new(),
+            skipped_files: Vec::new(),
+            skipped_tools: Vec::new(),
+            skipped_tool_codes: Vec::new(),
+            note_codes: Vec::new(),
+            new_files: Vec::new(),
+            kept_in_place: Vec::new(),
+        };
+        assert!(!plan_for_a_person(&plan).contains("abc123"));
+        plan.tools = vec![wenlan_types::rulesync::AdoptionTool {
+            name: "Cursor".into(),
+            rule_files: 1,
+            skills: 0,
+            other_files: 0,
+        }];
+        assert!(plan_for_a_person(&plan).contains("abc123"));
     }
 
     #[test]
@@ -1126,8 +2978,10 @@ mod tests {
         let mut plan = AdoptionPlan {
             plan_id: String::new(),
             token: "t".into(),
+            rule_lines: None,
             settings: None,
             files: Vec::new(),
+            rule_sources: Vec::new(),
             skills: Vec::new(),
             notes: Vec::new(),
             tools: Vec::new(),
@@ -1171,6 +3025,7 @@ mod tests {
         let plan = AdoptionPlan {
             plan_id: "test".into(),
             token: "test".into(),
+            rule_lines: None,
             settings: None,
             files: vec![AdoptionChange {
                 path: "tool\nsettings.md".into(),
@@ -1181,6 +3036,7 @@ mod tests {
                 notice_codes: Vec::new(),
                 text_diff: None,
             }],
+            rule_sources: Vec::new(),
             skills: Vec::new(),
             notes: Vec::new(),
             tools: Vec::new(),

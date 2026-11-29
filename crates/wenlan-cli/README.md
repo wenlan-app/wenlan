@@ -195,12 +195,12 @@ wenlan spaces move scratch career
 
 **`wenlan team`**
 
-Run a team server (add members, share Spaces) or join one with a join code.
+Run a team server (invite people, share Spaces) or join one with an invite link.
 
 ```bash
 wenlan team status
-wenlan team add Ana --access Work --access Notes:read --url https://wenlan.example.com
-wenlan team join "https://wenlan.example.com#wlt_…" --server-space Work
+wenlan team invite Ana --access Work --access Notes:read --url https://wenlan.example.com
+wenlan team join "https://wenlan.example.com/join#wlt_…"
 ```
 
 ### Setup
@@ -364,6 +364,8 @@ Options:
 - `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
 - `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
 - `-y, --yes`: Skip confirmation prompts where possible.
+- `--details`: Show the full Codex hooks preview and share details.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
 - `--config-only`: Write the settings only: connect no AI tool and ask nothing.
 
 ### `wenlan init`
@@ -498,6 +500,206 @@ Read and save working rules for a Space, or manage your personal AI-tool setup.
 wenlan rules [OPTIONS] [COMMAND]
 ```
 
+#### `wenlan rules merge-pages`
+
+Preview moving page rules into shared rules and confirm at a terminal.
+
+```text
+wenlan rules merge-pages [OPTIONS]
+```
+
+#### `wenlan rules shared`
+
+The shared personal rules that apply across tools.
+
+```text
+wenlan rules shared [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules shared show`
+
+Show the complete current text for this layer.
+
+```text
+wenlan rules shared show [OPTIONS]
+```
+
+##### `wenlan rules shared propose`
+
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
+
+```text
+wenlan rules shared propose [OPTIONS] --edit <LAYER=FILE>
+```
+
+Options:
+
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
+
+##### `wenlan rules shared apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules shared apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules tool`
+
+Rules that belong to one named tool.
+
+```text
+wenlan rules tool [OPTIONS] <NAME> <COMMAND>
+```
+
+Arguments:
+
+- `<NAME>`: Tool name, for example `claude` or `codex`.
+
+##### `wenlan rules tool show`
+
+Show the complete current text for this layer.
+
+```text
+wenlan rules tool <NAME> show [OPTIONS]
+```
+
+##### `wenlan rules tool propose`
+
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
+
+```text
+wenlan rules tool <NAME> propose [OPTIONS] --edit <LAYER=FILE>
+```
+
+Options:
+
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
+
+##### `wenlan rules tool apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules tool <NAME> apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules read-when-needed`
+
+Long rules the AI reads only when their `When:` applies.
+
+```text
+wenlan rules read-when-needed [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules read-when-needed list`
+
+List the rules: name, when, tools and where the text is delivered.
+
+```text
+wenlan rules read-when-needed list [OPTIONS]
+```
+
+##### `wenlan rules read-when-needed item`
+
+One rule by name.
+
+```text
+wenlan rules read-when-needed item [OPTIONS] <NAME> <COMMAND>
+```
+
+Arguments:
+
+- `<NAME>`: Lowercase letters, digits and dashes, for example `pr-proof`.
+
+###### `wenlan rules read-when-needed item show`
+
+Show the rule as a `When:` line, optional `Only:` line and text.
+
+```text
+wenlan rules read-when-needed item <NAME> show [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item propose`
+
+Propose adding or replacing the rule from a UTF-8 file in that shape.
+
+```text
+wenlan rules read-when-needed item <NAME> propose [OPTIONS] --file <FILE>
+```
+
+Options:
+
+- `--file <FILE>`
+
+###### `wenlan rules read-when-needed item remove`
+
+Propose deleting the rule.
+
+```text
+wenlan rules read-when-needed item <NAME> remove [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules read-when-needed item <NAME> apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules history`
+
+Browse and restore confirmed personal rule versions.
+
+```text
+wenlan rules history [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules history list`
+
+List confirmed personal rule versions.
+
+```text
+wenlan rules history list [OPTIONS]
+```
+
+##### `wenlan rules history show`
+
+Show all rule text in a confirmed version.
+
+```text
+wenlan rules history show [OPTIONS] <VERSION_ID>
+```
+
+Arguments:
+
+- `<VERSION_ID>`: Version ID from `wenlan rules history list`.
+
+##### `wenlan rules history restore`
+
+Propose restoring a version, then review and confirm the new plan.
+
+```text
+wenlan rules history restore [OPTIONS] <VERSION_ID>
+```
+
+Arguments:
+
+- `<VERSION_ID>`: Version ID from `wenlan rules history list`.
+
 #### `wenlan rules add`
 
 Save a rule your AI tools follow from now on (what an AI tool does with add_rule).
@@ -526,6 +728,14 @@ wenlan rules remove [OPTIONS] <ID>
 Arguments:
 
 - `<ID>`: The rule's id, as `wenlan rules` prints it.
+
+#### `wenlan rules shared-edits`
+
+Confirm or decline edits to team and project rule sections.
+
+```text
+wenlan rules shared-edits [OPTIONS]
+```
 
 #### `wenlan rules on`
 
@@ -558,7 +768,7 @@ Options:
 
 #### `wenlan rules share`
 
-Copy your existing skills, commands, subagents and MCP servers to every managed tool that supports them.
+Share your rule lines, skills, commands, subagents and MCP servers with every managed tool that supports them.
 
 ```text
 wenlan rules share [OPTIONS]
@@ -567,8 +777,10 @@ wenlan rules share [OPTIONS]
 Options:
 
 - `--dry-run`: Preview what each tool would get.
+- `--details`: Show every item in the preview.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools.
 - `--confirm <CONFIRM>`: Confirm the plan shown to the person.
-- `--include-keys`: Also offer the MCP servers that may contain a key. You are still asked to type yes; an AI tool cannot share them.
+- `--include-keys`: Also offer the MCP servers that may contain a key. You are still asked to type y or yes; an AI tool cannot share them.
 
 #### `wenlan rules status`
 
@@ -603,7 +815,7 @@ Options:
 
 #### `wenlan rules restore`
 
-Restore the original files and links from the local setup backup.
+Restore the original tool setup and keep rules you added.
 
 ```text
 wenlan rules restore [OPTIONS]
@@ -765,7 +977,14 @@ Arguments:
 
 ### `wenlan team`
 
-Work with a team: start one here, invite people, or join with an invite link (start, share, invite, join, status, leave, update, remove, new-key, stop).
+Work with a team: start one here, invite people, or join with an invite link.
+
+Publication commands:
+  draft         Prepare a private publication draft.
+  publish       Review and publish a personal item.
+  withdraw      Withdraw a team item and its revisions.
+  create-space  Create a team Space for published pages.
+  grant         Set a member's team-library access.
 
 ```text
 wenlan team [OPTIONS] <COMMAND>
@@ -971,7 +1190,7 @@ Options:
 
 #### `wenlan team join`
 
-Join a team with an invite link: every Space open to you is synced to this computer, and Spaces opened to you later follow.
+Join a team with an invite link: its published pages show in the Wenlan app right away, read live from the team. Older shared Spaces open to you are synced to this computer.
 
 ```text
 wenlan team join [OPTIONS] <INVITE LINK>
@@ -1026,6 +1245,55 @@ Arguments:
 Options:
 
 - `--team <TEAM>`: The team's name or its server's address. Not needed when this computer is on one team.
+
+#### `wenlan team rules`
+
+Review the team-wide Rules and each Space's Rules this team host keeps.
+
+```text
+wenlan team rules [OPTIONS] <COMMAND>
+```
+
+##### `wenlan team rules proposals`
+
+List the changes to the team's Rules waiting for review.
+
+```text
+wenlan team rules proposals [OPTIONS] [COMMAND]
+```
+
+###### `wenlan team rules proposals decide`
+
+Show one change, then accept or reject it after you type yes.
+
+```text
+wenlan team rules proposals decide [OPTIONS] <--accept|--reject> <ID>
+```
+
+Arguments:
+
+- `<ID>`: The change's ID, from `wenlan team rules proposals`.
+
+Options:
+
+- `--accept`: Make this text the Space's Rules.
+- `--reject`: Keep the current Rules and record the refusal.
+
+##### `wenlan team rules propose`
+
+Propose new text for a Rules page this team host keeps.
+
+```text
+wenlan team rules propose [OPTIONS] --space <NAME> <FILE>
+```
+
+Arguments:
+
+- `<FILE>`: A Markdown file with the whole new Rules text.
+
+Options:
+
+- `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide Rules.
 
 ### `wenlan login`
 
@@ -1322,7 +1590,7 @@ Options:
 
 #### `wenlan sources save`
 
-Save one document read elsewhere (an email, a Notion or Drive page, a Slack thread, an article) with its link, so notes cite the original. Text comes from --file or stdin. Saving the same link again replaces the saved copy; Wenlan does not re-fetch the original.
+Save one document read elsewhere (an email, a Notion or Drive page, a Slack thread, an article) with its link, so pages cite the original. Text comes from --file or stdin. Saving the same link again replaces the saved copy; Wenlan does not re-fetch the original.
 
 ```text
 wenlan sources save [OPTIONS] --url <URL> --title <TITLE>
@@ -1454,7 +1722,7 @@ Options:
 
 - `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
 - `--folder <FOLDER>`: Folder inside the repository for the pages. Default: wiki.
-- `--daily <HOUR|off>`: Bring the wiki up to date by itself every day after this local hour (0-23), or `off`.
+- `--daily <HOUR|off>`: Bring the pages up to date by itself every day after this local hour (0-23), or `off`.
 - `--agent <AGENT>`: The AI tool the daily run starts. Default: claude. Possible values: `claude`, `codex`, `cursor`, `copilot`.
 - `--on-github`: Run the daily update on GitHub Actions instead of this computer: the next publish adds the workflow to the pull request.
 - `--confirm-repo <OWNER/NAME>`: The repository pull requests go to (`owner/name` on GitHub, else the remote URL). Needed when it is not yours and GitHub does not let you push to it.
@@ -1519,7 +1787,7 @@ Options:
 
 #### `wenlan repo rules-team`
 
-Include one team Rules layer in future wiki pull requests, or turn it off.
+Include one team Rules layer in future page pull requests, or turn it off.
 
 ```text
 wenlan repo rules-team [OPTIONS] <TEAM>
@@ -1564,7 +1832,7 @@ Arguments:
 
 #### `wenlan repo refresh`
 
-Check the wiki folder of this checkout against the code: fix line numbers that moved and have an AI tool rewrite pages whose code changed. Works without Wenlan running; the GitHub Actions workflow runs it.
+Check the pages folder of this checkout against the code: fix line numbers that moved and have an AI tool rewrite pages whose code changed. Works without Wenlan running; the GitHub Actions workflow runs it.
 
 ```text
 wenlan repo refresh [OPTIONS]

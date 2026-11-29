@@ -323,15 +323,23 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/rules/setup/adopt/preview"),
         (Method::Post, "/api/rules/setup/share"),
         (Method::Post, "/api/rules/setup/share/preview"),
+        (Method::Post, "/api/rules/personal/apply"),
         (Method::Post, "/api/rules/setup/restore"),
         (Method::Post, "/api/rules/setup/skill-updates"),
         (Method::Post, "/api/rules/setup/sync"),
+        (Method::Get, "/api/rules/setup/shared-edits"),
+        (Method::Post, "/api/rules/setup/shared-edits/decide"),
         (Method::Get, "/api/rules/setup/review"),
         (Method::Post, "/api/rules/setup/review"),
         (Method::Post, "/api/rules/setup/review/dismiss-update"),
         (Method::Post, "/api/rules/setup/review/preview"),
         (Method::Post, "/api/rules/setup/settings/preview"),
         (Method::Post, "/api/team/library/terminal"),
+        (Method::Get, "/api/team/joined/library"),
+        (Method::Get, "/api/team/library/draft"),
+        (Method::Get, "/api/team/library/spaces"),
+        (Method::Post, "/api/team/rules/proposals"),
+        (Method::Post, "/api/team/rules/propose"),
         (Method::Post, "/api/rules/setup/settings/apply"),
         (Method::Post, "/api/rules/setup/checkout"),
         (Method::Post, "/api/skills/registry/save"),
@@ -343,8 +351,16 @@ pub async fn global_routes_enforce_scope_contracts() {
         } else {
             HttpMethod::POST
         };
-        let body = (uri == "/api/team/library/terminal")
-            .then(|| serde_json::json!({"action":"withdraw","item_id":"fixture"}));
+        let body = match uri {
+            "/api/team/library/terminal" => {
+                Some(serde_json::json!({"action":"withdraw","item_id":"fixture"}))
+            }
+            "/api/rules/personal/apply" => Some(serde_json::json!({"plan_id":"fixture"})),
+            "/api/team/rules/propose" => {
+                Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))
+            }
+            _ => None,
+        };
         let baseline = response_parts(
             fixture
                 .send(http_method.clone(), uri, body.clone(), None)
@@ -364,6 +380,128 @@ pub async fn global_routes_enforce_scope_contracts() {
         .await;
         assert_eq!(selected, baseline, "Global route honored Space: {uri}");
         executed.push((method, uri));
+    }
+    // A member's joined-team page read is person-only too: without the local
+    // person key it refuses before contacting any team, whatever Space is sent.
+    {
+        let uri = "/api/team/joined/missing-team/pages/missing-page";
+        let baseline = response_parts(fixture.send(HttpMethod::GET, uri, None, None).await).await;
+        assert!(
+            baseline.0.is_client_error(),
+            "joined team page ran without the person's key: {}",
+            baseline.0
+        );
+        let selected = response_parts(
+            fixture
+                .send(HttpMethod::GET, uri, None, Some("missing-space"))
+                .await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        executed.push((Method::Get, "/api/team/joined/{team_id}/pages/{page_id}"));
+    }
+    // The team host's Rules decision is person-only: without the local
+    // person key it refuses before reading any Rules, whatever Space is sent.
+    {
+        let uri = "/api/team/rules/proposals/missing-proposal/decision";
+        let body = Some(serde_json::json!({"accept": false}));
+        let baseline = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, body.clone(), None)
+                .await,
+        )
+        .await;
+        assert!(
+            baseline.0.is_client_error(),
+            "team Rules decision ran without the person's key: {}",
+            baseline.0
+        );
+        let selected = response_parts(
+            fixture
+                .send(HttpMethod::POST, uri, body, Some("missing-space"))
+                .await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        executed.push((Method::Post, "/api/team/rules/proposals/{id}/decision"));
+    }
+    // Local personal-rule reads and proposals do not pick a Space. Use an
+    // empty proposal and missing ids so these probes never change any rules.
+    for (method, uri, catalog_path, body) in [
+        (
+            Method::Post,
+            "/api/rules/personal/show",
+            "/api/rules/personal/show",
+            Some(serde_json::json!({"layer":{"kind":"shared"}})),
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/propose",
+            "/api/rules/personal/propose",
+            Some(serde_json::json!({"edits":[]})),
+        ),
+        (
+            Method::Get,
+            "/api/rules/personal/merge-pages",
+            "/api/rules/personal/merge-pages",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/merge-pages",
+            "/api/rules/personal/merge-pages",
+            Some(serde_json::json!({"plan_id":"missing"})),
+        ),
+        (
+            Method::Get,
+            "/api/rules/personal/plan/missing",
+            "/api/rules/personal/plan/{id}",
+            None,
+        ),
+        (
+            Method::Get,
+            "/api/rules/personal/history",
+            "/api/rules/personal/history",
+            None,
+        ),
+        (
+            Method::Get,
+            "/api/rules/personal/overview",
+            "/api/rules/personal/overview",
+            None,
+        ),
+        (
+            Method::Get,
+            "/api/rules/personal/history/missing",
+            "/api/rules/personal/history/{id}",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/history/missing/propose",
+            "/api/rules/personal/history/{id}/propose",
+            Some(serde_json::json!({})),
+        ),
+    ] {
+        let http_method = if method == Method::Get {
+            HttpMethod::GET
+        } else {
+            HttpMethod::POST
+        };
+        let baseline = response_parts(
+            fixture
+                .send(http_method.clone(), uri, body.clone(), None)
+                .await,
+        )
+        .await;
+        let selected = response_parts(
+            fixture
+                .send(http_method, uri, body, Some("missing-space"))
+                .await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        executed.push((method, catalog_path));
     }
     zotero_collections_ignore_space(&fixture).await;
     executed.push((Method::Get, "/api/zotero/collections"));

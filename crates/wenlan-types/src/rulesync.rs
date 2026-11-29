@@ -12,6 +12,27 @@ pub const SYNC_COMMAND: &str = "wenlan rules status --sync";
 pub const TO_REVIEW_COMMAND: &str = "wenlan rules review";
 pub const RESTORE_COMMAND: &str = "wenlan rules restore";
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedEditWaiting {
+    pub id: String,
+    pub layer_name: String,
+    pub files: Vec<String>,
+    pub markdown: String,
+    pub first_seen: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedEditDecisionRequest {
+    pub id: String,
+    pub send: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum SharedEditDecision {
+    Send { proposal: String },
+    Decline,
+}
+
 /// Localizable setup diagnostics. Legacy terminal copy is carried separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,6 +40,14 @@ pub enum RulesSetupCode {
     ScopeEdit,
     CompetingRules,
     UnverifiedRule,
+    /// A read-when-needed rule's file was edited by hand.
+    ReadWhenNeededEdit,
+    /// A rules file Wenlan delivered was removed outside Wenlan. The card's
+    /// answers are `revert` (put it back) and `tool_only` (keep it removed).
+    RuleFileRemoved,
+    /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
+    /// the link and its target alone until a regular file is back.
+    RuleFileLinked,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -65,7 +94,6 @@ pub enum RulesSetupCode {
     OfflineInventory,
     AddTools,
     CodexScript,
-    SharedUntouched,
     PersonalImportNotes,
     IgnoreUnsupported,
     GitRule,
@@ -92,10 +120,13 @@ pub enum RulesSetupCode {
     PersonalPreviewFailed,
     RuleEncoding,
     SharedRuleChanged,
+    SharedRulePending,
+    SharedRuleNeedsConfirm,
+    SharedRuleRejected,
+    MixedRuleLayers,
     RuleCompareFailed,
     MetadataChanged,
     SkillUnmanaged,
-    SkillDuplicate,
     SkillDestinationExists,
     DestinationPermissions,
     SkillMasterMissing,
@@ -141,7 +172,14 @@ pub struct AdoptionPlan {
     pub plan_id: String,
     /// Binds approval to the exact files seen by the preview.
     pub token: String,
+    /// Nonempty lines in the shared rules once, plus each tool's own overlay.
+    /// Absent when the daemon predates this count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_lines: Option<usize>,
     pub files: Vec<AdoptionChange>,
+    /// Display paths of the referenced rule files found during this preview.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SettingsPlan>,
     #[serde(default)]
@@ -280,6 +318,23 @@ pub struct AdoptRequest {
     pub include_keys: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharePreviewRequest {
+    pub home: std::path::PathBuf,
+    /// An empty list includes rule lines with no opt-outs. An omitted field
+    /// keeps the item-only preview for clients that cannot display rule lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_rule: Option<Vec<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareRequest {
+    #[serde(flatten)]
+    pub approval: AdoptRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_rule: Option<Vec<usize>>,
+}
+
 /// What `wenlan rules share` would copy into the other managed tools.
 /// Approval binds to `token`; an AI session confirms with `plan_id`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +347,13 @@ pub struct SharingPlan {
     /// Items that stay where they are, one plain reason each.
     #[serde(default)]
     pub stays: Vec<SharingStay>,
+    /// Numbered rule lines, including any the person chose to keep in place.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<SharingRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_stays: Vec<SharingRuleStay>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_notes: Vec<String>,
     /// Copies another tool already has with the same content.
     #[serde(default)]
     pub already_there: usize,
@@ -308,6 +370,8 @@ pub struct SharingPlan {
 pub struct SharingTool {
     pub tool: String,
     #[serde(default)]
+    pub rules: usize,
+    #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
     pub commands: Vec<String>,
@@ -315,6 +379,26 @@ pub struct SharingTool {
     pub subagents: Vec<String>,
     #[serde(default)]
     pub mcp_servers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingRule {
+    pub number: usize,
+    pub line: String,
+    pub tools: Vec<String>,
+    pub kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingRuleStay {
+    pub tool: String,
+    /// Omitted for a possible credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// One-based position of a possible credential in the live file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_number: Option<usize>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +415,8 @@ pub struct RulesSyncReport {
     pub blocked: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_codes: Vec<RulesSetupNotice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notice_codes: Vec<RulesSetupNotice>,
     /// Settings intentionally left in their native tool during sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_in_place: Vec<KeptInPlace>,
@@ -397,9 +483,31 @@ pub struct RulesSetupStatus {
     pub last_checked_at: Option<i64>,
     #[serde(default)]
     pub tools: Vec<RulesToolStatus>,
-    /// Plain lines about shared servers Wenlan left as they are.
+    /// Plain notices about local rules and settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// Show the one-time notice for setups upgraded from source following.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rule_import_finished: bool,
+    /// Rule plans that wait for the person's yes (`proposals` above is a
+    /// different thing: edits found in a tool's own files).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_plans: Vec<WaitingRulePlan>,
+}
+
+/// One rule plan waiting for the person to confirm it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingRulePlan {
+    pub id: String,
+    /// Unix time in seconds after which the plan must be made again.
+    pub expires_at: i64,
+    /// The AI tool that proposed it, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposer: Option<String>,
+    /// True for the one-time move of page rules, confirmed with
+    /// `wenlan rules merge-pages`; other plans use `rules shared apply`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_merge: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,6 +522,10 @@ pub struct RulesToolStatus {
     pub tool: RulesSetupTool,
     pub state: RulesToolState,
     pub counts: RulesToolCounts,
+    /// Why the tool needs review when no answer alone explains it, such as a
+    /// delivered rules file removed outside Wenlan or replaced with a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<RulesSetupCode>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,10 +563,21 @@ pub struct RulesReviewItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RulesReviewContent {
-    ToolEdit { card: PullbackCard },
-    SkillProposal { proposal: SkillProposal },
-    SkillUpdate { update: AdoptedSkillUpdate },
-    Settings { plan: SettingsPlan },
+    ToolEdit {
+        card: PullbackCard,
+    },
+    SkillProposal {
+        proposal: SkillProposal,
+    },
+    SkillUpdate {
+        update: AdoptedSkillUpdate,
+    },
+    Settings {
+        plan: SettingsPlan,
+    },
+    PersonalPlan {
+        plan: crate::personal_rules::PersonalRulePlan,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -510,3 +633,6 @@ pub struct ProjectTeamRulesRequest {
 pub struct SharedRulesProposalRequest {
     pub markdown: String,
 }
+/// A confirmed shared edit is based on a superseded approved revision.
+pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
+pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";

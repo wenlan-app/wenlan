@@ -15,6 +15,7 @@ export type View =
   | { readonly kind: "import"; readonly fromFirstUse?: boolean; readonly fromHome?: boolean }
   | { readonly kind: "memory"; readonly sourceId: string }
   | { readonly kind: "page"; readonly pageId: string; readonly mode?: "read" | "edit"; readonly inventoryScope?: WikiInventoryScope; readonly projectionIssue?: PageProjectionIssue }
+  | { readonly kind: "team-page"; readonly teamId: string; readonly pageId: string }
   | {
     readonly kind: "page-draft";
     readonly draftId?: string;
@@ -76,6 +77,8 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
       return "graph";
     case "entity":
       return "entities";
+    // A joined team's pages are listed under Spaces and open from there.
+    case "team-page":
     case "space":
     case "spaces":
       return "spaces";

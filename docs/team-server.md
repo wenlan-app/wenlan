@@ -10,9 +10,13 @@ Bo's Wenlan app  ──┼── team listener ──┤   (its own routes stay 
 Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
 ```
 
-- **Desktop app members** keep their own copy of the Space. Every ~30 seconds
-  their Wenlan takes the team's new page versions from the server and sends
-  their own. It works offline and catches up later.
+- **Legacy shared-Space members** keep a local copy. Every ~30 seconds their
+  Wenlan exchanges page versions with the server; it works offline and catches
+  up later. This is the old writable-copy workflow.
+- **Team-library members** read published pages live from the team server. They
+  see those pages in their app right after joining; they do not wait for a sync
+  loop or keep a writable copy locally. The library is read-only for pages;
+  Rules proposals still go through their separate route.
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").
@@ -36,27 +40,35 @@ It serves only:
 | `GET /team/v1/me` | who the key belongs to and their Spaces |
 | `/team/v1/admin…` | the owner only (403 for anyone else): the team's people, name, invites and new Spaces, for an owner who manages a server nobody sits at from their own computer |
 | `GET /team/v1/spaces/{space}/files`, `…/file?path=` | the Space's page versions |
-| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | the member's own new version |
+| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals still go through |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
 
 Every request except `/health`, `/join` and signing in needs a member key
 (`Authorization: Bearer <key>`) or, in a browser, a signed-in session.
-A member can only see the Spaces given to them, can only send versions
-written as themselves, and cannot send anything to a Space they may only
-read. The daemon's own routes (settings, other Spaces, memories, shutdown)
-are never served on the team listener.
+A member can only see the Spaces given to them and can read the published pages
+the team library opens to them. Page uploads through the legacy versions route
+are refused once the team library is on; Rules proposals still go through.
+The daemon's own routes (settings, other Spaces, memories, shutdown) are never
+served on the team listener.
 
 **Removing a member** stops their key at once. Copies of pages already on
 their computer stay there; no sync system can take those back.
 
 ## Encryption
 
+Members who join with only an invite link can read but not write. To write,
+they add Google or GitHub sign-in on the team's web page, and sign-in needs
+an `https://` address (a Tailscale `http://` address is not enough). So with
+Tailscale alone, everyone but the owner reads only. For a team where members
+write, use HTTPS from the start: the Docker setup's `https` profile (see
+*More options* below), then *Sign in with Google or GitHub*.
+
 The team listener speaks plain HTTP. Do one of these:
 
-- **Tailscale (simplest)**: put the server and every member on the same
-  tailnet and use `http://<server>.<tailnet>.ts.net:7879` or its `100.x`
-  address. Traffic is encrypted by Tailscale.
+- **Tailscale (simplest, members read only)**: put the server and every
+  member on the same tailnet and use `http://<server>.<tailnet>.ts.net:7879`
+  or its `100.x` address. Traffic is encrypted by Tailscale.
 - **HTTPS**: put a reverse proxy (Caddy, nginx, Cloudflare Tunnel) in front
   and use `https://wenlan.example.com`. The Docker setup below has one built
   in (see *More options* below): Caddy gets the certificate and renews it,
@@ -152,6 +164,9 @@ computer is on one.
   `%LOCALAPPDATA%\wenlan\memorydb\` on Windows) into the container and
   restart it:
   `docker cp fastembed_cache wenlan:/data/wenlan/memorydb/ && docker restart wenlan`.
+- *Built from source* instead of the image: run `pnpm build:web` before
+  building `wenlan-server`. Without it the binary carries no web app, and `/`
+  and `/app` answer 503 with a page saying so.
 
 ### Keep it running
 
@@ -170,8 +185,8 @@ need a person:
   With the compose file: `docker compose pull && docker compose up -d`.
   The team, its people and pages live in the `wenlan-data` volume and stay.
 - **Backups.** Everything is in the `wenlan-data` volume on that box. Back it
-  up with the host's own snapshots, or copy the volume. Each member's
-  computer also keeps a full copy of the Spaces open to them.
+  up with the host's own snapshots, or copy the volume. Legacy shared
+  Spaces may also have local member copies; live team-library pages do not.
 
 ### Going back to an older Wenlan
 
@@ -208,7 +223,8 @@ team:
 
 ```bash
 wenlan team start "Acme" --as "Qi"
-wenlan team share "Product" --everyone
+wenlan team create-space "Product"
+wenlan team publish page <PAGE_ID> --space-id <SPACE_ID>
 wenlan team invite "Amy"
 wenlan team invite "Bo" --access Product:read
 ```
@@ -216,12 +232,15 @@ wenlan team invite "Bo" --access Product:read
 `start` turns the team listener on, now and after restarts, and picks the
 address for invite links (the computer's Tailscale address first, else its
 address on the local network); give another with `--url https://wenlan.example.com`.
-`host` lets the team use a Space: `--everyone` opens it to every member, now
-and later (`--everyone read` for read only); without it only the people given
-it with `--access` can use it. Each `invite` prints an invite link once, such
-as `https://wenlan.example.com/join#wlt_…`. Send it to that person privately.
-The key stays after `#`, so a browser opening the link never sends it to the
-server. Older links without `/join` still work.
+To share a page from an existing personal Space, the person uses the app's
+**Share → With Acme** flow. It creates the team Space as needed and lets the
+person review each page and its cited memories before publishing. From a
+terminal, the person can instead run `create-space`, then `publish page` with
+the destination Space ID; `publish` shows the draft and requires that person
+to type `yes` before anything is published. Each `invite` prints an invite link
+once, such as `https://wenlan.example.com/join#wlt_…`. Send it to that person
+privately. The key stays after `#`, so a browser opening the link never sends
+it to the server. Older links without `/join` still work.
 
 `wenlan team status` shows the team, its Spaces and its people.
 `wenlan team update Amy --access Product` changes what someone can use,
@@ -363,11 +382,12 @@ gets a new invite link to send them, so they can start again.
 ## Join
 
 - **Desktop app**: in Settings › Team, choose "Join with an invite link" and paste it:
-  one "Join Acme" joins every Space opened to you, and Spaces opened to you
-  later follow by themselves. From a terminal,
-  `wenlan team join <invite link>` does the same: every Space open to you is
-  synced to this computer. A Space of your own with the same name is left
-  alone, and the team's copy goes beside it as `Product (Acme)`.
+  one "Join Acme" joins every legacy shared Space opened to you, and Spaces
+  opened to you later follow by themselves. Team-library pages are read live
+  in the app right after joining; they are not copied here. From a terminal,
+  `wenlan team join <invite link>` likewise syncs only legacy shared Spaces.
+  A Space of your own with the same name is left alone, and the team's copy
+  goes beside it as `Product (Acme)`.
   `wenlan team join <invite link> --list` only shows what the link opens,
   `--server-space Product --as <name>` takes one Space under another name,
   `wenlan team status` shows the teams this computer joined, and
@@ -389,8 +409,9 @@ gets a new invite link to send them, so they can start again.
   can remove them.
 - **AI tool only, with an invite link**: add a remote MCP server with URL
   `https://wenlan.example.com/mcp` (or `/mcp/<Space>` when you have more than
-  one Space) and header `Authorization: Bearer wlt_…`. Members who may write
-  get the web-write tools (search, read, write, rename and delete pages,
+  one Space) and header `Authorization: Bearer wlt_…`. With the link alone
+  the member reads only (see *Encryption*). Members who may write, after
+  signing in with Google or GitHub, get the web-write tools (search, read, write, rename and delete pages,
   capture); read-only members get search only (`brief`, `recall`,
   `get_page_sources`). To change an existing page, the AI tool must pass the
   version it last read, so it never writes over a teammate's newer edit.

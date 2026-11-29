@@ -19,6 +19,9 @@ interface CitationChipProps {
   sourceMemory: MemoryItem | null;
   sourcesLoading: boolean;
   onOpenMemory: (sourceId: string, citation?: PageCitation) => void;
+  /** Who wrote the sentence this citation backs ("Written by Claude Code"),
+   *  shown on the card beside whether the source was checked. */
+  writer?: string | null;
 }
 
 const HOVER_OPEN_DELAY_MS = 150;
@@ -30,6 +33,7 @@ export default function CitationChip({
   sourceMemory,
   sourcesLoading,
   onOpenMemory,
+  writer = null,
 }: CitationChipProps) {
   const [open, setOpen] = useState(false);
   const [openFailure, setOpenFailure] = useState<string | null>(null);
@@ -133,6 +137,7 @@ export default function CitationChip({
   };
 
   const unverified = citation.status === "unverified" || !!citation.historical;
+  const unconfirmed = citation.status === "unverified" && !citation.historical;
 
   return (
     <span
@@ -163,7 +168,7 @@ export default function CitationChip({
         type="button"
         data-status={citation.historical ? "unevaluated" : citation.status}
         data-reference-kind={referenceKind}
-        aria-label={t("citation.chipLabel", { number, source: accessibleSource })}
+        aria-label={t(unconfirmed ? "citation.chipLabelUnconfirmed" : "citation.chipLabel", { number, source: accessibleSource })}
         aria-describedby={open ? popoverId : undefined}
         onPointerDown={(e) => {
           lastPointerType.current = e.pointerType;
@@ -187,7 +192,12 @@ export default function CitationChip({
           alignItems: "baseline",
         }}
       >
-        <span aria-hidden="true">[{number}]</span>
+        <span aria-hidden="true">
+          [{number}
+          {unconfirmed && (
+            <span className="citation-chip__unconfirmed">?</span>
+          )}]
+        </span>
       </button>
       {open && (
         <CitationPopover
@@ -199,6 +209,7 @@ export default function CitationChip({
           anchorRef={chipRef}
           onOpenMemory={onOpenMemory}
           openFailure={openFailure}
+          writer={writer}
           onOpenTarget={() => void openTarget()}
           onMouseEnter={handlePopoverMouseEnter}
           onMouseLeave={scheduleClose}

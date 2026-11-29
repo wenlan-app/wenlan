@@ -5,6 +5,7 @@ use std::{fs, sync::Arc};
 use wenlan_types::team::{TeamAccess, TeamSpaceAccess};
 
 use crate::rulesync_team::{self, ReviewError};
+use crate::shared_space::version;
 use crate::skill_registry::{project_sync::store_test_skill, Scope as SkillScope, SkillFile};
 use crate::team::{self, CredentialKind, Member};
 use crate::{db::MemoryDB, events::NoopEmitter};
@@ -100,6 +101,7 @@ impl Fixture {
             &server,
             grant.access,
             &pages,
+            &member.id,
         )
         .unwrap();
         let settings = self.root.path().join(name).join(SETTINGS_FILE);
@@ -145,8 +147,14 @@ impl Fixture {
         let layer = rulesync_team::load_project_layers(settings)
             .unwrap()
             .remove(0);
-        let sha =
-            rulesync_team::queue_proposal(settings, &layer.id, &layer.revision, markdown).unwrap();
+        let sha = rulesync_team::queue_proposal(
+            settings,
+            &layer.id,
+            &layer.revision,
+            markdown,
+            version::AuthorKind::Ai,
+        )
+        .unwrap();
         let name = version::version_file_name(&sha);
         let path = mirror
             .join(version::MEMBERS_DIR)
@@ -193,6 +201,40 @@ fn grant(space: &str, access: TeamAccess) -> TeamSpaceAccess {
         access,
         id: None,
     }
+}
+
+#[tokio::test]
+async fn rulesync_team_rejection_reaches_only_the_proposer_without_a_revision_change() {
+    let fixture = Fixture::new().await;
+    let (settings, mirror, _) = fixture.pull("reader", &fixture.reader.1, PROJECT).await;
+    let original = rulesync_team::load_project_layers(&settings)
+        .unwrap()
+        .remove(0);
+    let proposal = fixture.send_reader_proposal(&settings, &mirror, "Await review.\n");
+    fixture
+        .decide(
+            &fixture.writer.0,
+            CredentialKind::BrowserSession,
+            &proposal,
+            false,
+        )
+        .unwrap();
+
+    fixture.pull("reader", &fixture.reader.1, PROJECT).await;
+    let updated = rulesync_team::load_project_layers(&settings)
+        .unwrap()
+        .remove(0);
+    assert_eq!(updated.revision, original.revision);
+    assert_eq!(updated.markdown, original.markdown);
+    assert_eq!(
+        updated.proposal_decisions,
+        BTreeMap::from([(proposal, false)])
+    );
+
+    let (writer, _, _) = fixture.pull("writer", &fixture.writer.1, PROJECT).await;
+    assert!(rulesync_team::load_project_layers(&writer).unwrap()[0]
+        .proposal_decisions
+        .is_empty());
 }
 
 #[tokio::test]
@@ -361,8 +403,14 @@ async fn rulesync_team_rejects_credentials_before_shipping_a_proposal() {
         .unwrap()
         .remove(0);
     let credential = team::new_key();
-    let error = rulesync_team::queue_proposal(&settings, &layer.id, &layer.revision, &credential)
-        .unwrap_err();
+    let error = rulesync_team::queue_proposal(
+        &settings,
+        &layer.id,
+        &layer.revision,
+        &credential,
+        version::AuthorKind::Ai,
+    )
+    .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Validation error: possible credential on line 1"
@@ -521,6 +569,7 @@ async fn rulesync_team_shares_only_approved_safe_skills_from_the_exact_project()
         &folder,
         TeamAccess::Read,
         &pages,
+        &fixture.reader.0.id,
     )
     .unwrap();
     let manifest = list.rules.as_ref().unwrap();
@@ -577,4 +626,25 @@ async fn rulesync_team_shares_only_approved_safe_skills_from_the_exact_project()
     assert!(!fs::read_to_string(&settings)
         .unwrap()
         .contains("Updated checklist"));
+}
+
+/// UX-SKILL-7 / team layers: a member's pulled layer knows the day its
+/// version was approved, and the line it puts in a repository says only the
+/// layer and that day: no Space, team or person name.
+#[tokio::test]
+async fn rulesync_team_pulled_layer_says_when_it_was_approved_and_names_no_one() {
+    let fixture = Fixture::new().await;
+    let approved =
+        rulesync_team::update_hosted_rules(&fixture.settings, PROJECT, "Use the checklist")
+            .unwrap();
+    rulesync_team::decide_local_space_proposal(&fixture.settings, PROJECT, &approved, true)
+        .unwrap();
+    let (settings, _, _) = fixture.pull("reader", &fixture.reader.1, PROJECT).await;
+    let layer = rulesync_team::load_project_layers(&settings)
+        .unwrap()
+        .remove(0);
+    let at = layer.approved_at.clone().unwrap();
+    let line = layer.source_line("Project").unwrap();
+    assert_eq!(line, format!("Project rules · approved {}", &at[..10]));
+    assert!(!line.contains(PROJECT) && !line.contains("Owner"), "{line}");
 }

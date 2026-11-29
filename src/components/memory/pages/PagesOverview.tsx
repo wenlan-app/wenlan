@@ -208,7 +208,8 @@ export function PagesOverview({
         <div className="wiki-reading-start-panel">
           <PageIcon className="wiki-reading-start-icon" size={32} />
           <h1>{t("pages.overview.readingStartTitle")}</h1>
-          <p>{t("pages.overview.readingStartDescription")}</p>
+          {/* A member who writes in no Space of the team has no "+" to point at; the owner writes in all of them. */}
+          <p>{t(team && !team.hosted && scope.teamWritable.length === 0 ? "pages.overview.readingStartReadOnlyDescription" : "pages.overview.readingStartDescription")}</p>
         </div>
       )}
       {daemonPhase === "failed" && (
@@ -229,8 +230,7 @@ export function PagesOverview({
         )}
         {/* What last night steeped spans every Space and the Wiki, so it
             opens home on its own line. "What you're working on" carries its
-            own steeped line, so while it is on only the "not written yet"
-            line shows here, above it (UX-HOME-7). */}
+            own steeped line, so while it is on that line is left to it. */}
         {example || team ? null : <HomeNightLines onReplayNight={onReplayNight} steeped={!thingsOn} />}
         {/* A teammate's AI change waiting on you comes first: it needs a person. */}
         {team ? <TeamWaiting group={team} onOpenPage={onSelectPage} /> : null}

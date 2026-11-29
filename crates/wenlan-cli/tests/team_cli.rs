@@ -13,7 +13,11 @@ const LINK: &str = "http://team.test:7879/join#wlt_abc";
 
 fn cli() -> Command {
     let mut command = Command::cargo_bin("wenlan").expect("wenlan binary built");
-    command.env("WENLAN_NO_AUTOSTART", "1");
+    command
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_AGENT_NAME")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID");
     command
 }
 
@@ -33,9 +37,189 @@ fn team_subcommands_help_exits_zero() {
         &["team", "new-key", "--help"][..],
         &["team", "host", "--help"][..],
         &["team", "join", "--help"][..],
+        &["team", "rules", "proposals", "--help"][..],
+        &["team", "rules", "propose", "--help"][..],
+        &["team", "rules", "proposals", "decide", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
+}
+
+#[test]
+fn team_help_points_people_to_publication_commands() {
+    let output = cli().args(["team", "--help"]).output().expect("run wenlan");
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    for line in [
+        "draft         Prepare a private publication draft.",
+        "publish       Review and publish a personal item.",
+        "withdraw      Withdraw a team item and its revisions.",
+        "create-space  Create a team Space for published pages.",
+        "grant         Set a member's team-library access.",
+    ] {
+        assert!(help.contains(line), "missing {line:?} in {help}");
+    }
+}
+
+/// PR5 design test 5 (CLI half): an AI tool's terminal is refused before
+/// the CLI contacts any daemon (port 1 never answers).
+#[test]
+fn team_rules_refuse_an_ai_tool_before_the_daemon() {
+    let rules = std::env::temp_dir().join("wenlan-team-rules-cli-test.md");
+    std::fs::write(&rules, "- A rule").unwrap();
+    let rules = rules.to_str().unwrap();
+    for (name, value) in [
+        ("WENLAN_SESSION", "codex:fixture"),
+        ("WENLAN_AGENT_NAME", "codex"),
+    ] {
+        for args in [
+            &["team", "rules", "proposals"][..],
+            &["team", "rules", "propose", "--space", "Roadmap", rules][..],
+            &["team", "rules", "proposals", "decide", "abc", "--accept"][..],
+        ] {
+            let out = cli()
+                .env("WENLAN_HOST", "http://127.0.0.1:1")
+                .env(name, value)
+                .args(args)
+                .assert()
+                .failure();
+            let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+            assert!(
+                stderr.contains("Only you can review the team's Rules"),
+                "{name} {args:?}: {stderr}"
+            );
+        }
+    }
+}
+
+/// The person's list names the Space, the text, who proposed it and when;
+/// `propose` sends the Space and the file's whole text.
+#[test]
+fn team_rules_list_and_propose_use_the_host_routes() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/proposals",
+            json!([{
+                "space": "Roadmap",
+                "author_name": "Amy",
+                "id": "p1",
+                "author": "member-1",
+                "markdown": "- Ship behind a flag.",
+                "base": "b1",
+                "proposed_at": "2026-11-27T00:00:00Z"
+            }, {
+                "space": "everyone",
+                "id": "p2",
+                "author": "member-2",
+                "markdown": "- Write the test first.",
+                "base": "b2",
+                "proposed_at": "2026-11-27T01:00:00Z"
+            }])
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) =
+        run_with_data_root(&host, &["team", "rules", "proposals"], data_root.path());
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains(
+            "p1  Roadmap  proposed by Amy  2026-11-27T00:00:00Z\n    - Ship behind a flag."
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("p2  everyone  proposed by unknown"),
+        "{stdout}"
+    );
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/rules/proposals"));
+
+    let file = data_root.path().join("rules.md");
+    std::fs::write(&file, "- Ship behind a flag.\n").unwrap();
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        ("POST /api/team/rules/propose", json!("p3").to_string()),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &[
+            "team",
+            "rules",
+            "propose",
+            "--space",
+            "Roadmap",
+            file.to_str().unwrap(),
+        ],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("p3"), "{stdout}");
+    let sent = served(&requests);
+    let (_, body) = sent
+        .iter()
+        .find(|(line, _)| line == "POST /api/team/rules/propose")
+        .expect("propose was sent");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body).unwrap(),
+        json!({"space":"Roadmap","markdown":"- Ship behind a flag.\n"})
+    );
+}
+
+/// The strict `WENLAN_SPACE` pin refuses every team Rules command before
+/// the daemon is asked (port 1 never answers), `propose --space` included.
+#[test]
+fn team_rules_refuse_a_wenlan_space_pin() {
+    let rules = std::env::temp_dir().join("wenlan-team-rules-pin-test.md");
+    std::fs::write(&rules, "- A rule").unwrap();
+    let rules = rules.to_str().unwrap();
+    for args in [
+        &["team", "rules", "proposals"][..],
+        &["team", "rules", "propose", "--space", "Roadmap", rules][..],
+        &["team", "rules", "proposals", "decide", "abc", "--accept"][..],
+    ] {
+        let out = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:1")
+            .env("WENLAN_SPACE", "Roadmap")
+            .args(args)
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("Run without WENLAN_SPACE"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+/// `decide` needs a person at a terminal to type yes.
+#[test]
+fn team_rules_decide_needs_a_terminal() {
+    let out = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:1")
+        .args(["team", "rules", "proposals", "decide", "abc", "--reject"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("answer y at its \"Type y to go on\" prompt"),
+        "{stderr}"
+    );
+    let out = cli()
+        .args(["team", "rules", "proposals", "decide", "abc"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(stderr.contains("--accept|--reject"), "{stderr}");
 }
 
 #[test]
@@ -121,6 +305,28 @@ fn me(spaces: serde_json::Value) -> serde_json::Value {
     })
 }
 
+fn joined_library() -> String {
+    json!({
+        "teams": [{
+            "team": { "id": "t1", "name": "Acme" },
+            "library": {
+                "state": "ready",
+                "spaces": [{
+                    "space": { "id": "roadmap", "name": "Roadmap", "restricted": false },
+                    "pages": [{
+                        "id": "page-1",
+                        "title": "Launch plan",
+                        "space": "Roadmap",
+                        "published_by": null,
+                        "published_at": null
+                    }]
+                }]
+            }
+        }]
+    })
+    .to_string()
+}
+
 fn space(name: &str) -> serde_json::Value {
     json!({
         "id": name, "name": name, "description": null, "suggested": false,
@@ -153,8 +359,160 @@ fn run(host: &str, args: &[&str]) -> (bool, String, String) {
     )
 }
 
+fn scratch_person_key() -> tempfile::TempDir {
+    let data = tempfile::tempdir().expect("scratch data dir");
+    std::fs::write(
+        wenlan_types::person_key::path_in(data.path()),
+        "ab".repeat(32),
+    )
+    .expect("person key");
+    data
+}
+
+fn run_with_data(host: &str, data: &std::path::Path, args: &[&str]) -> (bool, String, String) {
+    let output = cli()
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", data)
+        .args(["--format", "table"])
+        .args(args)
+        .output()
+        .expect("run wenlan");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn run_with_data_root(
+    host: &str,
+    args: &[&str],
+    data_root: &std::path::Path,
+) -> (bool, String, String) {
+    let output = cli()
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", data_root)
+        .args(["--format", "table"])
+        .args(args)
+        .output()
+        .expect("run wenlan");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
 fn served(requests: &std::sync::mpsc::Receiver<(String, String)>) -> Vec<(String, String)> {
     requests.try_iter().collect()
+}
+
+#[test]
+fn team_draft_uses_the_shared_daemon_draft_route() {
+    let data_root = tempfile::tempdir().unwrap();
+    let key = "0123456789abcdef".repeat(4);
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        format!("{key}\n"),
+    )
+    .unwrap();
+    let draft = json!({
+        "item": {
+            "original": {"kind":"page","id":"page-1","revision":3},
+            "text": {"title":"Release page","body":"Reviewed body"}
+        },
+        "sources": [{
+            "original": {"kind":"memory","id":"memory-1","revision":2},
+            "text": {"title":"Source","body":"Source body"}
+        }],
+        "omitted_sources": true,
+        "authorship": "human"
+    });
+    let (host, requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({
+                "status": "ok",
+                "db_initialized": true,
+                "version": "test",
+                "data_root": data_root.path(),
+            })
+            .to_string(),
+        ),
+        (
+            "GET /api/team/library/draft?kind=page&id=page-1",
+            draft.to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "draft", "page", "page-1"],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    let output: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(output["item"]["text"]["title"], "Release page");
+    assert_eq!(output["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(served(&requests).len(), 2);
+}
+
+#[test]
+fn team_draft_restores_specific_missing_memory_error() {
+    let data_root = tempfile::tempdir().unwrap();
+    let key = "0123456789abcdef".repeat(4);
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        format!("{key}\n"),
+    )
+    .unwrap();
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({ "status": "ok", "db_initialized": true, "version": "test" }).to_string(),
+        ),
+        (
+            "GET /api/team/library/draft?kind=memory&id=missing-memory",
+            "404:{\"error\":\"Personal memory not found.\"}".to_string(),
+        ),
+    ]);
+    let (ok, _stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "draft", "memory", "missing-memory"],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(stderr.contains("Personal memory not found."), "{stderr}");
+}
+
+#[test]
+fn team_draft_restores_specific_inactive_page_error() {
+    let data_root = tempfile::tempdir().unwrap();
+    let key = "0123456789abcdef".repeat(4);
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        format!("{key}\n"),
+    )
+    .unwrap();
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/health",
+            json!({ "status": "ok", "db_initialized": true, "version": "test" }).to_string(),
+        ),
+        (
+            "GET /api/team/library/draft?kind=page&id=inactive-page",
+            "422:{\"error\":\"The personal page must be active.\"}".to_string(),
+        ),
+    ]);
+    let (ok, _stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "draft", "page", "inactive-page"],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(
+        stderr.contains("The personal page must be active."),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -270,6 +628,7 @@ fn remove_never_picks_between_two_people_with_one_name() {
 
 #[test]
 fn join_keeps_the_membership_and_syncs_every_open_space() {
+    let data = scratch_person_key();
     let spaces = json!([
         { "space": "Product", "access": "write" },
         { "space": "Notes", "access": "read" },
@@ -288,8 +647,13 @@ fn join_keeps_the_membership_and_syncs_every_open_space() {
             COUNTS.to_string(),
         ),
         ("POST /api/spaces/Notes/shared/sync", COUNTS.to_string()),
+        (
+            "GET /api/health",
+            json!({ "status": "ok", "data_root": data.path() }).to_string(),
+        ),
+        ("GET /api/team/joined/library", joined_library()),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "join", LINK]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("Joined Acme as Amy."), "{stdout}");
     // The team's copy goes beside the person's own Space, never into it.
@@ -298,8 +662,13 @@ fn join_keeps_the_membership_and_syncs_every_open_space() {
         stdout.contains("Notes (read only): 2 pages taken"),
         "{stdout}"
     );
+    assert!(stdout.contains("Roadmap: 1 page"), "{stdout}");
+    assert!(
+        stdout.contains("Connect your AI tool too: `wenlan login"),
+        "{stdout}"
+    );
     let sent = served(&requests);
-    assert_eq!(sent.len(), 6, "{sent:?}");
+    assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(sent[1].0, "POST /api/team/membership");
     let sync: serde_json::Value = serde_json::from_str(&sent[4].1).unwrap();
     assert_eq!(sync["host"]["space"], "Product");
@@ -308,6 +677,7 @@ fn join_keeps_the_membership_and_syncs_every_open_space() {
 
 #[test]
 fn joining_again_reuses_the_space_that_already_syncs_with_the_team() {
+    let data = scratch_person_key();
     let spaces = json!([{ "space": "Product", "access": "write" }]);
     let (host, requests) = common::spawn_stub(vec![
         (
@@ -321,11 +691,102 @@ fn joining_again_reuses_the_space_that_already_syncs_with_the_team() {
             json!({ "shares": [share("Product")] }).to_string(),
         ),
         ("POST /api/spaces/Product/shared/sync", COUNTS.to_string()),
+        (
+            "GET /api/health",
+            json!({ "status": "ok", "data_root": data.path() }).to_string(),
+        ),
+        ("GET /api/team/joined/library", joined_library()),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "join", LINK]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);
     assert!(ok, "{stderr}");
     assert!(!stdout.contains("here as"), "{stdout}");
-    assert_eq!(served(&requests).len(), 5);
+    let sent = served(&requests);
+    assert_eq!(sent.len(), 7, "{sent:?}");
+}
+
+#[test]
+fn team_join_library_failure_still_sends_the_scratch_person_key() {
+    let data = tempfile::tempdir().expect("scratch data dir");
+    let key = "ab".repeat(32);
+    std::fs::write(wenlan_types::person_key::path_in(data.path()), &key).expect("person key");
+    let (host, requests) = common::spawn_stub(vec![
+        (
+            "POST /api/team/join",
+            json!({ "url": SERVER, "me": me(json!([])) }).to_string(),
+        ),
+        ("POST /api/team/membership", me(json!([])).to_string()),
+        ("GET /api/spaces", json!([]).to_string()),
+        ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        (
+            "GET /api/health",
+            json!({ "data_root": data.path() }).to_string(),
+        ),
+        (
+            "GET /api/team/joined/library",
+            format!("AUTHFAIL x-wenlan-person-key {key}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", data.path())
+        .args(["--format", "table", "team", "join", LINK])
+        .output()
+        .expect("run wenlan");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(
+            "Published pages will show in the Wenlan app when the team server is reachable."
+        ),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Connect your AI tool too"), "{stdout}");
+    let sent = served(&requests);
+    assert!(
+        sent.iter().any(|(path, _)| path == "GET /api/health"),
+        "{sent:?}"
+    );
+    assert!(
+        sent.iter()
+            .any(|(path, _)| path == "GET /api/team/joined/library"),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn team_join_summary_includes_whole_team_library_pages() {
+    let data = scratch_person_key();
+    let library = json!({
+        "teams": [{
+            "team": { "id": "t1", "name": "Acme" },
+            "library": {
+                "state": "ready",
+                "team_pages": [{ "id": "p1", "title": "Announcement", "space": null, "published_by": null, "published_at": null }],
+                "spaces": []
+            }
+        }]
+    });
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "POST /api/team/join",
+            json!({ "url": SERVER, "me": me(json!([])) }).to_string(),
+        ),
+        ("POST /api/team/membership", me(json!([])).to_string()),
+        ("GET /api/spaces", json!([]).to_string()),
+        ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        (
+            "GET /api/health",
+            json!({ "status": "ok", "data_root": data.path() }).to_string(),
+        ),
+        ("GET /api/team/joined/library", library.to_string()),
+    ]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Whole team: 1 page"), "{stdout}");
 }
 
 #[test]
@@ -426,4 +887,33 @@ fn status_on_a_members_computer_shows_the_team_it_joined() {
         "{stdout}"
     );
     assert!(stdout.contains("  Product"), "{stdout}");
+}
+
+#[test]
+fn status_names_the_owner_apart_from_the_people_invited() {
+    let mut owner = member("o1", "Qi");
+    owner["role"] = json!("owner");
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/team", team_status(vec![owner.clone()])),
+        ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        ("GET /api/team/membership", "[]".to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Owner: Qi"), "{stdout}");
+    assert!(stdout.contains("No one invited yet"), "{stdout}");
+
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/team",
+            team_status(vec![owner, member("m1", "Amy")]),
+        ),
+        ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        ("GET /api/team/membership", "[]".to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Owner: Qi"), "{stdout}");
+    assert!(stdout.contains("Amy"), "{stdout}");
+    assert!(!stdout.contains("\nQi "), "{stdout}");
 }

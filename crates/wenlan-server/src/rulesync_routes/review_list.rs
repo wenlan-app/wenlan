@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
-use axum::{http::HeaderMap, Json};
+use axum::{extract::State, http::HeaderMap, Json};
 use tokio::sync::Mutex;
 use wenlan_core::{
     rulesync_adopt::AdoptedSkill,
@@ -18,7 +18,7 @@ use wenlan_core::{
 use wenlan_types::{
     rulesync::{
         AdoptedSkillUpdate, DismissSkillUpdate, PullbackAction, PullbackKind, RulesReviewContent,
-        RulesReviewItem, RulesReviewList, SkillUpdateStatus,
+        RulesReviewItem, RulesReviewList, RulesSetupCode, SkillUpdateStatus,
     },
     rulesync_skill::{SavedSkillScope, SkillProposal, SkillProposalOrigin},
 };
@@ -26,9 +26,9 @@ use wenlan_types::{
 use super::{
     require_local_rules_access, require_personal_rules_writer, tool_label, Setup, PERSONAL_TARGETS,
 };
-use crate::{
-    error::ServerError, rulesync_apply::FileRoot, rulesync_registry, rulesync_settings_routes,
-};
+#[cfg(test)]
+use crate::rulesync_apply::FileRoot;
+use crate::{error::ServerError, rulesync_registry, rulesync_settings_routes, state::SharedState};
 
 struct CachedUpdates {
     source: String,
@@ -76,7 +76,10 @@ pub(super) async fn existing_update_check() -> Result<Vec<AdoptedSkillUpdate>, S
     visible_updates(updates(&home, &skills).await.map_err(conflict)?, &dismissed).map_err(conflict)
 }
 
-pub(super) async fn list(headers: HeaderMap) -> Result<Json<RulesReviewList>, ServerError> {
+pub(super) async fn list(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Result<Json<RulesReviewList>, ServerError> {
     require_local_rules_access(&headers)?;
     if !enabled() {
         return Ok(Json(RulesReviewList::default()));
@@ -93,6 +96,23 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<RulesReviewList>, Se
     })
     .await?;
     let rows = updates(&home, &skills).await.map_err(conflict)?;
+    if super::require_local_person(&headers).is_ok() {
+        match super::personal_rules::merge_preview(&state).await {
+            Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
+                queue.items.insert(0, page_plan_item(plan))
+            }
+            Ok(Some(_)) => (),
+            Ok(None) => (),
+            Err(error) => tracing::debug!(%error, "Page-rule move preview is unavailable"),
+        }
+        match super::personal_rules::heading_drop_preview(&state).await {
+            Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
+                queue.items.insert(0, page_plan_item(plan))
+            }
+            Ok(_) => (),
+            Err(error) => tracing::debug!(%error, "Heading removal preview is unavailable"),
+        }
+    }
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
             queue.items.push(RulesReviewItem {
@@ -105,13 +125,21 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<RulesReviewList>, Se
     Ok(Json(queue))
 }
 
-fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
-    let status = setup.status()?;
+pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
+    let status = setup.status_for_caller(false)?;
     let mut items = status
         .proposals
         .into_iter()
         .map(|card| {
-            let mut answers = vec![PullbackAction::ToolOnly, PullbackAction::AllTools];
+            // A read-when-needed rule has one text for every tool.
+            let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
+                vec![PullbackAction::AllTools]
+            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved) {
+                // Keep it removed for this tool; `revert` below puts it back.
+                vec![PullbackAction::ToolOnly]
+            } else {
+                vec![PullbackAction::ToolOnly, PullbackAction::AllTools]
+            };
             if card.kind == PullbackKind::Conflict {
                 answers.push(PullbackAction::Revert);
             }
@@ -122,6 +150,11 @@ fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             }
         })
         .collect::<Vec<_>>();
+    items.extend(
+        super::personal_rules::pending_page_plans(setup)?
+            .into_iter()
+            .map(page_plan_item),
+    );
     let mut tools = status.review_tools;
     for proposal in rulesync_registry::pending_skill_reviews(&setup.data)? {
         if let Some(target) = proposal_tool(&proposal)
@@ -132,7 +165,7 @@ fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items.push(skill_review_item(proposal));
     }
     if status.adopted || status.can_restore {
-        let root = FileRoot::open_home(&setup.home)?;
+        let root = setup.home_files()?;
         match rulesync_settings_routes::plan_local(setup, &root) {
             Ok(Some(settings)) => {
                 let plan = settings.response;
@@ -160,6 +193,14 @@ fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items,
         review_tools: tools,
     })
+}
+
+fn page_plan_item(plan: wenlan_types::personal_rules::PersonalRulePlan) -> RulesReviewItem {
+    RulesReviewItem {
+        id: plan.id.clone(),
+        answers: Vec::new(),
+        content: RulesReviewContent::PersonalPlan { plan },
+    }
 }
 
 pub(super) fn proposal_tool(
@@ -277,7 +318,7 @@ mod tests {
         f.write(command, "After.\n");
         f.write(
             CODEX,
-            &f.text(CODEX).replace("Codex only.", "Edited in Codex."),
+            &f.text(CODEX).replace("Second rule.", "Edited in Codex."),
         );
         {
             let _lock = f.setup.lock().unwrap();

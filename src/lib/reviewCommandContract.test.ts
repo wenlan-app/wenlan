@@ -51,6 +51,8 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "share_space",
   // Team server commands need a real team server; the fixture has none.
   "team_status",
+  "team_memberships",
+  "team_joined_page",
   // Personal tool setup requires a local daemon. Review has its own fixtures.
   "rules_setup_status",
   "rules_setup_adopt_preview",
@@ -59,6 +61,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_restore",
   "rules_setup_skill_updates",
   "rules_setup_review_list",
+  "rules_setup_personal_overview",
+  "rules_setup_apply_personal_plan",
+  "rules_setup_decline_page_merge",
   "rules_setup_skill_review",
   "rules_setup_settings_apply",
   "rules_setup_dismiss_update",
@@ -83,6 +88,13 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_firewall_allow",
   "team_remember_membership",
   "team_forget_membership",
+  // Sharing to the team library needs a real team server too, and must
+  // never pretend a page was published.
+  "team_library_draft",
+  "team_library_spaces",
+  "team_library_preview",
+  "team_library_publish",
+  "team_library_create_space",
   "join_team_space",
   "share_page",
   "share_library",

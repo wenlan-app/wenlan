@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufWriter, Write};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -22,6 +23,11 @@ use wenlan_types::rulesync_skill::SavedSkillTool;
 use crate::rulesync_adopt::{
     self, AdoptedSkill, Adoption, AdoptionEntry, AdoptionLink, AdoptionSkip, AdoptionTarget,
 };
+use crate::skill_locations::{AGENT_SKILLS_DIR, CURSOR_SKILLS_DIR};
+
+#[path = "rulesync_credentials.rs"]
+pub mod credentials;
+pub use credentials::reject_secret_lines;
 
 #[path = "rulesync_delivery_worktrees.rs"]
 mod delivery_worktrees;
@@ -72,7 +78,8 @@ pub fn case_alias_in(directory: &Dir, name: &OsStr) -> io::Result<Option<OsStrin
 }
 
 pub const RULE_PRECEDENCE: &str =
-    "When instructions disagree, project rules come first, followed by team rules and personal rules.";
+    "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
+pub const LEGACY_RULE_PRECEDENCE: &str = "When instructions disagree, project rules come first, followed by team rules and personal rules.";
 
 #[cfg(any(windows, test))]
 const WINDOWS_INHERITED_ACE: u8 = 0x10;
@@ -634,7 +641,7 @@ mod windows_acl {
                     Some(ERROR_ACCESS_DENIED | ERROR_PRIVILEGE_NOT_HELD)
                 ) =>
             {
-                return Ok(())
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
@@ -752,68 +759,15 @@ mod windows_acl {
     }
 }
 
-/// The harness is a migration source. Personal delivery owns paths in the
-/// tools' own directories and never owns any part of the harness checkout.
-pub fn is_harness_path(path: &Path) -> bool {
-    matches!(path.components().next(), Some(Component::Normal(name))
-        if name.as_encoded_bytes().eq_ignore_ascii_case(b".agents"))
-}
-
-/// Compare directory identities so aliases and case differences cannot turn
-/// the migration source into a write destination.
-pub struct HarnessGuard(Option<(u64, u64)>);
-
-impl HarnessGuard {
-    pub fn new(home: &Path) -> std::io::Result<Self> {
-        let harness = home.join(".agents");
-        match Dir::open_ambient_dir(&harness, cap_std::ambient_authority()) {
-            Ok(dir) => {
-                let metadata = dir.dir_metadata()?;
-                Ok(Self(Some((metadata.dev(), metadata.ino()))))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self(None)),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub fn check(&self, metadata: &Metadata) -> std::io::Result<()> {
-        if self.0 == Some((metadata.dev(), metadata.ino())) {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "inside the read-only ~/.agents harness. Choose a path outside it",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Data and its staging directories can be placed outside the tool home.
-    /// Check the canonical ancestors of their selected root.
-    pub fn check_absolute(&self, path: &Path) -> std::io::Result<()> {
-        for ancestor in path.canonicalize()?.ancestors() {
-            let dir = Dir::open_ambient_dir(ancestor, cap_std::ambient_authority())?;
-            self.check(&dir.dir_metadata()?)?;
-        }
-        Ok(())
-    }
-}
-
 /// Preview only existing physical parents. A planned adoption may replace a
 /// symlinked skill folder before applying its child entries.
 pub fn check_delivery_paths<'a>(
     home: &Path,
     paths: impl IntoIterator<Item = &'a Path>,
 ) -> Result<()> {
-    let guard = HarnessGuard::new(home).context("inspect the ~/.agents harness")?;
     let root = Dir::open_ambient_dir(home, cap_std::ambient_authority())?;
     for path in paths {
-        ensure!(
-            !is_harness_path(path),
-            "{} is inside the read-only ~/.agents harness. Choose a tool path outside it.",
-            path.display()
-        );
         let mut directory = root.try_clone()?;
-        guard.check(&directory.dir_metadata()?)?;
         for component in path.parent().into_iter().flat_map(Path::components) {
             let Component::Normal(name) = component else {
                 bail!("delivery path must be relative to the tool home");
@@ -831,25 +785,33 @@ pub fn check_delivery_paths<'a>(
                     return Err(error).with_context(|| format!("inspect {}", path.display()));
                 }
             };
-            guard
-                .check(&directory.dir_metadata()?)
-                .map_err(|error| anyhow::anyhow!("{} is {error}", path.display()))?;
         }
     }
     Ok(())
+}
+
+/// The switch lives in the data root. Test builds without `WENLAN_DATA_DIR`
+/// use the per-process scratch root, so tests never read the person's real
+/// switch.
+fn switch_path() -> std::path::PathBuf {
+    #[cfg(any(test, feature = "scratch-config"))]
+    if crate::env_compat::var_compat("WENLAN_DATA_DIR").is_none() {
+        return crate::config::scratch_root().join("rulesync.on");
+    }
+    crate::config::data_root().join("rulesync.on")
 }
 
 /// One switch for every writer to the person's tool folders.
 pub fn enabled() -> bool {
     match std::env::var_os("WENLAN_RULESYNC") {
         Some(value) => value == "1",
-        None => crate::config::data_root().join("rulesync.on").is_file(),
+        None => switch_path().is_file(),
     }
 }
 
 /// Persist the switch in the data root shared by the CLI and daemon.
 pub fn set_enabled(on: bool) -> Result<()> {
-    let path = crate::config::data_root().join("rulesync.on");
+    let path = switch_path();
     if on {
         std::fs::create_dir_all(path.parent().context("missing data root")?)?;
         if !path.is_file() {
@@ -914,12 +876,15 @@ impl PersonalTarget {
             .expect("tool folder")
     }
 
-    fn adoption_input(&self) -> AdoptionTarget {
-        AdoptionTarget {
-            tool: self.id.into(),
-            rules_path: Some(self.rules.destination.into()),
-            skills_path: Some(self.skills.destination.into()),
-        }
+    /// Earlier rulesync releases adopted and delivered Codex skills here.
+    /// Keep recognizing those copies while new delivery uses the native root.
+    pub fn skill_roots(&self) -> impl Iterator<Item = &'static str> {
+        [
+            Some(self.skills.destination),
+            (self.tool == SavedSkillTool::Codex).then_some(".codex/skills"),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     fn skipped_note(&self) -> String {
@@ -944,7 +909,7 @@ const CODEX_TARGET: PersonalTarget = PersonalTarget {
     agent: "codex",
     tool: SavedSkillTool::Codex,
     rules: GlobalOutput::native("codexcli", ".codex/AGENTS.md"),
-    skills: GlobalOutput::mapped("codexcli", ".agents/skills", ".codex/skills"),
+    skills: GlobalOutput::native("codexcli", AGENT_SKILLS_DIR),
 };
 
 pub const PERSONAL_TARGETS: &[PersonalTarget] = &[
@@ -980,7 +945,7 @@ pub const PERSONAL_TARGETS: &[PersonalTarget] = &[
         agent: "cursor",
         tool: SavedSkillTool::Cursor,
         rules: GlobalOutput::mapped("codexcli", ".codex/AGENTS.md", ".cursor/AGENTS.md"),
-        skills: GlobalOutput::native("cursor", ".cursor/skills"),
+        skills: GlobalOutput::native("cursor", CURSOR_SKILLS_DIR),
     },
     PersonalTarget {
         id: "opencode",
@@ -1025,7 +990,28 @@ pub fn additional_targets(
 pub fn discover_additional_adoption(
     home: &Path,
     master: &PersonalMaster,
+    shared: &str,
     known_files: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    discover_additional_adoption_with_reenrollment(
+        home,
+        master,
+        shared,
+        known_files,
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+    )
+}
+
+/// Discover additional tools while allowing a saved overlay to replace a
+/// differing restored file only when its exact original bytes are recognized.
+pub fn discover_additional_adoption_with_reenrollment(
+    home: &Path,
+    master: &PersonalMaster,
+    shared: &str,
+    known_files: &BTreeSet<PathBuf>,
+    restored_tool_file_fingerprints: &BTreeMap<String, String>,
+    imported_rule_paths: &BTreeSet<PathBuf>,
 ) -> Result<Adoption> {
     let installed = additional_targets(home, master)?;
     let tools = master
@@ -1034,7 +1020,64 @@ pub fn discover_additional_adoption(
         .map(String::as_str)
         .chain(installed.iter().map(|target| target.id));
     let files = rulesync_adopt::discover_personal_files(home, tools, known_files)?;
-    let mut adoption = discover_targets(home, &installed, Some(master), Some(files))?;
+    let mut adoption = discover_targets(
+        home,
+        &installed,
+        Some((shared, imported_rule_paths)),
+        Some(files),
+    )?;
+    // An overlay saved before enrollment remains the person's authority.
+    // A different existing tool file needs explicit reconciliation; it must
+    // not be silently replaced by either copy during Bring in.
+    for tool in &master.unenrolled_overlays {
+        let Some(saved) = master.overlays.get(tool) else {
+            bail!("A saved tool rule layer is missing. Leave the setup unchanged and repair it first.");
+        };
+        let Some(imported) = adoption.overlays.get_mut(tool) else {
+            continue;
+        };
+        let restored_file_matches =
+            if let Some(expected) = restored_tool_file_fingerprints.get(tool) {
+                let target = personal_target(tool).context("unknown saved tool rule layer")?;
+                match adoption
+                    .files
+                    .get(Path::new(target.rules.destination))
+                    .map(|file| &file.before)
+                {
+                    Some(AdoptionEntry::File(bytes)) => fingerprint(bytes)? == *expected,
+                    Some(
+                        AdoptionEntry::Missing
+                        | AdoptionEntry::Symlink { .. }
+                        | AdoptionEntry::Directory,
+                    )
+                    | None => false,
+                }
+            } else {
+                false
+            };
+        ensure!(
+            saved.is_empty()
+                || imported.is_empty()
+                || *imported == *saved
+                || restored_file_matches,
+            "{tool}: the saved tool rules and existing tool file differ. Reconcile them before Bring in."
+        );
+        if !saved.is_empty() {
+            imported.clone_from(saved);
+            let target = personal_target(tool).context("unknown saved tool rule layer")?;
+            if let Some(file) = adoption.files.get_mut(Path::new(target.rules.destination)) {
+                file.after = AdoptionEntry::File(
+                    rulesync_adopt::personal_rule_body(
+                        shared,
+                        saved,
+                        tool,
+                        adoption.codex_sync_replaced,
+                    )
+                    .into_bytes(),
+                );
+            }
+        }
+    }
     adoption.settings = crate::rulesync_settings::personal::Adoption::discover(home)?;
     adoption.added_tools = installed
         .iter()
@@ -1098,7 +1141,7 @@ pub fn adoption_tool(path: &Path) -> Option<RulesSetupTool> {
         .iter()
         .find(|target| {
             path == Path::new(target.rules.destination)
-                || path.starts_with(target.skills.destination)
+                || target.skill_roots().any(|root| path.starts_with(root))
                 || personal_file.is_some_and(|file| file.tool == target.id)
                 || (target.id == "antigravity-ide"
                     && (path.starts_with(".gemini/config/workflows")
@@ -1115,7 +1158,7 @@ pub fn adoption_tool(path: &Path) -> Option<RulesSetupTool> {
 fn new_file_unit(path: &Path) -> PathBuf {
     PERSONAL_TARGETS
         .iter()
-        .flat_map(|target| [target.skills.destination, ".agents/skills"])
+        .flat_map(PersonalTarget::skill_roots)
         .find_map(|root| {
             let rest = path.strip_prefix(root).ok()?;
             let folder = rest.components().next()?;
@@ -1127,21 +1170,32 @@ fn new_file_unit(path: &Path) -> PathBuf {
 fn discover_targets(
     home: &Path,
     installed: &[&PersonalTarget],
-    master: Option<&PersonalMaster>,
+    saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
     personal_files: Option<rulesync_adopt::PersonalFileDiscovery>,
 ) -> Result<Adoption> {
     let targets: Vec<_> = installed
         .iter()
-        .map(|target| target.adoption_input())
+        .flat_map(|target| {
+            target
+                .skill_roots()
+                .enumerate()
+                .map(|(index, root)| AdoptionTarget {
+                    tool: target.id.into(),
+                    rules_path: (index == 0).then(|| target.rules.destination.into()),
+                    skills_path: Some(root.into()),
+                })
+        })
         .collect();
-    let mut adoption = if let Some(master) = master {
-        rulesync_adopt::discover_with_shared(home, &targets, &master.shared)?
+    let mut adoption = if let Some((shared, imported_rule_paths)) = saved_rules {
+        rulesync_adopt::discover_with_shared(home, &targets, shared, imported_rule_paths)?
     } else {
         rulesync_adopt::discover(home, &targets)?
     };
-    if master.is_some() {
+    if saved_rules.is_some() {
         adoption.skills.retain(|skill| !skill.locations.is_empty());
-        adoption.skipped.retain(|path, _| !is_harness_path(path));
+        adoption
+            .skipped
+            .retain(|_, skip| skip.code != Code::SharedSkill);
     }
     if let Some(files) = personal_files {
         files.add_to(&mut adoption)?;
@@ -1249,10 +1303,12 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
             &adoption.skipped_rules,
             &adoption.skipped_tools,
             &adoption.added_tools,
+            &adoption.credentials,
         ))?,
         fingerprint(&(
             &adoption.shared,
             &adoption.overlays,
+            &adoption.imported_rule_paths,
             adoption.codex_sync_replaced,
         ))?,
         fingerprint(&adoption.skills)?,
@@ -1355,6 +1411,11 @@ fn display_entry(entry: &AdoptionEntry) -> (Option<Code>, &str) {
 pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
     let mut files = Vec::new();
     for (path, file) in &adoption.files {
+        if matches!(file.before, AdoptionEntry::Missing)
+            && matches!(file.after, AdoptionEntry::Missing)
+        {
+            continue;
+        }
         let personal_source = adoption.personal_files.contains_key(path);
         let personal_note = adoption.personal_file_notes.get(path);
         let tool = adoption_tool(path);
@@ -1421,6 +1482,13 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             text_diff: Some(text_diff),
         });
     }
+    let skipped_tool = |path: &Path, code| {
+        if code == Code::SharedSkill {
+            None
+        } else {
+            adoption_tool(path)
+        }
+    };
     let mut skipped_files = Vec::new();
     for (path, reason) in adoption
         .skipped
@@ -1442,7 +1510,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             added: 0,
             removed: 0,
             diff,
-            tool: adoption_tool(path),
+            tool: skipped_tool(path, reason.code),
             notice_codes: vec![reason.code],
             text_diff: None,
         });
@@ -1471,7 +1539,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             outcome: AdoptionSkillOutcome::Skipped {
                 reason: reason.reason.clone(),
             },
-            tool: adoption_tool(path),
+            tool: skipped_tool(path, reason.code),
             reason_code: Some(reason.code),
             byte_copy_reason: None,
             byte_copy_reason_code: None,
@@ -1492,10 +1560,8 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
     }
     if adoption.codex_sync_replaced {
         note_codes.push(Code::CodexScript.into());
-        notes.push("~/.agents/scripts/sync-codex-agents.sh becomes unused for Codex AGENTS.md after adoption. The script stays in place for you to keep or remove.".into());
+        notes.push("Wenlan will update the generated header in the Codex rule file.".into());
     }
-    note_codes.push(Code::SharedUntouched.into());
-    notes.push("~/.agents is left untouched. Wenlan replaces adopted links at their tool paths and leaves the shared sources in place.".into());
     notes.extend(adoption.skipped_tools.iter().cloned());
     note_codes.extend(adoption.skipped_tool_codes.iter().cloned());
     notes.extend(adoption.worktree_notes.iter().cloned());
@@ -1515,7 +1581,9 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
     // A new skill copy counts once per folder, not once per file inside it.
     let mut created = BTreeMap::<String, BTreeSet<PathBuf>>::new();
     for (path, file) in &adoption.files {
-        if matches!(file.before, AdoptionEntry::Missing) {
+        if matches!(file.before, AdoptionEntry::Missing)
+            && !matches!(file.after, AdoptionEntry::Missing)
+        {
             if let Some(tool) = adoption_tool(path) {
                 created
                     .entry(tool.name)
@@ -1525,6 +1593,13 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         }
     }
     Ok(AdoptionPlan {
+        rule_lines: Some(
+            std::iter::once(&adoption.shared)
+                .chain(adoption.overlays.values())
+                .flat_map(|text| text.lines())
+                .filter(|line| !line.trim().is_empty())
+                .count(),
+        ),
         new_files: created
             .into_iter()
             .map(|(tool, units)| AdoptionNewFiles {
@@ -1536,6 +1611,11 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         plan_id: adoption_plan_id(&token),
         token,
         files,
+        rule_sources: adoption
+            .imported_rule_paths
+            .iter()
+            .map(|path| format!("~/{}", plan_path(path)))
+            .collect(),
         skills,
         notes,
         kept_in_place: adoption
@@ -1557,12 +1637,13 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
                 let rules = usize::from(
                     adoption
                         .files
-                        .contains_key(Path::new(target.rules.destination)),
+                        .get(Path::new(target.rules.destination))
+                        .is_some_and(|file| !matches!(file.after, AdoptionEntry::Missing)),
                 );
                 let skills = adoption
                     .skill_locations
                     .keys()
-                    .filter(|path| path.starts_with(target.skills.destination))
+                    .filter(|path| target.skill_roots().any(|root| path.starts_with(root)))
                     .count();
                 let other_files = adoption
                     .personal_files
@@ -1572,12 +1653,13 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
                             .is_some_and(|location| location.tool == target.id)
                     })
                     .count();
-                (rules + skills + other_files > 0).then(|| AdoptionTool {
-                    name: target.tool.display_name().into(),
-                    rule_files: rules,
-                    skills,
-                    other_files,
-                })
+                (adoption.overlays.contains_key(target.id) || rules + skills + other_files > 0)
+                    .then(|| AdoptionTool {
+                        name: target.tool.display_name().into(),
+                        rule_files: rules,
+                        skills,
+                        other_files,
+                    })
             })
             .collect(),
     })
@@ -1590,9 +1672,140 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
 pub struct PersonalMaster<Content = Vec<u8>> {
     pub shared: String,
     pub overlays: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub read_when_needed: BTreeMap<String, ReadWhenNeeded>,
+    /// Saved tool rules can exist before a tool is brought in, or after its
+    /// setup is restored. They are not evidence that the tool is enrolled.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unenrolled_overlays: BTreeSet<String>,
+    /// None denotes a setup saved before Claude import provenance was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_imported_rules: Option<BTreeSet<String>>,
     pub codex_sync_replaced: bool,
     pub skills: Vec<AdoptedSkill<Content>>,
     pub overrides: BTreeMap<String, LocalText>,
+}
+
+/// A personal rule whose full text is delivered to one file and named from
+/// each tool's always-loaded rule file by a one-line pointer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadWhenNeeded {
+    pub when: String,
+    pub body: String,
+    /// Personal tool ids this rule is only for; empty means every tool.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub only: BTreeSet<String>,
+}
+
+const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
+const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
+const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
+
+/// A name becomes a file name, so it follows the staged-rule slug rule, in
+/// lower case so two names can never share a file on a case-insensitive disk.
+pub fn check_read_when_needed_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= READ_WHEN_NEEDED_NAME_MAX
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to {READ_WHEN_NEEDED_NAME_MAX} characters."
+    );
+    Ok(())
+}
+
+/// Where the rule's text is delivered, relative to the home folder.
+pub fn read_when_needed_path(name: &str) -> PathBuf {
+    Path::new(".wenlan")
+        .join("rules")
+        .join(format!("{name}.md"))
+}
+
+/// The delivered file: a managed marker, a blank line, then the rule text.
+pub fn read_when_needed_file(body: &str) -> String {
+    format!("{READ_WHEN_NEEDED_HEADER}\n\n{body}")
+}
+
+/// The rule text of a delivered file, as edited by hand: the managed marker
+/// is optional, and the text keeps the stored shape (one trailing newline).
+pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
+    let file = file.replace("\r\n", "\n");
+    let body = file.strip_prefix(READ_WHEN_NEEDED_HEADER).unwrap_or(&file);
+    let body = body.trim_start_matches('\n').trim_end();
+    ensure!(!body.is_empty(), "The edited file has no rule text.");
+    let body = format!("{body}\n");
+    ensure!(
+        body.len() <= READ_WHEN_NEEDED_BODY_MAX,
+        "The rule text is longer than 64 KiB."
+    );
+    Ok(body)
+}
+
+/// One pointer line: trigger first, then the absolute path as written.
+pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
+    format!("- {when}, read {}", path.display())
+}
+
+impl ReadWhenNeeded {
+    pub fn applies_to(&self, target: &str) -> bool {
+        self.only.is_empty() || self.only.contains(target)
+    }
+
+    /// `When:` line, optional `Only:` line, a blank line, then the body.
+    pub fn document(&self) -> String {
+        let mut text = format!("When: {}\n", self.when);
+        if !self.only.is_empty() {
+            let only: Vec<_> = self.only.iter().map(String::as_str).collect();
+            text.push_str(&format!("Only: {}\n", only.join(", ")));
+        }
+        text.push('\n');
+        text.push_str(&self.body);
+        text
+    }
+
+    pub fn parse_document(text: &str) -> Result<Self> {
+        let text = text.replace("\r\n", "\n");
+        let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+        let when = first
+            .strip_prefix("When:")
+            .context("Start the rule with a `When:` line saying when to read it.")?
+            .trim();
+        ensure!(
+            !when.is_empty()
+                && when.chars().count() <= READ_WHEN_NEEDED_WHEN_MAX
+                && !when.chars().any(char::is_control),
+            "The `When:` sentence is one line of at most {READ_WHEN_NEEDED_WHEN_MAX} characters."
+        );
+        let mut only = BTreeSet::new();
+        let mut body = rest;
+        if let Some(line) = rest.lines().next().and_then(|l| l.strip_prefix("Only:")) {
+            for tool in line.split(',').map(str::trim) {
+                ensure!(
+                    personal_target(tool).is_some(),
+                    "Unknown AI tool `{tool}` on the `Only:` line."
+                );
+                only.insert(tool.to_owned());
+            }
+            body = rest.split_once('\n').map_or("", |(_, tail)| tail);
+        }
+        let body = body.trim_start_matches('\n').trim_end();
+        ensure!(
+            !body.is_empty(),
+            "The rule has no text after the `When:` line."
+        );
+        let body = format!("{body}\n");
+        ensure!(
+            body.len() <= READ_WHEN_NEEDED_BODY_MAX,
+            "The rule text is longer than 64 KiB."
+        );
+        Ok(Self {
+            when: when.to_owned(),
+            body,
+            only,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1603,7 +1816,7 @@ pub struct LocalText {
 
 impl PersonalMaster {
     pub fn enrolls_target(&self, target: &str) -> bool {
-        self.overlays.contains_key(target)
+        (self.overlays.contains_key(target) && !self.unenrolled_overlays.contains(target))
             || self
                 .skills
                 .iter()
@@ -1614,22 +1827,48 @@ impl PersonalMaster {
         Self {
             shared: adoption.shared.clone(),
             overlays: adoption.overlays.clone(),
+            read_when_needed: BTreeMap::new(),
+            unenrolled_overlays: BTreeSet::new(),
+            claude_imported_rules: adoption.claude_imported_rules.clone(),
             codex_sync_replaced: adoption.codex_sync_replaced,
             skills: adoption.skills.clone(),
             overrides: BTreeMap::new(),
         }
     }
 
-    pub fn base_rule_text(&self, target: &str, generated: &[String]) -> String {
+    /// Only what the person wrote: shared rules plus this tool's own lines.
+    pub fn authored_rule_text(&self, target: &str) -> String {
         let overlay = self.overlays.get(target).map(String::as_str).unwrap_or("");
-        let mut base = rulesync_adopt::personal_rule_body(
-            &self.shared,
-            overlay,
-            target,
-            self.codex_sync_replaced,
-        );
+        rulesync_adopt::personal_rule_body(&self.shared, overlay, target, self.codex_sync_replaced)
+    }
+
+    /// The pointer lines this tool gets, in name order.
+    pub fn read_when_needed_pointers(&self, target: &str, home: &Path) -> Vec<String> {
+        self.read_when_needed
+            .iter()
+            .filter(|(_, item)| item.applies_to(target))
+            .map(|(name, item)| {
+                read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
+            })
+            .collect()
+    }
+
+    /// Authored text, then the generated sections: pointers, then the page
+    /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
+    /// only ever read, never written).
+    pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        let mut base = self.authored_rule_text(target);
+        let pointers = self.read_when_needed_pointers(target, home);
+        if !pointers.is_empty() {
+            let mut addition = String::from("\n## Read when needed\n\n");
+            for line in pointers {
+                addition.push_str(&line);
+                addition.push('\n');
+            }
+            base = join_text(&base, &addition);
+        }
         if !generated.is_empty() {
-            let mut addition = String::from("\n## How I work\n\n");
+            let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
             for line in generated {
                 addition.push_str("- ");
                 addition.push_str(line);
@@ -1640,8 +1879,36 @@ impl PersonalMaster {
         base
     }
 
-    pub fn rule_text(&self, target: &str, generated: &[String]) -> Result<String> {
-        let base = self.base_rule_text(target, generated);
+    /// Strip the delivered shared and generated layers by occurrence, while
+    /// retaining authored changes and their surrounding Markdown. Pointers
+    /// and the page rules are generated, so neither is part of the authored base.
+    pub fn authored_overlay(&self, target: &str, delivered_base: &str, live: &str) -> String {
+        let shared = self.shared_rule_text(target);
+        let overlay = rulesync_adopt::without_shared(&shared, live);
+        let authored_base = self.authored_rule_text(target);
+        let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
+        rulesync_adopt::without_shared(generated, &overlay)
+    }
+
+    /// Replace one read-when-needed rule from its canonical document; empty
+    /// text removes it.
+    pub fn set_read_when_needed(&mut self, name: &str, document: &str) -> Result<()> {
+        check_read_when_needed_name(name)?;
+        if document.is_empty() {
+            self.read_when_needed.remove(name);
+        } else {
+            self.read_when_needed
+                .insert(name.to_owned(), ReadWhenNeeded::parse_document(document)?);
+        }
+        Ok(())
+    }
+
+    pub fn shared_rule_text(&self, target: &str) -> String {
+        rulesync_adopt::personal_rule_body(&self.shared, "", target, self.codex_sync_replaced)
+    }
+
+    pub fn rule_text(&self, target: &str, generated: &[String], home: &Path) -> Result<String> {
+        let base = self.base_rule_text(target, generated, home);
         match self.overrides.get(target) {
             Some(local) => merge_rule_text(&local.base, &local.edited, &base),
             None => Ok(base),
@@ -1693,11 +1960,21 @@ fn bounded_lines(before: &[&str], after: &[&str]) -> bool {
 pub fn line_changes(before: &str, after: &str) -> Result<Vec<LineChange>> {
     let before: Vec<_> = before.split_inclusive('\n').collect();
     let after: Vec<_> = after.split_inclusive('\n').collect();
-    let prefix = before
-        .iter()
-        .zip(&after)
-        .take_while(|(a, b)| a == b)
-        .count();
+    Ok(changed_line_ranges(&before, &after)?
+        .into_iter()
+        .map(|(old, new)| LineChange {
+            start: old.start,
+            removed: before[old].iter().map(ToString::to_string).collect(),
+            added: after[new].iter().map(ToString::to_string).collect(),
+        })
+        .collect())
+}
+
+fn changed_line_ranges(
+    before: &[&str],
+    after: &[&str],
+) -> Result<Vec<(Range<usize>, Range<usize>)>> {
+    let prefix = before.iter().zip(after).take_while(|(a, b)| a == b).count();
     let suffix = before[prefix..]
         .iter()
         .rev()
@@ -1718,17 +1995,10 @@ pub fn line_changes(before: &str, after: &str) -> Result<Vec<LineChange>> {
         .chain(std::iter::once((old.len(), new.len())))
     {
         if (i, j) != (previous_old, previous_new) {
-            changes.push(LineChange {
-                start: prefix + previous_old,
-                removed: old[previous_old..i]
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-                added: new[previous_new..j]
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            });
+            changes.push((
+                prefix + previous_old..prefix + i,
+                prefix + previous_new..prefix + j,
+            ));
         }
         previous_old = i + 1;
         previous_new = j + 1;
@@ -1798,6 +2068,11 @@ fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize,
     (added, removed, diff)
 }
 
+/// Both sides changed the same lines in different ways.
+#[derive(Debug, thiserror::Error)]
+#[error("the master and this tool changed the same lines")]
+pub struct RuleTextConflict;
+
 /// Apply both sets of changes to a common ancestor. Overlapping changes
 /// require consent when they disagree rather than guessing how to combine them.
 pub fn merge_rule_text(base: &str, left: &str, right: &str) -> Result<String> {
@@ -1817,20 +2092,31 @@ pub fn merge_rule_text(base: &str, left: &str, right: &str) -> Result<String> {
             let earlier_end = earlier.start + earlier.removed.len();
             earlier.start < end && change.start < earlier_end || earlier.start == change.start
         }) {
-            bail!("the master and this tool changed the same lines");
+            return Err(RuleTextConflict.into());
         }
         changes.push(change);
     }
     changes.sort_by_key(|change| change.start);
+    Ok(apply_rule_text_changes(base, changes))
+}
+
+fn apply_rule_text_changes(base: &str, changes: Vec<LineChange>) -> String {
     let lines: Vec<_> = base.split_inclusive('\n').collect();
     let (mut result, mut at) = (String::new(), 0);
     for change in changes {
-        result.extend(lines[at..change.start].iter().copied());
-        result.extend(change.added);
+        for line in lines[at..change.start]
+            .iter()
+            .copied()
+            .chain(change.added.iter().map(String::as_str))
+        {
+            rulesync_adopt::append_text(&mut result, line);
+        }
         at = change.start + change.removed.len();
     }
-    result.extend(lines[at..].iter().copied());
-    Ok(result)
+    for line in &lines[at..] {
+        rulesync_adopt::append_text(&mut result, line);
+    }
+    result
 }
 
 fn promote_changes(
@@ -1940,38 +2226,153 @@ pub fn write_named_root_rule(input: &Path, name: &str, text: &str) -> Result<()>
     Ok(())
 }
 
-/// Shared setup must never carry credential-like text. Error messages
-/// identify only the position so the suspected value is never echoed.
-pub fn reject_secret_lines(text: &str) -> Result<()> {
-    static TOKEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
-            r"|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}",
-            r"|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}",
-            r"|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|wlt_[a-f0-9]{64})\b",
-            r"|(?i)\bbearer\s+[A-Za-z0-9_.~+/-]{20,}",
-            r#"|(?i)\b(?:[a-z0-9_]*[_-])?(?:api[_-]?key|secret|token|password|access[_-]?key)\b["']?"#,
-            r#"\s*[:=]\s*["']?[A-Za-z0-9_+/.-]{8,}"#,
-        )).expect("credential detection pattern")
-    });
-    for (index, line) in text.lines().enumerate() {
-        ensure!(
-            !TOKEN.is_match(line),
-            "possible credential on line {}",
-            index + 1
-        );
-    }
-    Ok(())
-}
+#[path = "rulesync_personal_share.rs"]
+pub mod sharing;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn rulesync_read_when_needed_defaults_and_round_trips() {
+        let old =
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#;
+        let mut master: PersonalMaster = serde_json::from_str(old).unwrap();
+        assert!(master.read_when_needed.is_empty());
+        assert!(serde_json::to_value(&master)
+            .unwrap()
+            .get("read_when_needed")
+            .is_none());
+        master.read_when_needed.insert(
+            "pr-proof".into(),
+            ReadWhenNeeded {
+                when: "Before opening a pull request".into(),
+                body: "Review the evidence.\n".into(),
+                only: BTreeSet::new(),
+            },
+        );
+        let value = serde_json::to_value(&master).unwrap();
+        assert!(value["read_when_needed"]["pr-proof"].get("only").is_none());
+        let restored: PersonalMaster = serde_json::from_value(value).unwrap();
+        assert_eq!(restored.read_when_needed, master.read_when_needed);
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_document_round_trips_and_is_bounded() {
+        let item = ReadWhenNeeded::parse_document(
+            "When: Before opening a pull request\nOnly: codexcli, claudecode\n\nReview the evidence.\r\n\n\n",
+        )
+        .unwrap();
+        assert_eq!(item.when, "Before opening a pull request");
+        assert_eq!(item.body, "Review the evidence.\n");
+        assert_eq!(
+            item.document(),
+            "When: Before opening a pull request\nOnly: claudecode, codexcli\n\nReview the evidence.\n"
+        );
+        assert_eq!(
+            ReadWhenNeeded::parse_document(&item.document()).unwrap(),
+            item
+        );
+        for bad in [
+            "Review the evidence.\n",
+            "When:\n\nbody\n",
+            "When: a\n\n",
+            "When: a\nOnly: nosuchtool\n\nbody\n",
+        ] {
+            assert!(ReadWhenNeeded::parse_document(bad).is_err(), "{bad:?}");
+        }
+        let long_when = format!("When: {}\n\nbody\n", "w".repeat(201));
+        assert!(ReadWhenNeeded::parse_document(&long_when).is_err());
+        let long_body = format!("When: a\n\n{}\n", "b".repeat(64 * 1024));
+        assert!(ReadWhenNeeded::parse_document(&long_body).is_err());
+        let edge = format!("When: a\n\n{}", "b".repeat(64 * 1024 - 1));
+        assert!(ReadWhenNeeded::parse_document(&edge).is_ok());
+        for bad in ["", "Pr", "a/b", "a.b", "..", &"a".repeat(65)] {
+            assert!(check_read_when_needed_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_read_when_needed_name("pr-proof-2").is_ok());
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_pointers_are_generated_not_authored() {
+        let mut master = PersonalMaster {
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        master
+            .set_read_when_needed("pr-proof", "When: Before a PR\n\nShow the evidence.\n")
+            .unwrap();
+        let home = Path::new("/home/person");
+        let generated = ["Prefer tests.".to_owned()];
+        let base = master.base_rule_text("codexcli", &generated, home);
+        let pointer = "- Before a PR, read /home/person/.wenlan/rules/pr-proof.md\n";
+        assert!(base.contains(&format!("## Read when needed\n\n{pointer}")));
+        assert!(base.find("Read when needed") < base.find("## My rules\n\n- Prefer tests."));
+        assert!(!base.contains("How I work"), "{base}");
+        assert!(base.starts_with(&master.authored_rule_text("codexcli")));
+        // A tool the item is not for gets no section.
+        master.read_when_needed.get_mut("pr-proof").unwrap().only =
+            BTreeSet::from(["claudecode".to_owned()]);
+        assert!(!master
+            .base_rule_text("codexcli", &generated, home)
+            .contains("Read when needed"));
+        master.read_when_needed.get_mut("pr-proof").unwrap().only = BTreeSet::new();
+
+        // A line the person adds inside the tool file is the only text kept.
+        let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live);
+        assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        let appended = format!("{base}Added at the end.\n");
+        assert!(master
+            .authored_overlay("codexcli", &base, &appended)
+            .ends_with("Added at the end.\n"));
+        assert!(!master
+            .authored_overlay("codexcli", &base, &appended)
+            .contains("pr-proof"));
+    }
+
+    #[test]
+    fn rulesync_read_when_needed_pointer_uses_the_native_path_form() {
+        let windows = Path::new(r"C:\Users\person\.wenlan\rules\pr-proof.md");
+        assert_eq!(
+            read_when_needed_pointer("Before a pull request", windows),
+            r"- Before a pull request, read C:\Users\person\.wenlan\rules\pr-proof.md"
+        );
+        assert_eq!(
+            read_when_needed_path("pr-proof"),
+            Path::new(".wenlan").join("rules").join("pr-proof.md")
+        );
+    }
+
+    #[test]
+    fn rulesync_switch_is_never_read_from_the_real_data_root_in_tests() {
+        temp_env::with_vars(
+            [
+                ("WENLAN_DATA_DIR", None::<&str>),
+                ("ORIGIN_DATA_DIR", None::<&str>),
+                ("WENLAN_RULESYNC", None::<&str>),
+            ],
+            || {
+                let real = dirs::data_local_dir()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join("wenlan");
+                assert!(!switch_path().starts_with(real));
+            },
+        );
+    }
+
+    #[test]
     fn rulesync_preview_names_tools_that_get_new_files() {
         let home = tempfile::tempdir().unwrap();
-        for (path, text) in [(".claude/CLAUDE.md", "Rule.\n"), (".gemini/note", "x")] {
+        for (path, text) in [
+            (".agents/AGENTS.md", "Rule.\n"),
+            (".claude/CLAUDE.md", "@~/.agents/AGENTS.md\n"),
+            (".gemini/note", "x"),
+        ] {
             let path = home.path().join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
@@ -2011,19 +2412,21 @@ mod tests {
         assert_eq!(
             adoption.overlays,
             BTreeMap::from([
-                ("geminicli".into(), "Gemini only.\n".into()),
-                ("antigravity-ide".into(), "Antigravity only.\n".into()),
-                ("copilotcli".into(), "Copilot only.\n".into()),
+                ("geminicli".into(), "Shared rule.\nGemini only.\n".into()),
+                (
+                    "antigravity-ide".into(),
+                    "Shared rule.\nAntigravity only.\n".into()
+                ),
+                ("copilotcli".into(), "Shared rule.\nCopilot only.\n".into()),
             ])
         );
         let plan = adoption_plan(&adoption).unwrap();
+        assert!(adoption.shared.is_empty());
+        assert_eq!(plan.rule_lines, Some(6));
         assert_eq!(plan.files.len(), 3);
         assert_eq!(plan.notes.len(), plan.note_codes.len());
         assert_eq!(plan.skipped_tools.len(), plan.skipped_tool_codes.len());
-        assert!(plan
-            .note_codes
-            .iter()
-            .any(|note| note.code == Code::SharedUntouched));
+        assert!(plan.rule_sources.is_empty());
         assert!(plan
             .note_codes
             .iter()
@@ -2043,6 +2446,34 @@ mod tests {
         }
         assert!(!home.path().join(".cursor").exists());
         assert!(!home.path().join(".config").exists());
+    }
+
+    #[test]
+    fn ux_cli_8_adoption_does_not_create_an_empty_rule_file_for_an_installed_tool() {
+        for shared in ["", "\n \t\n", "\u{2003}\n"] {
+            let home = tempfile::tempdir().unwrap();
+            fs::create_dir_all(home.path().join(".claude")).unwrap();
+            fs::create_dir_all(home.path().join(".agents")).unwrap();
+            fs::write(home.path().join(".agents/AGENTS.md"), shared).unwrap();
+
+            let adoption = discover_adoption(home.path()).unwrap();
+            let no_op = &adoption.files[Path::new(".claude/CLAUDE.md")];
+            assert!(matches!(no_op.before, AdoptionEntry::Missing));
+            assert!(matches!(no_op.after, AdoptionEntry::Missing), "{shared:?}");
+            assert!(adoption.overlays.contains_key("claudecode"));
+
+            let plan = adoption_plan(&adoption).unwrap();
+            assert_eq!(plan.rule_lines, Some(0));
+            assert!(!plan
+                .files
+                .iter()
+                .any(|file| file.path == ".claude/CLAUDE.md"));
+            assert!(plan.new_files.is_empty());
+            assert!(plan
+                .tools
+                .iter()
+                .any(|tool| tool.name == "Claude Code" && tool.rule_files == 0));
+        }
     }
 
     #[test]
@@ -2096,7 +2527,7 @@ mod tests {
     fn rulesync_personal_destinations_are_portable_and_have_one_owner() {
         let expected = [
             ("claudecode", ".claude/CLAUDE.md", ".claude/skills"),
-            ("codexcli", ".codex/AGENTS.md", ".codex/skills"),
+            ("codexcli", ".codex/AGENTS.md", ".agents/skills"),
             ("geminicli", ".gemini/GEMINI.md", ".gemini/skills"),
             (
                 "antigravity-ide",
@@ -2125,8 +2556,6 @@ mod tests {
                 (target.skills.destination, skills),
             ] {
                 let path = Path::new(actual);
-                assert!(path.starts_with(target.folder()));
-                assert!(!is_harness_path(path));
                 assert!(destinations.insert(plan_path(path).to_ascii_lowercase()));
                 assert_eq!(plan_path(path), expected);
                 for home in ["/Users/Test User", "/home/test-user", "C:/Users/Test User"] {
@@ -2165,6 +2594,16 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_merge_separates_a_new_line_after_a_removed_final_newline() {
+        let merged = merge_rule_text(
+            "Shared rule.\n",
+            "Shared rule.",
+            "Shared rule.\nAdded rule.\n",
+        );
+        assert_eq!(merged.unwrap(), "Shared rule.\nAdded rule.\n");
+    }
+
+    #[test]
     fn promotion_uses_edit_position_to_disambiguate_repeated_rules() {
         assert_eq!(
             promote_changes("cursor", false, "x\nx\n", "", "x\nx\n", "y\nx\n").unwrap(),
@@ -2183,13 +2622,16 @@ mod tests {
     #[test]
     fn all_tools_promotion_targets_the_edited_overlay_occurrence() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Repeated rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Repeated rule.\n".into())]),
+            unenrolled_overlays: BTreeSet::new(),
+            claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("cursor", &[]);
+        let before = master.authored_rule_text("cursor");
 
         assert!(master
             .promote_tool_edit("cursor", &before, "Repeated rule.\nEdited tool rule.\n")
@@ -2201,13 +2643,16 @@ mod tests {
     #[test]
     fn promotion_maps_codex_overlay_edits_past_the_managed_header() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            unenrolled_overlays: BTreeSet::new(),
+            claude_imported_rules: None,
             codex_sync_replaced: true,
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("codexcli", &[]);
+        let before = master.authored_rule_text("codexcli");
         let edited = before.replace("Codex rule.", "Edited Codex rule.");
 
         assert!(master
@@ -2220,13 +2665,16 @@ mod tests {
     #[test]
     fn promotion_maps_edits_after_an_accepted_local_insertion() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Cursor rule.\n".into())]),
+            unenrolled_overlays: BTreeSet::new(),
+            claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let base = master.base_rule_text("cursor", &[]);
+        let base = master.authored_rule_text("cursor");
         let local = "Shared rule.\nAccepted local insertion.\nCursor rule.\n";
         master.overrides.insert(
             "cursor".into(),
@@ -2235,7 +2683,7 @@ mod tests {
                 edited: local.into(),
             },
         );
-        let before = master.rule_text("cursor", &[]).unwrap();
+        let before = master.rule_text("cursor", &[], Path::new("/home")).unwrap();
         let edited = before.replace("Cursor rule.", "Edited Cursor rule.");
 
         assert!(master
@@ -2248,16 +2696,19 @@ mod tests {
     #[test]
     fn promotion_keeps_multiple_appended_overlay_edits_in_file_order() {
         let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([(
                 "cursor".into(),
                 "First rule.\nMiddle rule.\nLast rule.\n".into(),
             )]),
+            unenrolled_overlays: BTreeSet::new(),
+            claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
             overrides: BTreeMap::new(),
         };
-        let before = master.base_rule_text("cursor", &[]);
+        let before = master.authored_rule_text("cursor");
         let edited = before
             .replace("First rule.", "Edited first rule.")
             .replace("Last rule.", "Edited last rule.");
@@ -2316,6 +2767,6 @@ mod tests {
         let error = reject_secret_lines(&format!("ordinary rule\nBearer {fixture}")).unwrap_err();
         assert_eq!(error.to_string(), "possible credential on line 2");
         assert!(reject_secret_lines("Read API keys from the system keychain.").is_ok());
-        assert!(reject_secret_lines("SERVICE_TOKEN=fixture-value").is_err());
+        assert!(reject_secret_lines("SERVICE_TOKEN=w79wxza928af410e9c4f36xdpycb01h6").is_err());
     }
 }

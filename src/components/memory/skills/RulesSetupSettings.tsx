@@ -1,34 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  adoptRulesSetup, previewRulesAdoption, restoreRulesSetup, syncRulesSetup,
+  adoptRulesSetup, previewRulesAdoption, restoreRulesSetup, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
-import { Button, Card } from "../settings/primitives";
-import { RulesSetupReviews, SettingsChanges } from "./RulesSetupReviews";
-import { RulesToolsHeader } from "./RulesToolsHeader";
+import { Button } from "../settings/primitives";
+import { PersonalRuleReview, RulesSetupReviews, SettingsChanges } from "./RulesSetupReviews";
+import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
+import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupSkillSource } from "./rulesSetupText";
-import { refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
+import { RULES_DELIVERY_QUERY_KEY, refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import "./rulesSetup.css";
 
-export function RulesSetupSettings() {
+export function RulesSetupSettings({ skillUpdates, onSkills = false }: { readonly skillUpdates?: number; readonly onSkills?: boolean } = {}) {
   const status = useRulesSetup();
-  return status ? <EnabledRulesSetupSettings status={status} /> : null;
+  return status ? <EnabledRulesSetupSettings status={status} skillUpdates={skillUpdates} onSkills={onSkills} /> : null;
 }
 
-function EnabledRulesSetupSettings({ status }: { readonly status: RulesSetupStatus }) {
+function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonly status: RulesSetupStatus; readonly skillUpdates?: number; readonly onSkills: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
-  const [panel, setPanel] = useState<"status" | "review">("status");
+  const [showReview, setShowReview] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const review = useRulesSetupReview(true);
   const [dialog, setDialog] = useState<RulesAdoptionPlan | "restore" | null>(null);
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; remaining?: (RulesSetupNotice | undefined)[] } | null>(null);
+  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[] } | null>(null);
 
   async function preview() {
     setBusy(true);
@@ -48,11 +50,11 @@ function EnabledRulesSetupSettings({ status }: { readonly status: RulesSetupStat
     setFeedback(null);
     try {
       const result = await action();
-      if (result.blocked.length > 0) {
-        setFeedback({ failed: false, message: t("rulesSetup.setupRemaining"), remaining: result.blocked.map((_, index) => result.blocked_codes?.[index]) });
-      } else {
-        setFeedback({ failed: false, message: success });
-      }
+      setFeedback({
+        failed: false,
+        message: result.blocked.length ? t("rulesSetup.setupRemaining") : success,
+        notices: [...(result.notice_codes ?? []), ...result.blocked.map((_, index) => result.blocked_codes?.[index])],
+      });
     } catch {
       setFeedback({ failed: true, message: t("rulesSetup.changeFailed") });
     } finally {
@@ -66,55 +68,102 @@ function EnabledRulesSetupSettings({ status }: { readonly status: RulesSetupStat
     !!dialog.settings?.files.length || !!dialog.settings?.notice
   );
   const count = review.data?.items.length ?? null;
-  const tools = status.tools ?? [];
+  const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, staleTime: 30_000, retry: false });
+  const connected = new Set((delivery.data ?? []).filter((tool) => tool.connected).map((tool) => tool.id));
+  const tools = delivery.isSuccess
+    ? (status.tools ?? []).filter((tool) => connected.has(tool.id))
+    : (status.tools ?? []);
+  const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state)).map((tool) => tool.id));
+  // A tool with a change waiting counts as needing review, as its chip shows.
+  const waiting = new Set(Object.values(status.review_tools ?? {}).map((tool) => tool.id));
+  const shownState = (tool: (typeof tools)[number]) => tool.state === "up_to_date" && waiting.has(tool.id) ? "needs_review" as const : tool.state;
+  const problems = tools.filter((tool) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id));
+  const managed = tools.filter((tool) => tool.state !== "not_managed");
   const lastCheck = status.last_checked_at ? new Date(status.last_checked_at * 1000) : null;
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
+  const syncNeeded = status.adopted && (!status.in_sync || problems.some((tool) => deliveryProblems.has(tool.id)));
+  const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
+    : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
+    : `${t("rulesSetup.line.usedBy", { count: managed.length })} · ${problems.length > 0
+      ? t("rulesSetup.line.attention", { count: problems.length })
+      : t(syncNeeded ? "rulesSetup.line.sync" : "rulesSetup.line.upToDate")}`;
+  const menu = [
+    ...(status.can_adopt && status.adopted && problems.some((tool) => tool.state === "not_managed")
+      ? [{ key: "adopt", label: t("rulesSetup.adoptOpen"), hint: t("rulesSetup.adoptMenuHint"), onSelect: () => void preview() }] : []),
+    ...(status.can_restore
+      ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
+  ];
+  const reviewOpen = showReview && !!count;
   return (
     <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
-      <header className="rules-setup-actions">
-        {!status.adopted && status.can_adopt && <Button type="button" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</Button>}
-        <Button type="button" variant={panel === "status" ? "primary" : "secondary"}
-          aria-pressed={panel === "status"} onClick={() => setPanel("status")}>{t("rulesSetup.statusTitle")}</Button>
-        <Button type="button" variant={panel === "review" ? "primary" : "secondary"}
-          aria-pressed={panel === "review"} onClick={() => setPanel("review")}>
-          {t("rulesSetup.reviewAction")}{!!count && <> <span className="rules-setup-count">{count}</span></>}
-        </Button>
-        {status.can_restore && <Button type="button" disabled={busy} onClick={() => setDialog("restore")}>{t("rulesSetup.restoreOpen")}</Button>}
-      </header>
-      <RulesToolsHeader delivers setupOnly reviewCount={count} onReview={() => setPanel("review")} />
-      {panel === "status" ? <Card>
-        <div className="rules-setup-status-panel">
-          {lastCheck && <p>{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
-            dateStyle: "medium", timeStyle: "short",
-          }).format(lastCheck) })}</p>}
-          {tools.length > 0 && <ul className="rules-setup-plan-list">{tools.map((tool) => (
-            <li key={tool.id}>
-              <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
-              <span>{t(`rulesSetup.toolStatus.${tool.state}`)}</span>
-              {tool.state !== "not_managed" && <span>{list.format([
-                t("rulesSetup.ruleCount", { count: tool.counts.rules }),
-                t("rulesSetup.skills", { count: tool.counts.skills }),
-                t("rulesSetup.commandCount", { count: tool.counts.commands }),
-                t("rulesSetup.agentCount", { count: tool.counts.subagents }),
-                t("rulesSetup.mcpCount", { count: tool.counts.mcp }),
-              ])}</span>}
-            </li>
-          ))}</ul>}
-          {status.adopted && <div className="rules-setup-actions">
-            <Button type="button" disabled={busy}
-              onClick={() => void run(syncRulesSetup, t("rulesSetup.syncDone"))}>{t("rulesSetup.sync")}</Button>
-          </div>}
-        </div>
-      </Card> : <>
-        {review.isError && <p role="alert">{t("rulesSetup.reviewLoadFailed")}</p>}
-        {review.isSuccess && (review.data.items.length ? <RulesSetupReviews review={review.data} />
-          : <p className="rules-setup-note">{t("rulesSetup.reviewEmpty")}</p>)}
-      </>}
+      {/* Before the first Bring in it is the only way to start, so it is a button. */}
+      {!status.adopted && status.can_adopt && <div className="rules-setup-start">
+        <p><strong>{t("rulesSetup.adoptTitle")}</strong><span>{t("rulesSetup.adoptHint")}</span></p>
+        <Button type="button" variant="primary" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</Button>
+      </div>}
+      {/* One quiet line: which tools use the rules and whether they are current.
+          The tools' names and details open on request. */}
+      <div className="rules-setup-line">
+        <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}>
+          {tools.length > 0 && <span className="rules-setup-line-logos" aria-hidden="true">
+            {(status.adopted && managed.length > 0 ? managed : tools).map((tool) => <ToolMark key={tool.id} id={tool.id} badge={(rulesSetupName(tool.name) || "?").slice(0, 1)} />)}
+          </span>}
+          <span>{toolsLine}</span>
+          <svg className="rules-setup-line-caret" aria-hidden="true" focusable="false" viewBox="0 0 12 12" width="12" height="12">
+            <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        {status.adopted && syncNeeded && <Button type="button" size="sm" disabled={busy}
+          onClick={() => void run(syncRulesSetup, t("rulesSetup.syncDone"))}>{t("rulesSetup.sync")}</Button>}
+        <OverflowMenu className="rules-setup-more" label={t("rulesSetup.moreActions")} disabled={busy} items={menu} />
+      </div>
+      {showTools && <div className="rules-setup-tools-detail">
+        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={count} onReview={() => setShowReview(true)} />
+        {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
+          dateStyle: "medium", timeStyle: "short",
+        }).format(lastCheck) })}</p>}
+      </div>}
+      {status.adopted && problems.length > 0 && <ul className="rules-setup-plan-list rules-setup-problems">{problems.map((tool) => {
+        const counts = [
+          tool.counts.rules && t("rulesSetup.ruleCount", { count: tool.counts.rules }),
+          tool.counts.skills && t("rulesSetup.skills", { count: tool.counts.skills }),
+          tool.counts.commands && t("rulesSetup.commandCount", { count: tool.counts.commands }),
+          tool.counts.subagents && t("rulesSetup.agentCount", { count: tool.counts.subagents }),
+          tool.counts.mcp && t("rulesSetup.mcpCount", { count: tool.counts.mcp }),
+        ].filter((value): value is string => typeof value === "string");
+        return <li key={tool.id} title={counts.length ? list.format(counts) : undefined}>
+          <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
+          {(() => {
+            const state = shownState(tool);
+            const label = state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
+            // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
+            // file's reason lives on its review card, which this row's Review button opens.
+            const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
+            if (reason) return <span>{label}{reason}</span>;
+            // The row offers its own next step instead of pointing elsewhere.
+            if (state === "needs_review" && count) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => setShowReview(true)}>{t("rulesSetup.banner.review")}</button></span>;
+            if (state === "not_managed" && status.can_adopt) return <span>{label} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</button></span>;
+            return <span>{label}{reason} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
+          })()}
+        </li>;
+      })}</ul>}
+      {status.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
+      {!!skillUpdates && <p className="rules-setup-status" role="status">{t("rulesSetup.skillUpdateCount", { count: skillUpdates })}</p>}
+      {review.data?.items.map((item) => item.kind === "personal_plan" && item.plan.page_merge
+        ? <PersonalRuleReview key={item.id} plan={item.plan} /> : null)}
+      {/* Something waits for the person: one banner. Nothing waits: nothing shows. */}
+      {review.isError && <p role="alert">{t("rulesSetup.reviewLoadFailed")}</p>}
+      {!!count && <div className="rules-setup-banner" role="region" aria-label={t("rulesSetup.reviewAction")}>
+        <p>{t("rulesSetup.banner.waiting", { count })}</p>
+        <Button type="button" size="sm" variant={reviewOpen ? "secondary" : "primary"} aria-expanded={reviewOpen}
+          onClick={() => setShowReview(!reviewOpen)}>{t(reviewOpen ? "rulesSetup.banner.hide" : "rulesSetup.banner.review")}</Button>
+      </div>}
+      {reviewOpen && review.data && <RulesSetupReviews review={review.data} />}
         {feedback && (
           <div className="rules-setup-feedback" role={feedback.failed ? "alert" : "status"} aria-label={feedback.message}>
             <p>{feedback.message}</p>
-            {feedback.remaining && <ul className="rules-setup-files">
-              {feedback.remaining.map((notice, index) => <li key={index}>{rulesSetupNotice(t, i18n.language, notice)}</li>)}
+            {!!feedback.notices?.length && <ul className="rules-setup-files">
+              {feedback.notices.map((notice, index) => <li key={index}>{rulesSetupNotice(t, i18n.language, notice)}</li>)}
             </ul>}
           </div>
         )}
@@ -180,7 +229,7 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
             ))}</ul>
         </section>}
       {planned.length === 0 && !plan.settings?.files.length && <p>{t("rulesSetup.nothingToAdopt")}</p>}
-      <p>{t("rulesSetup.sharedUntouched")}</p>
+      {plan.rule_sources?.map((path) => <p className="break-all" key={path}>{t("rulesSetup.sharedUntouched", { path })}</p>)}
       {planned.length > 0 && <details>
         <summary>{t("rulesSetup.fileChanges")}</summary>
         {planned.map((file) => (

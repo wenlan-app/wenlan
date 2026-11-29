@@ -4,9 +4,13 @@ import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
-export function RulesSetupDiff({ diff, codes = [] }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide }: {
   readonly diff: string;
   readonly codes?: string[];
+  /** Leave out added or removed lines with no text, which show as a bare + or −. */
+  readonly skipBlank?: boolean;
+  /** Leave out changed lines whose text matches, such as fields the card already shows. */
+  readonly hide?: RegExp;
 }) {
   const { t } = useTranslation();
   const lines = diff.split("\n");
@@ -34,6 +38,10 @@ export function RulesSetupDiff({ diff, codes = [] }: {
         newlineMarkers++;
       } else if (remaining > 0 && (next.startsWith("+") || next.startsWith("-"))) {
         remaining--;
+        if ((skipBlank && !next.slice(1).trim()) || hide?.test(next.slice(1))) {
+          index++;
+          continue;
+        }
         rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed" });
       } else {
         break;
@@ -57,10 +65,16 @@ export function RulesSetupDiff({ diff, codes = [] }: {
     <div className="rules-setup-diff" dir="auto">
       {rows.map(({ text, change }, index) => (
         <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{rulesSetupDiffText(text, t("rulesSetup.hiddenPath"))}
+          {change === "added" ? "+ " : "− "}{rulesSetupDiffText(withoutBullet(text), t("rulesSetup.hiddenPath"))}
         </div>
       ))}
       {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
     </div>
   ) : null;
+}
+
+/** A rule line's own "- " bullet would sit next to the +/− mark and read as a
+ *  second change, so the card shows the rule without it. */
+function withoutBullet(text: string): string {
+  return text.replace(/^[-*] (?=\S)/u, "");
 }

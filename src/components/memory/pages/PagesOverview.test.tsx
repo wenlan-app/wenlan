@@ -299,20 +299,18 @@ describe("PagesOverview reading workspace", () => {
       expect(onSelectSpace).toHaveBeenCalledWith("wenlan-site");
     });
 
-    it("UX-HOME-7 keeps the not-written-yet line above it, leaving the steeped line to its own header", async () => {
+    it("UX-HOME-7 shows no not-written-yet line above it, leaving the steeped line to its own header", async () => {
       vi.mocked(listWorkingOn).mockResolvedValueOnce([
         { space: "wenlan", id: "b1", text: "Storage: files become the source of truth", added_at: now },
       ]);
-      vi.mocked(listSetAsideMaterial).mockResolvedValueOnce({
+      vi.mocked(listSetAsideMaterial).mockResolvedValue({
         groups: [{ name: "Driftwood", reason: "too_short", items: [{ item_id: "itm_1", title: "Driftwood", kind: "note" }], set_aside_at: now }],
       });
       const { container } = renderOverview();
-      const unwritten = await screen.findByTestId("home-unwritten");
-      const night = screen.getByTestId("home-night");
       const section = await screen.findByTestId("wiki-working-on");
-      expect(container.querySelector(".wiki-overview .home-columns")?.firstElementChild).toBe(night);
-      expect(night.nextElementSibling).toBe(section);
-      expect(unwritten).toHaveTextContent("Driftwood");
+      expect(container.querySelector(".wiki-overview .home-columns")?.firstElementChild).toBe(section);
+      expect(screen.queryByTestId("home-night")).toBeNull();
+      expect(container).not.toHaveTextContent("Driftwood");
       expect(screen.queryByTestId("home-steeped")).toBeNull();
     });
 
@@ -400,6 +398,17 @@ describe("PagesOverview reading workspace", () => {
       expect(spaces).not.toHaveTextContent("Reading");
       expect(screen.queryByTestId("getting-started")).not.toBeInTheDocument();
       vi.mocked(listSpaces).mockResolvedValue([]);
+    });
+
+    it("does not point a reader to + on a team side where they write in no Space", async () => {
+      const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+      const scope: ScopeState = {
+        teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
+        inScope: (name) => name === "Product", teamWritable: [],
+      };
+      renderOverview({ scope });
+      expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+      expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
     });
 
     it("leaves the panel alone when the checklist is not wired", async () => {

@@ -1253,11 +1253,14 @@ export interface RulesSetupStatus {
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;
   tools?: RulesToolStatus[];
+  rule_import_finished?: boolean;
 }
 
 export interface RulesToolStatus extends RulesSetupTool {
   state: "up_to_date" | "needs_review" | "not_managed";
   counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30). */
+  reason_code?: string;
 }
 
 export interface RulesSetupChange {
@@ -1279,6 +1282,7 @@ export interface RulesSettingsPlan {
 export interface RulesAdoptionPlan {
   token: string;
   files: RulesSetupChange[];
+  rule_sources?: string[];
   settings?: RulesSettingsPlan;
   notes?: string[];
   note_codes?: RulesSetupNotice[];
@@ -1319,11 +1323,32 @@ export interface RulesSkillProposal {
   changes?: { removed: string[]; oversized?: unknown[]; permissions?: unknown[] };
 }
 
+export interface PersonalRulePlan {
+  id: string;
+  proposer: string | null;
+  changes: {
+    diff: string;
+    layer?: { kind: "shared" } | { kind: "tool"; tool: string } | { kind: "read_when_needed"; name: string };
+    before?: string;
+    after?: string;
+    affected_tools?: string[];
+  }[];
+  blocked_tools: string[];
+  page_merge?: {
+    rule_count: number;
+    excludes_space_only: boolean;
+    excluded: { page_id: string | null; line: number }[];
+  };
+  /** The plan only takes out the older "How I work" heading (UX-SKILL-31). */
+  removes_heading?: boolean;
+}
+
 export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
   | { kind: "tool_edit"; card: PullbackCard }
   | { kind: "skill_proposal"; proposal: RulesSkillProposal }
   | { kind: "skill_update"; update: AdoptedSkillUpdate }
   | { kind: "settings"; plan: RulesSettingsPlan }
+  | { kind: "personal_plan"; plan: PersonalRulePlan }
 );
 
 export interface RulesReviewList {
@@ -1351,12 +1376,25 @@ export interface RulesSyncReport {
   written: string[];
   blocked: string[];
   blocked_codes?: RulesSetupNotice[];
+  notice_codes?: RulesSetupNotice[];
   proposals: PullbackCard[];
   message: string;
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
 export const getRulesSetupReview = () => invoke<RulesReviewList>("rules_setup_review_list");
+/** The rules every tool gets, and each tool's own lines (read-only). */
+export interface PersonalRulesOverview {
+  shared: string;
+  tools: { tool: string; text: string }[];
+  /** Rules whose full text is read only when they apply; absent from older daemons. */
+  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
+}
+export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
+/** Applies a plan only if the daemon still holds the plan the person saw. */
+export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
+  invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan });
+export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setup_decline_page_merge", { planId });
 export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
 export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });
 export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
@@ -1544,6 +1582,14 @@ export interface TeamStatus {
   sign_in?: boolean;
 }
 
+/** One team this computer has joined, even when no legacy Space is synced. */
+export interface TeamMembershipInfo {
+  url: string;
+  team?: TeamInfo | null;
+  owner?: boolean;
+  library_spaces?: TeamSpaceAccess[];
+}
+
 /** A member and the key shown this once: show only `join_code`. */
 export interface TeamMemberKey {
   member: TeamMember;
@@ -1553,11 +1599,202 @@ export interface TeamMemberKey {
 
 export interface TeamJoinResponse {
   url: string;
-  me: { member_id: string; name: string; spaces: TeamSpaceAccess[]; team?: TeamInfo | null; role?: TeamRole };
+  me: {
+    member_id: string;
+    name: string;
+    spaces: TeamSpaceAccess[];
+    /** Team-only library Spaces open to them: read through the team
+     *  server, not synced to this computer. Left out when none. */
+    library_spaces?: TeamSpaceAccess[];
+    team?: TeamInfo | null;
+    role?: TeamRole;
+  };
+}
+
+export type TeamItemKind = "page" | "memory";
+export type TeamAuthorship = "human" | "ai";
+
+export interface TeamText {
+  title: string;
+  body: string;
+}
+
+export interface TeamOriginal {
+  kind: TeamItemKind;
+  id: string;
+  revision: number;
+}
+
+export interface TeamDraftOriginal {
+  original: TeamOriginal;
+  text: TeamText;
+}
+
+export interface TeamDraft {
+  item: TeamDraftOriginal;
+  sources: TeamDraftOriginal[];
+  omitted_sources: boolean;
+  authorship: TeamAuthorship | null;
+}
+
+export interface TeamPublication {
+  kind: TeamItemKind;
+  title: string;
+  body: string;
+  authorship: TeamAuthorship | null;
+  space_id: string | null;
+  item_id: string | null;
+  expected_revision: number | null;
+  memories: TeamText[];
+  private_source: boolean;
+  brief: boolean;
+}
+
+export interface TeamGroup {
+  id: string;
+  name: string;
+  restricted: boolean;
+}
+
+export interface TeamPerson {
+  id: string;
+  name: string;
+  owner: boolean;
+}
+
+export interface TeamAudience {
+  now: TeamPerson[];
+  later: string;
+}
+
+export interface TeamPublicationPreview {
+  id: string;
+  team: TeamInfo;
+  space: TeamGroup | null;
+  audience: TeamAudience;
+  draft: TeamPublication;
+}
+
+export interface TeamPublicationReceipt {
+  team_id: string;
+  item_id: string;
+  revision: number;
+  memory_ids: string[];
+}
+
+export type TeamTerminalReply =
+  | { result: "preview"; preview: TeamPublicationPreview }
+  | { result: "published"; receipt: TeamPublicationReceipt }
+  | { result: "space"; space: TeamGroup; rules_note?: string }
+  | { result: "done" };
+
+export async function teamLibraryDraft(kind: TeamItemKind, id: string): Promise<TeamDraft> {
+  return invoke("team_library_draft", { kind, id });
+}
+
+export async function teamLibrarySpaces(): Promise<TeamGroup[]> {
+  return invoke("team_library_spaces");
+}
+
+export async function teamLibraryPreview(draft: TeamPublication, originals: TeamOriginal[]): Promise<TeamTerminalReply> {
+  return invoke("team_library_preview", { draft, originals });
+}
+
+export async function teamLibraryPublish(previewId: string): Promise<TeamTerminalReply> {
+  return invoke("team_library_publish", { previewId });
+}
+
+export async function teamLibraryCreateSpace(name: string, restricted: boolean): Promise<TeamTerminalReply> {
+  return invoke("team_library_create_space", { name, restricted });
+}
+
+export interface TeamItem {
+  team_id: string;
+  item_id: string;
+  kind: TeamItemKind;
+  revision: number;
+  space_id: string | null;
+  title: string;
+  body: string;
+  contributor: TeamPerson | null;
+  authorship: "human" | "ai" | null;
+  publisher: TeamPerson | null;
+  last_editor: TeamPerson | null;
+  published_at: string | null;
+}
+
+export interface TeamPageSummary {
+  id: string;
+  title: string;
+  space: string | null;
+  published_by: TeamPerson | null;
+  published_at: string | null;
+}
+
+export interface TeamPageRead {
+  id: string;
+  title: string;
+  body: string;
+  space: string | null;
+  published_by: TeamPerson | null;
+  published_at: string | null;
+  read_only: boolean;
+}
+
+export interface TeamLibrarySpace {
+  space: TeamGroup;
+  pages: TeamPageSummary[];
+}
+
+export type JoinedTeamLibraryState =
+  | { state: "ready"; spaces: TeamLibrarySpace[]; team_pages?: TeamPageSummary[]; truncated?: boolean }
+  | { state: "unreachable"; reason: string };
+
+export interface JoinedTeamLibrary {
+  team: TeamInfo | null;
+  library: JoinedTeamLibraryState;
+}
+
+export interface JoinedTeamLibraries {
+  teams: JoinedTeamLibrary[];
+}
+
+export interface TeamPageMemoryCitation {
+  kind: "memory";
+  memory: TeamItem;
+}
+
+export interface TeamPrivateCitation {
+  kind: "private_source";
+  label: string;
+}
+
+export interface TeamPageSources {
+  page_id: string;
+  sources: Array<TeamPageMemoryCitation | TeamPrivateCitation>;
+}
+
+export type JoinedTeamPage =
+  | { state: "ready"; page: TeamPageRead; sources: TeamPageSources }
+  | { state: "unreachable"; reason: string };
+
+/** Lists every joined team's read-only library for the member app. */
+export async function teamJoinedLibrary(): Promise<JoinedTeamLibraries> {
+  return invoke("team_joined_library");
+}
+
+/** Reads one joined team page and its privacy-filtered citations. */
+export async function teamJoinedPage(teamId: string, pageId: string): Promise<JoinedTeamPage> {
+  return invoke("team_joined_page", { teamId, pageId });
 }
 
 export async function teamStatus(): Promise<TeamStatus> {
   return invoke("team_status");
+}
+
+/** Lists the team memberships remembered on this computer. */
+export async function teamMemberships(): Promise<TeamMembershipInfo[]> {
+  return invoke("team_memberships");
 }
 
 export async function teamRename(name: string): Promise<TeamInfo> {
@@ -1617,10 +1854,6 @@ export async function teamMemberTools(id: string): Promise<TeamToolKey[]> {
  *  Resolves to the tools left. */
 export async function teamRemoveMemberTool(id: string, key: string): Promise<TeamToolKey[]> {
   return invoke("team_remove_member_tool", { id, key });
-}
-
-export async function teamHostSpace(space: string): Promise<SharedSyncCounts> {
-  return invoke("team_host_space", { space, everyone: null });
 }
 
 /** Who has a hosted Space without being added one by one: every member
@@ -3448,6 +3681,8 @@ export interface PageSentence {
   /** Another member of a shared Space wrote it: `shared_person:<member>` or
    *  `shared_ai:<member>`. */
   shared_by?: string;
+  /** The AI tool that wrote it (`claude-code`), where its name was kept. */
+  writer_tool?: string;
 }
 
 /** The page's newest AI write, for "AI updated N sentences" and its Undo. */
@@ -3672,7 +3907,9 @@ export type CodeBasisUnavailableReason =
   | "outside_repo"
   | "unreadable"
   | "too_large"
-  | "lines_not_found";
+  | "lines_not_found"
+  /** Pending: lines were added inside a stretch the page relies on. */
+  | "lines_added";
 
 export interface CodeBasisRef {
   /** Absolute. */
@@ -3722,16 +3959,17 @@ export interface CodeBasisPendingEntry {
   pending: CodeBasisRef[];
 }
 
-export interface CodeBasisCited {
+/** A code basis' lines as cited and as they read now, read by the daemon. */
+export interface CodeBasisLines {
   /**
-   * The git blob id (40 hex characters) of the whole file as it was when the
-   * note last cited or confirmed the lines; null for rows written before the
-   * id was kept.
+   * The row's own lines in the file as it was when the note last cited or
+   * confirmed them; null when that version is not in git.
    */
-  cited_blob: string | null;
-  /** Unix seconds. */
-  confirmed_at: number;
-  state: string;
+  cited: string[] | null;
+  /** The line number `cited` starts at in that version. */
+  cited_start?: number | null;
+  /** The file now, from the row's first line to its last plus `extra`; null when it cannot be read. */
+  now: string[] | null;
 }
 
 /** Notes whose code changed or went missing; `space` narrows it. */
@@ -3756,38 +3994,17 @@ export async function removePageCodeBasis(
   return invoke("remove_page_code_basis", { pageId, locator: codeBasisLocator(locator) });
 }
 
-export async function getPageCodeBasisCited(
+/**
+ * A code basis' lines then and now, for the before and after view. The daemon
+ * reads them, so a browser sees the same view as the app; `extra` lines past
+ * the row's end come along on the "now" side.
+ */
+export async function getPageCodeBasisLines(
   pageId: string,
   locator: CodeBasisLocator,
-): Promise<CodeBasisCited> {
-  return invoke("get_page_code_basis_cited", { pageId, locator: codeBasisLocator(locator) });
-}
-
-/**
- * The requested lines (1-based, inclusive) of a code file as it reads now.
- * Read in Rust like `readSourceText`: the webview cannot reach a repository.
- * Rejects when the file cannot be read.
- */
-export async function readCodeLines(
-  path: string,
-  lineStart: number,
-  lineEnd: number,
-): Promise<string[]> {
-  return invoke("read_code_lines", { path, lineStart, lineEnd });
-}
-
-/**
- * The requested lines (1-based, inclusive) of a file as git stored it: the
- * blob `blob` of the repository at `repoRoot`. Rejects when git is missing,
- * the object is gone or the repository moved.
- */
-export async function readGitBlobLines(
-  repoRoot: string,
-  blob: string,
-  lineStart: number,
-  lineEnd: number,
-): Promise<string[]> {
-  return invoke("read_git_blob_lines", { repoRoot, blob, lineStart, lineEnd });
+  extra: number,
+): Promise<CodeBasisLines> {
+  return invoke("get_page_code_basis_lines", { pageId, locator: codeBasisLocator(locator), extra });
 }
 
 export async function listOrphanLinks(minCount?: number): Promise<OrphanLinksResponse> {

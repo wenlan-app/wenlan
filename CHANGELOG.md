@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.22.10](https://github.com/wenlan-app/wenlan/compare/v0.22.9...v0.22.10) (2026-11-29)
+
+
+### Features
+
+* **mcp:** let cloud AI sessions read the owner's rules ([#1419](https://github.com/wenlan-app/wenlan/issues/1419)) ([53c3a5e](https://github.com/wenlan-app/wenlan/commit/53c3a5e3c257a654d24d07d8dadf52f4f73bf36d))
+* **rules:** AGENTS.md-first repo rules with a CLAUDE.md import, plain layer headings, and a truthful add_rule description ([#1413](https://github.com/wenlan-app/wenlan/issues/1413)) ([415802a](https://github.com/wenlan-app/wenlan/commit/415802a64fc13eb9a76699ae2a17686e648fe314))
+* **rules:** read-when-needed personal rules ([#1423](https://github.com/wenlan-app/wenlan/issues/1423)) ([4fa4421](https://github.com/wenlan-app/wenlan/commit/4fa44211ce699e0cce2cd45059b85299208a04fa))
+* **team:** give team-library Spaces their own Rules pages, reviewed on the team host ([#1416](https://github.com/wenlan-app/wenlan/issues/1416)) ([9f33c14](https://github.com/wenlan-app/wenlan/commit/9f33c1429fa7327619cd14357534d247d2aaaf7e))
+
+
+### Bug Fixes
+
+* **app:** polish team reading after share-to-team ([#1414](https://github.com/wenlan-app/wenlan/issues/1414)) ([588cb74](https://github.com/wenlan-app/wenlan/commit/588cb74c308cff30564a7c332cbe70eec1d9dce0))
+* **rules:** No on an AI-proposed rule change drops it cleanly, and the card says what Apply does ([#1422](https://github.com/wenlan-app/wenlan/issues/1422)) ([93c1b7e](https://github.com/wenlan-app/wenlan/commit/93c1b7ed1fd543f80883f9074fd46ee790001af5))
+* **rules:** save a rule the first time when the AI capitalises the person's first word ([#1424](https://github.com/wenlan-app/wenlan/issues/1424)) ([bed4f58](https://github.com/wenlan-app/wenlan/commit/bed4f58f0aeea3c3ada88735193aaba3ed453356))
+* **rules:** show the personal rules and AI proposals on the Rules page, and tidy the Rules and Skills headers ([#1421](https://github.com/wenlan-app/wenlan/issues/1421)) ([d0773af](https://github.com/wenlan-app/wenlan/commit/d0773af3ce5a9a5f4f1fd2248c06ff6f67be7b8c))
+
+## [0.22.9](https://github.com/wenlan-app/wenlan/compare/v0.22.8...v0.22.9) (2026-11-27)
+
+
+### Features
+
+* **rules:** move every-Space page rules into shared rules once, with one confirm ([#1401](https://github.com/wenlan-app/wenlan/issues/1401)) ([3cf7e64](https://github.com/wenlan-app/wenlan/commit/3cf7e64259fe139f81c4fb069b8133478396b68e))
+* **rules:** order rule layers team, personal, project and ask before sending tool-file team edits ([#1407](https://github.com/wenlan-app/wenlan/issues/1407)) ([e6e7b9c](https://github.com/wenlan-app/wenlan/commit/e6e7b9cb502008ebbe906c9b7f144f914eef2af6))
+* **rules:** put team rules only in that team's repositories, through git-ignored local files ([#1411](https://github.com/wenlan-app/wenlan/issues/1411)) ([cfe70b2](https://github.com/wenlan-app/wenlan/commit/cfe70b25689f65b7ad1be2237a4e17cf46e3beff))
+* **team:** members see team pages in their own app ([#1409](https://github.com/wenlan-app/wenlan/issues/1409)) ([2f8eaf5](https://github.com/wenlan-app/wenlan/commit/2f8eaf5b0355e7c328e40de783f5183d73c5d4a5))
+* **team:** share pages and Spaces to the team from the app ([#1405](https://github.com/wenlan-app/wenlan/issues/1405)) ([4045b1c](https://github.com/wenlan-app/wenlan/commit/4045b1cbb9bdba1f47b355aa18267b473dc40b22))
+
+
+### Bug Fixes
+
+* **copy:** call a Wenlan page a page everywhere; mark unconfirmed citations with a visible ? ([#1408](https://github.com/wenlan-app/wenlan/issues/1408)) ([f199ea7](https://github.com/wenlan-app/wenlan/commit/f199ea7abddd09b800e60e6fd05b7112809fa541))
+* **rules:** drop only key-looking skills from an older saved setup instead of refusing it ([#1403](https://github.com/wenlan-app/wenlan/issues/1403)) ([906f01b](https://github.com/wenlan-app/wenlan/commit/906f01bc1fa7a83b27885c4bbc2e75438d918655))
+* **rules:** drop saved skills that look like they hold a key instead of refusing the setup ([906f01b](https://github.com/wenlan-app/wenlan/commit/906f01bc1fa7a83b27885c4bbc2e75438d918655))
+* **rules:** keep rules readable after the first confirmed preference; docs say what really happens ([#1404](https://github.com/wenlan-app/wenlan/issues/1404)) ([2f5bbdb](https://github.com/wenlan-app/wenlan/commit/2f5bbdb52ff51993c6fa310bf4153c236eb6a1da))
+* **ux:** AI tools follow saved rules without a rule file; plugin tool list; visible "yes" step; clearer texts ([#1406](https://github.com/wenlan-app/wenlan/issues/1406)) ([c76ab4b](https://github.com/wenlan-app/wenlan/commit/c76ab4b724c166170e5583583640695fd2ef53fb))
+
+## [0.22.8](https://github.com/wenlan-app/wenlan/compare/v0.22.7...v0.22.8) (2026-11-26)
+
+
+### Features
+
+* **app:** show "source checked" and which AI tool wrote a cited sentence ([#1392](https://github.com/wenlan-app/wenlan/issues/1392)) ([6ab0cdb](https://github.com/wenlan-app/wenlan/commit/6ab0cdb5968f65bca5e4e79197b65320599fde84))
+* **rules:** handle hand edits in a tool's rule file by layer ([#1399](https://github.com/wenlan-app/wenlan/issues/1399)) ([5747b83](https://github.com/wenlan-app/wenlan/commit/5747b83d321e22b67d20fc44e366eed1b584c7c5))
+* **rules:** one personal rule store, imported once from what each tool points to ([#1394](https://github.com/wenlan-app/wenlan/issues/1394)) ([8751d28](https://github.com/wenlan-app/wenlan/commit/8751d282e944e1424af1703e9303260b66c5c926))
+* **rules:** share rule lines across tools, follow AGENTS.md edits, never store keys ([#1388](https://github.com/wenlan-app/wenlan/issues/1388)) ([6aa5aa9](https://github.com/wenlan-app/wenlan/commit/6aa5aa97729adf7c62006400c6c5cb335c372715))
+
+
+### Bug Fixes
+
+* **app:** move "Not written yet" from home to Activity ([#1389](https://github.com/wenlan-app/wenlan/issues/1389)) ([deaaf0e](https://github.com/wenlan-app/wenlan/commit/deaaf0e54da2dd1833f611640a6f06026cb458c0))
+* **app:** show the cited sentence as the page reads it in Info ([#1398](https://github.com/wenlan-app/wenlan/issues/1398)) ([cc97bff](https://github.com/wenlan-app/wenlan/commit/cc97bffbeb3cc6143f27bc236b5d12e58ecc01eb))
+* code review works in a browser, added steps keep waiting, clearer prompts and "Before:" text ([#1396](https://github.com/wenlan-app/wenlan/issues/1396)) ([edbab56](https://github.com/wenlan-app/wenlan/commit/edbab561e3c47e27e603d6798d9d89d6e983b81b))
+* **core:** stop assuming one person's folders in path filters, and guard against it ([#1395](https://github.com/wenlan-app/wenlan/issues/1395)) ([317a84f](https://github.com/wenlan-app/wenlan/commit/317a84f0a092d7d6ef8e11312c79286711aa7200))
+* flag a step added inside cited lines, keep each theme's home, unbreak numbered lists ([#1393](https://github.com/wenlan-app/wenlan/issues/1393)) ([71316c5](https://github.com/wenlan-app/wenlan/commit/71316c572b82586872b42c4bb289aaf9c1728df6))
+* **team:** list team-library Spaces to invited members instead of saying none are open ([#1397](https://github.com/wenlan-app/wenlan/issues/1397)) ([503eec2](https://github.com/wenlan-app/wenlan/commit/503eec2e2b4f3b7ecb22a8d7146e8637806206d8))
+* **team:** record whoever starts a team here as its owner ([#1391](https://github.com/wenlan-app/wenlan/issues/1391)) ([1800698](https://github.com/wenlan-app/wenlan/commit/18006989ba12d6823890db988bc6281f69b7b1e1))
+
 ## [0.22.7](https://github.com/wenlan-app/wenlan/compare/v0.22.6...v0.22.7) (2026-11-24)
 
 

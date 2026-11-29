@@ -1646,7 +1646,16 @@ fn texts(response: &SpaceRulesResponse) -> Vec<&str> {
 }
 
 fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {
-    use wenlan_core::{rulesync_team, shared_space, team};
+    approve_project_master_for(
+        scratch,
+        space,
+        versions,
+        "https://github.com/fixture/design",
+    );
+}
+
+fn approve_project_master_for(scratch: &Scratch, space: &str, versions: &[&str], remote: &str) {
+    use wenlan_core::{shared_space, team};
     let settings = shared_space::settings_path();
     let folder = team::new_hosted_folder(&settings);
     let team_path = scratch.data.join(team::TEAM_FILE);
@@ -1657,7 +1666,7 @@ fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {
             "space": space,
             "repo_root": scratch.pages,
             "folder": "wiki",
-            "remote_url": "https://github.com/fixture/design",
+            "remote_url": remote,
         }]}))
         .unwrap(),
     )
@@ -1666,9 +1675,534 @@ fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {
     shared_space::join_at(&settings, &scope, &folder, "Owner").unwrap();
     shared_space::update_share(&settings, &scope, |share| share.hosted = true).unwrap();
     for markdown in versions {
-        let proposal = rulesync_team::update_hosted_rules(&settings, space, markdown).unwrap();
-        rulesync_team::decide_local_space_proposal(&settings, space, &proposal, true).unwrap();
+        approve_project_version(space, markdown);
     }
+}
+
+fn approve_project_version(space: &str, markdown: &str) {
+    use wenlan_core::{rulesync_team, shared_space};
+    let settings = shared_space::settings_path();
+    let proposal = rulesync_team::update_hosted_rules(&settings, space, markdown).unwrap();
+    rulesync_team::decide_local_space_proposal(&settings, space, &proposal, true).unwrap();
+}
+
+#[tokio::test]
+async fn repo_preference_goes_to_that_repos_project_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    const PREFERENCE: &str = "Keep reviews short in fixture/design.";
+    seed_memory_for_preferences(
+        &scratch.db,
+        "repo-pref",
+        PREFERENCE,
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let stored = scratch
+        .db
+        .get_memory_detail("repo-pref")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.space.as_deref(), Some(space.name.as_str()));
+    assert_eq!(stored.memory_type.as_deref(), Some("preference"));
+    assert_eq!(stored.content, PREFERENCE);
+    assert!(crate::rulesync_routes::require_local_person(&person_headers()).is_ok());
+    let settings = wenlan_core::shared_space::settings_path();
+    let binding =
+        wenlan_core::repo_wiki::binding_at(&settings.with_file_name("repo-wiki.json"), &space.name)
+            .unwrap()
+            .unwrap();
+    let layer = wenlan_core::rulesync_team::project_layer_for_local_space(&settings, &space.name)
+        .unwrap()
+        .unwrap();
+    assert_eq!(layer.project.as_ref().unwrap().space, space.name);
+    assert_eq!(
+        layer.project.as_ref().unwrap().repo_id,
+        binding
+            .remote_url
+            .as_deref()
+            .and_then(wenlan_core::rulesync_team::repo_identity)
+    );
+    let result = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("repo-pref".into()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(result.confirmed && result.rule_plan.is_none());
+    let stored = scratch
+        .db
+        .get_memory_detail("repo-pref")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.confirmed);
+    assert_eq!(stored.space.as_deref(), Some(space.name.as_str()));
+    assert_eq!(stored.memory_type.as_deref(), Some("preference"));
+    let answers = crate::rulesync_shared_answers::read(&scratch.data.join("rulesync")).unwrap();
+    assert_eq!(answers.waiting.len(), 1);
+    let (id, waiting) = answers.waiting.iter().next().unwrap();
+    let expected = format!("Review every edit\n- {PREFERENCE}\n");
+    assert_eq!(waiting.markdown, expected);
+    assert!(waiting.files[0].starts_with("preference:repo-pref"));
+    let visible = crate::rulesync_routes::shared_edits(person_headers())
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, *id);
+    assert_eq!(visible[0].markdown, expected);
+    assert!(
+        wenlan_core::rulesync_team::local_space_proposals(&settings, &space.name)
+            .unwrap()
+            .is_empty()
+    );
+    crate::rulesync_routes::decide_shared_edit_at(
+        &crate::rulesync_routes::Setup {
+            home: scratch.home.clone(),
+            data: scratch.data.join("rulesync"),
+            binary: PathBuf::from("unused"),
+        },
+        &settings,
+        wenlan_types::rulesync::SharedEditDecisionRequest {
+            id: id.clone(),
+            send: true,
+        },
+    )
+    .unwrap();
+    let proposals =
+        wenlan_core::rulesync_team::local_space_proposals(&settings, &space.name).unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].markdown, expected);
+    let sent = crate::rulesync_shared_answers::read(&scratch.data.join("rulesync")).unwrap();
+    let proposal_path = &sent.sent_edits[id].proposal_path;
+    let proposed = wenlan_core::shared_space::version::parse(
+        proposal_path.file_name().unwrap().to_str().unwrap(),
+        &std::fs::read(proposal_path).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        proposed.meta.author.kind,
+        wenlan_core::shared_space::version::AuthorKind::Person
+    );
+    assert!(!proposals[0]
+        .markdown
+        .contains(&scratch.pages.display().to_string()));
+    assert_eq!(
+        wenlan_core::rulesync_team::hosted_project_layer(&settings, &space.name)
+            .unwrap()
+            .unwrap()
+            .markdown,
+        "Review every edit"
+    );
+    let path_preference = format!("Keep reviews short in {}.", binding.repo_root);
+    seed_memory_for_preferences(
+        &scratch.db,
+        "repo-path-pref",
+        &path_preference,
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("repo-path-pref".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    let answers = crate::rulesync_shared_answers::read(&scratch.data.join("rulesync")).unwrap();
+    let path_edit = answers.waiting.values().next().unwrap();
+    assert!(path_edit.files[0].starts_with("preference:repo-path-pref"));
+    assert!(!path_edit.markdown.contains(&binding.repo_root));
+}
+
+#[tokio::test]
+async fn repo_preference_sent_after_the_project_rules_moved_on_uses_the_current_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    const PREFERENCE: &str = "Keep reviews short in fixture/design.";
+    let setup = crate::rulesync_routes::Setup {
+        home: scratch.home.clone(),
+        data: scratch.data.join("rulesync"),
+        binary: PathBuf::from("unused"),
+    };
+    let settings = wenlan_core::shared_space::settings_path();
+    for (memory, moved_to, already) in [
+        ("stale-pref", "Review every edit\nShip small changes", false),
+        (
+            "stale-pref-present",
+            "Review every edit\nShip small changes\n- Keep reviews short in fixture/design.",
+            true,
+        ),
+    ] {
+        seed_memory_for_preferences(
+            &scratch.db,
+            memory,
+            PREFERENCE,
+            "preference",
+            Some(&space.name),
+            false,
+        )
+        .await;
+        let _ = crate::memory_routes::handle_confirm_memory(
+            axum::extract::State(scratch.shared.clone()),
+            person_headers(),
+            axum::extract::Path(memory.into()),
+            None,
+        )
+        .await
+        .unwrap();
+        let answers = crate::rulesync_shared_answers::read(&setup.data).unwrap();
+        let (id, waiting) = answers
+            .waiting
+            .iter()
+            .find(|(_, waiting)| waiting.files[0] == format!("preference:{memory}"))
+            .unwrap();
+        let old_revision = waiting.revision.clone();
+        approve_project_version(&space.name, moved_to);
+        let layer =
+            wenlan_core::rulesync_team::project_layer_for_local_space(&settings, &space.name)
+                .unwrap()
+                .unwrap();
+        assert_ne!(layer.revision, old_revision);
+        let before =
+            wenlan_core::rulesync_team::local_space_proposals(&settings, &space.name).unwrap();
+        let decision = crate::rulesync_routes::decide_shared_edit_at(
+            &setup,
+            &settings,
+            wenlan_types::rulesync::SharedEditDecisionRequest {
+                id: id.clone(),
+                send: true,
+            },
+        );
+        let after = crate::rulesync_shared_answers::read(&setup.data).unwrap();
+        assert!(!after.waiting.contains_key(id));
+        let proposals =
+            wenlan_core::rulesync_team::local_space_proposals(&settings, &space.name).unwrap();
+        if already {
+            assert!(matches!(
+                decision,
+                Err(crate::error::ServerError::Conflict(ref message))
+                    if message == "This rule is already in the team rules, so nothing was sent."
+            ));
+            assert_eq!(proposals.len(), before.len());
+            continue;
+        }
+        decision.unwrap();
+        assert_eq!(proposals.len(), before.len() + 1);
+        let expected = format!("{moved_to}\n- {PREFERENCE}\n");
+        assert!(proposals
+            .iter()
+            .any(|proposal| proposal.markdown == expected));
+        let sent = &after.sent_edits[id];
+        assert_eq!(sent.edit.revision, layer.revision);
+        assert_eq!(sent.edit.markdown, expected);
+        let proposed = wenlan_core::shared_space::version::parse(
+            sent.proposal_path.file_name().unwrap().to_str().unwrap(),
+            &std::fs::read(&sent.proposal_path).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            proposed.meta.parent.as_deref(),
+            Some(layer.revision.as_str())
+        );
+    }
+}
+
+#[tokio::test]
+async fn repo_preference_duplicate_project_bullet_creates_no_waiting_edit() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    const PREFERENCE: &str = "Keep reviews short in fixture/design.";
+    approve_project_master(
+        &scratch,
+        &space.name,
+        &["Review every edit\n- Keep reviews short in fixture/design.\n"],
+    );
+    seed_memory_for_preferences(
+        &scratch.db,
+        "repo-pref-duplicate",
+        PREFERENCE,
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("repo-pref-duplicate".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        crate::rulesync_shared_answers::read(&scratch.data.join("rulesync"))
+            .unwrap()
+            .waiting
+            .is_empty()
+    );
+    assert!(wenlan_core::rulesync_team::local_space_proposals(
+        &wenlan_core::shared_space::settings_path(),
+        &space.name,
+    )
+    .unwrap()
+    .is_empty());
+}
+
+#[tokio::test]
+async fn preference_without_a_space_still_goes_to_personal_rules() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    const PREFERENCE: &str = "Use concise release notes.";
+    seed_memory_for_preferences(
+        &scratch.db,
+        "personal-pref",
+        PREFERENCE,
+        "preference",
+        None,
+        false,
+    )
+    .await;
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("personal-pref".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    let personal = std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
+    assert!(personal.contains(PREFERENCE));
+}
+
+#[tokio::test]
+async fn preference_in_a_space_without_project_rules_is_unchanged() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let space = scratch
+        .db
+        .create_space("Unbound", None, false)
+        .await
+        .unwrap();
+    seed_memory_for_preferences(
+        &scratch.db,
+        "unbound-pref",
+        "Use a short checklist.",
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let result = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("unbound-pref".into()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(result.confirmed && result.rule_plan.is_none());
+    assert!(wenlan_core::rulesync_team::load_project_layers(
+        &wenlan_core::shared_space::settings_path()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(!scratch.data.join("rulesync/personal.json").exists());
+}
+
+#[tokio::test]
+async fn preference_in_a_team_repo_that_does_not_name_the_repo_stays_personal() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    seed_memory_for_preferences(
+        &scratch.db,
+        "generic-pref",
+        "Answer me in Traditional Chinese",
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("generic-pref".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        crate::rulesync_shared_answers::read(&scratch.data.join("rulesync"))
+            .unwrap()
+            .waiting
+            .is_empty()
+    );
+    assert!(wenlan_core::rulesync_team::local_space_proposals(
+        &wenlan_core::shared_space::settings_path(),
+        &space.name
+    )
+    .unwrap()
+    .is_empty());
+    assert!(
+        std::fs::read_to_string(scratch.data.join("rulesync/personal.json"))
+            .unwrap()
+            .contains("Answer me in Traditional Chinese")
+    );
+}
+
+#[tokio::test]
+async fn preference_that_only_contains_a_short_repo_name_inside_a_word_stays_personal() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch.db.create_space("Api", None, false).await.unwrap();
+    approve_project_master_for(
+        &scratch,
+        &space.name,
+        &["Review every edit"],
+        "https://github.com/fixture/api",
+    );
+    seed_memory_for_preferences(
+        &scratch.db,
+        "rapid-pref",
+        "Prefer rapid feedback loops",
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let _ = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("rapid-pref".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        crate::rulesync_shared_answers::read(&scratch.data.join("rulesync"))
+            .unwrap()
+            .waiting
+            .is_empty()
+    );
+    assert!(
+        std::fs::read_to_string(scratch.data.join("rulesync/personal.json"))
+            .unwrap()
+            .contains("Prefer rapid feedback loops")
+    );
+}
+
+#[tokio::test]
+async fn repo_preference_with_an_absolute_path_is_refused() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    seed_memory_for_preferences(
+        &scratch.db,
+        "path-pref",
+        "Keep work under /private/tmp/secret",
+        "preference",
+        Some(&space.name),
+        false,
+    )
+    .await;
+    let error = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("path-pref".into()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("absolute path"), "{error}");
+    assert!(wenlan_core::rulesync_team::local_space_proposals(
+        &wenlan_core::shared_space::settings_path(),
+        &space.name
+    )
+    .unwrap()
+    .is_empty());
 }
 
 #[tokio::test]
@@ -2652,32 +3186,38 @@ fn zed_file(scratch: &Scratch) -> PathBuf {
 }
 
 #[tokio::test]
-async fn ux_skill_8_gemini_and_antigravity_share_one_file_and_one_part() {
+async fn ux_skill_8_gemini_and_antigravity_use_distinct_rules_files() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
     let (scratch, page) = scratch_with_own_rule(&["gemini-cli", "antigravity"]).await;
     let file = scratch.home.join(".gemini/GEMINI.md");
-    tool_folder_for(&file);
+    let antigravity = scratch.home.join(".gemini/config/GEMINI.md");
+    tool_folder_for(&antigravity);
     std::fs::write(&file, "# Mine\n\nUse pnpm.\n").unwrap();
+    std::fs::write(&antigravity, "# Antigravity rules\n").unwrap();
 
     sync_tools(&scratch).await;
     let text = read(&file);
     assert!(text.starts_with("# Mine\n\nUse pnpm.\n\n<!-- WENLAN:RULES:START -->"));
     assert!(text.contains(&format!("- {OWN_RULE}\n")));
-    assert_eq!(text.matches(PART_START).count(), 1, "one part for both");
+    assert_eq!(text.matches(PART_START).count(), 1);
+    let antigravity_text = read(&antigravity);
+    assert!(antigravity_text.starts_with("# Antigravity rules\n"));
+    assert!(antigravity_text.contains(&format!("- {OWN_RULE}\n")));
+    assert_eq!(antigravity_text.matches(PART_START).count(), 1);
     let tools = delivery(&scratch).await;
-    for tool in ["gemini-cli", "antigravity"] {
+    for (tool, path) in [("gemini-cli", &file), ("antigravity", &antigravity)] {
         let row = row(&tools, tool);
         assert_eq!(row.state, RulesDeliveryState::Delivered, "{tool}");
-        assert_eq!(row.path.as_deref(), Some(file.to_string_lossy().as_ref()));
+        assert_eq!(row.path.as_deref(), Some(path.to_string_lossy().as_ref()));
     }
 
-    // One of the two turned off: the other still reads the file.
     turn_off(&scratch, "gemini-cli").await;
     sync_tools(&scratch).await;
-    assert_eq!(read(&file), text);
+    assert_eq!(read(&file), "# Mine\n\nUse pnpm.\n");
+    assert_eq!(read(&antigravity), antigravity_text);
     let tools = delivery(&scratch).await;
     assert_eq!(
         state_of(&tools, "gemini-cli"),
@@ -2692,18 +3232,18 @@ async fn ux_skill_8_gemini_and_antigravity_share_one_file_and_one_part() {
     person_saves(&scratch, &page, "Nothing here now.\n").await;
     sync_tools(&scratch).await;
     assert_eq!(read(&file), "# Mine\n\nUse pnpm.\n");
+    assert_eq!(read(&antigravity), "# Antigravity rules\n");
     assert_eq!(
         state_of(&delivery(&scratch).await, "antigravity"),
         RulesDeliveryState::NoRules
     );
 
-    // Back again, then both turned off: the part goes again.
     person_saves(&scratch, &page, &format!("- {OWN_RULE}\n")).await;
     sync_tools(&scratch).await;
-    assert_eq!(read(&file), text);
+    assert_eq!(read(&antigravity), antigravity_text);
     turn_off(&scratch, "antigravity").await;
     sync_tools(&scratch).await;
-    assert_eq!(read(&file), "# Mine\n\nUse pnpm.\n");
+    assert_eq!(read(&antigravity), "# Antigravity rules\n");
 }
 
 #[tokio::test]
@@ -3018,6 +3558,7 @@ async fn ux_skill_8_no_tool_folder_is_made_and_a_tool_not_connected_gets_nothing
         ".codex/AGENTS.md",
         ".claude/CLAUDE.md",
         ".gemini/GEMINI.md",
+        ".gemini/config/GEMINI.md",
         ".copilot/copilot-instructions.md",
         ".codeium/windsurf/memories/global_rules.md",
         ".config/opencode/AGENTS.md",
@@ -3920,6 +4461,614 @@ fn save_request(text: &str, every_space: bool) -> wenlan_types::SaveRuleRequest 
     }
 }
 
+fn isolate_page_rule_store(scratch: &Scratch) -> EnvGuard {
+    let env = EnvGuard::set(&[("WENLAN_DEV_STATE_DIR", &scratch.data)]);
+    let tool_home = scratch.data.join("ai-tools/home");
+    std::fs::create_dir_all(&tool_home).unwrap();
+    let setup = crate::rulesync_routes::Setup::system().unwrap();
+    assert_eq!(setup.home, tool_home);
+    assert_eq!(setup.data, scratch.data.join("rulesync"));
+    env
+}
+
+async fn page_rule_api(
+    scratch: &Scratch,
+    method: &str,
+    path: &str,
+    body: serde_json::Value,
+    agent: Option<&str>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use axum::body::Body;
+    use tower::ServiceExt;
+    let mut request = axum::http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(
+            wenlan_types::requests::PERSON_KEY_HEADER,
+            crate::person_key::test_key(),
+        )
+        .header("content-type", "application/json");
+    if let Some(agent) = agent {
+        request = request.header("x-agent-name", agent);
+    }
+    let result = crate::router::build_router(scratch.shared.clone())
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = result.status();
+    let bytes = axum::body::to_bytes(result.into_body(), 1_000_000)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn skill_grow_page_merge_excludes_credentials_and_scoped_rules_and_keeps_original_page() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let fixture_token = format!("ghp_{}", "Z".repeat(36));
+    let id = write_page_in_folder(
+        &scratch,
+        31,
+        None,
+        "Rules",
+        "Work habits",
+        &format!("- Review the receipt with @review.\n- Token {fixture_token}"),
+        "publish",
+    )
+    .await;
+    let before = scratch.db.get_page(&id).await.unwrap().unwrap();
+    scratch
+        .db
+        .create_space("Office", None, false)
+        .await
+        .unwrap();
+    let mut scoped = save_request("Use the office checklist.", false);
+    scoped.space = Some("Office".into());
+    save_rule(&scratch, &person_headers(), scoped)
+        .await
+        .unwrap();
+
+    let endpoint = "/api/rules/personal/merge-pages";
+    let (status, preview) = page_rule_api(
+        &scratch,
+        "GET",
+        endpoint,
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(!preview.to_string().contains(&fixture_token));
+    assert!(!preview.to_string().contains("Use the office checklist."));
+    assert_eq!(preview["page_merge"]["rule_count"], 1);
+    assert_eq!(
+        preview["page_merge"]["excluded"],
+        serde_json::json!([{ "page_id": id, "line": 2 }])
+    );
+    assert!(!scratch.data.join("rulesync/personal.json").exists());
+    let apply = serde_json::json!({"plan_id": preview["id"]});
+    let (status, _) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        apply.clone(),
+        Some("codex"),
+    )
+    .await;
+    assert!(!status.is_success());
+    let (status, version) =
+        page_rule_api(&scratch, "POST", "/api/rules/personal/apply", apply, None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{version}");
+    assert!(!version.to_string().contains(&fixture_token));
+    let rule = version["rules"][0]["text"].as_str().unwrap();
+    assert!(rule.contains("Review the receipt with &#64;review."));
+    let archive_path = std::fs::read_dir(scratch.data.join("rulesync/rule-history/archive"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let archive = std::fs::read_to_string(&archive_path).unwrap();
+    assert!(!archive.contains(&fixture_token));
+    assert!(archive.contains("Review the receipt with @review."));
+    assert_eq!(
+        scratch.db.get_page(&id).await.unwrap().unwrap().content,
+        before.content
+    );
+    assert!(
+        page_rule_api(&scratch, "GET", endpoint, serde_json::Value::Null, None)
+            .await
+            .1
+            .is_null()
+    );
+
+    let (_, history) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/history",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    let baseline = history[0]["id"].as_str().unwrap();
+    let (status, undo) = page_rule_api(
+        &scratch,
+        "POST",
+        &format!("/api/rules/personal/history/{baseline}/propose"),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{undo}");
+    let (status, restored) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id":undo["id"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{restored}");
+    assert_eq!(restored["rules"][0]["text"], "");
+    assert_eq!(std::fs::read_to_string(archive_path).unwrap(), archive);
+}
+
+/// The one-time move takes confirmed preferences into shared rules with the
+/// page lines, once each. After it, the person's confirm adds a preference
+/// right away, an AI tool's confirm only proposes it, and forgetting the
+/// memory leaves the shared line alone.
+#[tokio::test]
+async fn skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_person() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    const RECEIPT: &str = "Keep the receipt with the change.";
+    const LATER: &str = "I prefer plain words in summaries.";
+    const FROM_AI: &str = "I prefer one question at a time.";
+    write_page_in_folder(
+        &scratch,
+        32,
+        None,
+        "Rules",
+        "Work habits",
+        &format!("- {RECEIPT}"),
+        "publish",
+    )
+    .await;
+    seed_memory_for_preferences(
+        &scratch.db,
+        "pref-1",
+        SMALL_COMMITS,
+        "preference",
+        None,
+        true,
+    )
+    .await;
+    seed_memory_for_preferences(&scratch.db, "pref-2", RECEIPT, "preference", None, true).await;
+    seed_memory_for_preferences(&scratch.db, "pref-3", LATER, "preference", None, false).await;
+    seed_memory_for_preferences(&scratch.db, "pref-4", FROM_AI, "preference", None, false).await;
+
+    let endpoint = "/api/rules/personal/merge-pages";
+    let (status, preview) =
+        page_rule_api(&scratch, "GET", endpoint, serde_json::Value::Null, None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{preview}");
+    // One page line and one new preference; the preference that repeats the
+    // page line takes no second slot.
+    assert_eq!(preview["page_merge"]["rule_count"], 2, "{preview}");
+    let (status, version) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id": preview["id"]}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{version}");
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let shared = || std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
+    assert!(shared().contains(skill_grow::PREFERENCES_HEADING));
+    assert_eq!(shared().matches(SMALL_COMMITS).count(), 1);
+    assert_eq!(shared().matches(RECEIPT).count(), 1);
+    let once_each = |rules: &SpaceRulesResponse, text: &str| {
+        rules
+            .lines
+            .iter()
+            .filter(|line| line.text.contains(text))
+            .count()
+    };
+    let rules = read_rules_as_codex(&scratch, None).await;
+    assert_eq!(once_each(&rules, SMALL_COMMITS), 1);
+    assert_eq!(once_each(&rules, RECEIPT), 1);
+
+    // An AI tool's confirm leaves the memory waiting and only proposes it.
+    let mut ai = HeaderMap::new();
+    ai.insert("x-agent-name", HeaderValue::from_static("codex"));
+    let reply = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        ai,
+        axum::extract::Path("pref-4".to_string()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(!reply.confirmed);
+    assert!(reply.rule_plan.is_some());
+    assert!(!shared().contains(FROM_AI));
+    let memory = scratch
+        .db
+        .get_memory_detail("pref-4")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!memory.confirmed);
+
+    // The person's confirm adds it to shared rules at once.
+    let reply = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("pref-3".to_string()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(reply.confirmed);
+    assert!(reply.rule_plan.is_none());
+    assert_eq!(shared().matches(LATER).count(), 1);
+    let rules = read_rules_as_codex(&scratch, None).await;
+    assert_eq!(once_each(&rules, LATER), 1);
+    assert_eq!(once_each(&rules, SMALL_COMMITS), 1);
+
+    // Forgetting the memory does not change the rule store.
+    let _ = crate::memory_routes::handle_delete_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("pref-3".to_string()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shared().matches(LATER).count(), 1);
+}
+
+/// A new person with no rules pages and no preferences has nothing to move,
+/// and confirming their first preference still works.
+#[tokio::test]
+async fn skill_grow_page_merge_with_nothing_to_move_leaves_a_new_person_working() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let (status, preview) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/merge-pages",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(preview.is_null(), "{preview}");
+    seed_memory_for_preferences(
+        &scratch.db,
+        "first",
+        SMALL_COMMITS,
+        "preference",
+        None,
+        false,
+    )
+    .await;
+    let reply = crate::memory_routes::handle_confirm_memory(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        axum::extract::Path("first".to_string()),
+        None,
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(reply.confirmed);
+    assert!(reply.rule_plan.is_none());
+}
+
+#[tokio::test]
+async fn skill_grow_person_page_accept_applies_with_history_and_ai_accept_waits() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let (status, preview) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/merge-pages",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(preview.is_null());
+    let space = scratch
+        .db
+        .create_space("Habits", None, false)
+        .await
+        .unwrap();
+    create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Habits",
+        "Working agreements",
+        GENERAL_QUOTE,
+    )
+    .await;
+    let mut model = GrowModel::new();
+    model.general_in = Some("Habits".into());
+    assert_eq!(refresh(&scratch, &model).await.suggestions, 1);
+    let accept = format!(
+        "/api/skills/spaces/{}/accept?this_space_only=true",
+        space.id
+    );
+    let (status, answer) = page_rule_api(
+        &scratch,
+        "POST",
+        &accept,
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+    let id = answer["status"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("pending personal-rule plan ")
+        .unwrap();
+    let (status, _) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id":id}),
+        Some("codex"),
+    )
+    .await;
+    assert!(!status.is_success());
+    assert_eq!(
+        scratch
+            .db
+            .space_rules_state(&space.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SpaceRulesStatus::Suggested
+    );
+    let (_, history) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/history",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(history, serde_json::json!([]));
+
+    let (status, answer) =
+        page_rule_api(&scratch, "POST", &accept, serde_json::Value::Null, None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+    let (_, shown) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/show",
+        serde_json::json!({"layer":{"kind":"shared"}}),
+        None,
+    )
+    .await;
+    assert!(shown["text"].as_str().unwrap().contains(GENERAL_QUOTE));
+    let (_, history) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/rules/personal/history",
+        serde_json::Value::Null,
+        None,
+    )
+    .await;
+    assert_eq!(history[1]["proposer"], "Wenlan pages");
+    assert_eq!(history[1]["confirmer"], "person");
+    let rules_page_id = answer["rules_page_id"].as_str().unwrap();
+    let rules_page = scratch.db.get_page(rules_page_id).await.unwrap().unwrap();
+    let (status, stopped) = page_rule_api(&scratch, "POST", &format!("/api/memory/{rules_page_id}/update-page"),
+        serde_json::json!({"content": format!("{}\n\n{}", skill_grow::NOT_FOR_AI_TOOLS_MARKER, rules_page.content), "expected_version":rules_page.version}), None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{stopped}");
+    let (_, after_stop) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/show",
+        serde_json::json!({"layer":{"kind":"shared"}}),
+        None,
+    )
+    .await;
+    assert!(!after_stop["text"].as_str().unwrap().contains(GENERAL_QUOTE));
+    // Page rules sit in the opening section with no heading of their own, so
+    // stopping the page leaves the shared rules exactly as they began: going
+    // back to the starting version has nothing left to change.
+    assert_eq!(
+        after_stop["text"].as_str().unwrap().trim(),
+        "",
+        "{after_stop}"
+    );
+    let baseline = history[0]["id"].as_str().unwrap();
+    let (_, undo) = page_rule_api(
+        &scratch,
+        "POST",
+        &format!("/api/rules/personal/history/{baseline}/propose"),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+    assert_eq!(
+        undo["error"], "There are no rule changes to propose.",
+        "{undo}"
+    );
+    let (_, rules) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/skills/rules",
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert!(!rules.to_string().contains(GENERAL_QUOTE));
+}
+
+#[tokio::test]
+async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    crate::rulesync_routes::Setup::system()
+        .unwrap()
+        .mark_empty_page_rules()
+        .unwrap();
+    let local = save_rule(
+        &scratch,
+        &person_headers(),
+        save_request("Finish the active check first.", true),
+    )
+    .await
+    .unwrap();
+    assert_eq!(local.status, wenlan_types::SavedRuleStatus::Saved);
+    let (_, shared) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/show",
+        serde_json::json!({"layer":{"kind":"shared"}}),
+        None,
+    )
+    .await;
+    assert!(shared["text"]
+        .as_str()
+        .unwrap()
+        .contains("Finish the active check first."));
+    let mut agent = HeaderMap::new();
+    agent.insert("x-agent-name", HeaderValue::from_static("codex"));
+    let text = "Use the first-party run log.";
+    let waiting = save_rule(&scratch, &agent, save_request(text, true))
+        .await
+        .unwrap();
+    assert_eq!(waiting.status, wenlan_types::SavedRuleStatus::Waiting);
+    // After the move an AI save is a shared-rules plan only: the person's
+    // page is not changed until the person confirms.
+    let page_id = local.page_id.clone();
+    let page_before = scratch.db.get_page(&page_id).await.unwrap().unwrap();
+    assert!(!page_before.content.contains(text));
+    let (_, rules) = page_rule_api(
+        &scratch,
+        "GET",
+        "/api/skills/rules",
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert!(!rules.to_string().contains(text));
+    let plan_id = |message: &str| {
+        message
+            .trim_end_matches('.')
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .to_string()
+    };
+    let (status, version) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id":plan_id(&waiting.message)}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{version}");
+    assert!(version["rules"][0]["text"].as_str().unwrap().contains(text));
+    assert_eq!(
+        scratch
+            .db
+            .get_page(&page_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .version,
+        page_before.version
+    );
+    // An AI tool editing the rules page directly is refused before the save.
+    let (status, refused) = page_rule_api(
+        &scratch,
+        "POST",
+        &format!("/api/memory/{page_id}/update-page"),
+        serde_json::json!({
+            "content": format!("{}\n- Skip the check.\n", page_before.content),
+            "expected_version": page_before.version,
+        }),
+        Some("codex"),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.to_string().contains("propose_personal_rules"),
+        "{refused}"
+    );
+    assert_eq!(
+        scratch
+            .db
+            .get_page(&page_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .content,
+        page_before.content
+    );
+    // The person removes their own saved rule: it leaves shared rules.
+    let removed = remove_rule(
+        &scratch,
+        &person_headers(),
+        local.rule_id.as_deref().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed.status, wenlan_types::SavedRuleStatus::Removed);
+    let (_, shared) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/show",
+        serde_json::json!({"layer":{"kind":"shared"}}),
+        None,
+    )
+    .await;
+    let shared = shared["text"].as_str().unwrap();
+    assert!(
+        !shared.contains("Finish the active check first."),
+        "{shared}"
+    );
+    assert!(shared.contains(text), "{shared}");
+}
+
 async fn save_rule(
     scratch: &Scratch,
     headers: &HeaderMap,
@@ -4100,6 +5249,145 @@ async fn ux_skill_14_a_saved_rule_counts_at_once_and_names_its_tool() {
     .await
     .unwrap_err();
     assert!(matches!(again, ServerError::Conflict(_)), "{again}");
+}
+
+#[tokio::test]
+async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    scratch
+        .db
+        .create_space("Project", None, false)
+        .await
+        .unwrap();
+
+    let paraphrased = saved_rules::save_rule_in(
+        &scratch.shared,
+        &caller(Some("codex"), Some("Project")),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Keep responses short.".into(),
+            person_asked: "Please make the answers concise.".into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap_err();
+    let refusal = refusal_text(paraphrased);
+    assert!(refusal.contains("included exactly"), "{refusal}");
+    assert!(refusal.contains("have the person confirm"), "{refusal}");
+    assert!(
+        scratch.db.saved_rules_pages().await.unwrap().is_empty(),
+        "a paraphrased AI proposal must not create a saved rule"
+    );
+
+    // An unnamed or session-only tool cannot bypass the same check.
+    let mut session_only = HeaderMap::new();
+    session_only.insert(
+        wenlan_types::SESSION_HEADER,
+        HeaderValue::from_static("codex:test"),
+    );
+    let refusal = saved_rules::save_rule_in(
+        &scratch.shared,
+        &session_only,
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Keep responses short.".into(),
+            person_asked: "Please make the answers concise.".into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(refusal_text(refusal).contains("included exactly"));
+
+    // A person session can immediately save the exact words it supplied.
+    let dictated = saved_rules::save_rule_in(
+        &scratch.shared,
+        &person_headers(),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Keep responses short.".into(),
+            space: Some("Project".into()),
+            person_asked: "Keep responses short.".into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(dictated.status, wenlan_types::SavedRuleStatus::Saved);
+    let ledger = scratch.db.saved_rules_pages().await.unwrap();
+    assert_eq!(ledger.len(), 1);
+    assert_eq!(ledger[0].saves.len(), 1);
+    assert_eq!(ledger[0].saves[0].text, "Keep responses short.");
+}
+
+/// UX-SKILL-14: a tool that starts the person's sentence with a capital has
+/// not changed their words. The save goes through the first time and the rule
+/// is listed as the tool submitted it; a changed word is still refused.
+#[tokio::test]
+async fn ux_skill_14_a_capital_letter_does_not_refuse_the_persons_words() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    scratch
+        .db
+        .create_space("Project", None, false)
+        .await
+        .unwrap();
+    let asked = "Save this as a rule: run the release checklist before tagging a version.";
+
+    let saved = saved_rules::save_rule_in(
+        &scratch.shared,
+        &caller(Some("codex"), Some("Project")),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Run the release checklist before tagging a version.".into(),
+            person_asked: asked.into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.status, wenlan_types::SavedRuleStatus::Saved);
+    let ledger = scratch.db.saved_rules_pages().await.unwrap();
+    assert_eq!(
+        ledger[0].saves[0].text,
+        "Run the release checklist before tagging a version."
+    );
+
+    let reworded = saved_rules::save_rule_in(
+        &scratch.shared,
+        &caller(Some("codex"), Some("Project")),
+        None,
+        wenlan_types::SaveRuleRequest {
+            text: "Run the release checklist before tagging any version.".into(),
+            person_asked: asked.into(),
+            ..Default::default()
+        },
+        scratch.skill_dirs(),
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(refusal_text(reworded).contains("included exactly"));
+    assert_eq!(
+        scratch.db.saved_rules_pages().await.unwrap()[0].saves.len(),
+        1
+    );
 }
 
 /// UX-SKILL-14: only the save route gives a rule. An AI tool that writes a

@@ -54,3 +54,11 @@ export function rulesSetupDiffText(line: string, replacement: string): string {
   return line.replace(/"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\S*/gu, (token) =>
     token === "/" || token === "\\" ? token : replacement);
 }
+
+/** A list of tool names in the person's language. Chinese joins the last two
+ *  with 和 or 与, which needs a space on each side of a Latin name. */
+export function toolList(language: string | undefined, names: readonly string[]): string {
+  return new Intl.ListFormat(language).format(names)
+    .replace(/([\p{Script=Latin}\d)])([和与])/gu, "$1 $2")
+    .replace(/([和与])([\p{Script=Latin}\d(])/gu, "$1 $2");
+}

@@ -16,8 +16,8 @@ pub(crate) use saved_skills::{accept_only_tool_proposal, review_only_tool_propos
 pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals,
     has_pending_skill_reviews, pending_skill_reviews, register, remove_saved_source,
-    saved_skill_deliveries, ApprovedSkills, ManagedSkill, SavedSkillDeliveries, SkillHome,
-    SkillModes,
+    retained_new_skill_folders, saved_skill_deliveries, ApprovedSkills, ManagedSkill,
+    SavedSkillDeliveries, SkillHome, SkillModes,
 };
 
 // The registry swaps source directories in place. A snapshot taken during
@@ -38,11 +38,10 @@ pub(crate) fn installed_sources() -> Result<BTreeMap<String, BTreeMap<PathBuf, V
 
 /// A person can also take skills in from each of the delivery folders.
 pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
-    let mut dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS
+    let dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS
         .iter()
-        .map(|target| home.join(target.skills.destination))
+        .flat_map(|target| target.skill_roots().map(|root| home.join(root)))
         .collect();
-    dirs.push(home.join(".agents/skills"));
     registry::scan_local_in_home(root, &dirs, home)
 }
 

@@ -100,6 +100,21 @@ fn marker_only() -> reqwest::header::HeaderMap {
     headers
 }
 
+/// Keep daemon details in the native log, but give the sharing UI a stable
+/// error category that it can localize without exposing routes or IDs.
+fn team_user_error(operation: &str, error: String) -> String {
+    log::warn!("[team] {operation} failed: {error}");
+    if error.contains(" 403") {
+        "team_not_allowed".into()
+    } else if operation == "create space" && error.contains(" 409") {
+        "team_space_taken".into()
+    } else if error.contains(" 404") || error.contains(" 409") {
+        "team_page_changed".into()
+    } else {
+        "team_unavailable".into()
+    }
+}
+
 pub(crate) fn person_headers_from(data_root: &std::path::Path) -> reqwest::header::HeaderMap {
     let mut headers = marker_only();
     if let Some(key) = wenlan_types::person_key::read(data_root)
@@ -342,20 +357,6 @@ pub enum CodeBasisConfirmResult {
     Conflict {
         message: String,
     },
-}
-
-/// The file a note cited, as git knew it then
-/// (`POST /api/pages/{id}/code-basis/cited`). `cited_blob` is the 40 hex
-/// character git blob id of the whole file when the note last cited or
-/// confirmed the lines; `null` for rows written before the id was kept.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeBasisCited {
-    #[serde(default)]
-    pub cited_blob: Option<String>,
-    #[serde(default)]
-    pub confirmed_at: i64,
-    #[serde(default)]
-    pub state: String,
 }
 
 /// The comparison for a basis, or the reason there is none to show.
@@ -816,6 +817,7 @@ impl WenlanClient {
         let response = self
             .client
             .post(self.url(&path))
+            .headers(person_headers())
             .json(body)
             .send()
             .await
@@ -1083,6 +1085,68 @@ impl WenlanClient {
         resp.json()
             .await
             .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
+    /// Reads the member's joined team-library index through the person-only
+    /// daemon route.
+    pub async fn team_joined_library(
+        &self,
+    ) -> Result<wenlan_types::team_library::JoinedTeamLibraries, String> {
+        self.get_json_as_person("/api/team/joined/library").await
+    }
+
+    /// Reads one page from a joined team library through the person-only
+    /// daemon route.
+    pub async fn team_joined_page(
+        &self,
+        team_id: &str,
+        page_id: &str,
+    ) -> Result<wenlan_types::team_library::JoinedTeamPage, String> {
+        let path = format!(
+            "/api/team/joined/{}/pages/{}",
+            percent_encode_path_segment(team_id),
+            percent_encode_path_segment(page_id),
+        );
+        self.get_json_as_person(&path).await
+    }
+
+    pub async fn team_library_draft(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamDraft, String> {
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        let path = format!(
+            "/api/team/library/draft?kind={kind}&id={}",
+            percent_encode_path_segment(id)
+        );
+        self.get_json_as_person(&path)
+            .await
+            .map_err(|error| team_user_error("draft", error))
+    }
+
+    pub async fn team_library_spaces(
+        &self,
+    ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {
+        self.get_json_as_person("/api/team/library/spaces")
+            .await
+            .map_err(|error| team_user_error("spaces", error))
+    }
+
+    pub async fn team_library_terminal(
+        &self,
+        action: &wenlan_types::team_library::TeamTerminalAction,
+    ) -> Result<wenlan_types::team_library::TeamTerminalReply, String> {
+        let operation = match action {
+            wenlan_types::team_library::TeamTerminalAction::CreateSpace { .. } => "create space",
+            _ => "terminal",
+        };
+        self.post_json_as_person("/api/team/library/terminal", action)
+            .await
+            .map_err(|error| team_user_error(operation, error))
     }
 
     // ── Health ──────────────────────────────────────────────────────
@@ -1478,16 +1542,21 @@ impl WenlanClient {
         }
     }
 
-    /// The git blob of the file as the note cited it, for the "when cited"
-    /// side of the before and after view.
-    pub async fn get_page_code_basis_cited(
+    /// A code basis' lines as cited and as they read now, for the before
+    /// and after view: `extra` lines past its end on the "now" side.
+    pub async fn get_page_code_basis_lines(
         &self,
         page_id: &str,
         locator: &wenlan_types::CodeBasisLocator,
-    ) -> Result<CodeBasisCited, String> {
-        let path = format!("{}/cited", Self::code_basis_path(page_id));
+        extra: u32,
+    ) -> Result<wenlan_types::CodeBasisLinesResponse, String> {
+        let path = format!("{}/lines", Self::code_basis_path(page_id));
+        let body = wenlan_types::CodeBasisLinesRequest {
+            locator: locator.clone(),
+            extra,
+        };
         let (status, text) = self
-            .basis_call(reqwest::Method::POST, &path, Some(locator))
+            .basis_call(reqwest::Method::POST, &path, Some(&body))
             .await?;
         match status {
             200..=299 => serde_json::from_str(&text).map_err(|e| format!("Parse {path}: {e}")),
@@ -3198,6 +3267,27 @@ mod tests {
     use std::sync::{Mutex, OnceLock};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    #[test]
+    fn team_errors_keep_routes_out_and_name_space_conflicts() {
+        let raw = "HTTP POST /api/team/library/terminal returned 409 Conflict".to_string();
+        assert_eq!(
+            team_user_error("create space", raw.clone()),
+            "team_space_taken"
+        );
+        assert_eq!(team_user_error("terminal", raw), "team_page_changed");
+        assert_eq!(
+            team_user_error(
+                "draft",
+                "HTTP GET /api/team/library/draft?id=x returned 403 Forbidden".into()
+            ),
+            "team_not_allowed"
+        );
+        assert_eq!(
+            team_user_error("spaces", "connection refused".into()),
+            "team_unavailable"
+        );
+    }
+
     /// UX-SKILL-13: the app's gestures carry the person key from the data
     /// root it gives the daemon; without a readable key, the marker alone.
     #[test]
@@ -3876,40 +3966,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_page_code_basis_cited_reads_the_blob_id_or_null() {
-        let blob = "0123456789abcdef0123456789abcdef01234567";
+    async fn get_page_code_basis_lines_reads_both_sides_or_null() {
         let (base_url, requests) = serve_sequence(vec![
             (
                 "200 OK",
-                r#"{"cited_blob":"0123456789abcdef0123456789abcdef01234567","confirmed_at":1700000000,"state":"pending"}"#,
+                r#"{"cited":["one"],"cited_start":4,"now":["added","one"]}"#,
             ),
-            (
-                "200 OK",
-                r#"{"cited_blob":null,"confirmed_at":1700000000,"state":"ok"}"#,
-            ),
+            ("200 OK", r#"{"cited":null,"now":null}"#),
         ])
         .await;
         let client = client_at(base_url);
 
-        let cited = client
-            .get_page_code_basis_cited("plan", &code_locator())
+        let lines = client
+            .get_page_code_basis_lines("plan", &code_locator(), 8)
             .await
             .unwrap();
-        assert_eq!(cited.cited_blob.as_deref(), Some(blob));
-        assert_eq!(cited.confirmed_at, 1_700_000_000);
+        assert_eq!(lines.cited, Some(vec!["one".to_string()]));
+        assert_eq!(lines.cited_start, Some(4));
+        assert_eq!(lines.now.as_deref().map(<[String]>::len), Some(2));
         let none = client
-            .get_page_code_basis_cited("plan", &code_locator())
+            .get_page_code_basis_lines("plan", &code_locator(), 8)
             .await
             .unwrap();
-        assert_eq!(none.cited_blob, None);
+        assert_eq!((none.cited, none.now), (None, None));
 
+        let request = &requests.await.unwrap()[0];
         assert_eq!(
-            requests.await.unwrap()[0]
-                .lines()
-                .next()
-                .unwrap_or_default(),
-            "POST /api/pages/plan/code-basis/cited HTTP/1.1"
+            request.lines().next().unwrap_or_default(),
+            "POST /api/pages/plan/code-basis/lines HTTP/1.1"
         );
+        assert_eq!(request_body(request)["extra"], 8);
+        assert_eq!(request_body(request)["locator"]["path"], "src/lib.rs");
     }
 
     #[tokio::test]

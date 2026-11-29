@@ -7,12 +7,14 @@ import { createQueryClient, labels, makeSpace, renderOverview } from "./SpacesOv
 const api = vi.hoisted(() => ({
   listSpaces: vi.fn(),
   listPages: vi.fn(),
+  teamLibrarySpaces: vi.fn(),
   createSpace: vi.fn(),
   updateSpace: vi.fn(),
   deleteSpace: vi.fn(),
   confirmSpace: vi.fn(),
   reorderSpace: vi.fn(),
   toggleSpaceStarred: vi.fn(),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 vi.mock("../../../lib/tauri", () => api);

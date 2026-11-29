@@ -429,19 +429,26 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // skill-update card add two more Global routes. The person-key-gated team
     // publication review adds one more Global route. Sharing what a person
     // already has across tools (share and its preview) adds two more Global
-    // routes.
-    assert_eq!(rows.len(), 175);
+    // routes. A code basis' lines then and now add one PageWorkspace-scoped
+    // single-id route. Personal-rule plans and history add seven Global routes.
+    // Previewing and declining the one-time page-rule move add two more.
+    // Listing and deciding tool-file team edits add two more Global routes;
+    // the person-key-gated team-library draft and Spaces reads add two more;
+    // a member's person-only joined-team library and page reads add two more;
+    // the team host's own Rules review (list, propose, decide) adds three more;
+    // the read-only personal rules overview for the Rules page adds one more.
+    assert_eq!(rows.len(), 195);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        53
+        72
     );
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        122
+        123
     );
     assert_eq!(
         rows.iter()
@@ -479,7 +486,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 53, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 72, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

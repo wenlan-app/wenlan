@@ -1,0 +1,3049 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, Fixture, SHARED_RULES};
+use super::*;
+use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+
+const CLAUDE_RULES: &str = "claudecode";
+
+#[test]
+fn personal_rule_proposer_uses_the_session_tool_when_no_agent_name_is_sent() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        wenlan_types::SESSION_HEADER,
+        "codex:synthetic".parse().unwrap(),
+    );
+    assert_eq!(proposer(&headers).unwrap().as_deref(), Some("codex"));
+}
+
+#[tokio::test]
+async fn personal_rule_apply_rejects_named_and_session_ai_callers() {
+    use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE};
+
+    let fixture = adopted_fixture();
+    let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    ));
+    let mut person = HeaderMap::new();
+    person.insert(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+    assert!(require_local_person(&person).is_ok());
+    let without_person = super::apply(
+        State(state.clone()),
+        HeaderMap::new(),
+        Json(PersonalRuleApplyRequest {
+            plan_id: "fixture".into(),
+            expected_plan: None,
+        }),
+    )
+    .await;
+    assert!(without_person.is_err());
+    for (header, value) in [
+        ("x-agent-name", "codex"),
+        (wenlan_types::SESSION_HEADER, "codex:fixture"),
+    ] {
+        let mut headers = person.clone();
+        headers.insert(header, value.parse().unwrap());
+        let result = super::apply(
+            State(state.clone()),
+            headers,
+            Json(PersonalRuleApplyRequest {
+                plan_id: "fixture".into(),
+                expected_plan: None,
+            }),
+        )
+        .await;
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("only the person using the daemon"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        before
+    );
+}
+
+fn adopted_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    fixture
+}
+
+fn page_rule(text: &str, id: &str, line: usize) -> PageRule {
+    PageRule {
+        text: text.into(),
+        source_text: text.into(),
+        location: wenlan_types::personal_rules::PageRuleLocation {
+            page_id: Some(id.into()),
+            line,
+        },
+        rule_id: format!("{id}:{line}"),
+        author: None,
+        proposer: None,
+    }
+}
+
+fn preference_rule(text: &str, memory: &str, line: usize) -> PageRule {
+    PageRule {
+        text: text.into(),
+        source_text: text.into(),
+        location: wenlan_types::personal_rules::PageRuleLocation {
+            page_id: None,
+            line,
+        },
+        rule_id: format!("preference:{memory}"),
+        author: None,
+        proposer: None,
+    }
+}
+
+fn preview_page_move(
+    fixture: &Fixture,
+    snapshot: PageRuleSnapshot,
+    generated: &[String],
+) -> PersonalRulePlan {
+    let manifest = fixture
+        .setup
+        .load_if_present()
+        .unwrap()
+        .unwrap_or_else(empty_manifest);
+    let pages = PagePlan::Merge(snapshot);
+    let prepared = fixture
+        .setup
+        .prepare_page_plan(
+            &manifest,
+            &pages,
+            generated,
+            Some(PAGES_PROPOSER.into()),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    remember_plan(
+        &fixture.setup,
+        prepared,
+        Vec::new(),
+        None,
+        Some(pages),
+        false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_files() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let generated = [
+        "One rule.".into(),
+        "Check the original receipt.".into(),
+        "Keep meeting notes short.".into(),
+    ];
+    fixture.sync_generated(&generated);
+    // The third line is a confirmed preference. It moves too, under its own
+    // heading, and a preference saying the same as a page rule is kept once.
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule(&generated[0], "rule-page", 4),
+            page_rule(&generated[1], "rule-page", 7),
+            preference_rule(&generated[2], "mem_notes", 1),
+            preference_rule(&generated[1], "mem_receipt", 2),
+        ],
+        revisions: BTreeMap::from([("rule-page".into(), 3)]),
+        ..Default::default()
+    };
+    let old = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    let old_tool = std::fs::read(fixture.setup.home.join(CODEX)).unwrap();
+    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+    assert_eq!(plan.page_merge.as_ref().unwrap().rule_count, 3);
+    assert!(plan
+        .changes
+        .iter()
+        .any(|change| change.after.contains(&generated[2])));
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        old
+    );
+    assert_eq!(
+        std::fs::read(fixture.setup.home.join(CODEX)).unwrap(),
+        old_tool
+    );
+    let version = fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &generated,
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(version.summary.cause, MERGE_CAUSE);
+    assert_eq!(version.summary.proposer.as_deref(), Some(PAGES_PROPOSER));
+    assert_eq!(version.summary.confirmer.as_deref(), Some("person"));
+    assert_eq!(version.summary.author, None);
+    let shared = &version.rules[0];
+    let shared_line = |text| {
+        shared
+            .text
+            .lines()
+            .zip(&shared.origins)
+            .find(|(line, _)| *line == text)
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap()
+    };
+    let duplicate = shared_line("One rule.");
+    assert!(duplicate.kept_shared);
+    assert_eq!(
+        duplicate.pages[0].location.page_id.as_deref(),
+        Some("rule-page")
+    );
+    assert_eq!(duplicate.pages[0].location.line, 4);
+    assert_eq!(duplicate.pages[0].author, None);
+    // Page rules join the opening section with no heading of their own.
+    assert!(shared.text.contains("- Check the original receipt."));
+    assert!(!shared.text.contains("How I work"));
+    assert!(shared
+        .text
+        .contains("## What you told your tools\n\n- Keep meeting notes short."));
+    assert_eq!(shared.text.matches(generated[1].as_str()).count(), 1);
+    let preference = shared_line("- Keep meeting notes short.");
+    assert_eq!(preference.pages[0].rule_id, "preference:mem_notes");
+    assert_eq!(preference.pages[0].location.page_id, None);
+    let receipt = shared_line("- Check the original receipt.");
+    assert!(receipt
+        .pages
+        .iter()
+        .any(|page| page.rule_id == "preference:mem_receipt"));
+    let archive_path = fixture
+        .setup
+        .data
+        .join(archive_path(&version.summary.id).unwrap());
+    let archive = std::fs::read(&archive_path).unwrap();
+    let pages: BTreeMap<String, Vec<String>> = serde_json::from_slice(&archive).unwrap();
+    assert_eq!(pages["rule-page"], generated[..2]);
+    assert_eq!(pages.len(), 1);
+
+    // Passing the original generated data through the writer again models a
+    // stale background read: nothing is generated after the move, so every
+    // line reaches each tool once, from shared rules.
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    assert!(fixture.sync_generated(&generated).proposals.is_empty());
+    let each_once = |lines: &[String]| {
+        for path in [CLAUDE, CODEX] {
+            let delivered = std::fs::read_to_string(fixture.setup.home.join(path)).unwrap();
+            for line in lines {
+                assert_eq!(
+                    delivered.matches(line.as_str()).count(),
+                    1,
+                    "{path}: {line}"
+                );
+            }
+            assert_eq!(
+                delivered.matches("What you told your tools").count(),
+                1,
+                "{path}"
+            );
+        }
+    };
+    each_once(&generated);
+    // Forgetting or unconfirming a preference memory leaves its rule: the
+    // generated lines no longer carry it, and the rule stays.
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    each_once(&generated);
+
+    // After the move a tool's confirm of a new preference is a plan, and
+    // the person's own confirm adds it at once, proposed by the tool.
+    let later = "Answer in short paragraphs.";
+    let change = |confirmed| PageChange {
+        snapshot: PageRuleSnapshot {
+            rules: vec![preference_rule(later, "mem_later", 1)],
+            ..Default::default()
+        },
+        remove: BTreeSet::new(),
+        confirmed,
+        proposer: Some("claude-code".into()),
+    };
+    let pending = fixture
+        .setup
+        .change_page_rules(&[], change(false), &fixture_rule_renderer)
+        .unwrap();
+    assert!(pending.is_some());
+    assert!(!fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .shared
+        .contains(later));
+    assert!(fixture
+        .setup
+        .change_page_rules(&[], change(true), &fixture_rule_renderer)
+        .unwrap()
+        .is_none());
+    each_once(&[
+        generated[0].clone(),
+        generated[1].clone(),
+        generated[2].clone(),
+        later.into(),
+    ]);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let added = read_version(
+        &fixture.setup,
+        &manifest,
+        manifest.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(added.summary.proposer.as_deref(), Some("claude-code"));
+    assert_eq!(added.summary.confirmer.as_deref(), Some("person"));
+    assert!(added.rules[0].text.contains(
+        "## What you told your tools\n\n- Keep meeting notes short.\n- Answer in short paragraphs."
+    ));
+
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    assert!(manifest
+        .master
+        .overlays
+        .values()
+        .all(|text| !text.contains(&generated[1])));
+    assert_eq!(
+        read_version(&fixture.setup, &manifest, &version.summary.id)
+            .unwrap()
+            .rules[0]
+            .origins,
+        shared.origins
+    );
+    assert_eq!(std::fs::read(archive_path).unwrap(), archive);
+}
+
+#[test]
+fn personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Read the decision log.", "page", 2)],
+        ..Default::default()
+    };
+    let generated = [snapshot.rules[0].text.clone()];
+    fixture.sync_generated(&generated);
+    let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
+    let mut changed = snapshot.clone();
+    changed.revisions.insert("page".into(), 2);
+    let result =
+        fixture
+            .setup
+            .apply_plan(&plan.id, None, &[], Some(changed), &fixture_rule_renderer);
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("changed after the preview"));
+    let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
+    fixture
+        .setup
+        .decline_page_plan(&plan.id, &snapshot)
+        .unwrap();
+    fixture.setup.mark_empty_page_rules().unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Declined);
+    // Declined before Wenlan stopped writing the heading: asked once more
+    // (UX-SKILL-31); the block stays in the files until then.
+    assert!(PagePlan::Merge(snapshot).prepare(&manifest).is_ok());
+    assert!(!manifest.master.shared.contains(&generated[0]));
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    assert!(std::fs::read_to_string(fixture.setup.home.join(CODEX))
+        .unwrap()
+        .contains(&generated[0]));
+}
+
+#[test]
+fn personal_rules_page_merge_recovers_only_the_uncommitted_archive() {
+    let fixture = Fixture::plain();
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Read the change log.", "page", 1)],
+        ..Default::default()
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
+    let version = fixture
+        .setup
+        .apply_plan(&plan.id, None, &[], Some(snapshot), &fixture_rule_renderer)
+        .unwrap();
+    let committed = fixture.setup.load().unwrap().unwrap();
+    let files = committed
+        .personal_rule_history
+        .iter()
+        .map(|id| {
+            (
+                id.clone(),
+                std::fs::read(fixture.setup.data.join(history_path(id).unwrap())).unwrap(),
+            )
+        })
+        .collect();
+    let path = fixture
+        .setup
+        .data
+        .join(archive_path(&version.summary.id).unwrap());
+    let archive = std::fs::read(&path).unwrap();
+    let mut interrupted = empty_manifest();
+    interrupted.personal_rule_journal = Some(RuleHistoryJournal {
+        files,
+        archives: BTreeMap::from([(version.summary.id, archive.clone())]),
+    });
+    fixture.setup.save(&interrupted).unwrap();
+    let root = fixture.setup.home_files().unwrap();
+    std::fs::write(&path, "A newer archive copy.").unwrap();
+    let error = fixture
+        .setup
+        .recover_pending(&root, &mut interrupted)
+        .unwrap_err();
+    assert!(error.to_string().contains("changed during recovery"));
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "A newer archive copy."
+    );
+    std::fs::write(&path, archive).unwrap();
+    fixture
+        .setup
+        .recover_pending(&root, &mut interrupted)
+        .unwrap();
+    assert!(!path.exists());
+    let restored = fixture.setup.load().unwrap().unwrap();
+    assert!(restored.page_rules.is_unanswered());
+    assert!(restored.personal_rule_journal.is_none());
+    assert!(restored.master.shared.is_empty());
+}
+
+/// A preference a person confirmed keeps the tool that proposed it; the
+/// saved rules must stay readable after that (found in a real first run:
+/// every rules read failed with "Invalid saved rule origins.").
+#[test]
+fn confirmed_preference_from_a_tool_keeps_rules_readable() {
+    let fixture = Fixture::plain();
+    fixture.setup.mark_empty_page_rules().unwrap();
+    let mut preference = preference_rule("Use pnpm, never npm, in this repo.", "mem_pnpm", 1);
+    preference.proposer = Some("wenlan-cli".into());
+    fixture
+        .setup
+        .change_page_rules(
+            &[],
+            PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: true,
+                proposer: Some("wenlan-cli".into()),
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest
+        .master
+        .shared
+        .contains("Use pnpm, never npm, in this repo."));
+
+    assert!(safe_tool_name("claude-code"));
+    assert!(!safe_tool_name("claude\u{200b}code"));
+    assert!(!safe_tool_name("  "));
+
+    // A page line still has to come from the pages themselves.
+    let mut forged = manifest.clone();
+    for record in &mut forged.personal_rule_origins {
+        for origin in record.lines.iter_mut().flatten() {
+            for page in &mut origin.pages {
+                page.location.page_id = Some("page".into());
+            }
+        }
+    }
+    assert!(validate_personal_metadata(&forged).is_err());
+}
+
+#[test]
+fn personal_rules_empty_page_migration_works_with_one_or_no_tool() {
+    use super::super::tests::CODEX;
+    for one_tool in [false, true] {
+        let fixture = Fixture::plain();
+        if one_tool {
+            std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+            fixture.write(CODEX, "An existing local rule.\n");
+        }
+        fixture.setup.mark_empty_page_rules().unwrap();
+        if one_tool {
+            fixture.adopt_from_plan();
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.page_rules, PageRulesState::Merged);
+        assert!(manifest.personal_rule_history.is_empty());
+        let snapshot = PageRuleSnapshot {
+            rules: vec![page_rule("Use the locally recorded decision.", "page", 1)],
+            ..Default::default()
+        };
+        fixture
+            .setup
+            .change_page_rules(
+                &[],
+                PageChange {
+                    snapshot,
+                    remove: BTreeSet::new(),
+                    confirmed: true,
+                    proposer: Some(PAGES_PROPOSER.into()),
+                },
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest
+            .master
+            .shared
+            .contains("Use the locally recorded decision."));
+        if one_tool {
+            let delivered = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+            assert!(delivered.contains("An existing local rule."));
+            assert_eq!(
+                delivered
+                    .matches("Use the locally recorded decision.")
+                    .count(),
+                1
+            );
+        } else {
+            assert_eq!(std::fs::read_dir(&fixture.setup.home).unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn rules_page_change_waits_while_a_moved_tool_file_has_an_unreviewed_edit() {
+    use super::super::tests::CODEX;
+    let fixture = Fixture::plain();
+    std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+    fixture.write(CODEX, "An existing local rule.\n");
+    fixture.setup.mark_empty_page_rules().unwrap();
+    fixture.adopt_from_plan();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    pages::page_change_settled(&manifest).unwrap();
+    let receipt = manifest
+        .delivered
+        .values_mut()
+        .find(|receipt| matches!(receipt.kind, Kind::Rule { .. }))
+        .unwrap();
+    receipt.observed = Some(receipt.delivered.clone());
+    let error = pages::page_change_settled(&manifest)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("needs review first"), "{error}");
+}
+
+#[test]
+fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambiguity() {
+    let fixture = adopted_fixture();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let tool = "codexcli";
+    let base = manifest.master.authored_rule_text(tool);
+    let appended = format!("{base}A previously accepted tool-only rule.\n");
+    manifest.master.overrides.insert(
+        tool.into(),
+        LocalText {
+            base: base.clone(),
+            edited: appended.clone(),
+        },
+    );
+    let layer = PersonalRuleLayer::Tool { tool: tool.into() };
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
+    assert!(shown.text.contains("A previously accepted tool-only rule."));
+    assert!(manifest.master.overrides.contains_key(tool));
+    let normalized = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
+    assert!(!normalized.overrides.contains_key(tool));
+    assert_eq!(
+        normalized
+            .rule_text(tool, &[], &fixture.setup.home)
+            .unwrap(),
+        appended
+    );
+
+    manifest.master.overrides.get_mut(tool).unwrap().edited =
+        base.replace("One rule.", "A tool-specific replacement.");
+    let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
+    assert!(refused.to_string().contains("kept unchanged"));
+    assert!(
+        materialize_tool_overrides(&manifest.master, &fixture.setup.home)
+            .overrides
+            .contains_key(tool)
+    );
+}
+
+#[test]
+fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
+    let fixture = adopted_fixture();
+    let codex = super::super::tests::CODEX;
+    fixture.write(
+        codex,
+        &fixture
+            .text(codex)
+            .replace("One rule.", "Pending shared edit."),
+    );
+    let report = fixture.sync_with("");
+    assert!(!report.proposals.is_empty(), "{report:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_some());
+    let layer = PersonalRuleLayer::Tool {
+        tool: "codexcli".into(),
+    };
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
+    assert!(!shown.text.contains("Pending shared edit."));
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: "A new shared rule.\n".into(),
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("a pending scope review must block a plan");
+    assert!(error.to_string().contains("waiting for review"));
+    let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    let error = fixture.setup.restore().unwrap_err();
+    assert!(error.to_string().contains("waiting for review"));
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn personal_rule_plan_preserves_reviewed_tool_additions_on_setup_restore() {
+    use super::super::tests::{accept_local_rule_additions, CLAUDE, CODEX};
+
+    let fixture = Fixture::new();
+    let original = "# Codex notes\r\n\r\nAn original rule.  \r\n";
+    let additions = "\r\nSecond rule added.  \r\nFirst rule added.\nSecond rule added.\r\n";
+    fixture.write(CODEX, original);
+    let claude_original = fixture.text(CLAUDE);
+    fixture.adopt_from_plan();
+    accept_local_rule_additions(&fixture, additions);
+
+    let retired_source = fixture.setup.home.join(SHARED_RULES);
+    let marker = "Retired source stays untouched.\n";
+    std::fs::write(&retired_source, marker).unwrap();
+
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let plan = propose(
+        &fixture,
+        vec![
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: format!("{}A later shared plan.\n", master.shared),
+                remove: false,
+            },
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "codexcli".into(),
+                },
+                text: format!("{}A later overlay plan.\n", master.overlays["codexcli"]),
+                remove: false,
+            },
+        ],
+    );
+    apply(&fixture, &plan).unwrap();
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), format!("{original}{additions}"));
+    assert_eq!(fixture.text(CLAUDE), claude_original);
+    assert_eq!(std::fs::read_to_string(retired_source).unwrap(), marker);
+    let saved = fixture.setup.load().unwrap().unwrap();
+    assert!(saved.master.overlays["codexcli"].contains("A later overlay plan."));
+}
+
+#[test]
+fn personal_rule_plan_deletion_does_not_restore_a_removed_tool_addition() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let original = fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)].clone();
+    let addition = "A reviewed local addition.\n";
+    accept_local_rule_additions(&fixture, addition);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let after = master.overlays["codexcli"].replace(addition, "");
+    assert_ne!(after, master.overlays["codexcli"]);
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "codexcli".into(),
+            },
+            text: after,
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), text(&original).unwrap());
+}
+
+#[test]
+fn personal_rule_plan_refuses_an_ambiguous_duplicate_donor_deletion() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let line = "A repeated local rule.\n";
+    accept_local_rule_additions(&fixture, &format!("{line}{line}"));
+    let before = fixture.setup.load().unwrap().unwrap();
+    let file_before = fixture.text(CODEX);
+    let edits = [PersonalRuleEdit {
+        layer: PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+        text: before.master.overlays["codexcli"].replacen(line, "", 1),
+        remove: false,
+    }];
+    let error = fixture
+        .setup
+        .prepare_rule_plan(&before, &edits, &[], None, &fixture_rule_renderer)
+        .err()
+        .expect("a duplicate donor cannot be identified safely");
+    assert!(error.to_string().contains("unclear origin"), "{error:#}");
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.authored_rules, before.authored_rules);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert_eq!(fixture.text(CODEX), file_before);
+}
+
+#[test]
+fn setup_readoption_does_not_duplicate_a_restored_donor_addition() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
+    let addition = "A restored local rule.\n";
+    accept_local_rule_additions(&fixture, addition);
+    let first = fixture.setup.restore().unwrap();
+    assert!(first.blocked.is_empty(), "{first:?}");
+    fixture.adopt_from_plan();
+    let second = fixture.setup.restore().unwrap();
+    assert!(second.blocked.is_empty(), "{second:?}");
+    assert_eq!(fixture.text(CODEX), format!("{original}{addition}"));
+}
+
+#[test]
+fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
+    let addition = "A portable donor rule.\n";
+    accept_local_rule_additions(&fixture, addition);
+    let preview = fixture
+        .setup
+        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .unwrap();
+    fixture
+        .setup
+        .apply_share(
+            &preview.token,
+            super::super::share::KeyAnswer::No,
+            Some(&[]),
+            &[],
+            true,
+            (fixture_rule_renderer, fixture_skill_renderer),
+        )
+        .unwrap();
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    assert!(master.shared.contains(addition));
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: master.shared.replace(addition, ""),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), original);
+}
+
+fn share_fixture_rules(fixture: &Fixture) {
+    let preview = fixture
+        .setup
+        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .unwrap();
+    fixture
+        .setup
+        .apply_share(
+            &preview.token,
+            super::super::share::KeyAnswer::No,
+            Some(&[]),
+            &[],
+            true,
+            (fixture_rule_renderer, fixture_skill_renderer),
+        )
+        .unwrap();
+}
+
+#[test]
+fn personal_rule_plan_keeps_a_shared_donor_moved_back_to_its_overlay() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
+    let addition = "A portable donor rule.\n";
+    accept_local_rule_additions(&fixture, addition);
+    share_fixture_rules(&fixture);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    assert!(master.shared.contains(addition));
+    let plan = propose(
+        &fixture,
+        vec![
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: master.shared.replace(addition, ""),
+                remove: false,
+            },
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "codexcli".into(),
+                },
+                text: format!("{}{addition}", master.overlays["codexcli"]),
+                remove: false,
+            },
+        ],
+    );
+    apply(&fixture, &plan).unwrap();
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), format!("{original}{addition}"));
+}
+
+#[test]
+fn personal_rule_plan_can_delete_all_identical_donor_occurrences() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
+    let line = "A repeated local rule.\n";
+    accept_local_rule_additions(&fixture, &format!("{line}{line}"));
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "codexcli".into(),
+            },
+            text: master.overlays["codexcli"].replace(line, ""),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), original);
+}
+
+#[test]
+fn personal_rule_plan_refuses_an_ambiguous_move_to_another_tool() {
+    use super::super::tests::accept_local_rule_additions;
+
+    let fixture = adopted_fixture();
+    let line = "A local donor rule.\n";
+    accept_local_rule_additions(&fixture, line);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let edits = [
+        PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "codexcli".into(),
+            },
+            text: before.master.overlays["codexcli"].replace(line, ""),
+            remove: false,
+        },
+        PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "claudecode".into(),
+            },
+            text: format!("{}{line}", before.master.overlays["claudecode"]),
+            remove: false,
+        },
+    ];
+    let error = fixture
+        .setup
+        .prepare_rule_plan(&before, &edits, &[], None, &fixture_rule_renderer)
+        .err()
+        .expect("a cross-tool donor move needs an unambiguous origin");
+    assert!(error.to_string().contains("origin"), "{error:#}");
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.authored_rules, before.authored_rules);
+    assert_eq!(after.master.overlays, before.master.overlays);
+}
+
+#[test]
+fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
+    use super::super::tests::accept_local_rule_additions;
+
+    let fixture = adopted_fixture();
+    let line = "A portable donor rule.\n";
+    accept_local_rule_additions(&fixture, line);
+    share_fixture_rules(&fixture);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let add_copy = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "codexcli".into(),
+            },
+            text: format!("{}{line}", master.overlays["codexcli"]),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &add_copy).unwrap();
+    let before = fixture.setup.load().unwrap().unwrap();
+    let edit = [PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: before.master.shared.replace(line, ""),
+        remove: false,
+    }];
+    let error = fixture
+        .setup
+        .prepare_rule_plan(&before, &edit, &[], None, &fixture_rule_renderer)
+        .err()
+        .expect("the surviving duplicate has an ambiguous origin");
+    assert!(error.to_string().contains("origin"), "{error:#}");
+    assert_eq!(
+        fixture.setup.load().unwrap().unwrap().authored_rules,
+        before.authored_rules
+    );
+}
+
+#[test]
+fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    for recoverable in [true, false] {
+        let fixture = adopted_fixture();
+        let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+            .unwrap()
+            .to_owned();
+        let shared = "A portable donor rule.\n";
+        let local = "Use Codex to check this workspace.\n";
+        accept_local_rule_additions(&fixture, &format!("{shared}{local}"));
+        share_fixture_rules(&fixture);
+        let saved = fixture.setup.load().unwrap().unwrap();
+        let mut json = serde_json::to_value(&saved).unwrap();
+        let authored = json["authored_rules"][CODEX].as_object_mut().unwrap();
+        authored.remove("reference");
+        let lines = authored["lines"].as_array_mut().unwrap();
+        assert!(lines.iter().any(|line| line["shared"] == true));
+        assert!(lines.iter().any(|line| line["shared"] == false));
+        for line in lines {
+            line.as_object_mut().unwrap().remove("position");
+        }
+        let mut legacy: Manifest = serde_json::from_value(json).unwrap();
+        if recoverable {
+            let Kind::Rule { base, .. } =
+                &mut legacy.delivered.get_mut(Path::new(CODEX)).unwrap().kind
+            else {
+                panic!("the donor receipt must be a rule");
+            };
+            assert!(base.contains(local));
+            *base = base.replace(local, "");
+        }
+        fixture.setup.save(&legacy).unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        let edit = [PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!("{}Another shared rule.\n", manifest.master.shared),
+            remove: false,
+        }];
+        if recoverable {
+            let plan = propose(&fixture, edit.to_vec());
+            apply(&fixture, &plan).unwrap();
+            let restored = fixture.setup.restore().unwrap();
+            assert!(restored.blocked.is_empty(), "{restored:?}");
+            assert_eq!(fixture.text(CODEX), format!("{original}{shared}{local}"));
+        } else {
+            let before = fixture.text(CODEX);
+            let error = fixture
+                .setup
+                .prepare_rule_plan(&manifest, &edit, &[], None, &fixture_rule_renderer)
+                .err()
+                .expect("an unverified legacy donor must be refused");
+            assert!(error.to_string().contains("older saved rule"), "{error:#}");
+            let restored = fixture.setup.restore().unwrap();
+            assert!(
+                restored
+                    .blocked
+                    .iter()
+                    .any(|line| line.contains("older saved rule")),
+                "{restored:?}"
+            );
+            assert_eq!(fixture.text(CODEX), before);
+        }
+    }
+}
+
+#[test]
+fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
+    use super::super::tests::{accept_local_rule_additions, CODEX};
+
+    let fixture = adopted_fixture();
+    let line = "A portable donor rule.\n";
+    accept_local_rule_additions(&fixture, line);
+    share_fixture_rules(&fixture);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!(
+                "{}Another shared rule.\n",
+                before.master.shared.replace(line, "")
+            ),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let mut stale = fixture.setup.load().unwrap().unwrap();
+    stale.authored_rules = before.authored_rules;
+    let mut json = serde_json::to_value(stale).unwrap();
+    let authored = json["authored_rules"][CODEX].as_object_mut().unwrap();
+    authored.remove("reference");
+    for item in authored["lines"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("position");
+    }
+    let stale: Manifest = serde_json::from_value(json).unwrap();
+    fixture.setup.save(&stale).unwrap();
+    let before = fixture.text(CODEX);
+    let edit = [PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: format!("{}A later shared rule.\n", stale.master.shared),
+        remove: false,
+    }];
+    let error = fixture
+        .setup
+        .prepare_rule_plan(&stale, &edit, &[], None, &fixture_rule_renderer)
+        .err()
+        .expect("a stale donor cannot be safely restored");
+    assert!(error.to_string().contains("origin"), "{error:#}");
+    let restored = fixture.setup.restore().unwrap();
+    assert!(
+        restored.blocked.iter().any(|item| item.contains("origin")),
+        "{restored:?}"
+    );
+    assert_eq!(fixture.text(CODEX), before);
+    assert!(!before.contains(line));
+}
+
+#[test]
+fn setup_restore_records_a_recovered_legacy_override_with_unknown_origin() {
+    let fixture = adopted_fixture();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let tool = "codexcli";
+    let base = manifest.master.authored_rule_text(tool);
+    manifest.master.overrides.insert(
+        tool.into(),
+        LocalText {
+            edited: format!("{base}A legacy accepted addition.\n"),
+            base,
+        },
+    );
+    fixture.setup.save(&manifest).unwrap();
+    let synced = fixture.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    let saved = fixture.setup.load().unwrap().unwrap();
+    assert!(saved.master.overrides.is_empty());
+    assert!(saved.master.overlays[tool].contains("A legacy accepted addition."));
+    let version = read_version(
+        &fixture.setup,
+        &saved,
+        saved.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(version.summary.author, None);
+    assert_eq!(version.summary.confirmer, None);
+    assert!(version.rules.iter().any(|rule| {
+        matches!(&rule.layer, PersonalRuleLayer::Tool { tool: id } if id == tool)
+            && rule.text.contains("A legacy accepted addition.")
+    }));
+}
+
+fn shared_and_claude_edits(fixture: &Fixture) -> (Vec<PersonalRuleEdit>, String, String) {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let shared_before = manifest.master.shared.clone();
+    let overlay_before = manifest
+        .master
+        .overlays
+        .get(CLAUDE_RULES)
+        .expect("the synthetic Claude fixture has tool-only rules")
+        .clone();
+    let shared_after = format!("{shared_before}Added shared rule.\n");
+    let overlay_after = format!("{overlay_before}Added Claude-only rule.\n");
+    (
+        vec![
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: shared_after,
+                remove: false,
+            },
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: CLAUDE_RULES.into(),
+                },
+                text: overlay_after,
+                remove: false,
+            },
+        ],
+        shared_before,
+        overlay_before,
+    )
+}
+
+fn propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> PersonalRulePlan {
+    propose_with_origin(fixture, edits, Some("claude-code".into()), None)
+}
+
+fn propose_with_origin(
+    fixture: &Fixture,
+    edits: Vec<PersonalRuleEdit>,
+    proposer: Option<String>,
+    restore: Option<PersonalRuleVersion>,
+) -> PersonalRulePlan {
+    let _lock = fixture.setup.lock().unwrap();
+    let manifest = fixture
+        .setup
+        .load_if_present()
+        .unwrap()
+        .unwrap_or_else(empty_manifest);
+    let edits = canonical_edits(edits).unwrap();
+    let prepared = fixture
+        .setup
+        .prepare_rule_plan(&manifest, &edits, &[], proposer, &fixture_rule_renderer)
+        .unwrap();
+    remember_plan(&fixture.setup, prepared, edits, restore, None, false).unwrap()
+}
+
+fn apply(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
+    fixture
+        .setup
+        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+}
+
+#[test]
+fn apply_refuses_a_plan_other_than_the_one_the_person_saw() {
+    let fixture = adopted_fixture();
+    let (edits, shared_before, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let mut shown = plan.clone();
+    shown.changes.truncate(1);
+    let error = fixture
+        .setup
+        .apply_plan(&plan.id, Some(&shown), &[], None, &fixture_rule_renderer)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("not the one you reviewed"),
+        "{error:#}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.master.shared, shared_before);
+
+    let plan = propose(&fixture, shared_and_claude_edits(&fixture).0);
+    fixture
+        .setup
+        .apply_plan(&plan.id, Some(&plan), &[], None, &fixture_rule_renderer)
+        .unwrap();
+}
+
+#[test]
+fn a_full_proposal_queue_does_not_stop_the_persons_own_edit() {
+    let fixture = adopted_fixture();
+    let generated = ["One rule.".to_string()];
+    fixture.sync_generated(&generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "rule-page", 4)],
+        ..Default::default()
+    };
+    let moved = preview_page_move(&fixture, snapshot.clone(), &generated);
+    fixture
+        .setup
+        .apply_plan(
+            &moved.id,
+            None,
+            &generated,
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    for _ in 0..MAX_PLANS {
+        propose(&fixture, shared_and_claude_edits(&fixture).0);
+    }
+    let text = "Keep the person's confirmed edit.";
+    let confirmed = fixture.setup.change_page_rules(
+        &generated,
+        PageChange {
+            snapshot: PageRuleSnapshot {
+                rules: vec![preference_rule(text, "mem_full", 1)],
+                ..Default::default()
+            },
+            remove: BTreeSet::new(),
+            confirmed: true,
+            proposer: None,
+        },
+        &fixture_rule_renderer,
+    );
+    assert!(confirmed.unwrap().is_none());
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains(text));
+}
+
+#[test]
+fn a_new_page_move_replaces_the_older_one() {
+    let fixture = adopted_fixture();
+    let move_of = |text: &str| PageRuleSnapshot {
+        rules: vec![page_rule(text, "page", 2)],
+        ..Default::default()
+    };
+    let first = preview_page_move(&fixture, move_of("First page rule."), &[]);
+    let second = preview_page_move(&fixture, move_of("Second page rule."), &[]);
+    assert_ne!(first.id, second.id);
+    let (plans, _) = load_plans(&fixture.setup).unwrap();
+    assert_eq!(plans.keys().collect::<Vec<_>>(), vec![&second.id]);
+}
+
+#[test]
+fn ux_skill_28_plan_applies_shared_and_overlay_with_origins() {
+    let fixture = adopted_fixture();
+    let (edits, shared_before, overlay_before) = shared_and_claude_edits(&fixture);
+    let shared_after = edits[0].text.clone();
+    let overlay_after = edits[1].text.clone();
+    let plan = propose(&fixture, edits);
+
+    assert_eq!(plan.changes.len(), 2);
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    assert!(matches!(&plan.changes[0].layer, PersonalRuleLayer::Shared));
+    assert!(matches!(
+        &plan.changes[1].layer,
+        PersonalRuleLayer::Tool { tool } if tool == CLAUDE_RULES
+    ));
+
+    let applied = apply(&fixture, &plan).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.master.shared, shared_after);
+    assert_eq!(manifest.master.overlays[CLAUDE_RULES], overlay_after);
+    assert_eq!(manifest.personal_rule_history.len(), 2);
+    assert_eq!(applied.summary.cause, "change");
+    assert_eq!(applied.summary.author.as_deref(), Some("person"));
+    assert_eq!(applied.summary.proposer.as_deref(), Some("claude-code"));
+    assert_eq!(applied.summary.confirmer.as_deref(), Some("person"));
+    assert_eq!(
+        manifest.personal_rule_origins.len(),
+        2,
+        "one origin record is stored for each changed layer"
+    );
+    for layer in [
+        PersonalRuleLayer::Shared,
+        PersonalRuleLayer::Tool {
+            tool: CLAUDE_RULES.into(),
+        },
+    ] {
+        let record = manifest
+            .personal_rule_origins
+            .iter()
+            .find(|record| record.layer == layer)
+            .expect("changed layer has an origin record");
+        let origin = record.lines.last().and_then(Option::as_ref).unwrap();
+        assert_eq!(origin.author.as_deref(), Some("person"));
+        assert_eq!(origin.proposer.as_deref(), Some("claude-code"));
+        assert_eq!(origin.confirmer.as_deref(), Some("person"));
+    }
+
+    let history = manifest.personal_rule_history.clone();
+    let baseline = read_version(&fixture.setup, &manifest, &history[0]).unwrap();
+    let change = read_version(&fixture.setup, &manifest, &history[1]).unwrap();
+    assert_eq!(baseline.summary.cause, "baseline");
+    assert_eq!(change.summary.id, applied.summary.id);
+    assert_eq!(change.summary.layers.len(), 2);
+    assert!(fixture
+        .text(super::super::tests::CLAUDE)
+        .contains("Added shared rule."));
+    assert!(fixture
+        .text(super::super::tests::CLAUDE)
+        .contains("Added Claude-only rule."));
+    assert!(fixture
+        .text(super::super::tests::CODEX)
+        .contains("Added shared rule."));
+    assert!(!fixture
+        .text(super::super::tests::CODEX)
+        .contains("Added Claude-only rule."));
+
+    // The first version preserves the initial content for a later restore.
+    assert!(baseline
+        .rules
+        .iter()
+        .any(|rule| { rule.layer == PersonalRuleLayer::Shared && rule.text == shared_before }));
+    assert!(baseline.rules.iter().any(|rule| {
+        rule.layer
+            == (PersonalRuleLayer::Tool {
+                tool: CLAUDE_RULES.into(),
+            })
+            && rule.text == overlay_before
+    }));
+}
+
+#[test]
+fn personal_rule_plan_refuses_stale_tool_projection_without_mutating_rules_or_history() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let local_edit = "person edited this managed file after the preview\n";
+    fixture.write(super::super::tests::CLAUDE, local_edit);
+
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("changed after the preview"), "{error}");
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert_eq!(after.personal_rule_origins, before.personal_rule_origins);
+    assert_eq!(after.personal_rule_history, before.personal_rule_history);
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), local_edit);
+}
+
+#[test]
+fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
+    let fixture = Fixture::new();
+    let source = fixture.text(SHARED_RULES);
+    fixture.write(
+        super::super::tests::CODEX,
+        &format!("{source}- Check the final exit status.\n"),
+    );
+    fixture.adopt_from_plan();
+    let plan = fixture
+        .setup
+        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .unwrap();
+    assert!(plan.rules.iter().any(|rule| !rule.kept), "{plan:?}");
+
+    let report = fixture
+        .setup
+        .apply_share(
+            &plan.token,
+            super::super::share::KeyAnswer::No,
+            Some(&[]),
+            &[],
+            true,
+            (fixture_rule_renderer, fixture_skill_renderer),
+        )
+        .unwrap();
+    assert!(report.blocked.is_empty(), "{report:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.personal_rule_history.len(), 2);
+    let baseline = read_version(
+        &fixture.setup,
+        &manifest,
+        &manifest.personal_rule_history[0],
+    )
+    .unwrap();
+    let change = read_version(
+        &fixture.setup,
+        &manifest,
+        &manifest.personal_rule_history[1],
+    )
+    .unwrap();
+    assert_eq!(baseline.summary.cause, "baseline");
+    assert_eq!(change.summary.cause, "change");
+    assert!(!change.summary.layers.is_empty());
+    assert_eq!(change.summary.author.as_deref(), Some("person"));
+    assert_eq!(change.summary.proposer, None);
+    assert_eq!(change.summary.confirmer.as_deref(), Some("person"));
+    assert!(manifest.personal_rule_origins.iter().any(|record| {
+        record.layer == PersonalRuleLayer::Shared
+            && record.lines.iter().flatten().any(|origin| {
+                origin.author.as_deref() == Some("person")
+                    && origin.confirmer.as_deref() == Some("person")
+            })
+    }));
+}
+
+#[test]
+fn personal_rule_plan_credential_refusal_does_not_echo_the_secret() {
+    let fixture = adopted_fixture();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let secret = "sk-syntheticfixturecredentialvalue123456";
+    let edits = canonical_edits(vec![PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: format!("{}Credential: {secret}\n", manifest.master.shared),
+        remove: false,
+    }])
+    .unwrap();
+    let result = {
+        let _lock = fixture.setup.lock().unwrap();
+        fixture.setup.prepare_rule_plan(
+            &manifest,
+            &edits,
+            &[],
+            Some("claude-code".into()),
+            &fixture_rule_renderer,
+        )
+    };
+    let error = match result {
+        Err(error) => server_error(error).to_string(),
+        Ok(_) => panic!("credential-bearing personal rule text was accepted"),
+    };
+    assert!(error.contains("credential"), "{error}");
+    assert!(error.contains("layer=shared line="), "{error}");
+    assert!(
+        !error.contains(secret),
+        "credential text was echoed: {error}"
+    );
+
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, manifest.master.shared);
+    assert_eq!(after.master.overlays, manifest.master.overlays);
+    assert!(after.personal_rule_history.is_empty());
+}
+
+#[test]
+fn personal_rule_plan_is_one_use_and_does_not_add_history_on_replay() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    apply(&fixture, &plan).unwrap();
+    let after_first_apply = fixture.setup.load().unwrap().unwrap();
+
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("expired"), "{error}");
+    let after_replay = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after_replay.master.shared, after_first_apply.master.shared);
+    assert_eq!(
+        after_replay.master.overlays,
+        after_first_apply.master.overlays
+    );
+    assert_eq!(
+        after_replay.personal_rule_history,
+        after_first_apply.personal_rule_history
+    );
+    assert_eq!(after_replay.personal_rule_history.len(), 2);
+}
+
+#[test]
+fn personal_rule_plan_expiry_requires_a_fresh_preview() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let (mut plans, seen) = load_plans(&fixture.setup).unwrap();
+    plans.get_mut(&plan.id).unwrap().response.expires_at = chrono::Utc::now().timestamp() - 1;
+    save_plans(&fixture.setup, &plans, &seen).unwrap();
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("expired"), "{error}");
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.personal_rule_history, before.personal_rule_history);
+}
+
+#[test]
+fn personal_plan_survives_reload_and_appears_in_review() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    assert!(plan.expires_at - chrono::Utc::now().timestamp() >= 24 * 60 * 60 - 2);
+    let fresh = Setup::new(fixture.setup.home.clone(), fixture.setup.data.clone());
+    assert_eq!(find_plan(&fresh, &plan.id, false).unwrap().response, plan);
+    let review = super::super::review_list::local_queue(&fresh).unwrap();
+    assert!(review.items.iter().any(|item| matches!(&item.content,
+        wenlan_types::rulesync::RulesReviewContent::PersonalPlan { plan: shown }
+        if shown.id == plan.id && shown.proposer.as_deref() == Some("claude-code"))));
+    fresh
+        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+        .unwrap();
+}
+
+#[test]
+fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let claude_before = fixture.text(super::super::tests::CLAUDE);
+    let codex_before = fixture.text(super::super::tests::CODEX);
+    let shared_before = fixture.text(SHARED_RULES);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let path = fixture.setup.data.join(PLANS_FILE);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file[plan.id.as_str()]["response"]["changes"][0]["diff"] = "A harmless change".into();
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(
+        error.contains("The plan changed after it was shown. Propose the change again."),
+        "{error}"
+    );
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
+    assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
+    assert_eq!(fixture.text(SHARED_RULES), shared_before);
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+}
+
+#[test]
+fn reloaded_plan_refuses_changed_shared_text() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .shared
+        .push_str("An independent new rule.\n");
+    fixture.setup.save(&manifest).unwrap();
+    let fresh = Setup::new(fixture.setup.home.clone(), fixture.setup.data.clone());
+    let error = fresh
+        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("changed after the preview"), "{error}");
+}
+
+#[test]
+fn personal_plan_store_refuses_a_concurrent_write() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let first = propose(&fixture, edits.clone());
+    let (old_plans, old_file) = load_plans(&fixture.setup).unwrap();
+    let second = propose(&fixture, edits);
+    assert!(save_plans(&fixture.setup, &old_plans, &old_file).is_err());
+    assert!(find_plan(&fixture.setup, &first.id, false).is_ok());
+    assert!(find_plan(&fixture.setup, &second.id, false).is_ok());
+}
+
+fn check_personal_rule_batch_rollback() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let claude_before = fixture.text(super::super::tests::CLAUDE);
+    let history_dir = fixture.setup.data.join(HISTORY_DIRECTORY);
+    let history_files = || -> BTreeSet<_> {
+        std::fs::read_dir(&history_dir)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name())
+            .collect()
+    };
+    let history_before = history_files();
+    let concurrent = "Concurrent edit to the second tool file.\n".to_owned();
+    let expected_concurrent = concurrent.clone();
+    let codex_path = fixture.setup.home.join(super::super::tests::CODEX);
+    let claude_path = fixture.setup.home.join(super::super::tests::CLAUDE);
+    super::super::share_rules::at_rule_share_write(super::super::tests::CODEX, move || {
+        let earlier = std::fs::read_to_string(claude_path).unwrap();
+        assert!(earlier.contains("Added shared rule."));
+        assert!(earlier.contains("Added Claude-only rule."));
+        std::fs::write(codex_path, concurrent).unwrap();
+    });
+
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("tool file changed"), "{error}");
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
+    assert_eq!(
+        fixture.text(super::super::tests::CODEX),
+        expected_concurrent
+    );
+
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert_eq!(after.personal_rule_origins, before.personal_rule_origins);
+    assert_eq!(after.personal_rule_history, before.personal_rule_history);
+    assert!(after.personal_rule_journal.is_none());
+    assert!(after.pending.is_empty());
+    assert!(after.stages.is_empty());
+    assert_eq!(
+        history_files(),
+        history_before,
+        "failed batch should remove its uncommitted history files"
+    );
+}
+
+#[test]
+fn personal_rule_batch_rolls_back_earlier_tool_and_preserves_concurrent_second_write() {
+    check_personal_rule_batch_rollback();
+}
+
+fn check_personal_rule_interrupted_recovery() {
+    let fixture = adopted_fixture();
+    super::super::tests::accept_local_rule_additions(&fixture, "An approved donor rule.\n");
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let claude_before = fixture.text(super::super::tests::CLAUDE);
+    let codex_before = fixture.text(super::super::tests::CODEX);
+    super::super::share_rules::at_rule_share_write(super::super::tests::CODEX, || {
+        panic!("synthetic interruption after the first tool write");
+    });
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = apply(&fixture, &plan);
+    }));
+    assert!(interrupted.is_err());
+    let _lock = fixture.setup.lock().unwrap();
+    let mut pending = fixture.setup.load().unwrap().unwrap();
+    assert!(pending.rule_share.is_some());
+    assert!(pending.personal_rule_journal.is_some());
+    let root = fixture.setup.home_files().unwrap();
+    fixture.setup.recover_pending(&root, &mut pending).unwrap();
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert_eq!(after.authored_rules, before.authored_rules);
+    assert_eq!(after.personal_rule_history, before.personal_rule_history);
+    assert!(after.personal_rule_journal.is_none());
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), claude_before);
+    assert_eq!(fixture.text(super::super::tests::CODEX), codex_before);
+}
+
+#[test]
+fn personal_rule_recovery_rolls_back_an_interrupted_multi_tool_write() {
+    check_personal_rule_interrupted_recovery();
+}
+
+#[test]
+fn personal_rule_final_checkpoint_failure_recovers_the_durable_journal() {
+    let fixture = adopted_fixture();
+    super::super::tests::accept_local_rule_additions(&fixture, "An approved donor rule.\n");
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let claude = fixture.text(super::super::tests::CLAUDE);
+    let codex = fixture.text(super::super::tests::CODEX);
+    super::super::share_rules::fail_next_rule_final_checkpoint();
+    let error = apply(&fixture, &plan).unwrap_err();
+    assert!(error.to_string().contains("not applied"), "{error:#}");
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(after.master.shared, before.master.shared);
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert_eq!(after.authored_rules, before.authored_rules);
+    assert_eq!(after.personal_rule_history, before.personal_rule_history);
+    assert!(after.rule_share.is_none());
+    assert!(after.personal_rule_journal.is_none());
+    assert!(after.pending.is_empty());
+    assert_eq!(fixture.text(super::super::tests::CLAUDE), claude);
+    assert_eq!(fixture.text(super::super::tests::CODEX), codex);
+}
+
+#[test]
+fn personal_rule_post_checkpoint_error_reports_an_uncertain_committed_change() {
+    let fixture = adopted_fixture();
+    let addition = "An approved donor rule.\n";
+    super::super::tests::accept_local_rule_additions(&fixture, addition);
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let original = text(&before.backup[Path::new(super::super::tests::CODEX)])
+        .unwrap()
+        .to_owned();
+    super::super::share_rules::fail_after_next_rule_final_checkpoint();
+    let error = apply(&fixture, &plan).unwrap_err();
+    assert!(
+        error.to_string().contains("may have been applied"),
+        "{error:#}"
+    );
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        after.personal_rule_history.len(),
+        before.personal_rule_history.len() + 1
+    );
+    assert_ne!(after.master.shared, before.master.shared);
+    assert!(after.rule_share.is_none());
+    assert!(after.personal_rule_journal.is_none());
+    assert!(after.pending.is_empty());
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(
+        fixture.text(super::super::tests::CODEX),
+        format!("{original}{addition}")
+    );
+}
+
+#[test]
+fn unmanaged_personal_rule_checkpoint_failures_preserve_a_clear_outcome() {
+    for after_save in [false, true] {
+        let fixture = adopted_fixture();
+        let before = fixture.setup.load().unwrap().unwrap();
+        let plan = propose(
+            &fixture,
+            vec![PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "geminicli".into(),
+                },
+                text: "A saved but unmanaged tool rule.\n".into(),
+                remove: false,
+            }],
+        );
+        assert!(plan.unmanaged_tools.contains(&"geminicli".to_owned()));
+        if after_save {
+            super::super::share_rules::fail_after_next_rule_final_checkpoint();
+        } else {
+            super::super::share_rules::fail_next_rule_final_checkpoint();
+        }
+        let error = apply(&fixture, &plan).unwrap_err();
+        let after = fixture.setup.load().unwrap().unwrap();
+        assert!(after.personal_rule_journal.is_none());
+        assert!(after.pending.is_empty());
+        if after_save {
+            assert!(
+                error.to_string().contains("may have been applied"),
+                "{error:#}"
+            );
+            assert_eq!(
+                after.master.overlays["geminicli"],
+                "A saved but unmanaged tool rule.\n"
+            );
+            assert_eq!(
+                after.personal_rule_history.len(),
+                before.personal_rule_history.len() + 2
+            );
+        } else {
+            assert!(error.to_string().contains("not applied"), "{error:#}");
+            assert_eq!(after.master.overlays, before.master.overlays);
+            assert_eq!(after.personal_rule_history, before.personal_rule_history);
+        }
+    }
+}
+
+#[test]
+fn personal_rule_history_restore_applies_as_one_new_history_entry() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let first_plan = propose(&fixture, edits);
+    apply(&fixture, &first_plan).unwrap();
+    let changed = fixture.setup.load().unwrap().unwrap();
+    let history = changed.personal_rule_history.clone();
+    let baseline = read_version(&fixture.setup, &changed, &history[0]).unwrap();
+    let restore_plan = propose_with_origin(
+        &fixture,
+        restore_edits(&changed, &baseline).unwrap(),
+        None,
+        Some(baseline.clone()),
+    );
+
+    assert_eq!(restore_plan.changes.len(), 2);
+    let restored = apply(&fixture, &restore_plan).unwrap();
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(restored.summary.cause, "restore");
+    assert_eq!(after.personal_rule_history.len(), history.len() + 1);
+    assert_eq!(
+        after.master.shared,
+        baseline
+            .rules
+            .iter()
+            .find(|rule| rule.layer == PersonalRuleLayer::Shared)
+            .unwrap()
+            .text
+    );
+    assert_eq!(
+        after.master.overlays[CLAUDE_RULES],
+        baseline
+            .rules
+            .iter()
+            .find(|rule| {
+                rule.layer
+                    == (PersonalRuleLayer::Tool {
+                        tool: CLAUDE_RULES.into(),
+                    })
+            })
+            .unwrap()
+            .text
+    );
+    let new_entry = read_version(
+        &fixture.setup,
+        &after,
+        after.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(new_entry.summary.id, restored.summary.id);
+    assert_eq!(new_entry.summary.cause, "restore");
+}
+
+#[test]
+fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_overlay() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+
+    fixture.setup.restore().unwrap();
+    std::fs::remove_dir_all(fixture.setup.home.join(".claude")).unwrap();
+    std::fs::remove_dir_all(fixture.setup.home.join(".codex")).unwrap();
+
+    let shared_before = fixture.setup.load().unwrap().unwrap().master.shared;
+    let shared_after = format!("{shared_before}Personal shared addition.\n");
+    let gemini_overlay = "Personal Gemini-only addition.\n".to_owned();
+    let edits = vec![
+        PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: shared_after.clone(),
+            remove: false,
+        },
+        PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: "geminicli".into(),
+            },
+            text: gemini_overlay.clone(),
+            remove: false,
+        },
+    ];
+    let plan = propose(&fixture, edits);
+    assert!(plan.unmanaged_tools.contains(&"geminicli".to_owned()));
+    apply(&fixture, &plan).unwrap();
+    let personal = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(personal.master.shared, shared_after);
+    assert_eq!(personal.master.overlays["geminicli"], gemini_overlay);
+    assert!(!personal.master.enrolls_target("geminicli"));
+    assert!(personal.master.unenrolled_overlays.contains("geminicli"));
+    assert_eq!(personal.personal_rule_history.len(), 2);
+
+    // Restore setup again with no enrolled tool. The personal store and its
+    // baseline/change history remain the authority for a later adoption.
+    fixture.setup.restore().unwrap();
+    let restored = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(restored.master.shared, shared_after);
+    assert_eq!(restored.master.overlays["geminicli"], gemini_overlay);
+    assert_eq!(
+        restored.personal_rule_history,
+        personal.personal_rule_history
+    );
+    assert!(restored.master.unenrolled_overlays.contains("geminicli"));
+    let retained_change = read_version(
+        &fixture.setup,
+        &restored,
+        restored.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(retained_change.summary.cause, "change");
+
+    std::fs::create_dir_all(fixture.setup.home.join(".gemini")).unwrap();
+    let gemini_file = restored
+        .master
+        .rule_text("geminicli", &[], &fixture.setup.home)
+        .unwrap();
+    fixture.write(".gemini/GEMINI.md", &gemini_file);
+    let adoption = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    fixture
+        .setup
+        .adopt_using(
+            &adoption.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+
+    let adopted = fixture.setup.load().unwrap().unwrap();
+    assert!(adopted.adopted);
+    assert_eq!(adopted.master.shared, shared_after);
+    assert_eq!(adopted.master.overlays["geminicli"], gemini_overlay);
+    assert!(!adopted.master.unenrolled_overlays.contains("geminicli"));
+    assert!(adopted.master.enrolls_target("geminicli"));
+    assert!(adopted.active_deliveries().any(|(_, delivery)| matches!(
+        &delivery.kind,
+        Kind::Rule { target, .. } if target == "geminicli"
+    )));
+    assert_eq!(
+        adopted.personal_rule_history,
+        personal.personal_rule_history
+    );
+}
+
+#[test]
+fn confirmed_personal_tool_rule_survives_setup_restore() {
+    let fixture = adopted_fixture();
+    let before = fixture.setup.load().unwrap().unwrap();
+    let old_overlay = before.master.overlays[CLAUDE_RULES].clone();
+    let next_overlay = format!("{old_overlay}Confirmed tool-only addition.\n");
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: CLAUDE_RULES.into(),
+            },
+            text: next_overlay.clone(),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let confirmed = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(confirmed.personal_rule_history.len(), 2);
+
+    let report = fixture.setup.restore().unwrap();
+    assert!(report.blocked.is_empty(), "{report:?}");
+    let restored = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(restored.master.overlays[CLAUDE_RULES], next_overlay);
+    assert_eq!(
+        restored.personal_rule_history,
+        confirmed.personal_rule_history
+    );
+    assert!(restored.master.unenrolled_overlays.contains(CLAUDE_RULES));
+    assert!(restored.personal_rule_journal.is_none());
+}
+
+#[test]
+fn an_ai_proposed_rule_change_waits_in_the_app_and_keep_as_is_drops_it() {
+    let fixture = adopted_fixture();
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!("{}Reply in the language I write in.\n", master.shared),
+            remove: false,
+        }],
+    );
+    // The person sees it in the app's review list, for about a day.
+    assert!(pending_page_plans(&fixture.setup)
+        .unwrap()
+        .iter()
+        .any(|waiting| waiting.id == plan.id));
+    assert!(plan.expires_at - chrono::Utc::now().timestamp() > 23 * 60 * 60);
+    // "Keep as is" drops the plan and writes nothing.
+    let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    fixture
+        .setup
+        .decline_page_plan(&plan.id, &PageRuleSnapshot::default())
+        .unwrap();
+    assert!(!pending_page_plans(&fixture.setup)
+        .unwrap()
+        .iter()
+        .any(|waiting| waiting.id == plan.id));
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        before
+    );
+    assert!(apply(&fixture, &plan).is_err());
+}
+
+#[test]
+fn rules_overview_lists_shared_rules_and_each_tools_own_lines() {
+    let fixture = adopted_fixture();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .overlays
+        .insert("claudecode".into(), "\n- Claude only line.\n".into());
+    manifest.master.overlays.insert(
+        "codexcli".into(),
+        "<!-- Generated from somewhere. -->\n\n".into(),
+    );
+    manifest.master.overlays.remove("cursor");
+    let overview = rules_overview(&manifest, &fixture.setup.home);
+    assert_eq!(overview.shared, manifest.master.shared);
+    assert!(overview.shared.contains("One rule."), "{}", overview.shared);
+    let tools: Vec<_> = overview
+        .tools
+        .iter()
+        .map(|tool| tool.tool.as_str())
+        .collect();
+    assert!(tools.contains(&"claude-code"), "{tools:?}");
+    assert!(
+        !tools.contains(&"codex"),
+        "a generated comment is not a rule: {tools:?}"
+    );
+    let claude = overview
+        .tools
+        .iter()
+        .find(|tool| tool.tool == "claude-code")
+        .unwrap();
+    assert_eq!(claude.text, "\n- Claude only line.\n");
+}
+
+#[test]
+fn readable_lines_ignore_generated_comments() {
+    assert!(!has_readable_lines("<!-- a -->\n\n<!-- b -->\n"));
+    assert!(!has_readable_lines("  \n"));
+    assert!(has_readable_lines("<!-- a -->\n- Keep this.\n"));
+    assert!(!has_readable_lines("<!-- unclosed"));
+}
+
+const PR_PROOF: &str = "When: Before opening a pull request\n\nShow the evidence.\n";
+
+fn read_when_needed_edit(name: &str, text: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        layer: PersonalRuleLayer::ReadWhenNeeded { name: name.into() },
+        text: text.into(),
+        remove: false,
+    }
+}
+
+fn read_when_needed_removal(name: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        remove: true,
+        text: String::new(),
+        ..read_when_needed_edit(name, "")
+    }
+}
+
+fn body_file(fixture: &Fixture, name: &str) -> PathBuf {
+    fixture
+        .setup
+        .home
+        .join(wenlan_core::rulesync_personal::read_when_needed_path(name))
+}
+
+fn pointer_line(fixture: &Fixture, name: &str, when: &str) -> String {
+    wenlan_core::rulesync_personal::read_when_needed_pointer(when, &body_file(fixture, name))
+}
+
+#[test]
+fn read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert_eq!(plan.changes.len(), 1);
+    assert_eq!(plan.changes[0].after, PR_PROOF);
+    assert_eq!(plan.changes[0].affected_tools, ["claudecode", "codexcli"]);
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    assert!(!body.exists(), "a proposal writes nothing");
+    apply(&fixture, &plan).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence.\n"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+        assert_eq!(text.matches("## Read when needed").count(), 1, "{text}");
+    }
+    let added = fixture.setup.load().unwrap().unwrap();
+    assert!(added
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    let shown = show_layer(
+        &added,
+        &fixture.setup.home,
+        &PersonalRuleLayer::ReadWhenNeeded {
+            name: "pr-proof".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(shown.text, PR_PROOF);
+    let overview = rules_overview(&added, &fixture.setup.home);
+    assert_eq!(overview.read_when_needed.len(), 1);
+    assert_eq!(
+        overview.read_when_needed[0].path,
+        body.display().to_string()
+    );
+    assert!(!overview.read_when_needed[0].body.is_empty());
+    assert!(PR_PROOF.contains(&overview.read_when_needed[0].body));
+    // The generated pointer section is not the person's own tool text.
+    assert!(!overview
+        .tools
+        .iter()
+        .any(|tool| tool.text.contains("pr-proof")));
+    let after_add = added.personal_rule_history.clone();
+
+    // An edit changes the pointer and the body together.
+    let edited = "When: Before merging\nOnly: codexcli\n\nRead the merge rules.\n";
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", edited)]);
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(std::fs::read_to_string(&body)
+        .unwrap()
+        .ends_with("\n\nRead the merge rules.\n"));
+    let edited_pointer = pointer_line(&fixture, "pr-proof", "Before merging");
+    assert!(fixture.text(CODEX).contains(&edited_pointer));
+    assert!(!fixture.text(CODEX).contains(&pointer));
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    assert!(!fixture.text(CLAUDE).contains(&pointer));
+
+    // Restoring the version before the item removes it as one unit.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let baseline = read_version(&fixture.setup, &manifest, &after_add[0]).unwrap();
+    assert!(baseline
+        .rules
+        .iter()
+        .all(|rule| !matches!(rule.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &baseline).unwrap(),
+        None,
+        Some(baseline),
+    );
+    assert!(plan.changes.iter().all(|change| change.after.is_empty()));
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    let removed = fixture.setup.load().unwrap().unwrap();
+    assert!(removed.master.read_when_needed.is_empty());
+    assert!(!removed
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    for path in [CLAUDE, CODEX] {
+        assert!(!fixture.text(path).contains("Read when needed"));
+    }
+
+    // Restoring the version that had it brings the body and pointers back.
+    let with_item = read_version(&fixture.setup, &removed, &after_add[1]).unwrap();
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&removed, &with_item).unwrap(),
+        None,
+        Some(with_item),
+    );
+    apply(&fixture, &plan).unwrap();
+    assert!(body.exists());
+    assert!(fixture.text(CLAUDE).contains(&pointer));
+
+    // An explicit removal drops the body after the pointers.
+    let plan = propose(&fixture, vec![read_when_needed_removal("pr-proof")]);
+    assert_eq!(plan.changes[0].after, "");
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    let last = fixture.setup.load().unwrap().unwrap();
+    assert!(last.master.read_when_needed.is_empty());
+    assert!(last
+        .personal_rule_origins
+        .iter()
+        .all(|record| !matches!(record.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+}
+
+#[test]
+fn read_when_needed_for_one_tool_reaches_only_that_tool() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let claude_before = fixture.text(CLAUDE);
+    let plan = propose(
+        &fixture,
+        vec![read_when_needed_edit(
+            "codex-notes",
+            "When: Before editing Codex config\nOnly: codexcli\n\nUse the config schema.\n",
+        )],
+    );
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(body_file(&fixture, "codex-notes").exists());
+    assert!(fixture.text(CODEX).contains(&pointer_line(
+        &fixture,
+        "codex-notes",
+        "Before editing Codex config"
+    )));
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+}
+
+#[test]
+fn read_when_needed_waits_for_a_tool_to_be_enrolled() {
+    let fixture = Fixture::plain();
+    fixture.adopt_from_plan();
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(plan.changes[0].affected_tools.is_empty());
+    apply(&fixture, &plan).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(!fixture.setup.home.join(".wenlan").exists());
+    assert!(!fixture.setup.home.join(".codex").exists());
+    assert!(!fixture.setup.home.join(".claude").exists());
+    assert!(!body_file(&fixture, "pr-proof").exists());
+
+    // Only Codex is installed: only its rule file points to the body.
+    std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+    fixture.adopt_from_plan();
+    let report = fixture.sync_generated(&[]);
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(body_file(&fixture, "pr-proof").exists());
+    assert!(fixture.text(".codex/AGENTS.md").contains(&pointer_line(
+        &fixture,
+        "pr-proof",
+        "Before opening a pull request"
+    )));
+    assert!(!fixture.setup.home.join(".claude").exists());
+}
+
+#[test]
+fn read_when_needed_never_replaces_a_file_wenlan_did_not_deliver() {
+    use super::super::tests::CLAUDE;
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    let claude_before = fixture.text(CLAUDE);
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(
+        plan.blocked_tools
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md") && reason.contains("did not deliver")),
+        "{plan:?}"
+    );
+    assert!(apply(&fixture, &plan).is_err());
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .read_when_needed
+        .is_empty());
+}
+
+#[test]
+fn read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers() {
+    use super::super::tests::{accept_local_rule_file, CODEX};
+
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    let addition = "A rule written in the tool.\n";
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replacen("Codex only.\n", &format!("Codex only.\n{addition}"), 1);
+    assert_ne!(edited, delivered);
+    accept_local_rule_file(&fixture, &edited);
+
+    // Folding the accepted edit into the person's own layer must not take the
+    // generated pointer section along.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let master = materialize_confirmed_tool_overrides(&manifest, &fixture.setup.home);
+    assert!(master.overrides.is_empty());
+    assert_eq!(
+        master.overlays["codexcli"],
+        format!("Codex only.\n{addition}")
+    );
+    for text in std::iter::once(&master.shared).chain(master.overlays.values()) {
+        assert!(!text.contains("Read when needed"), "{text}");
+        assert!(!text.contains(&pointer), "{text}");
+    }
+    let first = fixture.text(CODEX);
+    assert_eq!(first, edited);
+    assert_eq!(first.matches(&pointer).count(), 1, "{first}");
+    assert_eq!(first.matches(addition).count(), 1, "{first}");
+    let second = fixture.sync_with("");
+    assert!(second.written.is_empty(), "{second:?}");
+    assert_eq!(fixture.text(CODEX), first);
+}
+
+#[test]
+fn read_when_needed_is_not_offered_to_a_team_share() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = Fixture::new();
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\nCommon rule.\n");
+    fixture.write(
+        CODEX,
+        &format!(
+            "{}Codex only.\nCommon rule.\n",
+            "# Shared\n\nOne rule.\nSecond rule.\n"
+        ),
+    );
+    fixture.adopt_from_plan();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let root = fixture.setup.home_files().unwrap();
+    let enrolled: Vec<_> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| manifest.master.overlays.contains_key(target.id))
+        .collect();
+    let (shares, _) = super::super::share_rules::plan(&root, &manifest, &enrolled, &[]).unwrap();
+    assert!(
+        shares.lines.iter().any(|rule| rule.line == "Common rule."),
+        "the control offers the common line: {:?}",
+        shares.lines
+    );
+    // Both tool files carry the same pointer, so only the pointer's origin
+    // keeps it out of the offer.
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    assert!(fixture.text(CLAUDE).contains(&pointer) && fixture.text(CODEX).contains(&pointer));
+    let offered: Vec<_> = shares
+        .lines
+        .iter()
+        .map(|rule| rule.line.as_str())
+        .chain(shares.stays.iter().filter_map(|stay| stay.line.as_deref()))
+        .collect();
+    for line in offered {
+        assert!(
+            !line.contains("Read when needed")
+                && !line.contains("pr-proof")
+                && !line.contains("Show the evidence"),
+            "{line}"
+        );
+    }
+}
+
+fn delivered_body(fixture: &Fixture) -> PathBuf {
+    apply(
+        fixture,
+        &propose(fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    body_file(fixture, "pr-proof")
+}
+
+fn body_card(fixture: &Fixture, body: &Path) -> wenlan_types::rulesync::PullbackCard {
+    let report = fixture.sync_with("");
+    super::super::tests::pullback_file(
+        &report,
+        &body
+            .strip_prefix(&fixture.setup.home)
+            .unwrap()
+            .display()
+            .to_string(),
+    )
+}
+
+#[test]
+fn an_edited_body_file_waits_for_the_person_and_accepting_stores_it() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    // Edited without the managed header: still a proposal, never overwritten.
+    std::fs::write(&body, "Show the evidence and the diff.\n").unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(
+        card.diff.contains("+Show the evidence and the diff."),
+        "{card:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "Show the evidence and the diff.\n"
+    );
+    let again = fixture.sync_with("");
+    assert_eq!(again.proposals.len(), 1, "{again:?}");
+    // The card has its own label, and one text for every tool means no
+    // "only this tool" answer.
+    assert_eq!(
+        card.reason_code,
+        Some(wenlan_types::rulesync::RulesSetupCode::ReadWhenNeededEdit)
+    );
+    let queue = super::super::review_list::local_queue(&fixture.setup).unwrap();
+    let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+    assert_eq!(
+        item.answers,
+        vec![
+            wenlan_types::rulesync::PullbackAction::AllTools,
+            wenlan_types::rulesync::PullbackAction::Revert
+        ]
+    );
+
+    let accepted = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
+    assert!(accepted.blocked.is_empty(), "{accepted:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence and the diff.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence and the diff.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.written.is_empty() && settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn declining_an_edited_body_file_puts_wenlans_text_back() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    let delivered = std::fs::read_to_string(&body).unwrap();
+    std::fs::write(&body, format!("{delivered}Sneaky extra line.\n")).unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(std::fs::read_to_string(&body).unwrap().contains("Sneaky"));
+
+    let declined = review_file(&fixture, &card, PullbackAction::Revert, None).unwrap();
+    assert!(declined.blocked.is_empty(), "{declined:?}");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), delivered);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn an_edited_body_file_is_refused_new_text_but_other_items_still_deliver() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::write(&body, "Hand edit.\n").unwrap();
+    // Wenlan's text for the item changes while the edit is unsettled, and a
+    // second item arrives.
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .read_when_needed
+        .get_mut("pr-proof")
+        .unwrap()
+        .body = "Wenlan's newer text.\n".into();
+    manifest.master.read_when_needed.insert(
+        "release-notes".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+            "When: Before a release\n\nWrite the notes.\n",
+        )
+        .unwrap(),
+    );
+    {
+        let _lock = fixture.setup.lock().unwrap();
+        fixture.setup.save(&manifest).unwrap();
+    }
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|line| line.contains("pr-proof.md") && line.contains("newer text")),
+        "{report:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Hand edit.\n");
+    assert!(body_file(&fixture, "release-notes").exists());
+    let pointer = pointer_line(&fixture, "release-notes", "Before a release");
+    for path in [CLAUDE, CODEX] {
+        assert!(fixture.text(path).contains(&pointer), "{path}");
+    }
+}
+
+#[test]
+fn a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file() {
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::remove_file(&body).unwrap();
+    for _ in 0..2 {
+        let report = fixture.sync_with("");
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|line| line.contains("pr-proof.md") && line.contains("deleted")),
+            "{report:?}"
+        );
+        assert!(!body.exists());
+    }
+}
+
+/// An item in the master that no plan delivered, next to one that works.
+fn add_items_directly(fixture: &Fixture, shared_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .set_read_when_needed("pr-proof", PR_PROOF)
+        .unwrap();
+    manifest
+        .master
+        .set_read_when_needed("fine", "When: Before a release\n\nCheck the notes.\n")
+        .unwrap();
+    manifest.master.shared.push_str(shared_line);
+    fixture.setup.save(&manifest).unwrap();
+}
+
+fn assert_only_that_item_is_held(fixture: &Fixture, report: &RulesSyncReport, shared_line: &str) {
+    use super::super::tests::{CLAUDE, CODEX};
+    let held = pointer_line(fixture, "pr-proof", "Before opening a pull request");
+    let fine = pointer_line(fixture, "fine", "Before a release");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md")),
+        "{report:?}"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains(shared_line), "{text}");
+        assert!(text.contains(&fine), "{text}");
+        assert!(!text.contains(&held), "{text}");
+    }
+    assert!(body_file(fixture, "fine").exists());
+}
+
+#[test]
+fn read_when_needed_foreign_file_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+
+    // The next sync retries once the path is free.
+    std::fs::remove_file(&body).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(body.exists());
+    assert!(fixture
+        .text(super::super::tests::CLAUDE)
+        .contains(&pointer_line(
+            &fixture,
+            "pr-proof",
+            "Before opening a pull request"
+        )));
+}
+
+#[cfg(unix)]
+#[test]
+fn read_when_needed_symlink_at_a_body_path_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let target = fixture.setup.home.join("elsewhere.md");
+    std::fs::write(&target, "Somebody's file.\n").unwrap();
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &body).unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "Somebody's file.\n"
+    );
+    assert!(std::fs::symlink_metadata(&body)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn read_when_needed_failed_body_write_leaves_no_pointer_to_it() {
+    use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let root = fixture.setup.home_files().unwrap();
+    let _lock = fixture.setup.lock().unwrap();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    // An unfinished journal entry over the rules folder makes every body
+    // write there come back as changed since it was planned.
+    manifest.pending.push(Pending {
+        path: PathBuf::from(".wenlan/rules"),
+        seen: Snapshot::Absent,
+        desired: Snapshot::Absent,
+        kind: None,
+        allow_link: false,
+    });
+    let report = fixture
+        .setup
+        .sync_locked(
+            &root,
+            &mut manifest,
+            &[],
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    drop(_lock);
+    assert!(!body_file(&fixture, "pr-proof").exists(), "{report:?}");
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains("A new shared rule."), "{text}");
+        assert!(!text.contains("Read when needed"), "{text}");
+    }
+}
+
+fn delivered_pointer_fixture() -> (Fixture, String) {
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    (fixture, pointer)
+}
+
+#[test]
+fn editing_a_generated_pointer_line_is_refused_with_a_repair_instruction() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace(&pointer, "- Before anything, read nothing");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page") && reason.contains("read-when-needed")),
+        "{report:?}"
+    );
+    assert!(report.proposals.is_empty(), "{report:?}");
+    // The edit stays in the file; nothing was kept as an override.
+    assert_eq!(fixture.text(CODEX), edited);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+    assert!(!manifest.master.overlays["codexcli"].contains("read nothing"));
+}
+
+#[test]
+fn editing_an_authored_line_right_above_the_pointer_section_still_works() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace("Codex only.\n", "Codex only, twice.\n");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        !report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page")),
+        "{report:?}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overlays["codexcli"].contains("Codex only, twice."));
+    let text = fixture.text(CODEX);
+    assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+}
+
+/// Every file under `dir`, read as text, so a test can say what no file holds.
+fn every_text_file(dir: &std::path::Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(every_text_file(&path));
+        } else if let Ok(text) = std::fs::read_to_string(&path) {
+            found.push((path, text));
+        }
+    }
+    found
+}
+
+/// UX-SKILL-31: a new user ends with no "How I work" text in any file.
+#[test]
+fn how_i_work_a_new_user_with_nothing_to_merge_gets_no_heading_anywhere() {
+    use super::super::tests::CODEX;
+    let heading = wenlan_core::skill_grow::HOW_I_WORK_HEADING;
+    for one_tool in [false, true] {
+        let fixture = Fixture::plain();
+        if one_tool {
+            std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+            fixture.write(CODEX, "An existing local rule.\n");
+        }
+        fixture.setup.mark_empty_page_rules().unwrap();
+        if one_tool {
+            fixture.adopt_from_plan();
+            // No page rule exists, and generated lines would come from page
+            // rules only, so the sync delivers none.
+            assert!(fixture.sync_generated(&[]).blocked.is_empty());
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.page_rules, PageRulesState::Merged);
+        assert!(!manifest.master.shared.contains(heading));
+        for root in [&fixture.setup.home, &fixture.setup.data] {
+            for (path, text) in every_text_file(root) {
+                assert!(
+                    !text.contains(heading),
+                    "{} holds {heading}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+/// UX-SKILL-31: no line leaves a tool file without the merge card.
+#[test]
+fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = ["Read the decision log.".to_owned()];
+    fixture.sync_generated(&generated);
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    // Not answered yet: the tool file keeps the old block and its line.
+    assert_eq!(
+        fixture.setup.load().unwrap().unwrap().page_rules,
+        PageRulesState::Unanswered
+    );
+    assert!(before.contains("## My rules\n"), "{before}");
+    assert!(!before.contains("How I work"), "{before}");
+    assert_eq!(before.matches(&generated[0]).count(), 1);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "page", 2)],
+        ..Default::default()
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+    // The card names what moves before anything is written.
+    assert_eq!(plan.page_merge.as_ref().unwrap().rule_count, 1);
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &generated,
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    assert_eq!(manifest.master.shared.matches(&generated[0]).count(), 1);
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert_eq!(after.matches(&generated[0]).count(), 1, "{after}");
+    assert!(!after.contains("How I work"), "{after}");
+    assert!(!manifest.master.shared.contains("How I work"));
+}
+
+/// Turns the page-rule block of every delivered tool file back into the one
+/// an older version wrote, under "How I work", as a 0.22.9 home has it.
+fn as_older_how_i_work_delivery(fixture: &Fixture, first_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let new = format!("## My rules\n\n- {first_line}");
+    let old = format!("## How I work\n\n- {first_line}");
+    let mut changed = 0;
+    for (path, delivery) in manifest.delivered.iter_mut() {
+        let Kind::Rule { base, .. } = &mut delivery.kind else {
+            continue;
+        };
+        if !base.contains(&new) {
+            continue;
+        }
+        *base = base.replace(&new, &old);
+        let older = |snapshot: &mut Snapshot| {
+            if let Snapshot::File { bytes, .. } = snapshot {
+                *bytes = String::from_utf8(bytes.clone())
+                    .unwrap()
+                    .replace(&new, &old)
+                    .into_bytes();
+            }
+        };
+        older(&mut delivery.delivered);
+        if let Some(observed) = delivery.observed.as_mut() {
+            older(observed);
+        }
+        let file = fixture.setup.home.join(path);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace(&new, &old)).unwrap();
+        changed += 1;
+    }
+    assert!(changed > 0, "no tool file held the page rules");
+    fixture.setup.save(&manifest).unwrap();
+}
+
+/// UX-SKILL-31: a home that never answered the move card or declined it,
+/// including one an older version gave a "How I work" block, ends its next
+/// sync with no "How I work" text in any tool file and every page rule still
+/// there once, now under "My rules".
+#[test]
+fn how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line() {
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule("Read the decision log.", "page", 2),
+            page_rule("Name the risk first.", "page", 3),
+        ],
+        ..Default::default()
+    };
+    let generated: Vec<String> = snapshot
+        .rules
+        .iter()
+        .map(|rule| rule.text.clone())
+        .collect();
+    for (declines, older_block) in [(0, false), (0, true), (1, true), (2, true)] {
+        let fixture = adopted_fixture();
+        assert!(fixture.sync_generated(&generated).blocked.is_empty());
+        if older_block {
+            as_older_how_i_work_delivery(&fixture, &generated[0]);
+        }
+        for _ in 0..declines {
+            let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+            fixture
+                .setup
+                .decline_page_plan(&plan.id, &snapshot)
+                .unwrap();
+        }
+        let report = fixture.sync_generated(&generated);
+        assert!(report.blocked.is_empty(), "{report:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_ne!(manifest.page_rules, PageRulesState::Merged);
+        assert_eq!(manifest.how_i_work_heading_kept, declines == 2);
+        let mut tool_files = 0;
+        for (path, delivery) in &manifest.delivered {
+            if !matches!(delivery.kind, Kind::Rule { .. }) {
+                continue;
+            }
+            let text = std::fs::read_to_string(fixture.setup.home.join(path)).unwrap();
+            let case = format!(
+                "declines {declines}, older {older_block}, {}",
+                path.display()
+            );
+            assert!(!text.contains("How I work"), "{case}: {text}");
+            assert!(text.contains("## My rules\n"), "{case}: {text}");
+            for line in &generated {
+                assert_eq!(text.matches(line.as_str()).count(), 1, "{case}: {text}");
+            }
+            tool_files += 1;
+        }
+        assert!(tool_files > 0);
+        for (path, text) in every_text_file(&fixture.setup.home) {
+            assert!(!text.contains("How I work"), "{} holds it", path.display());
+        }
+    }
+}
+
+/// A person whose shared rules got the older heading from the 0.22.9 move,
+/// which recorded each moved line's page; `from_pages: false` is a person who
+/// wrote a "How I work" heading of their own.
+fn shared_with_how_i_work_heading(from_pages: bool) -> (Fixture, String) {
+    let fixture = adopted_fixture();
+    let line = "- Read the decision log.\n".to_owned();
+    {
+        let _lock = fixture.setup.lock().unwrap();
+        let mut manifest = fixture.setup.load().unwrap().unwrap();
+        manifest.page_rules = PageRulesState::Merged;
+        let shared = format!("{}\n## How I work\n\n{line}", manifest.master.shared);
+        let layer = PersonalRuleLayer::Shared;
+        let mut lines = vec![None; shared.split_inclusive('\n').count()];
+        if from_pages {
+            let rule = page_rule(line.trim_start_matches("- ").trim(), "page", 2);
+            let mut origin = pages::page_origin(None, false);
+            origin
+                .pages
+                .push(wenlan_types::personal_rules::PersonalRulePageOrigin {
+                    location: rule.location,
+                    rule_id: rule.rule_id,
+                    author: None,
+                    proposer: PAGES_PROPOSER.into(),
+                    confirmer: "person".into(),
+                });
+            *lines.last_mut().unwrap() = Some(origin);
+        }
+        manifest
+            .personal_rule_origins
+            .retain(|record| record.layer != layer);
+        manifest.personal_rule_origins.push(
+            wenlan_types::personal_rules::PersonalRuleLayerOrigins {
+                content_digest: personal_rule_content_digest(&layer, &shared).unwrap(),
+                layer,
+                lines,
+            },
+        );
+        manifest.master.shared = shared;
+        fixture.setup.save(&manifest).unwrap();
+    }
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    (fixture, line)
+}
+
+fn merged_with_old_heading() -> (Fixture, String) {
+    shared_with_how_i_work_heading(true)
+}
+
+/// UX-SKILL-31: a "How I work" heading the person wrote is theirs: no card
+/// offers to take it out, and nothing claims Wenlan added it.
+#[test]
+fn how_i_work_heading_the_person_wrote_gets_no_card() {
+    let (fixture, _) = shared_with_how_i_work_heading(false);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains("## How I work\n"));
+    assert!(!pages::heading_drop_offered(&manifest));
+}
+
+fn heading_drop_plan(fixture: &Fixture) -> PersonalRulePlan {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(pages::heading_drop_offered(&manifest));
+    let pages = PagePlan::heading_drop();
+    let prepared = fixture
+        .setup
+        .prepare_page_plan(
+            &manifest,
+            &pages,
+            &[],
+            Some(PAGES_PROPOSER.into()),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    remember_plan(
+        &fixture.setup,
+        prepared,
+        Vec::new(),
+        None,
+        Some(pages),
+        false,
+    )
+    .unwrap()
+}
+
+/// UX-SKILL-31: the old heading leaves only through a card; every line stays.
+#[test]
+fn how_i_work_old_heading_in_shared_rules_goes_only_after_its_card() {
+    use super::super::tests::CODEX;
+    let (fixture, line) = merged_with_old_heading();
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(before.contains("## How I work\n"), "{before}");
+    let plan = heading_drop_plan(&fixture);
+    assert!(plan.removes_heading);
+    assert!(plan.page_merge.is_none());
+    let diff = &plan.changes[0].diff;
+    assert!(diff.contains("-## How I work"), "{diff}");
+    // Showing the card writes nothing.
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+    fixture
+        .setup
+        .apply_plan(&plan.id, None, &[], None, &fixture_rule_renderer)
+        .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(!manifest.master.shared.contains("How I work"));
+    assert_eq!(manifest.master.shared.matches(line.as_str()).count(), 1);
+    assert!(!pages::heading_drop_offered(&manifest));
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(!after.contains("How I work"), "{after}");
+    assert_eq!(after.matches(line.as_str()).count(), 1, "{after}");
+    // Every other line of the tool file is still there, word for word.
+    for kept in before.lines().filter(|text| !text.contains("How I work")) {
+        assert!(after.contains(kept), "{kept:?} went missing: {after}");
+    }
+}
+
+/// UX-SKILL-31: "Keep it" changes no file and the card is not offered again.
+#[test]
+fn how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again() {
+    use super::super::tests::CODEX;
+    let (fixture, _) = merged_with_old_heading();
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let plan = heading_drop_plan(&fixture);
+    fixture.setup.keep_how_i_work_heading(&plan.id).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.how_i_work_heading_kept);
+    assert!(!pages::heading_drop_offered(&manifest));
+    assert_eq!(manifest.master.shared, shared);
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+        before
+    );
+}
+
+/// UX-SKILL-31: a person who declined the 0.22.9 move is asked once more;
+/// a yes moves the lines with no heading, a second no keeps the block.
+#[test]
+fn how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line() {
+    use super::super::tests::CODEX;
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Read the decision log.", "page", 2)],
+        ..Default::default()
+    };
+    let generated = [snapshot.rules[0].text.clone()];
+    for accept in [false, true] {
+        let fixture = adopted_fixture();
+        fixture.sync_generated(&generated);
+        let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+        fixture
+            .setup
+            .decline_page_plan(&plan.id, &snapshot)
+            .unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert_eq!(manifest.page_rules, PageRulesState::Declined);
+        assert!(pages::merge_offered(&manifest));
+        let block = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+        assert_eq!(block.matches(&generated[0]).count(), 1, "{block}");
+        let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+        if accept {
+            fixture
+                .setup
+                .apply_plan(
+                    &plan.id,
+                    None,
+                    &generated,
+                    Some(snapshot.clone()),
+                    &fixture_rule_renderer,
+                )
+                .unwrap();
+            assert!(fixture.sync_generated(&generated).blocked.is_empty());
+            let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+            assert!(!after.contains("How I work"), "{after}");
+            assert_eq!(after.matches(&generated[0]).count(), 1, "{after}");
+        } else {
+            fixture
+                .setup
+                .decline_page_plan(&plan.id, &snapshot)
+                .unwrap();
+            let manifest = fixture.setup.load().unwrap().unwrap();
+            assert!(manifest.how_i_work_heading_kept);
+            assert!(!pages::merge_offered(&manifest));
+            assert!(fixture.sync_generated(&generated).blocked.is_empty());
+            assert_eq!(
+                std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap(),
+                block
+            );
+        }
+    }
+}
+
+/// UX-SKILL-31: a new rule goes in the opening section, never under a
+/// heading it has nothing to do with.
+#[test]
+fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
+    let shared = "Opening rule.\n\n## Writing\n\n- Short sentences.\n";
+    assert_eq!(
+        pages::with_shared_line(shared, "Check the receipt."),
+        "Opening rule.\n- Check the receipt.\n\n## Writing\n\n- Short sentences.\n"
+    );
+    assert_eq!(
+        pages::with_shared_line("## Writing\n\n- Short.\n", "Check the receipt."),
+        "- Check the receipt.\n\n## Writing\n\n- Short.\n"
+    );
+    assert_eq!(
+        pages::with_shared_line("", "Check the receipt."),
+        "- Check the receipt.\n"
+    );
+}

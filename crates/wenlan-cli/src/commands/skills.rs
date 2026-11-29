@@ -333,7 +333,7 @@ pub(super) async fn review_saved_skill(
 ) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "Run this command in your own terminal and type yes when asked."
+        "{NEEDS_A_TERMINAL}"
     );
     let accept = matches!(action, SkillReviewChoice::Accept);
     ensure!(
@@ -915,19 +915,23 @@ fn require_the_person_at_a_terminal(
     Ok(())
 }
 
-/// Ask one question; only the exact word `yes` means yes.
+/// The refusal when no one is at a terminal to answer [`person_says_yes`].
+pub(super) const NEEDS_A_TERMINAL: &str =
+    "Run this command in your own terminal and answer y at its \"Type y to go on\" prompt.";
+
+/// Ask one question; a trimmed, case-insensitive `y` or `yes` means yes.
 pub(super) fn person_says_yes(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     question: &str,
 ) -> Result<bool> {
-    write!(output, "{question} Type yes to go on: ")?;
+    write!(output, "{question} Type y to go on: ")?;
     output.flush()?;
     let mut answer = String::new();
     if input.read_line(&mut answer)? == 0 {
         return Ok(false);
     }
-    Ok(answer.trim() == "yes")
+    Ok(answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes"))
 }
 
 /// The questions an install asks, after the whole skill was shown. A skill
@@ -1125,6 +1129,9 @@ async fn remove(
 /// `wenlan rules`: read the rules, or save and remove one of your own.
 #[derive(Subcommand, Debug)]
 pub enum RulesCmd {
+    /// Read, propose, or confirm changes to personal rules for AI tools.
+    #[command(flatten)]
+    Personal(super::rulesync::PersonalRulesCmd),
     /// Save a rule your AI tools follow from now on (what an AI tool does with add_rule).
     Add {
         /// The rule, as one sentence.
@@ -1185,12 +1192,25 @@ pub fn save_rule_request(text: &str, every_space: bool, kind: Option<RuleKind>) 
     if every_space {
         words.push("--every-space");
     }
+    let typed = typed_command(&words);
+    let normalized_text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let normalized_typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Debug-style quoting escapes some characters. In that case retain the
+    // person's exact rule words so the daemon can check them verbatim.
+    let person_asked = if normalized_typed.contains(&normalized_text) {
+        typed
+    } else {
+        format!(
+            "wenlan rules add {text}{}",
+            if every_space { " --every-space" } else { "" }
+        )
+    };
     SaveRuleRequest {
         text: text.to_string(),
         kind: kind.map(Into::into),
         space: None,
         every_space,
-        person_asked: typed_command(&words),
+        person_asked,
     }
 }
 
@@ -1233,6 +1253,7 @@ pub async fn run_rules(
 ) -> Result<()> {
     match command {
         None => read_space_rules(client, format, quiet).await,
+        Some(RulesCmd::Personal(_)) => unreachable!("personal rules run before Space commands"),
         Some(RulesCmd::Add {
             text,
             every_space,
@@ -1348,6 +1369,14 @@ fn rules_for_a_person(response: &SpaceRulesResponse) -> String {
 mod tests {
     use super::*;
     use wenlan_types::SkillLine;
+
+    #[test]
+    fn personal_rule_save_keeps_quoted_rule_words_available_verbatim() {
+        let text = "Use \"short\" explanations.";
+        let request = save_rule_request(text, false, None);
+        assert!(request.person_asked.contains(text));
+        assert_eq!(request.text, text);
+    }
 
     #[test]
     fn ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag() {
@@ -2118,7 +2147,7 @@ mod tests {
         }
     }
 
-    /// UX-SKILL-13: only the whole word `yes` is a yes, and a skill without
+    /// UX-SKILL-13: only y or yes is a yes, and a skill without
     /// passed checks needs a yes of its own before the install question.
     #[test]
     fn ux_skill_13_only_a_typed_yes_installs_and_warnings_ask_twice() {
@@ -2139,9 +2168,12 @@ mod tests {
         assert_eq!(
             screen,
             "Install Meeting Notes for every Space? It is copied into Wenlan and each AI tool \
-             on this computer. Type yes to go on: "
+             on this computer. Type y to go on: "
         );
-        for not_yes in ["", "\n", "y\n", "YES\n", "no\n", "yes please\n"] {
+        for yes in ["y\n", "YES\n", " YEs \n", "  Y  \n"] {
+            assert!(ask(yes, &passing).0, "{yes:?}");
+        }
+        for not_yes in ["", "\n", "no\n", "yes please\n"] {
             assert!(!ask(not_yes, &passing).0, "{not_yes:?}");
         }
 
@@ -2150,7 +2182,7 @@ mod tests {
         assert!(!agreed, "one yes is not enough for an unchecked skill");
         assert!(
             screen.starts_with(
-                "This skill has not been checked for safety yet. Install it anyway? Type yes \
+                "This skill has not been checked for safety yet. Install it anyway? Type y \
                  to go on: "
             ),
             "{screen}"

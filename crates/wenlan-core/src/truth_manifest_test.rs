@@ -365,15 +365,24 @@ fn manifest_counts_match_the_spec() {
     // team publication review, which echoes the supplied draft).
     // The personal review queue and release-notice dismissal bring this to 421.
     // Sharing items with every tool and its preview bring it to 423.
+    // POST `/api/pages/{id}/code-basis/lines` (the cited code lines then and
+    // now, no note prose) brings it to 424.
+    // Personal-rule plans and history add seven local routes, and moving
+    // existing page rules adds a preview and a dismissal. Listing and
+    // deciding tool-file team edits add two more. The person-key-gated
+    // team-library draft and Spaces reads (host shares from the app) bring it to 437;
+    // a member's joined-team library and page reads bring it to 439.
+    // The team host's own Rules review (list, propose, decide) brings it to 442.
+    // The read-only list of the rules every tool gets brings it to 443.
     assert_eq!(
         HTTP_READERS.len(),
-        423,
+        443,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
     // with `add_rule` and `remove_rule`, 64 with `save_skill`, and 65 with
-    // the canonical `handoff` Brief writer.
-    assert_eq!(MCP_READERS.len(), 65, "#[tool( declarations");
+    // the canonical `handoff` Brief writer, and 67 with personal rule read and propose.
+    assert_eq!(MCP_READERS.len(), 67, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.
@@ -381,7 +390,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        435,
+        455, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -389,7 +398,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        418,
+        438, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets
         "main builder entries"
     );
     assert_eq!(
@@ -412,8 +421,12 @@ fn manifest_counts_match_the_spec() {
     // rules, Space suggestions, suggestion list and its three actions, plus
     // GET `/api/skills/record`).
     // +1: POST `/api/pages/{id}/restore-version`. +1: GET `/api/pages/{id}/look/data`.
-    // +1: POST `/api/team/library/terminal`.
-    assert_eq!(bearing, 110, "page-bearing HTTP routes");
+    // +1: POST `/api/team/library/terminal`. +3: the page rule preview, the
+    // plan lookup and the review queue that can carry that preview.
+    // +1: GET `/api/team/library/draft` (the personal page text under review).
+    // +2: a member's joined-team library (page titles) and page reads.
+    // +1: POST `/api/team/rules/proposals` (the proposed Rules text).
+    assert_eq!(bearing, 117, "page-bearing HTTP routes");
 }
 
 #[test]
@@ -597,7 +610,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        413 // 23 personal setup (sharing and its preview included), checkout, skill, review-preview and rule-proposal routes plus the existing 378, the four team sign-in routes, the four AI-tool routes, POST /api/handoff and the team publication review, all with no page markers.
+        433 // The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets.
     );
 }
 

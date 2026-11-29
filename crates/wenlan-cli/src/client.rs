@@ -465,6 +465,42 @@ impl WenlanClient {
         self.post_json("/api/memory/search", &request).await
     }
 
+    /// Whether this client reads one Space (it sends `x-wenlan-space`).
+    pub fn is_space_scoped(&self) -> bool {
+        self.headers.contains_key("x-wenlan-space")
+    }
+
+    /// The same recall with no Space (an empty `x-wenlan-space` reads as none),
+    /// to say whether other Spaces hold matches when this one holds none.
+    pub async fn recall_outside_space(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> Result<SearchMemoryResponse> {
+        let request = SearchMemoryRequest {
+            query,
+            limit,
+            memory_type: None,
+            space: None,
+            source_agent: None,
+            rerank: false,
+        };
+        let url = format!("{}/api/memory/search", self.base_url);
+        let resp = self
+            .send(
+                self.http
+                    .post(&url)
+                    .header("x-wenlan-space", "")
+                    .json(&request),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json()
+            .await
+            .context("parsing /api/memory/search response")
+    }
+
     /// POST /api/brief — complete Brief plus optional same-Space recall.
     pub async fn brief(&self, request: &BriefReadRequest) -> Result<BriefReadResponse> {
         self.announce_session().await;
@@ -846,6 +882,27 @@ impl WenlanClient {
             .await
     }
 
+    pub async fn team_library_draft(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamDraft> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "The host's person must prepare this from their own terminal."
+        );
+        anyhow::ensure!(
+            wenlan_core::shared_space::version::is_safe_id(id),
+            "Use a Wenlan item ID."
+        );
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        self.get_local_as_person(&format!("/api/team/library/draft?kind={kind}&id={id}"))
+            .await
+    }
+
     /// GET /api/skills/rules — read approved rules for the resolved Space.
     pub async fn read_space_rules(&self) -> Result<wenlan_types::SpaceRulesResponse> {
         self.get_json("/api/skills/rules", true).await
@@ -893,7 +950,7 @@ impl WenlanClient {
 
     pub(crate) async fn preview_share_as_person(
         &self,
-        request: &AdoptPreviewRequest,
+        request: &wenlan_types::rulesync::SharePreviewRequest,
     ) -> Result<SharingPlan> {
         self.post_rules_adoption("/api/rules/setup/share/preview", request)
             .await
@@ -901,7 +958,7 @@ impl WenlanClient {
 
     pub(crate) async fn share_rules_as_person(
         &self,
-        request: &AdoptRequest,
+        request: &wenlan_types::rulesync::ShareRequest,
     ) -> Result<RulesSyncReport> {
         self.post_rules_adoption("/api/rules/setup/share", request)
             .await
@@ -927,10 +984,104 @@ impl WenlanClient {
         self.rules_request("/api/rules/setup/status", false).await
     }
 
+    pub(crate) async fn shared_rule_edits(
+        &self,
+    ) -> Result<Vec<wenlan_types::rulesync::SharedEditWaiting>> {
+        self.rules_request("/api/rules/setup/shared-edits", false)
+            .await
+    }
+
+    pub(crate) async fn decide_shared_rule_edit(
+        &self,
+        request: &wenlan_types::rulesync::SharedEditDecisionRequest,
+    ) -> Result<wenlan_types::rulesync::SharedEditDecision> {
+        self.post_json_as_person("/api/rules/setup/shared-edits/decide", request, None, true)
+            .await
+    }
+
     pub(crate) async fn rules_setup_review(
         &self,
     ) -> Result<wenlan_types::rulesync::RulesReviewList> {
         self.rules_request("/api/rules/setup/review", false).await
+    }
+
+    pub(crate) async fn show_personal_rule(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleShowRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleShow> {
+        self.post_json("/api/rules/personal/show", request).await
+    }
+
+    pub(crate) async fn personal_rules_overview(
+        &self,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulesOverview> {
+        self.get_json("/api/rules/personal/overview", false).await
+    }
+
+    pub(crate) async fn propose_personal_rules(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleProposeRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        self.post_json("/api/rules/personal/propose", request).await
+    }
+
+    pub(crate) async fn personal_rule_plan(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        validate_personal_rule_id(id)?;
+        self.get_json(&format!("/api/rules/personal/plan/{id}"), false)
+            .await
+    }
+
+    pub(crate) async fn preview_merge_page_rules(
+        &self,
+    ) -> Result<Option<wenlan_types::personal_rules::PersonalRulePlan>> {
+        self.get_json("/api/rules/personal/merge-pages", false)
+            .await
+    }
+
+    pub(crate) async fn decline_merge_page_rules(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleApplyRequest,
+    ) -> Result<()> {
+        self.post_json_as_person("/api/rules/personal/merge-pages", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn apply_personal_rule_plan(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleApplyRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        self.post_json_as_person("/api/rules/personal/apply", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn personal_rule_history(
+        &self,
+    ) -> Result<Vec<wenlan_types::personal_rules::PersonalRuleVersionSummary>> {
+        self.get_json("/api/rules/personal/history", false).await
+    }
+
+    pub(crate) async fn personal_rule_version(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        validate_personal_rule_id(id)?;
+        self.get_json(&format!("/api/rules/personal/history/{id}"), false)
+            .await
+    }
+
+    pub(crate) async fn propose_personal_rule_restore(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        validate_personal_rule_id(id)?;
+        self.post_json(
+            &format!("/api/rules/personal/history/{id}/propose"),
+            &serde_json::json!({}),
+        )
+        .await
     }
 
     async fn rules_request<R: DeserializeOwned>(&self, path: &str, post: bool) -> Result<R> {
@@ -1242,6 +1393,18 @@ impl WenlanClient {
         }
         let resp = self.send(request, &format!("POST {url} failed")).await?;
         let refused_without_key = key.is_none() && resp.status().is_client_error();
+        if url.ends_with("/api/rules/setup/shared-edits/decide")
+            && resp.status() == reqwest::StatusCode::CONFLICT
+        {
+            let body = resp.text().await.unwrap_or_default();
+            if shared_edit_stale_revision(&body) {
+                return Err(SharedEditStaleRevision.into());
+            }
+            if refused_without_key {
+                anyhow::bail!(NO_PERSON_KEY);
+            }
+            anyhow::bail!("{}", daemon_error_message(&body));
+        }
         let resp = match ensure_ok(resp, url).await {
             Ok(resp) => resp,
             Err(_) if refused_without_key => anyhow::bail!(NO_PERSON_KEY),
@@ -1637,6 +1800,15 @@ impl WenlanClient {
             .await
     }
 
+    /// `GET /api/team/joined/library`: best-effort live page counts after a
+    /// join. The app remains the authoritative read-through surface if this
+    /// optional follow-up cannot reach the team server.
+    pub async fn team_joined_library(
+        &self,
+    ) -> Result<wenlan_types::team_library::JoinedTeamLibraries> {
+        self.get_local_as_person("/api/team/joined/library").await
+    }
+
     pub(crate) async fn decide_project_rule_proposal(
         &self,
         space: &str,
@@ -1716,6 +1888,53 @@ impl WenlanClient {
         .await
     }
 
+    /// `/api/team/rules/{tail}`: the team host's own Rules review.
+    fn team_rules_url(&self, tail: &[&str]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "rules"])
+            .extend(tail.iter().copied());
+        Ok(url.into())
+    }
+
+    pub(crate) async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>> {
+        let url = self.team_rules_url(&["proposals"])?;
+        self.post_url_as_person(&url, &(), None, true).await
+    }
+
+    pub(crate) async fn team_rules_propose(&self, space: &str, markdown: String) -> Result<String> {
+        let url = self.team_rules_url(&["propose"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesHostProposeRequest {
+                space: space.to_string(),
+                markdown,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
+        let url = self.team_rules_url(&["proposals", id, "decision"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+            None,
+            true,
+        )
+        .await
+    }
+
     /// POST /api/pages/export with `format: "okf"` — write a pure OKF v0.2
     /// bundle of every exportable page into `dir`. Used by
     /// `wenlan export okf`. The daemon owns the safety checks (absolute
@@ -1751,6 +1970,17 @@ impl WenlanClient {
             .await
             .context("parsing /api/pages/export response")
     }
+}
+
+fn validate_personal_rule_id(id: &str) -> Result<()> {
+    anyhow::ensure!(
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'),
+        "that is not a personal rule version or plan id"
+    );
+    Ok(())
 }
 
 /// A response the daemon answered with a non-success status.
@@ -1859,6 +2089,28 @@ fn daemon_refusal_message(body: &str) -> String {
 /// Non-success response -> `anyhow::Error` carrying the daemon's own error
 /// message. Used by `list_entities`, `merge_entity`, `add_entity_alias` and
 /// `export_pages_okf`, which keep the status and address in every case.
+#[derive(Debug)]
+pub(crate) struct SharedEditStaleRevision;
+
+impl std::fmt::Display for SharedEditStaleRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE)
+    }
+}
+
+impl std::error::Error for SharedEditStaleRevision {}
+
+pub(crate) fn shared_edit_stale_revision(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|body| {
+            body.get("code")
+                .and_then(|code| code.as_str())
+                .map(str::to_owned)
+        })
+        .is_some_and(|code| code == wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_CODE)
+}
+
 async fn ensure_daemon_success(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
     if resp.status().is_success() {
         return Ok(resp);

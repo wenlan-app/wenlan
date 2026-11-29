@@ -9,6 +9,10 @@ export const rulesSetupStates = [
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "merged", label: "All review items" },
+  { id: "personal", label: "AI-proposed rule change" },
+  { id: "readwhenneeded", label: "Read-when-needed rule" },
+  { id: "heading", label: "Old How I work heading" },
+  { id: "removed", label: "Rule file removed or linked" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "restore", label: "Restore" },
@@ -54,6 +58,7 @@ const settings = {
 const adoption: RulesAdoptionPlan = {
   settings,
   token: "preview-adoption",
+  rule_sources: ["~/notes/team-rules.md"],
   tools: [
     { name: "Claude Code", rule_files: 1, skills: 5, other_files: 0 },
     { name: "Codex", rule_files: 1, skills: 5, other_files: 2 },
@@ -76,8 +81,8 @@ const adoption: RulesAdoptionPlan = {
     { path: ".gemini/skills", tool: gemini, outcome: "skipped",
       reason: "The skills directory is reached through a symlink.", reason_code: "linked_skills_root" },
   ],
-  notes: ["~/.agents is left untouched.", "Skipped OpenCode because its tool folder is absent."],
-  note_codes: [{ code: "shared_untouched" }, { code: "tool_missing", tools: ["OpenCode"] }],
+  notes: ["Skipped OpenCode because its tool folder is absent."],
+  note_codes: [{ code: "tool_missing", tools: ["OpenCode"] }],
 };
 const updates: AdoptedSkillUpdate[] = [
   { name: "release-notes", upstream: { kind: "npm", package: "example-release-notes", version: "1.0.0", directory: "" }, status: { state: "available", revision: "1.1.0" } },
@@ -105,6 +110,49 @@ export function createRulesSetupFixture() {
       }, { id: "preview-update", kind: "skill_update", update: updates[0], answers: ["dismiss"] },
       { id: "preview-settings", kind: "settings", plan: settings, answers: ["all_tools"] });
     }
+    if (state === "personal" && !resolved.has("preview-personal")) {
+      items.push({ id: "preview-personal", kind: "personal_plan", answers: [], plan: {
+        id: "preview-personal", proposer: "codex", blocked_tools: [], changes: [{ diff:
+          "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- For Chinese-language work, use Traditional Chinese unless asked otherwise.\n+- Reply in the language I write in; for Chinese, match the script I use.\n+- Say the one thing that matters first, in a few short lines.\n" }],
+      } });
+    }
+    if (state === "heading" && !resolved.has("preview-heading")) {
+      items.push({ id: "preview-heading", kind: "personal_plan", answers: [], plan: {
+        id: "preview-heading", proposer: null, blocked_tools: [], removes_heading: true, changes: [{ diff:
+          "--- shared\n+++ shared\n@@ -2,0 +3,1 @@\n+- Run the tests before calling a change done.\n@@ -5,2 +6,0 @@\n-## How I work\n-- Run the tests before calling a change done.\n" }],
+      } });
+    }
+    if (state === "removed") {
+      const removed: PullbackCard = { id: "preview-removed", kind: "conflict", files: [".codex/AGENTS.md"],
+        reason: "This file was removed outside Wenlan.", reason_code: "rule_file_removed",
+        diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -1,2 +0,0 @@\n-- Act on a clear request and carry it through.\n-- Read the source before claiming how it works.\n" };
+      if (!resolved.has(removed.id)) {
+        reviewTools[removed.files[0]] = codex;
+        items.push({ id: removed.id, kind: "tool_edit", card: removed, answers: ["tool_only", "revert"] });
+      }
+    }
+    if (state === "readwhenneeded") {
+      const doc = "When: Before opening a pull request\nOnly: codexcli, cursor\n\nShow the test run and a screenshot of the changed screen.\n";
+      const lines = doc.trimEnd().split("\n");
+      if (!resolved.has("preview-rwn-add")) items.push({ id: "preview-rwn-add", kind: "personal_plan", answers: [], plan: {
+        id: "preview-rwn-add", proposer: "claude-code", blocked_tools: [], changes: [{
+          layer: { kind: "read_when_needed", name: "pr-proof" }, before: "", after: doc, affected_tools: ["codexcli", "cursor"],
+          diff: `--- read-when-needed\n+++ read-when-needed\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n` }],
+      } });
+      if (!resolved.has("preview-rwn-remove")) items.push({ id: "preview-rwn-remove", kind: "personal_plan", answers: [], plan: {
+        id: "preview-rwn-remove", proposer: "codex", blocked_tools: [], changes: [{
+          layer: { kind: "read_when_needed", name: "release-notes" }, affected_tools: ["claudecode", "codexcli", "cursor"],
+          before: "When: Before writing release notes\n\nGroup changes by what a person sees.\n", after: "",
+          diff: "--- read-when-needed\n+++ read-when-needed\n@@ -1,3 +0,0 @@\n-When: Before writing release notes\n-\n-Group changes by what a person sees.\n" }],
+      } });
+      const bodyPath = "/Users/preview/.wenlan/rules/release-notes.md";
+      if (!resolved.has("preview-rwn-edit")) {
+        items.push({ id: "preview-rwn-edit", kind: "tool_edit", answers: ["all_tools", "revert"], card: {
+          id: "preview-rwn-edit", kind: "conflict", files: [bodyPath], reason_code: "read_when_needed_edit",
+          reason: "This rule's text was edited in its file.",
+          diff: `--- ${bodyPath}\n+++ ${bodyPath}\n@@ -3,1 +3,1 @@\n-Group changes by what a person sees.\n+Group changes by what a person sees, newest first.\n` } });
+      }
+    }
     const adopted = adoptionChanged ?? (state !== "adopt" && state !== "off");
     switch (command) {
       case "rules_setup_status": {
@@ -113,18 +161,34 @@ export function createRulesSetupFixture() {
           adopted,
           can_adopt: true,
           can_restore: adopted,
-          in_sync: adopted && cards.length === 0 && state !== "merged",
+          in_sync: adopted && cards.length === 0 && state !== "merged" && state !== "removed",
           proposals: cards,
           review_tools: reviewTools,
           last_checked_at: adopted ? 1795266000 : undefined,
-          tools: tools.map((tool) => ({ id: tool.id, name: tool.display_name,
-            state: !adopted || tool.id === "opencode" ? "not_managed"
-              : cards.length && tool.id === "cursor" ? "needs_review" : "up_to_date",
-            counts: { rules: 12, skills: 5, commands: 3, subagents: 2, mcp: 1 },
-          })),
+          tools: tools.map((tool) => {
+            const reason = state !== "removed" ? undefined
+              : tool.id === "codex" && !resolved.has("preview-removed") ? "rule_file_removed" as const
+              : tool.id === "gemini-cli" ? "rule_file_linked" as const : undefined;
+            return { id: tool.id, name: tool.display_name,
+              state: !adopted || tool.id === "opencode" ? "not_managed"
+                : reason || (cards.length && tool.id === "cursor") ? "needs_review" : "up_to_date",
+              counts: { rules: 12, skills: 5, commands: 3, subagents: 2, mcp: 1 },
+              ...(reason ? { reason_code: reason } : {}),
+            };
+          }),
         };
         return status;
       }
+      case "rules_setup_personal_overview": return adopted ? {
+        shared: "# AGENTS.md\n\n## Working together\n\n- Act on a clear request and carry it through.\n- Ask only when missing information changes a costly decision.\n\n## Evidence\n\n- Read the source before claiming how it works.\n- Verify the change where it matters.\n",
+        tools: [{ tool: "claude-code", text: "\n- Keep replies short.\n" }],
+        read_when_needed: [
+          { name: "pr-proof", when: "Before opening a pull request", only: ["codexcli", "cursor"], path: "/Users/preview/.wenlan/rules/pr-proof.md",
+            body: "Show the test run and a screenshot of the changed screen.\n\n- Link the run in the description.\n- Say what was not checked.\n" },
+          { name: "release-notes", when: "Before writing release notes", only: [], path: "/Users/preview/.wenlan/rules/release-notes.md",
+            body: "Group changes by what a person sees.\n" },
+        ],
+      } : { shared: "", tools: [] };
       case "rules_setup_review_list": return { items: items.filter((item) => !resolved.has(item.id)), review_tools: reviewTools };
       case "rules_setup_skill_review": {
         const request = args?.request as { id: string; action: string };
@@ -164,6 +228,10 @@ export function createRulesSetupFixture() {
         adoptionChanged = false;
         return report;
       case "rules_setup_sync": return report;
+      case "rules_setup_apply_personal_plan":
+      case "rules_setup_decline_page_merge":
+        resolved.add(args?.planId as string);
+        return null;
       case "list_space_rules_suggestions": return state ? [] : undefined;
       case "get_rules_delivery": return state ? { tools } : undefined;
       default: return undefined;

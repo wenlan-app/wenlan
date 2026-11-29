@@ -13,16 +13,15 @@ use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 
 use super::{
-    group_drafts, inspect_rule, needs_conflict_card, record_scope_review,
+    group_drafts, inspect_rule, needs_conflict_card, record_rule_edit, snapshot_has_credentials,
     storage::{save_manifest, BlobHash, StoredSetup, MANIFEST},
     Code, Kind, Manifest, Setup,
 };
 use crate::rulesync_apply::{FileMode, FileRoot, Snapshot};
 use crate::state::SharedState;
 use wenlan_core::rulesync_renderer::RenderSession;
-use wenlan_core::rulesync_team;
 
-use wenlan_core::rulesync_personal::{enabled, is_harness_path};
+use wenlan_core::rulesync_personal::enabled;
 
 static LAST_CHECK: AtomicI64 = AtomicI64::new(0);
 
@@ -67,14 +66,12 @@ impl RulesWatch {
                 let Some(generated) = generated else {
                     return Ok(());
                 };
-                let layers =
-                    rulesync_team::load_layers(&wenlan_core::shared_space::settings_path())?;
                 let session = RenderSession::new(&setup.binary);
                 setup.watch_delivery(
                     root,
                     manifest,
                     &generated,
-                    |target, source| setup.render_member_rule(&session, target, source, &layers),
+                    |target, source| setup.render_member_rule(&session, target, source),
                     |target, skills| setup.render_skills(&session, target, skills),
                 )
             });
@@ -108,7 +105,7 @@ impl RulesWatch {
         match fs::symlink_metadata(data.join(MANIFEST)) {
             Ok(_) => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.rules.clear();
+                *self = Self::default();
                 return Ok(false);
             }
             Err(error) => return Err(error).context("check for rules setup"),
@@ -132,7 +129,7 @@ impl RulesWatch {
             .context("read rules setup manifest")?
             .filter(|stored| stored.state.adopted && !stored.state.settings_only)
         else {
-            self.rules.clear();
+            *self = Self::default();
             return Ok(false);
         };
         // Leave interrupted operations to the existing Sync/review recovery path.
@@ -145,16 +142,19 @@ impl RulesWatch {
         }
 
         let home = resolve_home().context("resolve tool home")?;
-        let data_root = data_root
-            .guard_data(&home, data)
-            .context("validate rules setup directory")?;
         let root = FileRoot::open_home(&home).context("open tool home")?;
+        let setup = Setup::new(home, data.to_owned());
+        let mut manifest = stored
+            .load_contents(&data_root)
+            .context("load rules setup receipts")?;
+        if setup.finish_legacy_rule_import(&mut manifest)? {
+            return Ok(true);
+        }
         self.rules
             .retain(|path, _| stored.state.delivered.contains_key(path));
         let mut changed = Vec::new();
         for (path, delivery) in stored.state.active_deliveries() {
             if !matches!(delivery.kind, Kind::Rule { .. })
-                || is_harness_path(path)
                 || stored.state.recovery_issues.contains_key(path)
             {
                 self.rules.remove(path);
@@ -170,15 +170,12 @@ impl RulesWatch {
                 changed.push(path);
             }
         }
-        let mut manifest = stored
-            .load_contents(&data_root)
-            .context("load rules setup receipts")?;
         let mut blocked = BTreeMap::new();
         let mut drafts = Vec::new();
         for path in changed {
             let current = self.rules[path].content.clone();
             if let Some(draft) =
-                inspect_rule(path, &manifest.delivered[path], current, &mut blocked)
+                inspect_rule(data, path, &manifest.delivered[path], current, &mut blocked)
                     .context("inspect delivered rule edit")?
             {
                 drafts.push(draft);
@@ -194,15 +191,14 @@ impl RulesWatch {
         let mut changed = false;
         for group in group_drafts(&drafts) {
             if !needs_conflict_card(&drafts, &group) {
-                record_scope_review(&mut manifest, &drafts[group[0]])
-                    .context("record scope review")?;
+                record_rule_edit(&setup, &mut manifest, &drafts[group[0]])
+                    .context("record tool rule edit")?;
                 changed = true;
             }
         }
         if changed {
             save_manifest(&data_root, &manifest).context("save scope reviews")?;
         }
-        let setup = Setup::new(home, data.to_owned());
         deliver(&setup, &root, &mut manifest)?;
         Ok(true)
     }
@@ -230,6 +226,12 @@ impl RulesWatch {
                 stamp()? == Some(current_stamp),
                 "delivered rule changed during read"
             );
+            if snapshot_has_credentials(&content) {
+                // The delivery check records the location. Do not hash or
+                // cache this text as an observed rules edit.
+                self.rules.remove(path);
+                return Ok(None);
+            }
             let Snapshot::File { bytes, mode } = &content else {
                 bail!("delivered rule was replaced during read");
             };
@@ -259,29 +261,27 @@ mod tests {
     };
     use std::{collections::BTreeMap, fs, path::PathBuf, time::SystemTime};
 
-    fn round(watch: &mut RulesWatch, f: &Fixture) -> Result<()> {
-        watch
-            .round(
-                true,
-                &f.setup.data,
-                || Ok(f.setup.home.clone()),
-                |setup, root, manifest| {
-                    setup.watch_delivery(
-                        root,
-                        manifest,
-                        &[],
-                        fixture_rule_renderer,
-                        fixture_skill_renderer,
-                    )
-                },
-            )
-            .map(|_| ())
+    fn round(watch: &mut RulesWatch, f: &Fixture) -> Result<bool> {
+        watch.round(
+            true,
+            &f.setup.data,
+            || Ok(f.setup.home.clone()),
+            |setup, root, manifest| {
+                setup.watch_delivery(
+                    root,
+                    manifest,
+                    &[],
+                    fixture_rule_renderer,
+                    fixture_skill_renderer,
+                )
+            },
+        )
     }
 
     fn edit(f: &Fixture) {
         f.write(
             CODEX,
-            &f.text(CODEX).replace("Codex only.", "Edited in Codex."),
+            &f.text(CODEX).replace("Second rule.", "Edited in Codex."),
         );
     }
 
@@ -322,12 +322,77 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_watch_follows_a_tagged_overlay_edit_without_opening_a_card() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(
+            CODEX,
+            &f.text(CODEX)
+                .replace("Codex only.", "Updated Codex overlay."),
+        );
+        let mut watch = RulesWatch::default();
+        round(&mut watch, &f).unwrap();
+        round(&mut watch, &f).unwrap();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(f.setup.status().unwrap().proposals.is_empty());
+        assert_eq!(
+            manifest.master.overlays["codexcli"],
+            "Updated Codex overlay.\n"
+        );
+        assert_eq!(manifest.personal_rule_history.len(), 2);
+        assert!(!f.text(CLAUDE).contains("Updated Codex overlay."));
+    }
+
+    #[test]
     fn rulesync_watch_delivery_positive() {
         let f = Fixture::new();
         f.adopt_from_plan();
         accept_rule(&f);
         round(&mut RulesWatch::default(), &f).unwrap();
         assert_delivered(&f);
+    }
+
+    #[test]
+    fn ux_skill_24_sync_and_watch_ignore_changes_to_the_imported_rules_file() {
+        use crate::rulesync_routes::tests::SHARED_RULES;
+
+        let f = Fixture::new();
+        let adapter = ".agents/adapters/claude/CLAUDE.md";
+        fs::create_dir_all(f.setup.home.join(adapter).parent().unwrap()).unwrap();
+        f.write(adapter, "@~/.agents/AGENTS.md\nClaude adapter rule.\n");
+        f.write(
+            CLAUDE,
+            "@~/.agents/adapters/claude/CLAUDE.md\nClaude only.\n",
+        );
+        let shared = f.text(SHARED_RULES);
+        f.write(CODEX, &format!("<!-- Generated by ~/.agents/scripts/sync-codex-agents.sh. Rerun. -->\n{shared}Codex only.\n"));
+        f.adopt_from_plan();
+
+        let claude = format!("{shared}Claude adapter rule.\nClaude only.\n");
+        let codex = f.text(CODEX);
+        assert_eq!(f.text(CLAUDE), claude);
+        assert!(codex.starts_with("<!-- Managed by Wenlan."));
+        assert!(codex.ends_with(&format!("{shared}Codex only.\n")));
+
+        f.write(SHARED_RULES, "Changed outside Wenlan.\n");
+        let sync = f.sync_with("");
+        assert!(
+            sync.written.is_empty() && sync.blocked.is_empty(),
+            "{sync:?}"
+        );
+        assert!(round(&mut RulesWatch::default(), &f).unwrap());
+        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, shared);
+        assert_eq!(f.text(CLAUDE), claude);
+        assert_eq!(f.text(CODEX), codex);
+        assert_eq!(f.text(SHARED_RULES), "Changed outside Wenlan.\n");
+
+        let source = f.setup.home.join(SHARED_RULES);
+        fs::remove_file(&source).unwrap();
+        fs::create_dir(&source).unwrap();
+        accept_rule(&f);
+        assert!(round(&mut RulesWatch::default(), &f).unwrap());
+        assert_delivered(&f);
+        assert!(source.is_dir());
     }
 
     #[cfg(unix)]
@@ -680,7 +745,7 @@ mod tests {
         };
         f.write(
             CLAUDE,
-            &f.text(CLAUDE).replace("Claude only.", "Edited in Claude."),
+            &f.text(CLAUDE).replace("One rule.", "Edited in Claude."),
         );
         // A non-regular replacement cannot be inspected as a delivered rule.
         let claude = f.setup.home.join(CLAUDE);

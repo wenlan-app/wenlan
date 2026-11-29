@@ -41,7 +41,7 @@ const MAX_UNMANAGED_SKILLS: usize = 40;
 const MAX_NIGHTLY_MODEL_CALLS: usize = 8;
 const MANAGED_MARKER: &str = ".wenlan-managed";
 const TOOL_FILES_RECORD: &str = "tool-rules-files.json";
-static SKILLS_MUTATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SKILLS_MUTATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static NIGHTLY_RUNNING: AtomicBool = AtomicBool::new(false);
 
 struct NightlyRunningGuard;
@@ -1157,21 +1157,8 @@ async fn read_personal_rules_for_space(
     let mut lines = own.lines_in(Some(&space.name));
     let mut rules_page_id = None;
     if let Some((state, page)) = readable_rules_page(db, space).await? {
-        lines.extend(person_lines_of(db, own.root.as_deref(), &page, false, None).await?);
+        lines.extend(page_rule_lines(db, own.root.as_deref(), space, &state, &page).await?);
         if feature_enabled() {
-            let reconciled = skill_grow::reconcile_rules_page(
-                &space.name,
-                &state.lines,
-                &state.lines,
-                &state.deleted_fingerprints,
-                Some(&page.content),
-                last_page_edit_is_person(&page),
-            );
-            let mut derived = eligible_lines(db, &space.id, &reconciled.lines).await?;
-            // Checked on every read too, so a line approved as general before its
-            // page turned out to be a teammate's stops being one at once.
-            keep_general_to_own_pages(db, &mut derived).await?;
-            lines.extend(derived);
             rules_page_id = Some(page.id);
         }
     }
@@ -1185,6 +1172,31 @@ async fn read_personal_rules_for_space(
         saved_rules_page_ids: Vec::new(),
         lines,
     })
+}
+
+async fn page_rule_lines(
+    db: &MemoryDB,
+    root: Option<&Path>,
+    space: &wenlan_types::Space,
+    state: &SpaceRulesState,
+    page: &wenlan_types::Page,
+) -> Result<Vec<SkillLine>, ServerError> {
+    let mut lines = person_lines_of(db, root, page, false, None).await?;
+    if feature_enabled() {
+        let reconciled = skill_grow::reconcile_rules_page(
+            &space.name,
+            &state.lines,
+            &state.lines,
+            &state.deleted_fingerprints,
+            Some(&page.content),
+            last_page_edit_is_person(page),
+        );
+        let mut derived = eligible_lines(db, &space.id, &reconciled.lines).await?;
+        // A line may have been approved before the backing page was shared.
+        keep_general_to_own_pages(db, &mut derived).await?;
+        lines.extend(derived);
+    }
+    Ok(lines)
 }
 
 async fn read_rules_for_space(
@@ -1336,9 +1348,18 @@ pub async fn handle_read_rules(
     } else {
         saved_rules::page_ids(&db).await?
     };
+    let projected = if by_tool {
+        page_rules::projected_rules(&db).await?
+    } else {
+        None
+    };
     if no_space_named(&headers, query.space.as_deref()) {
         // No Space: only the general lines, read from every accepted Space.
-        let general = general_lines(&db, &own, None, by_tool).await?;
+        let general = if projected.is_some() {
+            Vec::new()
+        } else {
+            general_lines(&db, &own, None, by_tool).await?
+        };
         if by_tool {
             record_general_reads(&db, &tool, &general).await?;
         }
@@ -1347,11 +1368,25 @@ pub async fn handle_read_rules(
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: saved_pages,
-            lines: general.into_iter().map(|(_, line)| line).collect(),
+            lines: projected.unwrap_or_else(|| general.into_iter().map(|(_, line)| line).collect()),
         }));
     }
     let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
     let mut response = read_rules_for_space(&db, &own, &space).await?;
+    if let Some(projected) = projected {
+        response.lines.retain(|line| !line.general);
+        let known: HashSet<_> = response
+            .lines
+            .iter()
+            .map(|line| line.text.trim().to_owned())
+            .collect();
+        response.lines.extend(
+            projected
+                .into_iter()
+                .filter(|line| !known.contains(line.text.trim())),
+        );
+        return Ok(PageResponse::Local(response));
+    }
     if by_tool && feature_enabled() && !response.lines.is_empty() {
         db.record_skill_rules_read(&tool, &space.id, &response.lines)
             .await?;
@@ -1444,22 +1479,204 @@ async fn preference_lines(db: &MemoryDB) -> Result<Vec<SkillLine>, ServerError> 
         .person_preferences(PREFERENCE_LINE_CAP)
         .await?
         .into_iter()
-        .map(|(id, text)| SkillLine {
-            id: format!("preference:{id}"),
-            kind: wenlan_types::SkillLineKind::Rule,
-            text: text.trim().to_string(),
-            source_page_id: String::new(),
-            source_page_title: "What you told your tools".to_string(),
-            source_revision: 0,
-            source_revision_at: 0,
-            source_quote: String::new(),
-            person_edited: false,
-            general: true,
-            hand_written: false,
-            saved_from: None,
-            saved_by: None,
-        })
+        .map(|(id, text)| preference_line(&id, &text))
         .collect())
+}
+
+fn preference_line(id: &str, text: &str) -> SkillLine {
+    SkillLine {
+        id: format!("preference:{id}"),
+        kind: wenlan_types::SkillLineKind::Rule,
+        text: text.trim().to_string(),
+        source_page_id: String::new(),
+        source_page_title: skill_grow::PREFERENCES_HEADING.to_string(),
+        source_revision: 0,
+        source_revision_at: 0,
+        source_quote: String::new(),
+        person_edited: false,
+        general: true,
+        hand_written: false,
+        saved_from: None,
+        saved_by: None,
+    }
+}
+
+fn preference_names_absolute_path(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| {
+            matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | '.')
+        });
+        let bytes = word.as_bytes();
+        Path::new(word).is_absolute()
+            || word.starts_with("\\\\")
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\'))
+    })
+}
+
+/// A person-confirmed preference is either offered for an explicitly named
+/// repository or added to personal rules. Team proposals still need a second
+/// confirmation through shared-edits.
+pub(crate) async fn preference_rule_on_confirm(
+    db: &MemoryDB,
+    headers: &HeaderMap,
+    source_id: &str,
+) -> Result<Option<String>, ServerError> {
+    let Some(memory) = db.get_memory_detail(source_id).await? else {
+        return Ok(None);
+    };
+    let person = crate::rulesync_routes::require_local_person(headers).is_ok();
+    if person && memory.confirmed && memory.memory_type.as_deref() == Some("preference") {
+        if let Some(space_name) = memory.space.as_deref().filter(|space| !space.is_empty()) {
+            let Some(space) = db.get_space(space_name).await? else {
+                return Ok(None);
+            };
+            let content = memory.content.trim().to_owned();
+            if content.is_empty() {
+                return Ok(None);
+            }
+            if content.contains(['\n', '\r']) {
+                return Err(ServerError::Conflict("A repository preference must be one line. Edit the preference and confirm it again.".into()));
+            }
+            let preference_id = source_id.to_owned();
+            let offered = tokio::task::spawn_blocking(move || -> Result<bool, ServerError> {
+                let settings = wenlan_core::shared_space::settings_path();
+                let binding = wenlan_core::repo_wiki::binding_at(
+                    &settings.with_file_name("repo-wiki.json"),
+                    &space.name,
+                )?;
+                let Some(binding) = binding else {
+                    return Ok(false);
+                };
+                let Some(repo_id) = binding
+                    .remote_url
+                    .as_deref()
+                    .and_then(wenlan_core::rulesync_team::repo_identity)
+                else {
+                    return Ok(false);
+                };
+                let repo_name = binding
+                    .remote_url
+                    .as_deref()
+                    .map(|remote| {
+                        Path::new(&remote.replace('\\', "/"))
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_lowercase()
+                    })
+                    .unwrap_or_default();
+                let local_path = binding.repo_root.to_lowercase();
+                let remote = binding
+                    .remote_url
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let lowered = content.to_lowercase();
+                // A short repository name such as "api" is also part of
+                // ordinary words, so it only counts as a whole word.
+                let names_repo = (!repo_name.is_empty()
+                    && lowered.match_indices(repo_name.as_str()).any(|(at, name)| {
+                        let joins = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+                        !lowered[..at].chars().next_back().is_some_and(joins)
+                            && !lowered[at + name.len()..].chars().next().is_some_and(joins)
+                    }))
+                    || [&local_path, &remote]
+                        .into_iter()
+                        .filter(|name| !name.is_empty())
+                        .any(|name| lowered.contains(name.as_str()));
+                if !names_repo {
+                    if preference_names_absolute_path(&content) {
+                        return Err(ServerError::Conflict("A repository preference cannot contain an unrelated absolute path. Edit the preference and confirm it again.".into()));
+                    }
+                    return Ok(false);
+                }
+                // A local checkout path can identify the repository, but a
+                // shared rule must use its portable repository name.
+                let rule_content = content.replace(&binding.repo_root, &repo_name);
+                if preference_names_absolute_path(&rule_content) {
+                    return Err(ServerError::Conflict("A repository preference cannot contain an absolute path other than this repository. Edit the preference and confirm it again.".into()));
+                }
+                let Some(layer) = wenlan_core::rulesync_team::project_layer_for_local_space(
+                    &settings,
+                    &space.name,
+                )?
+                else {
+                    return Ok(false);
+                };
+                if !layer.project.as_ref().is_some_and(|project| {
+                    project.space == space.name && project.repo_id.as_ref() == Some(&repo_id)
+                }) {
+                    return Ok(false);
+                }
+                let bullet = format!("- {rule_content}");
+                if layer.markdown.lines().any(|line| line == bullet) {
+                    return Ok(true);
+                }
+                let mut markdown = layer.markdown.clone();
+                if !markdown.is_empty() && !markdown.ends_with('\n') {
+                    markdown.push('\n');
+                }
+                markdown.push_str(&bullet);
+                markdown.push('\n');
+                let id = wenlan_core::rulesync_personal::fingerprint(&(
+                    "preference",
+                    &preference_id,
+                    &layer.id,
+                    &layer.revision,
+                    &markdown,
+                ))
+                .map_err(|error| ServerError::Internal(error.to_string()))?;
+                let data = wenlan_core::config::data_root().join("rulesync");
+                let mut answers = crate::rulesync_shared_answers::read(&data)
+                    .map_err(|error| ServerError::Internal(error.to_string()))?;
+                if answers.waiting.contains_key(&id) {
+                    return Ok(true);
+                }
+                answers.waiting.insert(
+                    id,
+                    crate::rulesync_shared_answers::Waiting {
+                        layer_id: layer.id,
+                        layer_name: layer.name,
+                        revision: layer.revision,
+                        markdown,
+                        files: vec![format!("preference:{preference_id}")],
+                        first_seen: chrono::Utc::now().to_rfc3339(),
+                    },
+                );
+                crate::rulesync_shared_answers::save(&data, &answers)
+                    .map_err(|error| ServerError::Internal(error.to_string()))?;
+                Ok(true)
+            })
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))??;
+            if offered {
+                return Ok(None);
+            }
+        }
+    }
+    if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
+        return Ok(None);
+    }
+    let eligible = memory.memory_type.as_deref() == Some("preference")
+        && !memory.content.trim().is_empty()
+        && (!person || memory.confirmed);
+    if !eligible {
+        return Ok(None);
+    }
+    let _serial = SKILLS_MUTATION_LOCK.lock().await;
+    let snapshot = page_rules::preference_snapshot(&preference_line(source_id, &memory.content));
+    if snapshot.rules.is_empty() {
+        return Ok(None);
+    }
+    let from_tool = if person {
+        memory.source_agent.filter(|agent| !agent.trim().is_empty())
+    } else {
+        None
+    };
+    crate::rulesync_routes::personal_rules::preference_change(headers, snapshot, from_tool).await
 }
 
 async fn record_general_reads(
@@ -2194,6 +2411,11 @@ async fn rules_by_layer(
 }
 
 pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<Vec<String>, ServerError> {
+    // After the move, page rules and confirmed preferences both reach tools
+    // from shared rules, so no line is generated.
+    if crate::rulesync_routes::personal_rules::page_rules_merged()? {
+        return Ok(Vec::new());
+    }
     let (db, page_root) = db_and_page_root(state).await?;
     let own = OwnRulePages::load(&db, page_root.as_deref()).await?;
     let general: Vec<_> = general_lines(&db, &own, None, true)
@@ -2443,22 +2665,51 @@ async fn sync_rules_files(
     db: &MemoryDB,
     page_root: Option<&Path>,
     dirs: &SkillDirs,
-) -> Result<(), ServerError> {
+) -> Result<ToolFiles, ServerError> {
     let home = wenlan_core::config::wenlan_home();
     let (general, mut layers) = rules_by_layer(db, page_root).await?;
-    sync_rules_layer(&home, &home, &skill_grow::rules_layer_files(None, &general));
-    if wenlan_core::rulesync_personal::enabled() {
-        let rules = skill_grow::tool_rules(&general);
-        match tokio::task::spawn_blocking(move || crate::rulesync_routes::sync_from_pages(&rules))
-            .await
+    let projected = page_rules::projected_rules(db).await?;
+    sync_rules_layer(
+        &home,
+        &home,
+        &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
+    );
+    let tool_files = if wenlan_core::rulesync_personal::enabled() {
+        // After the move every line reaches tools from shared rules.
+        let rules = match &projected {
+            Some(_) => Vec::new(),
+            None => skill_grow::tool_rules(&general),
+        };
+        let empty = rules.is_empty()
+            && crate::rulesync_routes::personal_rules::page_rules_unanswered()?
+            && !page_rules::all(db, page_root).await?.has_candidates();
+        use crate::rulesync_routes::PageDelivery;
+        match tokio::task::spawn_blocking(move || {
+            crate::rulesync_routes::sync_from_pages(&rules, empty)
+        })
+        .await
         {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "[rules setup] automatic delivery stopped"),
-            Err(error) => tracing::warn!(%error, "[rules setup] automatic delivery worker failed"),
+            Ok(Ok(PageDelivery::Synced { waiting: 0 })) => ToolFiles::Updated,
+            Ok(Ok(PageDelivery::Synced { .. })) => ToolFiles::NeedsAttention,
+            Ok(Ok(PageDelivery::NotAdopted)) => ToolFiles::NotUpdated(
+                "the tool setup on this computer is not finished; see `wenlan rules adopt --dry-run`"
+                    .into(),
+            ),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "[rules setup] automatic delivery stopped");
+                ToolFiles::NotUpdated(format!("the tool files could not be written: {error:#}"))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "[rules setup] automatic delivery worker failed");
+                ToolFiles::NotUpdated("the delivery stopped before it finished".into())
+            }
         }
     } else {
-        sync_tool_rules(db, dirs, &general).await;
-    }
+        if projected.is_none() {
+            sync_tool_rules(db, dirs, &general).await;
+        }
+        ToolFiles::NotUpdated("tool sync is off on this computer".into())
+    };
     let spaces = home.join("spaces");
     // Folders of Spaces that no longer exist still lose the files Wenlan wrote.
     if !has_symlink_below(&home, &spaces) {
@@ -2477,7 +2728,7 @@ async fn sync_rules_files(
             let _ = std::fs::remove_dir(&folder);
         }
     }
-    Ok(())
+    Ok(tool_files)
 }
 
 /// The Space's own approved rules as plain sentences, for the repository
@@ -2510,6 +2761,35 @@ pub(crate) async fn project_rules(
     // Only rules: a decision or a pitfall read as a bare order misleads.
     lines.retain(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule);
     Some(lines.into_iter().map(|line| line.text).collect())
+}
+
+/// Whether a sync reached the tool files in the person's repositories, and
+/// in plain words why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ToolFiles {
+    Updated,
+    /// Written, except some files the person must look at: a home tool
+    /// file or any checkout's, not only the repository at hand.
+    NeedsAttention,
+    NotUpdated(String),
+}
+
+/// Same as [`sync_rules_files_quietly`], answering whether the repositories'
+/// tool files were updated, for a caller that tells the person.
+///
+/// It takes the skills lock itself: never call it while holding that lock.
+pub(crate) async fn sync_rules_files_reporting(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+) -> ToolFiles {
+    let _serial = SKILLS_MUTATION_LOCK.lock().await;
+    match sync_rules_files(db, page_root, &SkillDirs::system()).await {
+        Ok(tool_files) => tool_files,
+        Err(error) => {
+            tracing::warn!(%error, "[skills] rules files not updated");
+            ToolFiles::NotUpdated(error.to_string())
+        }
+    }
 }
 
 /// Same, for callers that must not fail because a file could not be written.
@@ -3396,11 +3676,14 @@ pub async fn handle_accept_space_rules(
     AxumPath(id): AxumPath<String>,
     Query(scope): Query<SpaceAnswerScope>,
 ) -> Result<Json<SpaceRulesActionResponse>, ServerError> {
-    crate::memory_routes::require_person_to_accept(&headers)?;
+    let _serial = SKILLS_MUTATION_LOCK.lock().await;
+    let moved = crate::rulesync_routes::personal_rules::page_rules_merged()?;
+    if !moved {
+        crate::memory_routes::require_person_to_accept(&headers)?;
+    }
     if !feature_enabled() {
         return Err(ServerError::Conflict("skills_from_library is off".into()));
     }
-    let _serial = SKILLS_MUTATION_LOCK.lock().await;
     let (db, page_root) = {
         let state = state.read().await;
         (
@@ -3418,9 +3701,42 @@ pub async fn handle_accept_space_rules(
             "Space rules suggestion is not pending".into(),
         ));
     }
+    if moved && crate::rulesync_routes::require_local_person(&headers).is_err() {
+        let snapshot = page_rules::pending_space_rules(&db, &space, &rules).await?;
+        let plan = crate::rulesync_routes::personal_rules::page_change(
+            &headers,
+            Vec::new(),
+            snapshot,
+            Default::default(),
+        )
+        .await?;
+        return Ok(Json(SpaceRulesActionResponse {
+            space_id: id,
+            status: plan.map_or_else(
+                || "suggested".into(),
+                |id| format!("pending personal-rule plan {id}"),
+            ),
+            rules_page_id: rules.rules_page_id,
+            undo_available: false,
+        }));
+    }
+    if moved {
+        // Refuse before the page changes when shared rules cannot follow it.
+        crate::rulesync_routes::personal_rules::page_change_ready()?;
+    }
     let page_id = accept_space(&db, page_root.as_deref(), &mut rules, space).await?;
     if !scope.this_space_only {
         record_library_answer(true)?;
+    }
+    if moved {
+        let snapshot = page_rules::snapshot(&db, page_root.as_deref(), Some(&page_id)).await?;
+        crate::rulesync_routes::personal_rules::page_change(
+            &headers,
+            Vec::new(),
+            snapshot,
+            Default::default(),
+        )
+        .await?;
     }
     sync_rules_files_locked(&db, page_root.as_deref(), &SkillDirs::system()).await;
     Ok(Json(SpaceRulesActionResponse {
@@ -4190,6 +4506,7 @@ pub async fn handle_self_report(
     ))
 }
 
+pub(crate) mod page_rules;
 mod saved_rules;
 
 #[cfg(test)]

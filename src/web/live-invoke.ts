@@ -91,6 +91,7 @@ async function http(
   // in this browser the cookie is all there is.
   const key = team && teamCredential() !== "browser" ? readTeamKey() : null;
   const base = team ? TEAM_GATE_PREFIX : isWebBuild() ? "" : "/daemon";
+  const noStore = team || path === "/api/team/joined/library" || path.startsWith("/api/team/joined/");
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
@@ -100,7 +101,8 @@ async function http(
       ...(team ? (key ? { Authorization: `Bearer ${key}` } : undefined) : extraHeaders),
       ...(personKey ? { [PERSON_KEY_HEADER]: personKey } : undefined),
     },
-    ...(team ? { credentials: key ? ("omit" as const) : ("same-origin" as const), cache: "no-store" as const } : undefined),
+    ...(team ? { credentials: key ? ("omit" as const) : ("same-origin" as const) } : undefined),
+    ...(noStore ? { cache: "no-store" as const } : undefined),
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -158,6 +160,18 @@ const EXPLICIT_BROWSE_HEADERS = {
 };
 
 const enc = encodeURIComponent;
+
+function teamError(operation: string, error: unknown): Error {
+  console.warn(`[team] ${operation} failed:`, error);
+  if (error instanceof HttpError && error.status === 403) return new Error("team_not_allowed");
+  if (operation === "create space" && error instanceof HttpError && error.status === 409) return new Error("team_space_taken");
+  if (error instanceof HttpError && (error.status === 404 || error.status === 409)) return new Error("team_page_changed");
+  return new Error("team_unavailable");
+}
+
+function teamRequest<T>(operation: string, request: Promise<T>): Promise<T> {
+  return request.catch((error: unknown) => { throw teamError(operation, error); });
+}
 
 // app/src/themes.rs folds a 422 refusal into `{ status: "refused", problems }`.
 async function themeWrite(call: () => Promise<any>): Promise<any> {
@@ -682,6 +696,24 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   list_shares: () => get("/api/shared"),
   share_space: (a) => post(`/api/spaces/${enc(String(a.space))}/shared/sync`, { folder: String(a.folder) }),
   team_status: () => get("/api/team"),
+  team_memberships: () => get("/api/team/membership", AS_PERSON),
+  team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
+  team_library_draft: (a) => teamRequest(
+    "draft",
+    get(`/api/team/library/draft?kind=${enc(String(a.kind))}&id=${enc(String(a.id))}`, AS_PERSON),
+  ),
+  team_library_preview: (a) => teamRequest(
+    "preview",
+    post("/api/team/library/terminal", { action: "preview", draft: a.draft, originals: a.originals }, AS_PERSON),
+  ),
+  team_library_publish: (a) => teamRequest(
+    "publish",
+    post("/api/team/library/terminal", { action: "publish", preview_id: String(a.previewId) }, AS_PERSON),
+  ),
+  team_library_create_space: (a) => teamRequest(
+    "create space",
+    post("/api/team/library/terminal", { action: "create_space", name: String(a.name), restricted: Boolean(a.restricted) }, AS_PERSON),
+  ),
   team_rename: (a) => put("/api/team", { name: String(a.name) }),
   team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }),
   team_update_member: (a) => put(`/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }),
@@ -694,6 +726,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_member_tools: (a) => get(`/api/team/members/${enc(String(a.id))}/keys`),
   team_remove_member_tool: (a) => del(`/api/team/members/${enc(String(a.id))}/keys/${enc(String(a.key))}`),
   team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }),
+  team_joined_library: () => get("/api/team/joined/library", AS_PERSON),
+  team_joined_page: (a) => get(`/api/team/joined/${enc(String(a.teamId))}/pages/${enc(String(a.pageId))}`, AS_PERSON),
   team_join: (a) => post("/api/team/join", { code: String(a.code), key: a.key ?? undefined }),
   team_start: (a) => post("/api/team/start", { name: String(a.name), person: String(a.person), url: a.url ?? undefined }),
   team_stop: () => post("/api/team/stop", {}),
@@ -1116,7 +1150,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
   },
   remove_page_code_basis: (a) => http("DELETE", `/api/pages/${enc(a.pageId)}/code-basis`, a.locator),
-  get_page_code_basis_cited: (a) => post(`/api/pages/${enc(a.pageId)}/code-basis/cited`, a.locator),
+  get_page_code_basis_lines: (a) => post(`/api/pages/${enc(a.pageId)}/code-basis/lines`, { locator: a.locator, extra: a.extra }),
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
   redistill_page: (a) => post(`/api/distill/${enc(a.pageId)}`, {}),
   // Mirrors app/src/search.rs `export_pages_okf_checked`: an older daemon
@@ -1456,9 +1490,14 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_sync: () => post("/api/rules/setup/sync", {}, AS_PERSON),
   rules_setup_skill_updates: () => post("/api/rules/setup/skill-updates", {}, AS_PERSON),
   rules_setup_review_list: () => get("/api/rules/setup/review", AS_PERSON),
+  rules_setup_personal_overview: () => get("/api/rules/personal/overview", AS_PERSON),
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
+  // One personal-rule plan, applied only as the person (the daemon checks it).
+  rules_setup_apply_personal_plan: (a) => post("/api/rules/personal/apply", { plan_id: a.planId, ...(a.expectedPlan ? { expected_plan: a.expectedPlan } : {}) }, AS_PERSON),
+  // The person declines the one-time move of page rules; nothing is moved.
+  rules_setup_decline_page_merge: (a) => post("/api/rules/personal/merge-pages", { plan_id: a.planId }, AS_PERSON),
   rules_setup_review_preview: (a) => post("/api/rules/setup/review/preview", a.decision, AS_PERSON),
   rules_setup_review: (a) => post("/api/rules/setup/review", a.decision, AS_PERSON),
   get_space_rules: (a) => get(`/api/skills/rules${qs({ space: a.space })}`, AS_PERSON),
@@ -1994,7 +2033,7 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "get_index_status", "get_system_info", "import_chat_export", "import_theme_image",
   "list_external_models", "list_sources", "list_watch_paths", "open_file", "open_search_result",
   "open_themes_folder", "open_tool_with_prompt", "page_attachments_dir", "problem_report",
-  "read_code_lines", "read_git_blob_lines", "read_source_dir", "read_text_file", "reindex",
+  "read_source_dir", "read_text_file", "reindex",
   "remove_avatar", "remove_watch_path", "resolve_page_embed", "reveal_shared_folder", "save_temp_file",
   "set_avatar", "set_source_follow_changes", "suggest_library_folder", "sync_source", "theme_image",
   "upload_source_files", "uploads_folder", "detect_mcp_clients_cmd", "disconnect_client",

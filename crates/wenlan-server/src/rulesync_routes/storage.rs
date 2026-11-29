@@ -9,9 +9,11 @@ use std::{
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use wenlan_core::rulesync_personal::{reject_secret_lines, PERSONAL_TARGETS};
 
 use super::{
-    AdoptedSkill, Delivery, Manifest, Pending, PersonalMaster, Setup, UnsupportedRulesyncState,
+    is_rule_or_skill, snapshot_has_credentials, AdoptedSkill, Delivery, Kind, Manifest, Pending,
+    PersonalMaster, Setup, UnsupportedRulesyncState,
 };
 use crate::rulesync_apply::{ApplyOutcome, FileRoot, Snapshot};
 
@@ -76,21 +78,6 @@ impl Setup {
         let root = self.data_files()?.with_private_directories();
         save_manifest(&root, manifest)
     }
-
-    pub(super) fn retire_backup(&self) -> Result<()> {
-        let root = self.data_files()?.with_private_directories();
-        let path = Path::new(MANIFEST);
-        let seen = root.read(path, false)?;
-        ensure!(
-            root.apply(path, &seen, &Snapshot::Absent, false)? == ApplyOutcome::Applied,
-            "the restored state changed at the end of restore"
-        );
-        root.sync_directory(Path::new(""))?;
-        if let Err(error) = root.remove_private_directory(Path::new(BLOBS)) {
-            tracing::warn!(%error, "could not remove the restored personal rules blobs");
-        }
-        Ok(())
-    }
 }
 
 impl StoredSetup {
@@ -101,15 +88,15 @@ impl StoredSetup {
             Snapshot::Absent => return Ok(None),
             _ => bail!("unexpected personal rules master file type"),
         };
-        let stored: Self = serde_json::from_slice(&bytes).context(UnsupportedRulesyncState)?;
+        let mut stored: Self = serde_json::from_slice(&bytes).context(UnsupportedRulesyncState)?;
         ensure!(stored.format == FORMAT, UnsupportedRulesyncState);
-
+        discard_legacy_source_receipts(&mut stored.state);
         Ok(Some(stored))
     }
 
     pub(super) fn load_contents(&self, root: &FileRoot) -> Result<Manifest> {
         let mut cache = BTreeMap::<String, Vec<u8>>::new();
-        map_contents(&self.state, |hash| {
+        let mut manifest = map_contents(&self.state, |hash| {
             if let Some(bytes) = cache.get(&hash.0) {
                 return Ok(bytes.clone());
             }
@@ -123,8 +110,327 @@ impl StoredSetup {
             );
             cache.insert(hash.0.clone(), bytes.clone());
             Ok(bytes)
-        })
+        })?;
+        filter_key_skills(&mut manifest, &cache)?;
+        check_saved_rules_and_skills(&manifest)?;
+        Ok(manifest)
     }
+}
+
+// Retire journaled source writes using the recorded operation kind. Tool
+// files still use the ordinary recovery journal.
+fn discard_legacy_source_receipts<T>(manifest: &mut Manifest<T>) {
+    let mut paths = manifest
+        .delivered
+        .iter()
+        .filter(|(_, receipt)| matches!(receipt.kind, Kind::SharedRuleSource))
+        .map(|(path, _)| path.clone())
+        .chain(
+            manifest
+                .pending
+                .iter()
+                .filter(|op| matches!(op.kind, Some(Kind::SharedRuleSource)))
+                .map(|op| op.path.clone()),
+        )
+        .collect::<BTreeSet<_>>();
+    if manifest.legacy_source_following {
+        // An interrupted legacy restore could already have cleared the
+        // kind. Keep tool backups and their parents for restore recovery.
+        paths.extend(
+            manifest
+                .backup
+                .keys()
+                .filter(|path| {
+                    !manifest.delivered.contains_key(*path)
+                        && !manifest.pending.iter().any(|op| op.path == **path)
+                        && super::tool_for_path(path).is_none()
+                        && !PERSONAL_TARGETS
+                            .iter()
+                            .any(|target| target.folder().starts_with(path))
+                })
+                .cloned(),
+        );
+    }
+    if paths.is_empty() {
+        return;
+    }
+    let is_old_source = |path: &Path| paths.contains(path);
+    manifest.backup.retain(|path, _| !is_old_source(path));
+    manifest.delivered.retain(|path, _| !is_old_source(path));
+    manifest.stages.retain(|path, _| !is_old_source(path));
+    manifest
+        .recovery_issues
+        .retain(|path, _| !is_old_source(path));
+    if let Some(journal) = &mut manifest.rule_share {
+        journal.attempted -= manifest
+            .pending
+            .iter()
+            .take(journal.attempted)
+            .filter(|op| is_old_source(&op.path))
+            .count();
+        journal.new_backups.retain(|path| !is_old_source(path));
+        journal.undo_stages.retain(|path, _| !is_old_source(path));
+    }
+    manifest.pending.retain(|op| !is_old_source(&op.path));
+}
+
+fn skill_paths(skill: &AdoptedSkill) -> BTreeSet<PathBuf> {
+    let mut paths: BTreeSet<PathBuf> = skill.locations.values().flatten().cloned().collect();
+    for target in PERSONAL_TARGETS {
+        for root in target.skill_roots() {
+            paths.insert(Path::new(root).join(&skill.name));
+        }
+    }
+    paths
+}
+
+fn remove_skill_paths(manifest: &mut Manifest, paths: &BTreeSet<PathBuf>) {
+    let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
+    manifest.backup.retain(|path, _| !belongs(path));
+    manifest.delivered.retain(|path, record| {
+        !belongs(path)
+            || matches!(
+                &record.kind,
+                Kind::Rule { .. } | Kind::RuleRevocation { .. }
+            )
+    });
+    if let Some(journal) = &mut manifest.rule_share {
+        journal.attempted -= manifest
+            .pending
+            .iter()
+            .take(journal.attempted)
+            .filter(|op| belongs(&op.path))
+            .count();
+        journal.new_backups.retain(|path| !belongs(path));
+        journal.undo_stages.retain(|path, _| !belongs(path));
+    }
+    manifest.pending.retain(|op| !belongs(&op.path));
+    manifest.stages.retain(|path, _| !belongs(path));
+    manifest.recovery_issues.retain(|path, _| !belongs(path));
+    manifest.extension_paths.retain(|path| !belongs(path));
+}
+
+fn filter_key_skills(manifest: &mut Manifest, cache: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
+    let all_paths: BTreeSet<_> = manifest
+        .master
+        .skills
+        .iter()
+        .flat_map(skill_paths)
+        .collect();
+    // Rule receipts retain their refusal semantics even if a malformed path
+    // happens to overlap a skill folder.
+    let rule_receipt_key = manifest.delivered.values().any(|record| {
+        matches!(
+            &record.kind,
+            Kind::Rule { .. } | Kind::RuleRevocation { .. }
+        ) && (snapshot_has_credentials(&record.delivered)
+            || record
+                .observed
+                .as_ref()
+                .is_some_and(snapshot_has_credentials))
+    }) || manifest.pending.iter().any(|op| {
+        matches!(
+            &op.kind,
+            Some(Kind::Rule { .. } | Kind::RuleRevocation { .. })
+        ) && (snapshot_has_credentials(&op.seen) || snapshot_has_credentials(&op.desired))
+    });
+    ensure!(!rule_receipt_key, "The saved rules or skills setup holds text that looks like a key. Wenlan is leaving the existing backup and tool files in place.");
+    let mut rules_only = manifest.clone();
+    rules_only.master.skills.clear();
+    remove_skill_paths(&mut rules_only, &all_paths);
+    check_saved_rules_and_skills(&rules_only)?;
+    let mut dropped = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    for skill in &manifest.master.skills {
+        let folders = skill_paths(skill);
+        let belongs = |path: &Path| folders.iter().any(|folder| path.starts_with(folder));
+        let found = skill
+            .files
+            .values()
+            .any(|bytes| contains_credential_bytes(bytes))
+            || manifest
+                .backup
+                .iter()
+                .any(|(path, snap)| belongs(path) && snapshot_has_credentials(snap))
+            || manifest.delivered.iter().any(|(path, record)| {
+                belongs(path)
+                    && (snapshot_has_credentials(&record.delivered)
+                        || record
+                            .observed
+                            .as_ref()
+                            .is_some_and(snapshot_has_credentials))
+            })
+            || manifest.pending.iter().any(|op| {
+                belongs(&op.path)
+                    && (snapshot_has_credentials(&op.seen) || snapshot_has_credentials(&op.desired))
+            });
+        if found {
+            dropped.insert(skill.name.clone());
+            paths.extend(folders);
+        }
+    }
+    if !dropped.is_empty() {
+        manifest
+            .master
+            .skills
+            .retain(|skill| !dropped.contains(&skill.name));
+        remove_skill_paths(manifest, &paths);
+        // Their tool folders stay as they are, outside Wenlan's care.
+        manifest.unmanaged_skills.extend(paths);
+        manifest.key_skills_notice.extend(dropped);
+        manifest.key_skills_notice.sort();
+        manifest.key_skills_notice.dedup();
+        manifest.key_blobs_to_remove.extend(
+            cache
+                .iter()
+                .filter(|(_, bytes)| contains_credential_bytes(bytes))
+                .map(|(hash, _)| hash.clone()),
+        );
+        manifest.key_blobs_to_remove.sort();
+        manifest.key_blobs_to_remove.dedup();
+        manifest.key_skills_dropped = true;
+    }
+    Ok(())
+}
+
+pub(super) fn remove_key_blobs(root: &FileRoot, data: &Path, manifest: &Manifest) -> Result<()> {
+    use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
+    let mut referenced = BTreeSet::new();
+    map_contents(manifest, |bytes| {
+        referenced.insert(BlobHash::of(bytes).0);
+        Ok(())
+    })?;
+    // Older copies of a dropped skill file can sit in unreferenced blobs.
+    // Remove those that hold key-looking text along with the journaled ones.
+    let mut hashes: BTreeSet<String> = manifest.key_blobs_to_remove.iter().cloned().collect();
+    match std::fs::read_dir(data.join(BLOBS)) {
+        Ok(entries) => {
+            for entry in entries {
+                let name = entry?.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if referenced.contains(name) || hashes.contains(name) {
+                    continue;
+                }
+                let Ok(path) = BlobHash(name.to_owned()).path() else {
+                    continue;
+                };
+                // An unreadable stray file is left alone rather than
+                // stopping the cleanup.
+                if let Ok(Snapshot::File { bytes, .. }) = root.read_private(&path, None) {
+                    if contains_credential_bytes(&bytes) {
+                        hashes.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    for hash in &hashes {
+        if referenced.contains(hash) {
+            continue;
+        }
+        let path = BlobHash(hash.clone()).path()?;
+        let seen = root.read_private(&path, None)?;
+        if seen != Snapshot::Absent {
+            ensure!(
+                root.apply(&path, &seen, &Snapshot::Absent, false)? == ApplyOutcome::Applied,
+                "personal rules blob changed during cleanup"
+            );
+        }
+    }
+    root.sync_directory(Path::new(BLOBS))?;
+    Ok(())
+}
+
+fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
+    use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
+
+    let master = &manifest.master;
+    super::personal_rules::validate_personal_metadata(manifest)?;
+    ensure!(
+        master.unenrolled_overlays.iter().all(|tool| {
+            master.overlays.contains_key(tool)
+                && PERSONAL_TARGETS.iter().any(|target| target.id == tool)
+                && !master
+                    .skills
+                    .iter()
+                    .any(|skill| skill.targets.contains(tool))
+        }),
+        UnsupportedRulesyncState
+    );
+    let rule_text = std::iter::once(&master.shared)
+        .chain(master.overlays.values())
+        .chain(master.claude_imported_rules.iter().flatten())
+        .chain(
+            master
+                .overrides
+                .values()
+                .flat_map(|local| [&local.base, &local.edited]),
+        )
+        .chain(&manifest.kept_share_rules)
+        .chain(
+            manifest
+                .authored_rules
+                .values()
+                .flat_map(|authored| authored.text()),
+        )
+        .chain(
+            manifest
+                .scope_reviews
+                .values()
+                .flat_map(|review| [&review.before, &review.after]),
+        )
+        .chain(
+            manifest
+                .delivered
+                .values()
+                .filter_map(|record| match &record.kind {
+                    Kind::Rule { base, source, .. } => Some([base, source]),
+                    _ => None,
+                })
+                .flatten(),
+        );
+    let is_rules_or_skills_path = |path: &Path| {
+        PERSONAL_TARGETS.iter().any(|target| {
+            path == Path::new(target.rules.destination)
+                || target.skill_roots().any(|root| path.starts_with(root))
+        })
+    };
+    let snapshots = manifest
+        .backup
+        .iter()
+        .filter(|(path, _)| is_rules_or_skills_path(path))
+        .map(|(_, original)| original)
+        .chain(manifest.restored_rules.values())
+        .chain(
+            manifest
+                .delivered
+                .values()
+                .filter(|record| is_rule_or_skill(&record.kind))
+                .flat_map(|record| {
+                    std::iter::once(&record.delivered).chain(record.observed.iter())
+                }),
+        )
+        .chain(
+            manifest
+                .pending
+                .iter()
+                .filter(|op| {
+                    is_rules_or_skills_path(&op.path)
+                        || op.kind.as_ref().is_some_and(is_rule_or_skill)
+                })
+                .flat_map(|op| [&op.seen, &op.desired]),
+        );
+    ensure!(
+        !rule_text.into_iter().any(|text| reject_secret_lines(text).is_err())
+            && !master.skills.iter().flat_map(|skill| skill.files.values())
+                .any(|bytes| contains_credential_bytes(bytes))
+            && !snapshots.into_iter().any(snapshot_has_credentials),
+        "The saved rules or skills setup holds text that looks like a key. Wenlan is leaving the existing backup and tool files in place."
+    );
+    Ok(())
 }
 
 pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> {
@@ -210,17 +516,40 @@ fn map_contents<From, To>(
     };
     Ok(Manifest {
         master: PersonalMaster {
+            read_when_needed: master.read_when_needed.clone(),
             shared: master.shared.clone(),
             overlays: master.overlays.clone(),
+            unenrolled_overlays: master.unenrolled_overlays.clone(),
+            claude_imported_rules: master.claude_imported_rules.clone(),
             codex_sync_replaced: master.codex_sync_replaced,
             skills,
             overrides: master.overrides.clone(),
         },
+        personal_rule_origins: manifest.personal_rule_origins.clone(),
+        personal_rule_history: manifest.personal_rule_history.clone(),
+        personal_rule_journal: manifest.personal_rule_journal.clone(),
+        page_rules: manifest.page_rules,
+        how_i_work_heading_kept: manifest.how_i_work_heading_kept,
+        legacy_source_following: manifest.legacy_source_following,
+        rule_import_notice_pending: manifest.rule_import_notice_pending,
+        team_rules_moved_notice_pending: manifest.team_rules_moved_notice_pending,
+        key_skills_notice: manifest.key_skills_notice.clone(),
+        key_blobs_to_remove: manifest.key_blobs_to_remove.clone(),
+        key_skills_dropped: false,
+        imported_rule_paths: manifest.imported_rule_paths.clone(),
         backup: manifest
             .backup
             .iter()
             .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap)?)))
             .collect::<Result<_>>()?,
+        authored_rules: manifest.authored_rules.clone(),
+        rule_origins_tracked: manifest.rule_origins_tracked,
+        restored_rules: manifest
+            .restored_rules
+            .iter()
+            .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap)?)))
+            .collect::<Result<_>>()?,
+        restored_tool_file_fingerprints: manifest.restored_tool_file_fingerprints.clone(),
         #[cfg(windows)]
         windows_backup_owners: manifest.windows_backup_owners.clone(),
         delivered: manifest
@@ -239,6 +568,7 @@ fn map_contents<From, To>(
                             .transpose()?,
                         reviewed: delivery.reviewed,
                         at: delivery.at,
+                        rule_revision: delivery.rule_revision.clone(),
                     },
                 ))
             })
@@ -257,6 +587,7 @@ fn map_contents<From, To>(
             })
             .collect::<Result<_>>()?,
         stages: manifest.stages.clone(),
+        rule_share: manifest.rule_share.clone(),
         recovery_issues: manifest.recovery_issues.clone(),
         adopted: manifest.adopted,
         extension_paths: manifest.extension_paths.clone(),
@@ -268,8 +599,11 @@ fn map_contents<From, To>(
         unmanaged_personal_files: manifest.unmanaged_personal_files.clone(),
         worktree_writes: manifest.worktree_writes.clone(),
         scope_reviews: manifest.scope_reviews.clone(),
+        shared_rule_proposals: manifest.shared_rule_proposals.clone(),
         scope_review_heads: manifest.scope_review_heads.clone(),
         dismissed_skill_updates: manifest.dismissed_skill_updates.clone(),
+        kept_share_rules: manifest.kept_share_rules.clone(),
+        credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),
         keys: manifest.keys.clone(),
     })
