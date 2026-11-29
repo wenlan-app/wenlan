@@ -101,6 +101,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
+- **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 
 ## Handoff between AI sessions
 
@@ -912,6 +913,11 @@ and wait for evidence that people need them.
 - **UX-SHARE-6** `shipped` Team-sharing failures are short, localized messages
   about reachability, permission or a changed page. They never show daemon
   routes, filesystem paths or internal IDs.
+- **UX-SHARE-7** `shipped` Sending a page again to the same team destination
+  updates the copy the team already has; it never adds a second copy. The
+  review says so, and members see the new send time. When the text is the
+  same as what the team has, the review says there is nothing new to send and
+  Publish stays off.
 
 - **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
   once for the whole library: the first non-private Space with grounded

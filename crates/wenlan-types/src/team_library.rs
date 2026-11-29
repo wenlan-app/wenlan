@@ -69,6 +69,10 @@ pub struct TeamPublicationPreview {
     pub space: Option<TeamGroup>,
     pub audience: TeamAudience,
     pub draft: TeamPublication,
+    /// The team already has exactly this text at this destination, so
+    /// publishing would send nothing new.
+    #[serde(default)]
+    pub unchanged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
