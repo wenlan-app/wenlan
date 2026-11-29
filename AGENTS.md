@@ -109,19 +109,20 @@ workspace version, and the app version surfaces in lockstep; the existing verifi
 the authority.
 
 Who merges: an agent enqueues its own PR once CI is green and an independent AI
-reviewer (an agent that did not write the change) reports no open findings. This
-covers fixes, polish, and building features or designs the maintainer already
-approved. The maintainer judges the result on the live dev build, not by reading
-the PR. Decided by the maintainer before work starts: product direction, new
-features, and big design changes (a sketch first, then the maintainer's OK). Only
-these wait for the maintainer's explicit yes at merge: releases, deleting the
-maintainer's data, login/auth/security changes, and anything posted outside the
-project. Keep PRs small. Put half-done features behind an off-by-
-default switch. When the maintainer reports a merged change as wrong, revert or fix
-it the same day.
+reviewer (an agent that did not write the change) reports no open findings on the
+final head. This covers fixes, polish, and building features or designs the
+maintainer already approved; the screen-review rule above still applies to visible
+changes. The maintainer judges the result on the live dev build, not by reading the
+PR. Product direction, new features, and big design changes are decided by the
+maintainer before work starts (a sketch first, then the maintainer's OK); without
+that OK, do not build or enqueue them. Only these wait for the maintainer's explicit
+yes at merge: the Release PR, deleting the maintainer's data, login/auth/security
+changes, and anything posted outside the project. Keep PRs small. Put half-done
+features behind a switch that is off by default. When the maintainer reports a
+merged change as wrong, revert it or fix forward the same day.
 
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
-never update a branch and rerun CI by hand to land it. Queue the Release PR alone and
+never update a branch and rerun CI by hand to land it. Queue the Release PR, after the maintainer's yes, alone and
 last, as `docs/RELEASING.md` describes.
 
 Removing a worktree also removes its gitignored artifacts. Before cleanup, check for
