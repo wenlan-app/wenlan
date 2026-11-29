@@ -490,7 +490,6 @@ jobs:
               - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests.rs'
               - 'crates/wenlan-server/src/rulesync_routes/share.rs'
               - 'crates/wenlan-server/src/rulesync_routes/watch.rs'
-              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests.rs'
               - 'crates/wenlan-core/src/rulesync_renderer.rs'
               - 'crates/wenlan-server/src/rulesync_apply.rs'
               - 'crates/wenlan-core/src/rulesync_skill_origin.rs'
