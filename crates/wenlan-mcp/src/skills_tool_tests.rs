@@ -339,7 +339,7 @@ async fn skill_tools_are_local_stdio_only() {
     }
     assert!(sent(&mock).await.is_empty());
 
-    // The owner's whole-library web connection reads skills (UX-SKILL-30)
+    // The owner's whole-library web connection reads skills (UX-SKILL-35)
     // and nothing else about them; the lock is process-wide.
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     for profile in [
@@ -410,10 +410,10 @@ fn web_owner(uri: String) -> WenlanMcpServer {
     server(uri, TransportMode::Http).with_tool_profile(ToolProfile::WebWrite)
 }
 
-/// UX-SKILL-30: the owner's whole-library web AI app lists the skills the
+/// UX-SKILL-35: the owner's whole-library web AI app lists the skills the
 /// person holds and reads one, and the connection tells it to look first.
 #[tokio::test]
-async fn ux_skill_30_the_owners_web_ai_app_lists_and_reads_held_skills() {
+async fn ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
@@ -471,10 +471,10 @@ async fn ux_skill_30_the_owners_web_ai_app_lists_and_reads_held_skills() {
         .is_err());
 }
 
-/// UX-SKILL-30: a teammate's AI tool, a web connection limited to one Space
+/// UX-SKILL-35: a teammate's AI tool, a web connection limited to one Space
 /// and the query-only profile never list or reach the person's skills.
 #[tokio::test]
-async fn ux_skill_30_other_remote_connections_never_read_held_skills() {
+async fn ux_skill_35_other_remote_connections_never_read_held_skills() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = MockServer::start().await;
     let member = WenlanMcpServer::new_with_identity(

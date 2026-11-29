@@ -1432,7 +1432,7 @@ and wait for evidence that people need them.
   computer), in the terminal (`wenlan skills list`, `wenlan skills search`)
   and in an AI tool on this computer (`list_skills`, `search_skills`). An AI
   tool reads a skill the person holds with `read_skill`, on this computer and
-  from the person's own web AI app (UX-SKILL-30). The
+  from the person's own web AI app (UX-SKILL-35). The
   terminal also shows everything in one skill before it is installed
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
@@ -2162,7 +2162,7 @@ and wait for evidence that people need them.
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
   `SectionListPage.test.tsx`.
 
-- **UX-SKILL-30** `shipped` An AI tool reads the skills the person holds when a
+- **UX-SKILL-35** `shipped` An AI tool reads the skills the person holds when a
   task needs one, including the person's own web AI app (ChatGPT, claude.ai,
   Muse) connected to their whole library. With no name it lists them: name,
   one-line description, where it is used and the file names. With a name it
@@ -2175,8 +2175,8 @@ and wait for evidence that people need them.
   teammate's AI tool, a web connection limited to one Space and the query-only
   connection never see or reach them. The web app is told to look at the list
   before a task and read the skill that fits.
-  Tests `ux_skill_30_the_owners_web_ai_app_lists_and_reads_held_skills`,
-  `ux_skill_30_other_remote_connections_never_read_held_skills`,
+  Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
   `skills are read only through a whole-library write grant` (relay), and the
   daemon tests named `held_skill*`.
