@@ -1000,7 +1000,7 @@ const en = {
     moveRules: "Move rules",
     keepPageRules: "Keep as is",
     removeHeadingTitle: "Remove the “How I work” heading from your rules",
-    removeHeadingEffect: "Wenlan added this heading and no longer uses it. Every rule under it stays, word for word, near the top of your rules.",
+    removeHeadingEffect: "Wenlan added this heading and no longer uses it. Every rule under it moves, word for word, to the top of your rules.",
     removeHeading: "Remove heading",
     keepHeading: "Keep it",
     reviewPersonalRule: "Review this change to your rules",
