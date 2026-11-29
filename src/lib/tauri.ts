@@ -1391,6 +1391,23 @@ export interface PersonalRulesOverview {
   read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
 }
 export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
+
+/** Where a held skill is used: every tool, some tools (Wenlan's tool ids), or one Space. */
+export type HeldSkillScope = { kind: "every" } | { kind: "tools"; tools: string[] } | { kind: "space"; name: string };
+
+/** A skill the person holds: taken in from their tools, saved, or installed. */
+export interface HeldSkill {
+  name: string;
+  description: string | null;
+  store: "personal" | "saved" | "registry";
+  scope: HeldSkillScope;
+}
+
+/** Every skill the person holds, merged by name (adopted setup, saved, installed). */
+export async function listHeldSkills(): Promise<HeldSkill[]> {
+  const list = await invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills");
+  return list?.skills ?? [];
+}
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
   invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan });

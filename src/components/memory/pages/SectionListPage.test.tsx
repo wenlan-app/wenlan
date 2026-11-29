@@ -269,21 +269,32 @@ describe("personal rules setup in the section lists", () => {
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
   });
-  it("UX-SKILL-12: the Skills page lists the skills Wenlan holds and the ones the AI tools already have", async () => {
+  it("UX-SKILL-12: the Skills page lists every skill Wenlan holds and the ones the AI tools still keep alone", async () => {
     active.mockResolvedValue([]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return synced;
-      if (command === "skills_installed") return [{ name: "pr-review", source: "local", scope: { kind: "all" }, additions: "", updatedAt: "1" }];
-      if (command === "skills_scan_local") return [{ name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null }];
-      if (command === "skills_refresh") return [];
+      if (command === "rules_setup_skill_updates") return [{ name: "acpx", status: { state: "available", revision: "2" } }];
+      if (command === "rules_setup_held_skills") return { skills: [
+        { name: "acpx", description: null, store: "personal", scope: { kind: "every" } },
+        { name: "pr-review", description: "How I review.", store: "personal", scope: { kind: "every" } },
+        { name: "codex-only", description: null, store: "personal", scope: { kind: "tools", tools: ["codex"] } },
+      ] };
+      if (command === "skills_scan_local") return [
+        { name: "pr-review", path: "/h/.claude/skills/pr-review", description: null },
+        { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null },
+      ];
       return undefined;
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
+    expect(screen.getByText("Every AI tool")).toBeInTheDocument();
+    expect(screen.getByText("1 AI tool")).toBeInTheDocument();
+    // A held skill with a new version is listed once, with its badge.
+    expect(await screen.findAllByText("acpx")).toHaveLength(1);
+    // Only skills Wenlan does not hold yet are offered to take in.
     expect(await screen.findByText("deploy-notes")).toBeInTheDocument();
+    expect(screen.getAllByText("pr-review")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Take all into Wenlan" })).toBeInTheDocument();
-    // Additions are edited in Find skills; this page only lists.
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
   });
 });

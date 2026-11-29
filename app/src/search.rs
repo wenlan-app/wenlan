@@ -4382,6 +4382,18 @@ pub async fn rules_setup_personal_overview(
         .await
 }
 
+/// Every skill the person holds (adopted from their tools, saved, or
+/// installed), merged by name; the Skills page lists and counts these.
+#[tauri::command]
+pub async fn rules_setup_held_skills(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::held_skills::HeldSkillsList, String> {
+    daemon_client(&state)
+        .await
+        .get_json_as_person("/api/rules/personal/skills")
+        .await
+}
+
 #[tauri::command]
 pub async fn rules_setup_apply_personal_plan(
     state: tauri::State<'_, State>,
