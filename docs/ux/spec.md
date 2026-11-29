@@ -2122,7 +2122,12 @@ and wait for evidence that people need them.
   text, or put Wenlan's text back. If the item was changed in Wenlan and its
   file was edited meanwhile, Wenlan refuses to deliver it and keeps the file;
   other items still deliver. Wenlan never overwrites a file at that path it did
-  not deliver. Team sharing leaves these items out. Following referenced files
+  not deliver. A line points to its file only while that file is in place as
+  Wenlan delivered it: a foreign file, a link, or a failed write at one item's
+  path drops only that item's line, with a notice, and everything else still
+  delivers; the next sync tries again. Editing a generated line in a tool's
+  rules is refused with "change it on the Rules page"; edits to the person's
+  own lines next to it still work. Team sharing leaves these items out. Following referenced files
   when bringing rules in comes in a later PR.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
@@ -2130,6 +2135,11 @@ and wait for evidence that people need them.
   `read_when_needed_never_replaces_a_file_wenlan_did_not_deliver`,
   `read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers`,
   `read_when_needed_is_not_offered_to_a_team_share`,
+  `read_when_needed_foreign_file_holds_only_its_own_pointer`,
+  `read_when_needed_symlink_at_a_body_path_holds_only_its_own_pointer`,
+  `read_when_needed_failed_body_write_leaves_no_pointer_to_it`,
+  `editing_a_generated_pointer_line_is_refused_with_a_repair_instruction`,
+  `editing_an_authored_line_right_above_the_pointer_section_still_works`,
   `an_edited_body_file_waits_for_the_person_and_accepting_stores_it`,
   `declining_an_edited_body_file_puts_wenlans_text_back`,
   `an_edited_body_file_is_refused_new_text_but_other_items_still_deliver`,

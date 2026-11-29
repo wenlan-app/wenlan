@@ -9,9 +9,71 @@ use super::*;
 pub(super) struct Bodies {
     pub writes: Vec<Pending>,
     pub removals: Vec<Pending>,
-    /// Item name, why its body file cannot be delivered, and whether the tool
-    /// files must wait (no body to point to) rather than keep their pointers.
-    pub refused: Vec<(String, String, bool)>,
+    /// Item name and why its body file cannot be delivered. Only that item's
+    /// pointer is held back; the tool files and other items carry on.
+    pub refused: Vec<(String, String)>,
+}
+
+impl Bodies {
+    /// The items whose body is not in place as Wenlan delivered it.
+    pub fn refused_names(&self) -> BTreeSet<String> {
+        self.refused.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Items that are refused or still waiting for a write.
+    fn not_in_place(&self) -> BTreeSet<String> {
+        let mut names = self.refused_names();
+        names.extend(self.writes.iter().filter_map(|write| match &write.kind {
+            Some(Kind::ReadWhenNeeded { name }) => Some(name.clone()),
+            _ => None,
+        }));
+        names
+    }
+}
+
+/// Whether a hand edit reaches the generated pointer lines. `before` is the
+/// delivered personal text and `delivered_base` what Wenlan generated it from;
+/// an authored heading of the same name with no generated section is not one.
+pub(super) fn edits_pointers(delivered_base: &str, before: &str, changes: &[LineChange]) -> bool {
+    const HEADING: &str = "## Read when needed";
+    if !delivered_base.lines().any(|line| line == HEADING) {
+        return false;
+    }
+    let lines: Vec<_> = before.lines().collect();
+    let Some(first) = lines.iter().position(|line| *line == HEADING) else {
+        return false;
+    };
+    let mut end = first + 1;
+    while lines.get(end).is_some_and(|line| !line.starts_with("## ")) {
+        end += 1;
+    }
+    while end > first + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    changes.iter().any(|change| {
+        if change.removed.is_empty() {
+            first < change.start && change.start < end
+        } else {
+            change.start < end && first < change.start + change.removed.len()
+        }
+    })
+}
+
+/// The master as tool rule files render it: a pointer only for an item whose
+/// body is in place.
+pub(super) fn pointing_to_bodies<'a>(
+    master: &'a PersonalMaster,
+    held: &BTreeSet<String>,
+) -> std::borrow::Cow<'a, PersonalMaster> {
+    if held
+        .iter()
+        .all(|name| !master.read_when_needed.contains_key(name))
+    {
+        return std::borrow::Cow::Borrowed(master);
+    }
+    let mut view = master.clone();
+    view.read_when_needed.retain(|name, _| !held.contains(name));
+    std::borrow::Cow::Owned(view)
 }
 
 /// The tools whose rule files Wenlan delivers.
@@ -55,7 +117,19 @@ pub(super) fn plan(
         if !in_scope(name) {
             continue;
         }
-        let live = root.read(&path, false)?;
+        let live = match root.read(&path, false) {
+            Ok(live) => live,
+            Err(error) => {
+                bodies.refused.push((
+                    name.clone(),
+                    format!(
+                        "{}: left unchanged because it cannot be read ({error:#}). Remove the link or odd entry there and sync again.",
+                        path.display()
+                    ),
+                ));
+                continue;
+            }
+        };
         let wanted_text = read_when_needed_file(&item.body);
         let desired = with_bytes(&live, wanted_text.clone().into_bytes());
         let delivery = manifest.delivered.get(&path);
@@ -81,7 +155,7 @@ pub(super) fn plan(
             if let Some(reason) = refusal {
                 bodies
                     .refused
-                    .push((name.clone(), format!("{}: {reason}", path.display()), false));
+                    .push((name.clone(), format!("{}: {reason}", path.display())));
                 continue;
             }
         } else if live != Snapshot::Absent {
@@ -91,7 +165,6 @@ pub(super) fn plan(
                     "{}: left unchanged because a file Wenlan did not deliver is already there.",
                     path.display()
                 ),
-                true,
             ));
             continue;
         }
@@ -112,7 +185,16 @@ pub(super) fn plan(
         if wanted.contains(path) || !in_scope(name) {
             continue;
         }
-        let live = root.read(path, false)?;
+        let Ok(live) = root.read(path, false) else {
+            bodies.refused.push((
+                name.clone(),
+                format!(
+                    "{}: left in place because it cannot be read. Remove the link or odd entry there and sync again.",
+                    path.display()
+                ),
+            ));
+            continue;
+        };
         // A body someone edited stays until the person decides about it.
         let baseline = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
         if !edited(&live, baseline) || live == Snapshot::Absent {
@@ -174,27 +256,16 @@ impl Setup {
     }
 
     /// Write the bodies a sync needs before any pointer to them. Returns the
-    /// rule files that must wait because one of their bodies was refused.
+    /// items whose body is not in place, so no tool file points to them.
     pub(super) fn deliver_read_when_needed(
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
         result: &mut RulesSyncReport,
-    ) -> Result<(BTreeSet<PathBuf>, Vec<Pending>)> {
+    ) -> Result<(BTreeSet<String>, Vec<Pending>)> {
         let bodies = plan(root, manifest, &manifest.master, None)?;
-        let mut waiting = BTreeSet::new();
-        for (name, reason, hold) in &bodies.refused {
-            let applies = &manifest.master.read_when_needed[name];
-            if *hold {
-                waiting.extend(
-                    manifest
-                        .active_deliveries()
-                        .filter(|(_, delivery)| {
-                            matches!(&delivery.kind, Kind::Rule { target, .. } if applies.applies_to(target))
-                        })
-                        .map(|(path, _)| path.clone()),
-                );
-            }
+        let mut held = bodies.refused_names();
+        for (name, reason) in &bodies.refused {
             block_path(
                 result,
                 &read_when_needed_path(name),
@@ -202,9 +273,19 @@ impl Setup {
                 reason.clone(),
             );
         }
+        let writes: BTreeMap<PathBuf, String> = bodies
+            .writes
+            .iter()
+            .filter_map(|write| match &write.kind {
+                Some(Kind::ReadWhenNeeded { name }) => Some((write.path.clone(), name.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut applied = BTreeSet::new();
         for (path, status) in self.sync_batch(root, manifest, bodies.writes, result)? {
             if status == ApplyOutcome::Applied {
                 result.written.push(path.display().to_string());
+                applied.insert(path);
             } else {
                 block_path(
                     result,
@@ -214,7 +295,25 @@ impl Setup {
                 );
             }
         }
-        Ok((waiting, bodies.removals))
+        // A write that did not land (changed, held back, or failed) leaves no
+        // body to point to. The next sync tries again.
+        held.extend(
+            writes
+                .into_iter()
+                .filter(|(path, _)| !applied.contains(path))
+                .map(|(_, name)| name),
+        );
+        Ok((held, bodies.removals))
+    }
+
+    /// The items whose body is not in place, for a delivery that does not
+    /// write bodies itself.
+    pub(super) fn held_bodies(
+        &self,
+        root: &FileRoot,
+        manifest: &Manifest,
+    ) -> Result<BTreeSet<String>> {
+        Ok(plan(root, manifest, &manifest.master, None)?.not_in_place())
     }
 
     /// Remove the bodies no delivered tool reads, once no pointer is left.

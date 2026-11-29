@@ -453,6 +453,9 @@ impl Setup {
                 );
             }
         }
+        // An item whose body cannot be delivered gets no pointer in any tool.
+        let held = read_when_needed::plan(&root, manifest, &next_master, None)?.refused_names();
+        let pointing_master = read_when_needed::pointing_to_bodies(&next_master, &held);
         for (path, receipt) in manifest.active_deliveries() {
             let Kind::Rule { target, .. } = &receipt.kind else {
                 continue;
@@ -477,7 +480,7 @@ impl Setup {
                 ));
                 continue;
             }
-            let source_text = next_master
+            let source_text = pointing_master
                 .rule_text(target, delivery_generated, &self.home)
                 .map_err(|_| {
                     anyhow::anyhow!("{target_name}: the rule change conflicts with a local edit.")
@@ -520,7 +523,7 @@ impl Setup {
                 seen: expected.clone(),
                 desired,
                 kind: Some(Kind::rule(
-                    &next_master,
+                    &pointing_master,
                     target,
                     delivery_generated,
                     source_text,
@@ -532,7 +535,7 @@ impl Setup {
         let mut bodies = read_when_needed::Bodies::default();
         if !items_changed.is_empty() {
             bodies = read_when_needed::plan(&root, manifest, &next_master, Some(&items_changed))?;
-            blocked.extend(bodies.refused.iter().map(|(_, reason, _)| reason.clone()));
+            blocked.extend(bodies.refused.iter().map(|(_, reason)| reason.clone()));
         }
         let tool_operations = std::mem::take(&mut operations);
         operations = with_missing_parents(&root, bodies.writes, None)?;

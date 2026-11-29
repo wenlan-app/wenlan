@@ -44,6 +44,10 @@ for (const locale of locales) {
     await expect(cards.nth(0).getByRole("heading", { level: 3 })).toContainText("Before opening a pull request");
     await expect(cards.nth(1)).toContainText(t.rulesSetup.removeRule);
     await expect(cards.nth(2).getByRole("heading", { level: 2 })).toHaveText(t.rulesSetup.readWhenNeededEdited);
+    await expect(cards.nth(2)).toContainText("Before writing release notes");
+    await expect(cards.nth(2)).toContainText(t.rulesSetup.readWhenNeededAllTools);
+    await expect(cards.nth(0)).not.toContainText("codexcli");
+    await expect(cards.nth(0).locator(".rules-setup-diff > div").filter({ hasText: /^[+−] $/u })).toHaveCount(0);
     if (shots) {
       for (const [index, name] of ["add", "remove", "hand-edit"].entries()) {
         await cards.nth(index).screenshot({ path: `${shots}/review-card-${name}-${locale}.png` });

@@ -2463,3 +2463,180 @@ fn a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file() {
         assert!(!body.exists());
     }
 }
+
+/// An item in the master that no plan delivered, next to one that works.
+fn add_items_directly(fixture: &Fixture, shared_line: &str) {
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .set_read_when_needed("pr-proof", PR_PROOF)
+        .unwrap();
+    manifest
+        .master
+        .set_read_when_needed("fine", "When: Before a release\n\nCheck the notes.\n")
+        .unwrap();
+    manifest.master.shared.push_str(shared_line);
+    fixture.setup.save(&manifest).unwrap();
+}
+
+fn assert_only_that_item_is_held(fixture: &Fixture, report: &RulesSyncReport, shared_line: &str) {
+    use super::super::tests::{CLAUDE, CODEX};
+    let held = pointer_line(fixture, "pr-proof", "Before opening a pull request");
+    let fine = pointer_line(fixture, "fine", "Before a release");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md")),
+        "{report:?}"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains(shared_line), "{text}");
+        assert!(text.contains(&fine), "{text}");
+        assert!(!text.contains(&held), "{text}");
+    }
+    assert!(body_file(fixture, "fine").exists());
+}
+
+#[test]
+fn read_when_needed_foreign_file_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+
+    // The next sync retries once the path is free.
+    std::fs::remove_file(&body).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(body.exists());
+    assert!(fixture
+        .text(super::super::tests::CLAUDE)
+        .contains(&pointer_line(
+            &fixture,
+            "pr-proof",
+            "Before opening a pull request"
+        )));
+}
+
+#[cfg(unix)]
+#[test]
+fn read_when_needed_symlink_at_a_body_path_holds_only_its_own_pointer() {
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let target = fixture.setup.home.join("elsewhere.md");
+    std::fs::write(&target, "Somebody's file.\n").unwrap();
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&target, &body).unwrap();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let report = fixture.sync_generated(&[]);
+    assert_only_that_item_is_held(&fixture, &report, "A new shared rule.");
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "Somebody's file.\n"
+    );
+    assert!(std::fs::symlink_metadata(&body)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn read_when_needed_failed_body_write_leaves_no_pointer_to_it() {
+    use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    add_items_directly(&fixture, "A new shared rule.\n");
+    let root = fixture.setup.home_files().unwrap();
+    let _lock = fixture.setup.lock().unwrap();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    // An unfinished journal entry over the rules folder makes every body
+    // write there come back as changed since it was planned.
+    manifest.pending.push(Pending {
+        path: PathBuf::from(".wenlan/rules"),
+        seen: Snapshot::Absent,
+        desired: Snapshot::Absent,
+        kind: None,
+        allow_link: false,
+    });
+    let report = fixture
+        .setup
+        .sync_locked(
+            &root,
+            &mut manifest,
+            &[],
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    drop(_lock);
+    assert!(!body_file(&fixture, "pr-proof").exists(), "{report:?}");
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert!(text.contains("A new shared rule."), "{text}");
+        assert!(!text.contains("Read when needed"), "{text}");
+    }
+}
+
+fn delivered_pointer_fixture() -> (Fixture, String) {
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    (fixture, pointer)
+}
+
+#[test]
+fn editing_a_generated_pointer_line_is_refused_with_a_repair_instruction() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace(&pointer, "- Before anything, read nothing");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page") && reason.contains("read-when-needed")),
+        "{report:?}"
+    );
+    assert!(report.proposals.is_empty(), "{report:?}");
+    // The edit stays in the file; nothing was kept as an override.
+    assert_eq!(fixture.text(CODEX), edited);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+    assert!(!manifest.master.overlays["codexcli"].contains("read nothing"));
+}
+
+#[test]
+fn editing_an_authored_line_right_above_the_pointer_section_still_works() {
+    use super::super::tests::CODEX;
+
+    let (fixture, pointer) = delivered_pointer_fixture();
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replace("Codex only.\n", "Codex only, twice.\n");
+    assert_ne!(edited, delivered);
+    fixture.write(CODEX, &edited);
+    let report = fixture.sync_with("");
+    assert!(
+        !report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("Rules page")),
+        "{report:?}"
+    );
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overlays["codexcli"].contains("Codex only, twice."));
+    let text = fixture.text(CODEX);
+    assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+}

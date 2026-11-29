@@ -9,6 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
+import { toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -239,7 +240,10 @@ it.each([
   ["zh-Hans", "一条「需要时才读」的规则被改过", "保留改动", "用 Wenlan 的版本"],
 ])("UX-SKILL-29: a hand-edited body file card has its own label and two answers in %s", async (locale, title, keep, back) => {
   await i18n.changeLanguage(locale);
-  const body = "/home/test/.wenlan/rules/pr-proof.md";
+  const body = ".wenlan/rules/pr-proof.md";
+  mock.mockImplementation(async (command) => command === "rules_setup_personal_overview" ? {
+    shared: "", tools: [], read_when_needed: [{ name: "pr-proof", when: "Before opening a pull request", only: ["codexcli", "cursor"], path: `/home/test/${body}`, body: "Show the evidence." }],
+  } : undefined);
   const card: PullbackCard = { id: "body", kind: "conflict", files: [body], reason: raw, reason_code: "read_when_needed_edit",
     diff: diff(body, "Show the evidence.", "Show the evidence and the diff.") };
   mount(<RulesSetupReviews review={{ review_tools: {}, items: [{ id: "body", kind: "tool_edit", card, answers: ["all_tools", "revert"] }] }} />);
@@ -247,6 +251,33 @@ it.each([
   expect(within(article).getAllByRole("button").map((button) => button.textContent)).toEqual([keep, back]);
   expect(article).not.toHaveTextContent(/could not be verified|無法確認|无法确认|This tool|這個工具/);
   expect(article).toHaveTextContent("Show the evidence and the diff.");
+  // Under the title: the rule's own "when" sentence and the tools it reaches.
+  await within(article).findByText("Before opening a pull request");
+  expect(article).toHaveTextContent(locale === "en" ? "ChatGPT · Codex and Cursor" : /ChatGPT · Codex 和 Cursor/);
+});
+
+it("UX-SKILL-29: a plan card names tools in its Only line and hides blank diff lines", async () => {
+  const doc = "When: Before merging\nOnly: codexcli, cursor\n\nCheck.\n";
+  const change = {
+    diff: "--- pr-proof\n+++ pr-proof\n@@ -0,0 +1,5 @@\n+When: Before merging\n+Only: codexcli, cursor\n+\n+Check.\n+\n",
+    layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before: "", after: doc, affected_tools: ["codexcli", "cursor"],
+  };
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [{
+    id: "p", kind: "personal_plan", answers: [], plan: { id: "p", proposer: null, changes: [change], blocked_tools: [] },
+  }] }} />);
+  const card = screen.getByRole("article");
+  expect(card).toHaveTextContent("Only: ChatGPT · Codex and Cursor");
+  expect(card).not.toHaveTextContent("codexcli");
+  const rows = [...card.querySelectorAll(".rules-setup-diff > div")].map((row) => row.textContent);
+  expect(rows).toEqual(["+ When: Before merging", "+ Only: ChatGPT · Codex and Cursor", "+ Check."]);
+});
+
+it.each([
+  ["zh-Hant", ["ChatGPT · Codex", "Cursor"], "ChatGPT · Codex 和 Cursor"],
+  ["zh-Hans", ["ChatGPT · Codex", "Cursor"], "ChatGPT · Codex 和 Cursor"],
+  ["zh-Hant", ["Cursor", "Claude Code"], "Cursor 和 Claude Code"],
+])("UX-SKILL-29: a tool list in %s puts a space around 和/与 next to Latin names", (locale, names, expected) => {
+  expect(toolList(locale, names)).toBe(expected);
 });
 
 it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", async () => {

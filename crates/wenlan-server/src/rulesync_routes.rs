@@ -4093,9 +4093,16 @@ impl Setup {
         R: Fn(&str, &str) -> Result<SkillFiles>,
         S: Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     {
-        let (waiting, removals) = self.deliver_read_when_needed(root, manifest, result)?;
-        let blocked = &blocked.union(&waiting).cloned().collect();
-        self.deliver_rules(root, manifest, generated, render_rule, blocked, result)?;
+        let (held, removals) = self.deliver_read_when_needed(root, manifest, result)?;
+        self.deliver_rules(
+            root,
+            manifest,
+            generated,
+            render_rule,
+            blocked,
+            &held,
+            result,
+        )?;
         self.remove_read_when_needed(root, manifest, removals, result)?;
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
         self.sync_skills(root, manifest, blocked, result, &saved, render_skills)?;
@@ -4104,6 +4111,7 @@ impl Setup {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn deliver_rules(
         &self,
         root: &FileRoot,
@@ -4111,6 +4119,7 @@ impl Setup {
         generated: &[String],
         render_rule: &impl Fn(&str, &str) -> Result<SkillFiles>,
         blocked: &BTreeSet<PathBuf>,
+        held: &BTreeSet<String>,
         result: &mut RulesSyncReport,
     ) -> Result<()> {
         let generated = &manifest
@@ -4141,7 +4150,8 @@ impl Setup {
                     seen = actual;
                 }
             }
-            let source = match manifest.master.rule_text(target, generated, &self.home) {
+            let master = read_when_needed::pointing_to_bodies(&manifest.master, held);
+            let source = match master.rule_text(target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {
                     manifest
@@ -4208,13 +4218,7 @@ impl Setup {
                 path,
                 seen,
                 desired,
-                kind: Some(Kind::rule(
-                    &manifest.master,
-                    target,
-                    generated,
-                    source,
-                    &self.home,
-                )),
+                kind: Some(Kind::rule(&master, target, generated, source, &self.home)),
                 allow_link: false,
             });
         }
@@ -6593,6 +6597,12 @@ fn inspect_rule(
     if changes.is_empty() {
         blocked.insert(path.to_owned(), (Code::MetadataChanged, "The file metadata changed without a rules edit. Check its permissions and sync again.".into()));
         return Ok(None);
+    }
+    if let Kind::Rule { base, .. } = &delivery.kind {
+        if read_when_needed::edits_pointers(base, &before, &changes) {
+            blocked.insert(path.to_owned(), (Code::ChangedSinceDelivery, "This line comes from a read-when-needed rule; change it on the Rules page. Your edit is still in the file. Put the line back and sync again.".into()));
+            return Ok(None);
+        }
     }
     let scope = match rule_line_layers::overlay_edit(delivery, &before, &after, &changes) {
         Some(rule_line_layers::OverlayEdit::ToolOnly(overlay)) => DraftScope::Overlay(overlay),
@@ -16434,6 +16444,7 @@ mod tests {
                 .unwrap(),
             include_str!("rulesync_routes/personal_files.rs"),
             include_str!("rulesync_routes/settings.rs"),
+            include_str!("rulesync_routes/read_when_needed.rs"),
             include_str!("rulesync_checkout.rs"),
             include_str!("rulesync_skill_routes.rs"),
             include_str!("../../wenlan-core/src/rulesync_adopt.rs"),

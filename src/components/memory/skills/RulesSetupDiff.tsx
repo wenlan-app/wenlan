@@ -4,9 +4,11 @@ import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
-export function RulesSetupDiff({ diff, codes = [] }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false }: {
   readonly diff: string;
   readonly codes?: string[];
+  /** Leave out added or removed lines with no text, which show as a bare + or −. */
+  readonly skipBlank?: boolean;
 }) {
   const { t } = useTranslation();
   const lines = diff.split("\n");
@@ -34,6 +36,10 @@ export function RulesSetupDiff({ diff, codes = [] }: {
         newlineMarkers++;
       } else if (remaining > 0 && (next.startsWith("+") || next.startsWith("-"))) {
         remaining--;
+        if (skipBlank && !next.slice(1).trim()) {
+          index++;
+          continue;
+        }
         rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed" });
       } else {
         break;

@@ -13,7 +13,8 @@ import { Button } from "../settings/primitives";
 import { refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice } from "./rulesSetupText";
+import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
+import { useRulesOverview } from "./RulesStoreList";
 import "./rulesSetup.css";
 
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
@@ -220,11 +221,13 @@ function PersonalRuleChange({ change }: { readonly change: PersonalRulePlan["cha
   const removal = !change.after?.trim();
   const when = readWhenNeededWhen(removal ? change.before : change.after);
   const tools = (change.affected_tools ?? []).map(targetDisplayName);
+  const diff = change.diff.replace(/^([+-]Only: )(.*)$/gmu, (_, lead: string, ids: string) =>
+    lead + toolList(i18n.resolvedLanguage, ids.split(",").map((id) => targetDisplayName(id.trim()))));
   return <section>
     <h3>{when ? t("rulesSetup.readWhenNeededChange", { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>
     {removal && <p>{t("rulesSetup.removeRule")}</p>}
-    {tools.length > 0 && <p className="rules-setup-files">{new Intl.ListFormat(i18n.resolvedLanguage).format(tools)}</p>}
-    {change.diff && <RulesSetupDiff diff={change.diff} />}
+    {tools.length > 0 && <p className="rules-setup-files">{toolList(i18n.resolvedLanguage, tools)}</p>}
+    {diff && <RulesSetupDiff diff={diff} skipBlank />}
   </section>;
 }
 
@@ -244,6 +247,8 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
   const scope = card.kind === "scope";
   const edited = card.reason_code === "read_when_needed_edit";
+  const overview = useRulesOverview(edited);
+  const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
   const only = t("rulesSetup.toolOnly", { tool });
   const no = edited ? t("rulesSetup.useWenlansText") : t("rulesSetup.no");
@@ -255,6 +260,9 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
       <h2 id={headingId}>{edited ? t("rulesSetup.readWhenNeededEdited") : names.length === 1
         ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>
+      {rule && <p>{rule.when}</p>}
+      {rule && <p className="rules-setup-files">{rule.only.length
+        ? toolList(i18n.resolvedLanguage, rule.only.map(targetDisplayName)) : t("rulesSetup.readWhenNeededAllTools")}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
         <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
@@ -274,7 +282,7 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
       </div>
       {edited ? <p className="rules-setup-note">{t("rulesSetup.noPutsTextBack")}</p>
         : !scope && <p className="rules-setup-note">{names.length > 1
-        ? t("rulesSetup.noEffectMany", { tools: new Intl.ListFormat(i18n.resolvedLanguage).format(names) })
+        ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>
   );

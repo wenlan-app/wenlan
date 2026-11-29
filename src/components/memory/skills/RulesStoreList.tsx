@@ -7,6 +7,7 @@ import { getPersonalRulesOverview, type PersonalRulesOverview } from "../../../l
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
+import { toolList } from "./rulesSetupText";
 import { RULES_OVERVIEW_QUERY_KEY } from "./useRulesSetup";
 import "./rulesSetup.css";
 
@@ -96,7 +97,7 @@ export function RulesStoreList() {
           <p className="rules-store-hint">{t("rulesSetup.store.readWhenNeededHint")}</p>
           {readWhenNeeded.map((item) => (
             <RuleGroupView key={item.name} label={item.when} group={{ heading: null, body: item.body, rules: 0 }}
-              note={item.only.length ? t("rulesSetup.store.onlyFor", { tool: new Intl.ListFormat(i18n.resolvedLanguage).format(item.only.map(targetDisplayName)) }) : undefined} />
+              note={item.only.length ? t("rulesSetup.store.onlyFor", { tool: toolList(i18n.resolvedLanguage, item.only.map(targetDisplayName)) }) : undefined} />
           ))}
         </div>
       )}

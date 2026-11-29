@@ -336,12 +336,14 @@ impl Setup {
                 .into_keys()
                 .chain(pullback.drafts.into_iter().map(|draft| draft.path))
                 .collect();
+            let held = self.held_bodies(&root, &manifest)?;
             self.deliver_rules(
                 &root,
                 &mut manifest,
                 generated,
                 &render_rule,
                 &blocked,
+                &held,
                 &mut result,
             )?;
         }
