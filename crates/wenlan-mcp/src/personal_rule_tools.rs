@@ -133,8 +133,14 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
             reason: Some(reason),
             ..
         } => credential_message(&reason).or_else(|| {
+            // A refused change says nothing was applied; a refused read doesn't.
+            let applied = if fallback.contains("No rule change was applied") {
+                " No rule change was applied."
+            } else {
+                ""
+            };
             wenlan_types::personal_rules::refusal::is_fixed(&reason)
-                .then(|| format!("{reason} No rule change was applied."))
+                .then(|| format!("{reason}{applied}"))
         }),
         _ => None,
     }
