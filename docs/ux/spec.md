@@ -1904,7 +1904,17 @@ and wait for evidence that people need them.
   people who try `revert` on a scope card to `tool-only`. The app previews
   the selected choice and asks for confirmation.
   Tool-only edits with a known overlay skip this card (UX-SKILL-10).
+  An open scope card does not stop a personal rule change: the plan keeps
+  that tool's edit, every tool gets the change, and the card stays open with
+  both choices. A change to the same lines is refused and names the card; a
+  file edited again since Wenlan last saw it still holds back that tool;
+  restoring the setup still waits for the card.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
+  `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
+  `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
+  `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
+  `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
+  `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
   `rulesync_scope_review_refuses_revert_and_suggests_tool_only`,
   `rulesync_review_lists_only_applicable_rule_answers`, and
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
