@@ -1526,7 +1526,10 @@ and wait for evidence that people need them.
   remove a rule, the page is not sent to the others in a team Space, and
   Wenlan refuses a save or a removal while it listens beyond this computer.
   With personal-rule plans, the immediate saved-rule path carries
-  the person's own dictated words only. An AI-proposed personal rule or change
+  the person's own dictated words only. The rule must be in the words the
+  person said, word for word; capital letters are not compared, so a tool
+  that starts the sentence with a capital is not refused, and the rule is
+  listed as the tool submitted it. An AI-proposed personal rule or change
   counts as authored by the person once the person confirms that exact change.
   Record the proposing tool and the person who confirmed it separately.
   Unconfirmed AI text does not become a rule. `add_rule` must not bypass this

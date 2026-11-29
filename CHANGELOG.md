@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.22.10](https://github.com/wenlan-app/wenlan/compare/v0.22.9...v0.22.10) (2026-11-29)
+
+
+### Features
+
+* **mcp:** let cloud AI sessions read the owner's rules ([#1419](https://github.com/wenlan-app/wenlan/issues/1419)) ([53c3a5e](https://github.com/wenlan-app/wenlan/commit/53c3a5e3c257a654d24d07d8dadf52f4f73bf36d))
+* **rules:** AGENTS.md-first repo rules with a CLAUDE.md import, plain layer headings, and a truthful add_rule description ([#1413](https://github.com/wenlan-app/wenlan/issues/1413)) ([415802a](https://github.com/wenlan-app/wenlan/commit/415802a64fc13eb9a76699ae2a17686e648fe314))
+* **rules:** read-when-needed personal rules ([#1423](https://github.com/wenlan-app/wenlan/issues/1423)) ([4fa4421](https://github.com/wenlan-app/wenlan/commit/4fa44211ce699e0cce2cd45059b85299208a04fa))
+* **team:** give team-library Spaces their own Rules pages, reviewed on the team host ([#1416](https://github.com/wenlan-app/wenlan/issues/1416)) ([9f33c14](https://github.com/wenlan-app/wenlan/commit/9f33c1429fa7327619cd14357534d247d2aaaf7e))
+
+
+### Bug Fixes
+
+* **app:** polish team reading after share-to-team ([#1414](https://github.com/wenlan-app/wenlan/issues/1414)) ([588cb74](https://github.com/wenlan-app/wenlan/commit/588cb74c308cff30564a7c332cbe70eec1d9dce0))
+* **rules:** No on an AI-proposed rule change drops it cleanly, and the card says what Apply does ([#1422](https://github.com/wenlan-app/wenlan/issues/1422)) ([93c1b7e](https://github.com/wenlan-app/wenlan/commit/93c1b7ed1fd543f80883f9074fd46ee790001af5))
+* **rules:** save a rule the first time when the AI capitalises the person's first word ([#1424](https://github.com/wenlan-app/wenlan/issues/1424)) ([bed4f58](https://github.com/wenlan-app/wenlan/commit/bed4f58f0aeea3c3ada88735193aaba3ed453356))
+* **rules:** show the personal rules and AI proposals on the Rules page, and tidy the Rules and Skills headers ([#1421](https://github.com/wenlan-app/wenlan/issues/1421)) ([d0773af](https://github.com/wenlan-app/wenlan/commit/d0773af3ce5a9a5f4f1fd2248c06ff6f67be7b8c))
+
 ## [0.22.9](https://github.com/wenlan-app/wenlan/compare/v0.22.8...v0.22.9) (2026-11-27)
 
 
