@@ -41,6 +41,10 @@ selected explicitly with `-p wenlan-app`.
 - A change to what a person sees (a screen, wording, a flow) is not done on green tests:
   walk the changed screens with test data, screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
+- Work that changes rules, skills, sync or delivery is not done on sample data alone:
+  also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
+  then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
+  writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
 
