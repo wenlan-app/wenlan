@@ -529,6 +529,7 @@ fn map_contents<From, To>(
         personal_rule_history: manifest.personal_rule_history.clone(),
         personal_rule_journal: manifest.personal_rule_journal.clone(),
         page_rules: manifest.page_rules,
+        how_i_work_heading_kept: manifest.how_i_work_heading_kept,
         legacy_source_following: manifest.legacy_source_following,
         rule_import_notice_pending: manifest.rule_import_notice_pending,
         team_rules_moved_notice_pending: manifest.team_rules_moved_notice_pending,

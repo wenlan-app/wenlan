@@ -1259,6 +1259,8 @@ export interface RulesSetupStatus {
 export interface RulesToolStatus extends RulesSetupTool {
   state: "up_to_date" | "needs_review" | "not_managed";
   counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30). */
+  reason_code?: string;
 }
 
 export interface RulesSetupChange {
@@ -1337,6 +1339,8 @@ export interface PersonalRulePlan {
     excludes_space_only: boolean;
     excluded: { page_id: string | null; line: number }[];
   };
+  /** The plan only takes out the older "How I work" heading (UX-SKILL-31). */
+  removes_heading?: boolean;
 }
 
 export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
