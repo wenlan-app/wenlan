@@ -1064,8 +1064,20 @@ async fn run_inner(
     );
     show(format, quiet, &report, |report| {
         report_for_a_person(report, show_kept_in_place, &[])
-    })
+    })?;
+    // After bringing tools in, say how to use the same rules in all of them.
+    if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. }) && !quiet {
+        if let Ok(plan) = client.preview_share_as_person(&share_request(&[])?).await {
+            if has_safe_share(&plan) {
+                println!("{SHARE_NEXT}");
+            }
+        }
+    }
+    Ok(())
 }
+
+const SHARE_NEXT: &str =
+    "\nNext: run `wenlan rules share` to see which rules and skills can be used in all your tools.";
 
 async fn answer_item(
     client: &WenlanClient,

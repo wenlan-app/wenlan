@@ -911,7 +911,11 @@ impl Setup {
         match self.stored_status(person) {
             Err(error) if storage::saved_rules_unreadable(&error) => Ok(RulesSetupStatus {
                 enabled: true,
-                notes: vec![storage::SAVED_RULES_UNREADABLE.into()],
+                notes: vec![format!(
+                    "{} The rulesync folder is {}.",
+                    storage::SAVED_RULES_UNREADABLE,
+                    self.data.display()
+                )],
                 notice_codes: vec![Code::SavedRulesUnreadable.into()],
                 ..Default::default()
             }),
@@ -16262,7 +16266,11 @@ mod tests {
         );
         assert_eq!(
             status.notes,
-            vec![storage::SAVED_RULES_UNREADABLE.to_owned()]
+            vec![format!(
+                "{} The rulesync folder is {}.",
+                storage::SAVED_RULES_UNREADABLE,
+                f.setup.data.display()
+            )]
         );
         assert!(!status.adopted && !status.can_adopt && !status.can_restore);
         assert!(status.tools.is_empty());

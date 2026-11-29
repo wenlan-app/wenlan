@@ -1396,6 +1396,49 @@ mod tests {
     }
 
     #[test]
+    fn share_keeps_the_persons_heading_and_spacing() {
+        let f = Fixture::new();
+        write(
+            &f,
+            &[
+                (
+                    CLAUDE_RULES,
+                    "# My rules\n\n- Always run the tests.\n\n- Keep commits small.\n\nClaude Code only: use the plan mode.\n",
+                ),
+                (CODEX_RULES, "- Always run the tests.\n\n- Keep commits small.\n"),
+            ],
+        );
+        adopt(&f);
+        let plan = preview_rules(&f, &[]);
+        assert_eq!(
+            plan.rules
+                .iter()
+                .map(|rule| rule.line.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "# My rules",
+                "- Always run the tests.",
+                "- Keep commits small."
+            ]
+        );
+        apply_rules(&f, &plan, &[]).unwrap();
+        let claude = f.text(CLAUDE_RULES);
+        let codex = f.text(CODEX_RULES);
+        // The heading moves with its section, so every tool reads it first.
+        for text in [&claude, &codex] {
+            assert!(text.starts_with("# My rules\n\n- Always"), "{text:?}");
+        }
+        for text in [&claude, &codex] {
+            assert!(!text.contains("\n\n\n"), "{text:?}");
+            assert!(
+                text.contains("- Always run the tests.\n\n- Keep commits small."),
+                "{text:?}"
+            );
+        }
+        assert!(claude.contains("Claude Code only: use the plan mode."));
+    }
+
+    #[test]
     fn ux_skill_26_rulesync_share_moves_common_rules_and_preserves_tool_only_files() {
         let f = Fixture::new();
         rule_fixture(&f);
