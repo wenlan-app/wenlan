@@ -209,11 +209,35 @@ const STARTUP_RULES_MAX_CHARS: usize = 1_200;
 /// Most characters of one rule; a longer one is cut and read_space_rules has it whole.
 const STARTUP_RULE_MAX_CHARS: usize = 400;
 
+/// Most characters of the instructions' first line. Some AI tools keep only
+/// that line before a tool search (Codex 0.172 shows an MCP server's
+/// instructions as one line cut at 250 characters), so it names the rules.
+const STARTUP_RULES_FIRST_LINE_MAX_CHARS: usize = 250;
+
+/// The instructions' first line: the rules themselves, inline and short.
+fn startup_rules_first_line(texts: &[String]) -> String {
+    const PREFIX: &str = "User's rules (follow without asking): ";
+    const SUFFIX: &str = " (read_space_rules has all)";
+    let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS - PREFIX.chars().count() - SUFFIX.chars().count();
+    let joined = texts.join("; ");
+    let body: String = if joined.chars().count() > room {
+        let cut: String = joined.chars().take(room - 1).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        joined
+    };
+    format!("{PREFIX}{body}{SUFFIX}")
+}
+
 /// The instructions' rules section: what the user already told an AI tool.
 fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<String> {
     // One line per rule: a rule's own line breaks must not read as
     // instruction text outside its bullet.
-    let texts: Vec<String> = lines
+    // This project's own rules come first: they are the ones a tool cannot
+    // guess, and the first line below has room for few.
+    let mut ordered: Vec<&wenlan_types::skills::SkillLine> = lines.iter().collect();
+    ordered.sort_by_key(|line| line.general);
+    let texts: Vec<String> = ordered
         .iter()
         .map(|line| line.text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty())
@@ -221,8 +245,9 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
     if texts.is_empty() {
         return None;
     }
-    let mut note = String::from(
-        "The user's working rules, as of this session's start (they said these once; follow \
+    let mut note = startup_rules_first_line(&texts);
+    note.push_str(
+        "\nThe user's working rules, as of this session's start (they said these once; follow \
          them without asking again; read_space_rules has the current list):",
     );
     let mut used = 0;
@@ -9240,10 +9265,48 @@ mod tests {
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
         server.startup_rules = startup_rules_note(&[rule_line("Use pnpm.")]);
         let instructions = server.get_info().instructions.expect("instructions");
-        assert!(instructions.starts_with("The user's working rules"));
+        assert!(instructions.starts_with("User's rules (follow without asking): Use pnpm."));
         assert!(instructions.contains("- Use pnpm.\n\nWenlan holds the user's docs"));
         let long = startup_rules_note(&[rule_line(&"x".repeat(1_000))]).expect("a note");
-        assert!(long.chars().count() < STARTUP_RULE_MAX_CHARS + 300);
+        assert!(
+            long.chars().count()
+                < STARTUP_RULE_MAX_CHARS + STARTUP_RULES_FIRST_LINE_MAX_CHARS + 300
+        );
+    }
+
+    /// Codex keeps only the first line of a server's instructions (cut at
+    /// 250 characters) until it searches its tools, so that line carries the
+    /// rules, this project's own first (real run: a Space rule placed after
+    /// two general rules was followed in 2 of 4 Codex sessions).
+    #[test]
+    fn ux_skill_36_first_line_of_the_instructions_carries_the_project_rules() {
+        let mut general = rule_line(&"Never guess; say when you could not find data. ".repeat(4));
+        general.general = true;
+        let space = rule_line("Run the release checklist before tagging a version.");
+        let note = startup_rules_note(&[general.clone(), general, space]).expect("a note");
+        let first = note.lines().next().expect("a first line");
+        assert!(first.chars().count() <= STARTUP_RULES_FIRST_LINE_MAX_CHARS);
+        assert!(first.starts_with(
+            "User's rules (follow without asking): Run the release checklist before tagging a version.; "
+        ));
+        assert!(first.ends_with("… (read_space_rules has all)"));
+        let mut server =
+            make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
+        server.startup_rules = Some(note);
+        let instructions = server.get_info().instructions.expect("instructions");
+        let shown: String = instructions
+            .lines()
+            .next()
+            .expect("line")
+            .chars()
+            .take(250)
+            .collect();
+        assert!(shown.contains("Run the release checklist before tagging a version."));
+        let wide = startup_rules_note(&[rule_line(&"規".repeat(1_000))]).expect("a note");
+        assert!(
+            wide.lines().next().expect("line").chars().count()
+                <= STARTUP_RULES_FIRST_LINE_MAX_CHARS
+        );
     }
 
     /// An AI tool that has only the Wenlan connection (no rule file) is told
