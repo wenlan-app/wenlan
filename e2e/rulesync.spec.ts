@@ -31,7 +31,7 @@ test("UX-SKILL-25 Bring in shows settings in the same confirmation, then the sta
   // Brought in: OpenCode is still not managed, so its row says so and offers
   // Bring in; the "⋯" menu holds Bring in and Restore. Everything is current,
   // so no Sync now. The line counts only the managed tools.
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("Used by 4 tools · 1 needs attention");
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("Used by 4 tools · 1 tool needs attention");
   const opencode = setup.locator(".rules-setup-problems").getByRole("listitem").filter({ hasText: "OpenCode" });
   await expect(opencode).toContainText("Not managed · Bring in");
   await expect(opencode.getByRole("button", { name: "Bring in" })).toBeVisible();
