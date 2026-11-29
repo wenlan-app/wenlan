@@ -2168,7 +2168,7 @@ impl Setup {
             && manifest.is_some_and(|manifest| manifest.adopted)
         {
             plan.notes
-                .push("No additional tools, commands, subagents or settings found.".into());
+                .push(wenlan_types::rulesync::NOTHING_NEW_TO_ADOPT_NOTE.into());
         }
         let root = self.home_files()?;
         if let Some(settings) = crate::rulesync_settings_routes::plan_local(self, &root)? {
@@ -5119,10 +5119,22 @@ impl Setup {
             let worktrees = DeliveryWorktrees::new(&self.home)?;
             card.describe_personal_review(&drafts, path, action, &worktrees)?
         } else {
+            let mut plan = card.wire.reason.clone();
+            let mut plan_codes = vec![rule_review_code(action).into()];
+            let moves = action == PullbackAction::ToolOnly
+                && drafts
+                    .iter()
+                    .filter(|draft| card.paths.contains(&draft.path))
+                    .filter(|draft| path == Some(draft.path.as_path()))
+                    .any(|draft| tool_only_moves_lines(&manifest, draft, &self.home));
+            if moves {
+                plan.push_str(TOOL_ONLY_MOVES_LINES);
+                plan_codes.push(Code::ToolOnlyMovesLines.into());
+            }
             (
                 card.wire.diff.clone(),
-                card.wire.reason.clone(),
-                vec![rule_review_code(action).into()],
+                plan,
+                plan_codes,
                 card.wire.diff_codes.clone(),
             )
         };
@@ -6919,6 +6931,33 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
     )
 }
 
+const TOOL_ONLY_MOVES_LINES: &str =
+    " Your added lines move below the shared rules in this file. No line is removed.";
+
+/// Whether answering "Keep in <tool> only" for this draft rewrites the file
+/// with the added lines below the shared rules. The tool's own lines always
+/// sit after the shared ones, so lines placed above or between them move.
+fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> bool {
+    let mut trial = manifest.clone();
+    if accept_tool_edit(&mut trial, draft).is_err() {
+        return false;
+    }
+    let Some(Kind::Rule { target, .. }) = trial.delivered.get(&draft.path).map(|d| &d.kind) else {
+        return false;
+    };
+    let folded = materialize_tool_overrides(&trial.master, home);
+    if folded.overrides.contains_key(target) {
+        return false;
+    }
+    match (
+        trial.master.rule_text(target, &[], home),
+        folded.rule_text(target, &[], home),
+    ) {
+        (Ok(written), Ok(rendered)) => written != rendered,
+        _ => false,
+    }
+}
+
 /// Fold a tool-only override into its overlay when the overlay keeps every
 /// line of the effective text word for word. The tool's own lines then sit
 /// after the shared ones. An override that changes or drops a shared line
@@ -7232,7 +7271,7 @@ mod tests {
         );
     }
 
-    fn preview_choice(
+    pub(super) fn preview_choice(
         f: &Fixture,
         card: &PullbackCard,
         action: PullbackAction,

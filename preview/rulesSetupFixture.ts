@@ -8,6 +8,7 @@ export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
+  { id: "moves", label: "Tool-only line moves" },
   { id: "merged", label: "All review items" },
   { id: "personal", label: "AI-proposed rule change" },
   { id: "readwhenneeded", label: "Read-when-needed rule" },
@@ -48,6 +49,15 @@ const conflict: PullbackCard = {
   diff: "--- .cursor/commands/release.md\n+++ .cursor/commands/release.md\n@@ -1,1 +1,1 @@\n-List merged pull requests.\n+Group merged pull requests by type.\n",
   reason: "Cursor changed the release command after delivery.",
   reason_code: "personal_file_edit",
+};
+
+// A line added above the shared rules: keeping it in one tool moves it below them.
+const moves: PullbackCard = {
+  id: "moves-preview",
+  kind: "conflict",
+  files: [".cursor/AGENTS.md"],
+  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
+  reason: "Cursor changed its rules after delivery.",
 };
 
 const settings = {
@@ -96,7 +106,7 @@ export function createRulesSetupFixture() {
   let adoptionChanged: boolean | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
-      : state === "conflict" ? [conflict] : []).filter((card) => !resolved.has(card.id));
+      : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));
     const items: RulesReviewItem[] = cards.map((card) => ({
       id: card.id, kind: "tool_edit", card,
@@ -220,7 +230,9 @@ export function createRulesSetupFixture() {
         const code = decision.action === "revert" ? "restore_review"
           : proposal.kind === "scope" ? (decision.action === "all_tools" ? "share_rule" : "keep_rule")
           : (decision.action === "tool_only" ? "personal_only" : "personal_share");
-        return { diff: proposal.diff, plan: proposal.reason, plan_codes: [{ code }] };
+        const moved = proposal.id === moves.id && decision.action === "tool_only";
+        return { diff: proposal.diff, plan: proposal.reason,
+          plan_codes: moved ? [{ code: "keep_rule" }, { code: "tool_only_moves_lines" }] : [{ code }] };
       }
       case "rules_setup_review":
         resolved.add((args?.decision as PullbackDecision).id);

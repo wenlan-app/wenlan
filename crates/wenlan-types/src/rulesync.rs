@@ -53,6 +53,9 @@ pub enum RulesSetupCode {
     RestoreReview,
     ShareRule,
     KeepRule,
+    /// Keeping a tool's added lines in that tool moves them below the shared
+    /// rules in its file. No line is lost.
+    ToolOnlyMovesLines,
     PersonalOnly,
     PersonalShare,
     KeepEdit,
@@ -644,6 +647,10 @@ pub struct ProjectTeamRulesRequest {
 pub struct SharedRulesProposalRequest {
     pub markdown: String,
 }
+/// The adoption note for a setup that is already adopted and has nothing new.
+pub const NOTHING_NEW_TO_ADOPT_NOTE: &str =
+    "No additional tools, commands, subagents or settings found.";
+
 /// A confirmed shared edit is based on a superseded approved revision.
 pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
 pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";

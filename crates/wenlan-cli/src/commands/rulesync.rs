@@ -963,7 +963,9 @@ async fn run_inner(
                 // The person must see the same plan even with --quiet or --format json.
                 println!("{}", plan_for_a_person(&plan));
                 if !has_anything_to_adopt(&plan) {
-                    println!("{NOTHING_TO_ADOPT}");
+                    if let Some(message) = nothing_to_adopt(&plan) {
+                        println!("{message}");
+                    }
                     return Ok(());
                 }
                 if !confirm(adopt_question(&plan))? {
@@ -1994,6 +1996,17 @@ fn adopt_question(plan: &AdoptionPlan) -> &'static str {
 
 /// Whether adopting would change anything; a plan with nothing in it has no
 /// id worth showing.
+/// What to say when the plan brings in nothing. A setup that is already
+/// adopted gets the server's own "nothing new" note in the plan, so the
+/// first-run hint would contradict it.
+fn nothing_to_adopt(plan: &AdoptionPlan) -> Option<&'static str> {
+    let adopted = plan
+        .notes
+        .iter()
+        .any(|note| note == wenlan_types::rulesync::NOTHING_NEW_TO_ADOPT_NOTE);
+    (!adopted).then_some(NOTHING_TO_ADOPT)
+}
+
 fn has_anything_to_adopt(plan: &AdoptionPlan) -> bool {
     !plan.files.is_empty()
         || plan.settings.is_some()
@@ -3146,6 +3159,13 @@ mod tests {
             kept_in_place: Vec::new(),
         };
         assert!(!has_anything_to_adopt(&plan));
+        assert_eq!(nothing_to_adopt(&plan), Some(NOTHING_TO_ADOPT));
+        // Re-running adopt on an adopted setup: the plan already says nothing
+        // new was found, so the first-run hint is not printed after it.
+        plan.notes = vec![wenlan_types::rulesync::NOTHING_NEW_TO_ADOPT_NOTE.into()];
+        assert_eq!(nothing_to_adopt(&plan), None);
+        assert!(plan_for_a_person(&plan).contains("No additional tools"));
+        plan.notes.clear();
         plan.new_files = vec![wenlan_types::rulesync::AdoptionNewFiles {
             tool: "Claude Code".into(),
             files: 1,

@@ -3095,17 +3095,51 @@ fn tool_only_card(fixture: &Fixture, edit: Edit) -> PullbackCard {
 
 #[test]
 fn ux_skill_33_tool_only_answer_keeps_added_lines_as_the_tools_layer() {
-    use super::super::tests::{review_file, CLAUDE};
-    let cases: [(&str, Edit); 2] = [
-        ("top", |text| format!("Claude extra.\n{text}")),
-        ("between", |text| {
-            text.replacen("One rule.\n", "One rule.\nClaude extra.\n", 1)
-        }),
+    use super::super::tests::{preview_choice, review_file, CLAUDE};
+    fn sorted_lines(text: &str) -> Vec<&str> {
+        let mut lines: Vec<_> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
+    // (case, edit, whether the answer moves the added lines)
+    let cases: [(&str, Edit, bool); 3] = [
+        ("top", |text| format!("Claude extra.\n{text}"), true),
+        (
+            "between",
+            |text| text.replacen("One rule.\n", "One rule.\nClaude extra.\n", 1),
+            true,
+        ),
+        ("end", |text| format!("{text}Claude extra.\n"), false),
     ];
-    for (name, edit) in cases {
+    for (name, edit, moves) in cases {
         let fixture = Fixture::new();
         let card = tool_only_card(&fixture, edit);
+        let written = fixture.text(CLAUDE);
+        let preview = preview_choice(&fixture, &card, PullbackAction::ToolOnly, None);
+        let notice = preview.plan_codes.iter().any(|notice| {
+            notice.code == wenlan_types::rulesync::RulesSetupCode::ToolOnlyMovesLines
+        });
+        assert_eq!(notice, moves, "{name}: {preview:?}");
+        assert_eq!(
+            preview.plan.contains("move below the shared rules"),
+            moves,
+            "{name}"
+        );
         review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+        // Every line the person wrote is still in the file; only a line
+        // the card said would move has moved.
+        let kept = fixture.text(CLAUDE);
+        assert_eq!(
+            sorted_lines(&kept),
+            sorted_lines(&written),
+            "{name}: {kept:?}"
+        );
+        if !moves {
+            assert_eq!(kept, written, "{name}");
+        }
         let manifest = fixture.setup.load().unwrap().unwrap();
         assert!(manifest.master.overrides.is_empty(), "{name}");
         let overlay = &manifest.master.overlays[CLAUDE_RULES];
