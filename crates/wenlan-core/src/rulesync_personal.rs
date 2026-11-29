@@ -1251,9 +1251,49 @@ fn discover_targets(
     if let Some(files) = personal_files {
         files.add_to(&mut adoption)?;
     }
+    plan_pointed_files(home, &mut adoption);
     check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
     delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
     Ok(adoption)
+}
+
+/// Pointed files brought in as read-when-needed items: each enrolled tool's
+/// rule file gets the generated pointers, and each item its own file, all in
+/// the one adoption plan the person approves.
+fn plan_pointed_files(home: &Path, adoption: &mut Adoption) {
+    if adoption.read_when_needed.is_empty() {
+        return;
+    }
+    for target in PERSONAL_TARGETS {
+        let Some(overlay) = adoption.overlays.get(target.id) else {
+            continue;
+        };
+        let Some(file) = adoption.files.get_mut(Path::new(target.rules.destination)) else {
+            continue;
+        };
+        let authored = rulesync_adopt::personal_rule_body(
+            &adoption.shared,
+            overlay,
+            target.id,
+            adoption.codex_sync_replaced,
+        );
+        let text =
+            with_read_when_needed_pointers(authored, &adoption.read_when_needed, target.id, home);
+        file.after = if matches!(file.before, AdoptionEntry::Missing) && text.trim().is_empty() {
+            AdoptionEntry::Missing
+        } else {
+            AdoptionEntry::File(text.into_bytes())
+        };
+    }
+    for (name, item) in &adoption.read_when_needed {
+        adoption.files.insert(
+            read_when_needed_path(name),
+            rulesync_adopt::AdoptionFile {
+                before: AdoptionEntry::Missing,
+                after: AdoptionEntry::File(read_when_needed_file(&item.body).into_bytes()),
+            },
+        );
+    }
 }
 
 fn legacy_skill_previews(adoption: &mut Adoption) {
@@ -1361,6 +1401,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
             &adoption.overlays,
             &adoption.imported_rule_paths,
             adoption.codex_sync_replaced,
+            &adoption.read_when_needed,
         ))?,
         fingerprint(&adoption.skills)?,
         fingerprint(&(
@@ -1757,7 +1798,7 @@ pub struct ReadWhenNeeded {
 
 const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
 const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
-const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+pub(crate) const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
 const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
 
 /// A name becomes a file name, so it follows the staged-rule slug rule, in
@@ -1799,6 +1840,39 @@ pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
         "The rule text is longer than 64 KiB."
     );
     Ok(body)
+}
+
+fn read_when_needed_pointers(
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, item)| item.applies_to(target))
+        .map(|(name, item)| {
+            read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
+        })
+        .collect()
+}
+
+/// Authored text, then the "Read when needed" section of this tool's pointers.
+fn with_read_when_needed_pointers(
+    authored: String,
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> String {
+    let pointers = read_when_needed_pointers(items, target, home);
+    if pointers.is_empty() {
+        return authored;
+    }
+    let mut addition = String::from("\n## Read when needed\n\n");
+    for line in pointers {
+        addition.push_str(&line);
+        addition.push('\n');
+    }
+    join_text(&authored, &addition)
 }
 
 /// One pointer line: trigger first, then the absolute path as written.
@@ -1892,7 +1966,7 @@ impl PersonalMaster {
         Self {
             shared: adoption.shared.clone(),
             overlays: adoption.overlays.clone(),
-            read_when_needed: BTreeMap::new(),
+            read_when_needed: adoption.read_when_needed.clone(),
             unenrolled_overlays: BTreeSet::new(),
             kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: adoption.claude_imported_rules.clone(),
@@ -1910,13 +1984,7 @@ impl PersonalMaster {
 
     /// The pointer lines this tool gets, in name order.
     pub fn read_when_needed_pointers(&self, target: &str, home: &Path) -> Vec<String> {
-        self.read_when_needed
-            .iter()
-            .filter(|(_, item)| item.applies_to(target))
-            .map(|(name, item)| {
-                read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
-            })
-            .collect()
+        read_when_needed_pointers(&self.read_when_needed, target, home)
     }
 
     /// Authored text, then the generated sections: pointers, then the page
@@ -1937,16 +2005,12 @@ impl PersonalMaster {
         home: &Path,
     ) -> String {
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
-        let mut base = authored.to_owned();
-        let pointers = self.read_when_needed_pointers(target, home);
-        if !pointers.is_empty() {
-            let mut addition = String::from("\n## Read when needed\n\n");
-            for line in pointers {
-                addition.push_str(&line);
-                addition.push('\n');
-            }
-            base = join_text(&base, &addition);
-        }
+        let mut base = with_read_when_needed_pointers(
+            authored.to_owned(),
+            &self.read_when_needed,
+            target,
+            home,
+        );
         if !generated.is_empty() {
             let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
             for line in &generated {

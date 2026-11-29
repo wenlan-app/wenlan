@@ -2732,6 +2732,11 @@ impl Setup {
                 }
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
+            // A pointed file brought in as a read-when-needed item (UX-SKILL-29).
+            let pointed_item = master
+                .read_when_needed
+                .keys()
+                .find(|name| read_when_needed_path(name) == path);
             let kind = match rules.get(path.as_path()) {
                 // Bytes already rendered with their generated part.
                 Some(_) if rule_kinds.contains_key(&path) => {
@@ -2750,8 +2755,11 @@ impl Setup {
                     )
                 }
                 None if personal_file => Kind::PersonalFile,
-                None if desired.is_directory() => Kind::Directory,
-                None => Kind::Skill,
+                None => match pointed_item {
+                    Some(name) => Kind::ReadWhenNeeded { name: name.clone() },
+                    None if desired.is_directory() => Kind::Directory,
+                    None => Kind::Skill,
+                },
             };
             operations.push(Pending {
                 path,
@@ -8626,7 +8634,7 @@ mod tests {
             .collect())
     }
 
-    const RULE_CREDENTIALS: [(&str, &str); 4] = [
+    pub(super) const RULE_CREDENTIALS: [(&str, &str); 4] = [
         (
             "Authorization: Basic Zml4dHVyZTpydWxlLW9ubHk=",
             "Zml4dHVyZTpydWxlLW9ubHk=",

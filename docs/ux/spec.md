@@ -2264,7 +2264,9 @@ and wait for evidence that people need them.
   an AI tool may read and propose. History keeps the author, proposing tool,
   confirmer, layer and time when known, and leaves unknown values unknown.
   Restoring a history entry previews its change and creates a new entry.
-  Following referenced files, and changes to page rules, come in later PRs.
+  Bringing rules in follows a line that points to a Markdown file and makes
+  that file a read-when-needed item (UX-SKILL-29). Changes to page rules come
+  in a later PR.
   Tests `ux_skill_28_plan_applies_shared_and_overlay_with_origins`,
   `personal_rule_plan_expiry_requires_a_fresh_preview`, and
   `personal_rule_history_restore_applies_as_one_new_history_entry`.
@@ -2290,8 +2292,21 @@ and wait for evidence that people need them.
   path drops only that item's line, with a notice, and everything else still
   delivers; the next sync tries again. Editing a generated line in a tool's
   rules is refused with "change it on the Rules page"; edits to the person's
-  own lines next to it still work. Team sharing leaves these items out. Following referenced files
-  when bringing rules in comes in a later PR.
+  own lines next to it still work. Team sharing leaves these items out.
+  Bringing rules in for the first time follows a rule line that points to a
+  Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
+  with the path relative to that rules file's folder or starting at `~/`).
+  Each pointed file that exists becomes an item: its name comes from the file
+  name, its "when" sentence from the line before the colon, and its text from
+  the file, with home folder paths replaced by "[home path]". The pointing line
+  is dropped, since the item's own pointer replaces it. Only `.md` files inside
+  the folders the rules come from are followed, never a dot folder inside them, a skill
+  folder or an `@path` import, and a pointed file's own pointers stay as text.
+  A missing or unreadable file, a link, a file over 64 KiB, a file with text
+  that looks like a key, and a file outside those folders are refused with a
+  reason in the preview, without showing the file's text, and their line stays
+  as written. All of it is in the one Bring in preview and is written only
+  after the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2314,7 +2329,14 @@ and wait for evidence that people need them.
   `read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document`,
   `proposal_sends_read_when_needed_adds_and_removals_as_typed_edits`,
   `credential_refusal_names_a_read_when_needed_rule_without_echoing_text`,
-  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`, and
+  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`,
+  `ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items`,
+  `ux_skill_29_import_flags_a_missing_pointed_file_and_keeps_its_line`,
+  `ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason`,
+  `ux_skill_29_import_leaves_no_home_path_in_item_text`,
+  `ux_skill_29_import_follows_pointed_files_one_level_deep`,
+  `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
+  `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
   `SectionListPage.test.tsx`.
 - **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then

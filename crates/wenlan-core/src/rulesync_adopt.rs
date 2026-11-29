@@ -23,8 +23,11 @@ use crate::rulesync_personal_files::{
 };
 use crate::skill_locations::AGENT_SKILLS_DIR;
 
+#[path = "rulesync_pointed_files.rs"]
+mod pointed_files;
 #[path = "rulesync_skill_origin.rs"]
 mod skill_origin;
+pub use pointed_files::SCRUBBED_HOME_PATH;
 pub(crate) use skill_origin::checkout_update;
 pub(crate) use skill_origin::git_repository_name;
 
@@ -133,8 +136,11 @@ pub struct Adoption {
     pub settings: crate::rulesync_settings::personal::Adoption,
     /// Existing skill locations that will stay in place outside delivery.
     pub skipped: BTreeMap<PathBuf, AdoptionSkip>,
-    /// Rule sources that stay in place outside delivery.
+    /// Rule sources that stay in place outside delivery, and pointed files
+    /// whose pointing line stays as written.
     pub skipped_rules: BTreeMap<PathBuf, AdoptionSkip>,
+    /// Pointed files brought in as read-when-needed items, by item name.
+    pub read_when_needed: BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
     pub credentials: CredentialLocations,
     pub skipped_tools: Vec<String>,
     #[serde(skip)]
@@ -389,6 +395,7 @@ fn discover_using(
         skipped_rules,
         claude_imported_rules,
         imported_rule_paths,
+        read_when_needed,
     ) = discover_rules(
         &home,
         targets,
@@ -446,6 +453,7 @@ fn discover_using(
         settings: Default::default(),
         skipped,
         skipped_rules,
+        read_when_needed,
         credentials,
         skipped_tools: Vec::new(),
         skipped_tool_codes: Default::default(),
@@ -1190,6 +1198,7 @@ type RuleDiscovery = (
     BTreeMap<PathBuf, AdoptionSkip>,
     Option<BTreeSet<String>>,
     BTreeSet<PathBuf>,
+    BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
 );
 
 struct RuleInput<'a> {
@@ -1349,7 +1358,14 @@ fn discover_rules(
             candidates.insert(path, text);
         }
     }
-    let shared = saved_shared.map_or_else(
+    let shared_source = (candidates.len() == 1)
+        .then(|| candidates.keys().next().map(|path| (*path).clone()))
+        .flatten();
+    let tool_files: BTreeMap<String, PathBuf> = inputs
+        .iter()
+        .map(|input| (input.tool.to_owned(), input.path.to_owned()))
+        .collect();
+    let mut shared = saved_shared.map_or_else(
         || {
             if candidates.len() == 1 {
                 candidates.into_values().next().unwrap().clone()
@@ -1413,6 +1429,37 @@ fn discover_rules(
             });
         previous.insert((input.tool, input.path), before);
     }
+    let mut read_when_needed = BTreeMap::new();
+    if saved_shared.is_none() {
+        // A first import brings pointed files in; adding a tool later keeps
+        // its lines as written.
+        let folders = tool_files
+            .values()
+            .chain(&referenced)
+            .chain(shared_source.as_ref())
+            .filter_map(|path| path.parent().map(Path::to_path_buf));
+        let excluded = tool_files
+            .values()
+            .chain(&referenced)
+            .cloned()
+            .chain(
+                targets
+                    .iter()
+                    .filter_map(|target| target.skills_path.clone()),
+            )
+            .chain([PathBuf::from(AGENT_SKILLS_DIR)]);
+        let mut pointed = pointed_files::PointedFiles::new(home, folders, excluded);
+        if let Some(source) = &shared_source {
+            shared = pointed.follow(source, &shared, None);
+        }
+        for (tool, overlay) in &mut overlays {
+            if let Some(source) = tool_files.get(tool) {
+                *overlay = pointed.follow(source, overlay, Some(tool));
+            }
+        }
+        skipped_rules.extend(std::mem::take(&mut pointed.skipped));
+        read_when_needed = pointed.items;
+    }
     for path in credentials.keys() {
         skipped_rules
             .entry(path.clone())
@@ -1438,6 +1485,7 @@ fn discover_rules(
         skipped_rules,
         claude_imported_rules,
         referenced,
+        read_when_needed,
     ))
 }
 
