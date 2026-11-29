@@ -1127,6 +1127,36 @@ mod catalog_tests {
         assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "claude", "show"]).is_ok());
         assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "codex", "show"]).is_ok());
         assert!(Cli::try_parse_from(["wenlan", "rules", "history", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "read-when-needed", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose",
+            "--file",
+            "x.md"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "remove"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose"
+        ])
+        .is_err());
         assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages"]).is_ok());
         assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages", "--yes"]).is_err());
     }

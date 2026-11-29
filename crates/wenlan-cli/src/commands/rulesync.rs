@@ -43,6 +43,11 @@ pub enum PersonalRulesCmd {
         #[command(subcommand)]
         command: PersonalRulesAction,
     },
+    /// Long rules the AI reads only when their `When:` applies.
+    ReadWhenNeeded {
+        #[command(subcommand)]
+        command: ReadWhenNeededCmd,
+    },
     /// Browse and restore confirmed personal rule versions.
     History {
         #[command(subcommand)]
@@ -51,14 +56,46 @@ pub enum PersonalRulesCmd {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ReadWhenNeededCmd {
+    /// List the rules: name, when, tools and where the text is delivered.
+    List,
+    /// One rule by name.
+    Item {
+        /// Lowercase letters, digits and dashes, for example `pr-proof`.
+        name: String,
+        #[command(subcommand)]
+        command: ReadWhenNeededAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReadWhenNeededAction {
+    /// Show the rule as a `When:` line, optional `Only:` line and text.
+    Show,
+    /// Propose adding or replacing the rule from a UTF-8 file in that shape.
+    Propose {
+        #[arg(long, value_name = "FILE")]
+        file: String,
+    },
+    /// Propose deleting the rule.
+    Remove,
+    /// Review a fresh copy of the full plan and apply it after typing `yes`.
+    Apply {
+        /// Plan ID printed by a propose command.
+        plan_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum PersonalRulesAction {
     /// Show the complete current text for this layer.
     Show,
     /// Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer;
-    /// LAYER is `shared` or `tool:NAME`. Every layer must be named explicitly.
+    /// LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer
+    /// must be named explicitly.
     Propose {
-        /// Explicit layer and UTF-8 text file, e.g. `shared=rules.md` or
-        /// `tool:claude=claude.md`. Repeat to make one multi-layer plan.
+        /// Explicit layer and UTF-8 text file, e.g. `shared=rules.md`,
+        /// `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
         #[arg(long = "edit", required = true, value_name = "LAYER=FILE")]
         edits: Vec<String>,
     },
@@ -125,10 +162,79 @@ pub async fn run_personal_rules(
             )
             .await
         }
+        PersonalRulesCmd::ReadWhenNeeded { command } => {
+            run_read_when_needed(&client, command, has_ai_identity).await
+        }
         PersonalRulesCmd::History { command } => {
             run_personal_history(&client, command, has_ai_identity).await
         }
     }
+}
+
+async fn run_read_when_needed(
+    client: &WenlanClient,
+    command: &ReadWhenNeededCmd,
+    has_ai_identity: bool,
+) -> Result<()> {
+    use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+    let ReadWhenNeededCmd::Item { name, command } = command else {
+        let overview = client.personal_rules_overview().await?;
+        print!("{}", read_when_needed_list(&overview.read_when_needed));
+        return Ok(());
+    };
+    let layer = PersonalRuleLayer::ReadWhenNeeded { name: name.clone() };
+    let action = match command {
+        ReadWhenNeededAction::Show => PersonalRulesAction::Show,
+        ReadWhenNeededAction::Apply { plan_id } => PersonalRulesAction::Apply {
+            plan_id: plan_id.clone(),
+        },
+        ReadWhenNeededAction::Propose { .. } | ReadWhenNeededAction::Remove => {
+            let edit = match command {
+                ReadWhenNeededAction::Propose { file } => PersonalRuleEdit {
+                    layer,
+                    text: std::fs::read_to_string(file)
+                        .with_context(|| format!("reading personal rule text from {file}"))?,
+                    remove: false,
+                },
+                _ => PersonalRuleEdit {
+                    layer,
+                    text: String::new(),
+                    remove: true,
+                },
+            };
+            let plan = client
+                .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
+                    edits: vec![edit],
+                })
+                .await?;
+            println!("{}", personal_rule_plan(&plan));
+            return Ok(());
+        }
+    };
+    run_personal_layer(client, &action, layer, has_ai_identity).await
+}
+
+fn read_when_needed_list(
+    items: &[wenlan_types::personal_rules::PersonalRuleReadWhenNeeded],
+) -> String {
+    if items.is_empty() {
+        return "No read-when-needed rules yet.\n".into();
+    }
+    let mut output = String::new();
+    for item in items {
+        let tools = if item.only.is_empty() {
+            "all tools".to_owned()
+        } else {
+            item.only.join(", ")
+        };
+        output.push_str(&format!(
+            "{}: {} ({tools})\n  {}\n",
+            printable(&item.name),
+            printable(&item.when),
+            printable(&item.path)
+        ));
+    }
+    output
 }
 
 async fn run_personal_layer(
@@ -419,8 +525,11 @@ fn read_personal_rule_edits(
             } else if let Some(tool) = layer_name.strip_prefix("tool:") {
                 ensure!(!tool.trim().is_empty(), "name a tool after `tool:` in --edit");
                 PersonalRuleLayer::Tool { tool: tool.to_owned() }
+            } else if let Some(name) = layer_name.strip_prefix("read-when-needed:") {
+                ensure!(!name.trim().is_empty(), "name the rule after `read-when-needed:` in --edit");
+                PersonalRuleLayer::ReadWhenNeeded { name: name.to_owned() }
             } else {
-                bail!("unknown rule layer `{layer_name}`; use `shared` or `tool:NAME`");
+                bail!("unknown rule layer `{layer_name}`; use `shared`, `tool:NAME` or `read-when-needed:NAME`");
             };
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("reading personal rule text from {path}"))?;
@@ -2158,6 +2267,38 @@ mod tests {
             PersonalRuleLayer::Tool { tool } if tool == "claude"
         ));
         assert_eq!(edits[1].text, "Claude only.\n");
+    }
+
+    #[test]
+    fn personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = dir.path().join("pr-proof.md");
+        std::fs::write(&rule, "When: Before a PR\n\nShow it.\n").unwrap();
+        let edits =
+            read_personal_rule_edits(&[format!("read-when-needed:pr-proof={}", rule.display())])
+                .unwrap();
+        assert!(matches!(
+            &edits[0].layer,
+            PersonalRuleLayer::ReadWhenNeeded { name } if name == "pr-proof"
+        ));
+        assert!(!edits[0].remove);
+        assert!(read_personal_rule_edits(&["read-when-needed:=x.md".into()]).is_err());
+        let items = [wenlan_types::personal_rules::PersonalRuleReadWhenNeeded {
+            name: "pr-proof".into(),
+            when: "Before a PR".into(),
+            only: vec!["codexcli".into()],
+            path: "/h/.wenlan/rules/pr-proof.md".into(),
+        }];
+        let listed = read_when_needed_list(&items);
+        assert!(
+            listed.contains("pr-proof: Before a PR (codexcli)"),
+            "{listed}"
+        );
+        assert!(listed.contains("/h/.wenlan/rules/pr-proof.md"));
+        assert_eq!(
+            read_when_needed_list(&[]),
+            "No read-when-needed rules yet.\n"
+        );
     }
 
     #[test]

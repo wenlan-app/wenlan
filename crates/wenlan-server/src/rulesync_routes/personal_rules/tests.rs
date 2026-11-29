@@ -2298,3 +2298,151 @@ fn read_when_needed_is_not_offered_to_a_team_share() {
         );
     }
 }
+
+fn delivered_body(fixture: &Fixture) -> PathBuf {
+    apply(
+        fixture,
+        &propose(fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    body_file(fixture, "pr-proof")
+}
+
+fn body_card(fixture: &Fixture, body: &Path) -> wenlan_types::rulesync::PullbackCard {
+    let report = fixture.sync_with("");
+    super::super::tests::pullback_file(
+        &report,
+        &body
+            .strip_prefix(&fixture.setup.home)
+            .unwrap()
+            .display()
+            .to_string(),
+    )
+}
+
+#[test]
+fn an_edited_body_file_waits_for_the_person_and_accepting_stores_it() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    // Edited without the managed header: still a proposal, never overwritten.
+    std::fs::write(&body, "Show the evidence and the diff.\n").unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(
+        card.diff.contains("+Show the evidence and the diff."),
+        "{card:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "Show the evidence and the diff.\n"
+    );
+    let again = fixture.sync_with("");
+    assert_eq!(again.proposals.len(), 1, "{again:?}");
+
+    let accepted = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
+    assert!(accepted.blocked.is_empty(), "{accepted:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence and the diff.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence and the diff.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.written.is_empty() && settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn declining_an_edited_body_file_puts_wenlans_text_back() {
+    use super::super::tests::review_file;
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    let delivered = std::fs::read_to_string(&body).unwrap();
+    std::fs::write(&body, format!("{delivered}Sneaky extra line.\n")).unwrap();
+    let card = body_card(&fixture, &body);
+    assert!(std::fs::read_to_string(&body).unwrap().contains("Sneaky"));
+
+    let declined = review_file(&fixture, &card, PullbackAction::Revert, None).unwrap();
+    assert!(declined.blocked.is_empty(), "{declined:?}");
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), delivered);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the evidence.\n"
+    );
+    let settled = fixture.sync_with("");
+    assert!(
+        settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn an_edited_body_file_is_refused_new_text_but_other_items_still_deliver() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::write(&body, "Hand edit.\n").unwrap();
+    // Wenlan's text for the item changes while the edit is unsettled, and a
+    // second item arrives.
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .read_when_needed
+        .get_mut("pr-proof")
+        .unwrap()
+        .body = "Wenlan's newer text.\n".into();
+    manifest.master.read_when_needed.insert(
+        "release-notes".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+            "When: Before a release\n\nWrite the notes.\n",
+        )
+        .unwrap(),
+    );
+    {
+        let _lock = fixture.setup.lock().unwrap();
+        fixture.setup.save(&manifest).unwrap();
+    }
+    let report = fixture.sync_with("");
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|line| line.contains("pr-proof.md") && line.contains("newer text")),
+        "{report:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Hand edit.\n");
+    assert!(body_file(&fixture, "release-notes").exists());
+    let pointer = pointer_line(&fixture, "release-notes", "Before a release");
+    for path in [CLAUDE, CODEX] {
+        assert!(fixture.text(path).contains(&pointer), "{path}");
+    }
+}
+
+#[test]
+fn a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file() {
+    let fixture = adopted_fixture();
+    let body = delivered_body(&fixture);
+    std::fs::remove_file(&body).unwrap();
+    for _ in 0..2 {
+        let report = fixture.sync_with("");
+        assert!(
+            report
+                .blocked
+                .iter()
+                .any(|line| line.contains("pr-proof.md") && line.contains("deleted")),
+            "{report:?}"
+        );
+        assert!(!body.exists());
+    }
+}

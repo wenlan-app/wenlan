@@ -532,7 +532,7 @@ impl Setup {
         let mut bodies = read_when_needed::Bodies::default();
         if !items_changed.is_empty() {
             bodies = read_when_needed::plan(&root, manifest, &next_master, Some(&items_changed))?;
-            blocked.extend(bodies.refused.iter().map(|(_, reason)| reason.clone()));
+            blocked.extend(bodies.refused.iter().map(|(_, reason, _)| reason.clone()));
         }
         let tool_operations = std::mem::take(&mut operations);
         operations = with_missing_parents(&root, bodies.writes, None)?;
@@ -666,9 +666,9 @@ fn server_error(error: anyhow::Error) -> ServerError {
         error.downcast_ref::<wenlan_core::rulesync_rule_plan::PersonalRuleCredential>()
     {
         let layer = match &credential.layer {
-            PersonalRuleLayer::Shared => "shared",
-            PersonalRuleLayer::Tool { tool } => tool.as_str(),
-            PersonalRuleLayer::ReadWhenNeeded { name } => name.as_str(),
+            PersonalRuleLayer::Shared => "shared".to_owned(),
+            PersonalRuleLayer::Tool { tool } => tool.clone(),
+            PersonalRuleLayer::ReadWhenNeeded { name } => format!("read-when-needed:{name}"),
         };
         return ServerError::Conflict(format!(
             "personal_rule_credential: layer={layer} line={}",

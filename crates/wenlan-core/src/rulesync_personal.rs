@@ -1728,6 +1728,21 @@ pub fn read_when_needed_file(body: &str) -> String {
     format!("{READ_WHEN_NEEDED_HEADER}\n\n{body}")
 }
 
+/// The rule text of a delivered file, as edited by hand: the managed marker
+/// is optional, and the text keeps the stored shape (one trailing newline).
+pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
+    let file = file.replace("\r\n", "\n");
+    let body = file.strip_prefix(READ_WHEN_NEEDED_HEADER).unwrap_or(&file);
+    let body = body.trim_start_matches('\n').trim_end();
+    ensure!(!body.is_empty(), "The edited file has no rule text.");
+    let body = format!("{body}\n");
+    ensure!(
+        body.len() <= READ_WHEN_NEEDED_BODY_MAX,
+        "The rule text is longer than 64 KiB."
+    );
+    Ok(body)
+}
+
 /// One pointer line: trigger first, then the absolute path as written.
 pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
     format!("- {when}, read {}", path.display())

@@ -386,9 +386,10 @@ const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] =
 /// `list_entities` and `read_entity`, then the exact-source read description, then by `theme`'s,
 /// then by `keep_original`'s, then by `set_page_space`'s, then by `restore_page_version`'s (347), then by the two page-look tools,
 /// then by `list_skills`'s (322) and `search_skills`'s (399),
-/// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196).
+/// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
+/// then by the read-when-needed layer in the two personal-rules tools (268).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 23225;
+const DESCRIPTION_BUDGET_CHARS: usize = 23493;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -8312,7 +8313,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared or tool layer; ask if unspecified. Local stdio only.",
+        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -8328,7 +8329,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared or tool layer; ask if unspecified. Nothing changes until the person types yes in `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move. No MCP apply.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Nothing changes until the person types yes in `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move. No MCP apply.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,

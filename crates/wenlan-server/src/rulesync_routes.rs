@@ -28,9 +28,10 @@ use wenlan_core::rulesync_personal::{
     additional_personal_files, additional_targets, adoption_plan, adoption_token, adoption_tool,
     check_delivery_paths, check_read_when_needed_name, check_skill_frontmatter, describe_change,
     discover_adoption, fingerprint, line_changes, merge_rule_text, personal_target,
-    read_when_needed_file, read_when_needed_path, stage_adopted_skill, system_home,
-    verify_adoption_token, write_root_rule, DeliveryWorktrees, GlobalOutput, LineChange, LocalText,
-    PersonalMaster, PersonalTarget, ReadWhenNeeded, PERSONAL_TARGETS,
+    read_when_needed_body_from_file, read_when_needed_file, read_when_needed_path,
+    stage_adopted_skill, system_home, verify_adoption_token, write_root_rule, DeliveryWorktrees,
+    GlobalOutput, LineChange, LocalText, PersonalMaster, PersonalTarget, ReadWhenNeeded,
+    PERSONAL_TARGETS,
 };
 use wenlan_core::rulesync_personal_files::{location_of, PersonalFeature};
 use wenlan_core::rulesync_renderer::{self, RenderSession};
@@ -5128,6 +5129,16 @@ impl Setup {
             .find(|card| card.wire.id == request.id)
             .with_context(|| format!("the proposal is no longer current. Run `{SYNC_COMMAND}`"))?;
         let action = rule_answer(card.wire.kind, action)?;
+        if let Some(path) = card.paths.iter().find(|path| {
+            matches!(
+                manifest.delivered.get(*path).map(|delivery| &delivery.kind),
+                Some(Kind::ReadWhenNeeded { .. })
+            )
+        }) {
+            let path = path.clone();
+            self.review_read_when_needed(&root, &mut manifest, before_review, &path, action)?;
+            return sync(&root, &mut manifest);
+        }
         let path = card.review_path(request)?;
         let reviewed = || {
             drafts
@@ -6361,8 +6372,15 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         .map(|(path, reason)| (path.clone(), (Code::RecoveryNeeded, reason.clone())))
         .collect();
     let mut worktrees = DeliveryWorktrees::new(home)?;
+    let mut body_cards = Vec::new();
     for (path, delivery) in manifest.active_deliveries() {
         if blocked.contains_key(path) {
+            continue;
+        }
+        if let Kind::ReadWhenNeeded { name } = &delivery.kind {
+            if let Some(card) = read_when_needed::edit_card(root, manifest, path, name, delivery)? {
+                body_cards.push(card);
+            }
             continue;
         }
         if !matches!(delivery.kind, Kind::Rule { .. } | Kind::PersonalFile) {
@@ -6427,7 +6445,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
             }
         }
     }
-    let mut cards = Vec::new();
+    let mut cards = body_cards;
     for group in group_drafts(&drafts) {
         if !needs_conflict_card(&drafts, &group) {
             continue;
@@ -9315,7 +9333,7 @@ mod tests {
         personal_targets_round_trip(Some(&binary));
     }
 
-    fn pullback_file(report: &RulesSyncReport, path: &str) -> PullbackCard {
+    pub(super) fn pullback_file(report: &RulesSyncReport, path: &str) -> PullbackCard {
         report
             .proposals
             .iter()
@@ -9328,7 +9346,7 @@ mod tests {
             .clone()
     }
 
-    fn review_file(
+    pub(super) fn review_file(
         f: &Fixture,
         card: &PullbackCard,
         action: PullbackAction,
