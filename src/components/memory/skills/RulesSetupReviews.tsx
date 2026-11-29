@@ -198,6 +198,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
       : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {plan.base_changed && <p>{t("rulesSetup.baseChanged", { agent: toolDisplayName(plan.proposer ?? "") })}</p>}
+    {plan.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
     {!move && reach > 0 && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: reach })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
     {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} />)}
@@ -355,6 +356,7 @@ function OtherReviewCard({ item, toolName, busy, onChoice }: {
       {item.kind === "skill_update" && item.update.status.state === "available" && <><p>{item.update.status.revision}</p><p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
       {proposal?.origin.kind === "agent" && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
+      {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
       {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}
       {proposal?.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
         : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}

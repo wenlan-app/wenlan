@@ -2497,6 +2497,7 @@ mod tests {
             page_merge: None,
             removes_heading: true,
             base_changed: false,
+            base_conflict: false,
         };
         assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
         let listed = review_for_a_person(&RulesReviewList {

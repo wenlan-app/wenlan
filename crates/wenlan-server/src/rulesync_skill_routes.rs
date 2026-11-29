@@ -198,20 +198,67 @@ pub(crate) fn skill_proposal_ids(data: &Path) -> Result<BTreeSet<String>> {
 /// current files, or `None` for a new skill.
 pub(crate) struct WebSkillBase<'a> {
     pub files: Option<&'a SkillFiles>,
+    root: &'a FileRoot,
 }
 
-/// File a web app's whole `SKILL.md` as an agent card for the person.
-/// `check` sees the saved skill's current files and returns whether the
-/// app's base version is stale, or refuses; nothing is written on an error.
-/// Returns the card id.
+/// Bounds on looking for an earlier `SKILL.md` among the kept bytes.
+const MAX_EARLIER_BLOBS: usize = 4096;
+const MAX_EARLIER_SKILL_MD_BYTES: usize = 1024 * 1024;
+
+impl WebSkillBase<'_> {
+    /// An earlier `SKILL.md` of this saved skill: the kept bytes that, put
+    /// in place of today's `SKILL.md` beside today's other files, make files
+    /// `matches` accepts. The store keeps the bytes of every copy it saved
+    /// under their hash, so an earlier version whose other files are
+    /// today's is found here. `None` when no kept bytes match.
+    pub(crate) fn earlier_skill_md(
+        &self,
+        matches: impl Fn(&SkillFiles) -> bool,
+    ) -> Option<Vec<u8>> {
+        let files = self.files?;
+        let blobs = self.root.children(Path::new(SKILL_BLOBS)).ok()?;
+        if blobs.len() > MAX_EARLIER_BLOBS {
+            return None;
+        }
+        let skill_md = PathBuf::from("SKILL.md");
+        let mut candidate = files.clone();
+        for blob in blobs {
+            let Ok(Snapshot::File { bytes, .. }) = self.root.read_private(&blob, None) else {
+                continue;
+            };
+            if bytes.len() > MAX_EARLIER_SKILL_MD_BYTES || std::str::from_utf8(&bytes).is_err() {
+                continue;
+            }
+            candidate.insert(skill_md.clone(), bytes);
+            if matches(&candidate) {
+                return candidate.remove(&skill_md);
+            }
+        }
+        None
+    }
+}
+
+/// What `check` decided for a web skill suggestion.
+pub(crate) struct WebSkillCheck {
+    /// The `SKILL.md` the card proposes.
+    pub skill_md: Vec<u8>,
+    /// The skill changed after the version the app read.
+    pub base_changed: bool,
+    /// The app's edit and the skill's newer lines touch the same lines.
+    pub base_conflict: bool,
+}
+
+/// File a web app's `SKILL.md` as an agent card for the person. `check`
+/// sees the saved skill's current files and returns the `SKILL.md` to
+/// propose and whether the app's base version is stale, or refuses; nothing
+/// is written on an error. Returns the card id.
 pub(crate) fn propose_web_skill(
     setup: &Setup,
     registry_root: &Path,
     adopted: &BTreeSet<String>,
     name: &str,
-    skill_md: Vec<u8>,
     app: &str,
-    check: impl FnOnce(WebSkillBase<'_>) -> Result<bool>,
+    check: impl FnOnce(WebSkillBase<'_>) -> Result<WebSkillCheck>,
 ) -> Result<String> {
     use crate::rulesync_routes::web_suggestions::WebRefusal;
     let _lock = setup.lock()?;
@@ -223,7 +270,7 @@ pub(crate) fn propose_web_skill(
         return Err(WebRefusal::REVIEW_INTERRUPTED.into());
     }
     let skill_path = PathBuf::from("SKILL.md");
-    let (scope, files, base_changed) = match store.state.kept.get(name) {
+    let (scope, files, checked) = match store.state.kept.get(name) {
         Some(variants) => {
             let (scope, current) = match (&variants.shared, variants.tools.len()) {
                 (Some(files), _) => (SavedSkillScope::Shared, files),
@@ -233,21 +280,25 @@ pub(crate) fn propose_web_skill(
                 }
                 _ => return Err(WebRefusal::SCOPE.into()),
             };
-            let base_changed = check(WebSkillBase {
+            let checked = check(WebSkillBase {
                 files: Some(current),
+                root: &store.root,
             })?;
             // Keep the saved skill's other files: the app sends only SKILL.md,
             // and accepting the card replaces the whole saved copy.
             let mut files = current.clone();
-            files.insert(skill_path, skill_md);
-            (scope, files, base_changed)
+            files.insert(skill_path, checked.skill_md.clone());
+            (scope, files, checked)
         }
         None => {
-            let base_changed = check(WebSkillBase { files: None })?;
+            let checked = check(WebSkillBase {
+                files: None,
+                root: &store.root,
+            })?;
             (
                 SavedSkillScope::Shared,
-                BTreeMap::from([(skill_path, skill_md)]),
-                base_changed,
+                BTreeMap::from([(skill_path, checked.skill_md.clone())]),
+                checked,
             )
         }
     };
@@ -259,7 +310,10 @@ pub(crate) fn propose_web_skill(
             agent: app.to_owned(),
             files,
         },
-        web: Some(WebDraft { base_changed }),
+        web: Some(WebDraft {
+            base_changed: checked.base_changed,
+            base_conflict: checked.base_conflict,
+        }),
     };
     let proposal = store.state.propose_agent(draft)?;
     store.save()?;
@@ -690,6 +744,9 @@ struct Draft<Content = Vec<u8>> {
 struct WebDraft {
     /// The skill changed after the version the app read.
     base_changed: bool,
+    /// The app's edit and the skill's newer lines touch the same lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    base_conflict: bool,
 }
 
 impl Draft {
@@ -757,6 +814,7 @@ impl Draft {
             files,
             changes,
             base_changed: self.web.is_some_and(|web| web.base_changed),
+            base_conflict: self.web.is_some_and(|web| web.base_conflict),
             reaches_tools: Vec::new(),
         })
     }

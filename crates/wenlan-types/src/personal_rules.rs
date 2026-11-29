@@ -127,6 +127,13 @@ pub struct WebSuggestResponse {
     pub card_id: String,
     /// The thing changed after `base_version` was read.
     pub base_changed: bool,
+    /// Wenlan's newer lines and the app's edit touch the same lines, so the
+    /// card proposes the app's text as sent and says it replaces Wenlan's
+    /// newer lines. When false and `base_changed`, the card keeps Wenlan's
+    /// newer lines and adds only the app's edit, if Wenlan still had the
+    /// text the app read.
+    #[serde(default)]
+    pub base_conflict: bool,
     /// The same suggestion was already waiting; nothing new was created.
     pub duplicate: bool,
 }
@@ -214,6 +221,10 @@ pub struct PersonalRulePlan {
     /// The rules changed after the version the proposer read.
     #[serde(default)]
     pub base_changed: bool,
+    /// The proposer's edit and the newer rules touch the same lines, so
+    /// applying replaces the newer lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub base_conflict: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

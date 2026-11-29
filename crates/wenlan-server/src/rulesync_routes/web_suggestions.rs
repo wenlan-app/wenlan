@@ -76,6 +76,7 @@ impl WebRefusal {
     );
     const EMPTY: Self = Self("The suggestion is empty.");
     const UNCHANGED: Self = Self("This is the same as Wenlan's current text.");
+    const ALREADY_THERE: Self = Self("Wenlan's current text already has this change.");
     const TOO_LARGE: Self = Self("The suggestion is larger than 32 KiB.");
     const CREDENTIAL: Self = Self("The suggestion holds text that looks like a key or password.");
     const BUILTIN: Self = Self("wenlan-sync is built into Wenlan and cannot be changed.");
@@ -113,6 +114,8 @@ struct Record {
     base_version: String,
     card_id: String,
     base_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    base_conflict: bool,
     /// Earlier changes to this item the person declined, newest last, so a
     /// later suggestion cannot bring one back. At most `MAX_DECLINED`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -499,8 +502,38 @@ pub(super) struct Inputs<'a> {
 
 /// A checked suggestion, ready to become a card.
 enum Checked {
-    Rules { text: String, base_changed: bool },
-    Skill { name: String, skill_md: String },
+    Rules {
+        text: String,
+        base_changed: bool,
+        base_conflict: bool,
+    },
+    Skill {
+        name: String,
+        skill_md: String,
+    },
+}
+
+/// A suggestion made against an older version, put against today's text.
+#[derive(Debug, PartialEq, Eq)]
+enum Rebased {
+    /// Wenlan no longer has the text the app read: the app's text as sent.
+    AsSent,
+    /// The app's edits laid onto today's text; Wenlan's newer lines stay.
+    Merged(String),
+    /// The app's edits and Wenlan's newer lines touch the same lines.
+    Overlap,
+}
+
+/// A line-by-line three-way merge of the app's text (`theirs`) onto
+/// today's text (`ours`), from the text the app read (`base`).
+fn rebase(base: Option<&str>, ours: &str, theirs: &str) -> Rebased {
+    let Some(base) = base else {
+        return Rebased::AsSent;
+    };
+    match wenlan_core::shared_space::merge::merge3(&normalized(base), &normalized(ours), theirs) {
+        Some(merged) => Rebased::Merged(normalized(&merged)),
+        None => Rebased::Overlap,
+    }
 }
 
 fn check_rules(setup: &Setup, block: &str, base_version: &str) -> Result<(String, Checked)> {
@@ -512,14 +545,31 @@ fn check_rules(setup: &Setup, block: &str, base_version: &str) -> Result<(String
         return Err(WebRefusal::EMPTY.into());
     }
     let (current, version) = super::personal_rules::shared_rules_now(setup)?;
-    if normalized(&current) == text {
+    let current = normalized(&current);
+    if current == text {
         return Err(WebRefusal::UNCHANGED.into());
     }
+    let base_changed = base_version != version;
+    let base = if base_changed {
+        super::personal_rules::shared_rules_at(setup, base_version)?
+    } else {
+        None
+    };
+    let hash = content_hash(&text);
+    let (text, base_conflict) = match rebase(base.as_deref(), &current, &text) {
+        Rebased::Merged(merged) if merged == current => {
+            return Err(WebRefusal::ALREADY_THERE.into());
+        }
+        Rebased::Merged(merged) if merged.len() <= MAX_CONTENT_BYTES => (merged, false),
+        Rebased::Merged(_) | Rebased::Overlap => (text, true),
+        Rebased::AsSent => (text, false),
+    };
     Ok((
-        content_hash(&text),
+        hash,
         Checked::Rules {
             text,
-            base_changed: base_version != version,
+            base_changed,
+            base_conflict,
         },
     ))
 }
@@ -535,11 +585,27 @@ fn check_skill(name: &str, skill_md: &str) -> Result<(String, Checked)> {
         return Err(WebRefusal::TOO_LARGE.into());
     }
     let text = normalized(skill_md);
+    check_skill_text(name, &text)?;
+    Ok((
+        content_hash(&text),
+        Checked::Skill {
+            name: name.to_owned(),
+            skill_md: text,
+        },
+    ))
+}
+
+/// What a `SKILL.md` a card proposes must hold, whether the app wrote it
+/// or Wenlan merged it.
+fn check_skill_text(name: &str, text: &str) -> Result<(), WebRefusal> {
+    if text.len() > MAX_CONTENT_BYTES {
+        return Err(WebRefusal::TOO_LARGE);
+    }
     if text.is_empty() {
-        return Err(WebRefusal::EMPTY.into());
+        return Err(WebRefusal::EMPTY);
     }
     if contains_credential_bytes(text.as_bytes()) {
-        return Err(WebRefusal::CREDENTIAL.into());
+        return Err(WebRefusal::CREDENTIAL);
     }
     let shown = [SkillFile {
         path: "SKILL.md".into(),
@@ -550,24 +616,81 @@ fn check_skill(name: &str, skill_md: &str) -> Result<(String, Checked)> {
     if skill_registry::hidden_from_the_person(&shown).is_some()
         || text.chars().any(skill_registry::is_invisible)
     {
-        return Err(WebRefusal::HIDDEN.into());
+        return Err(WebRefusal::HIDDEN);
     }
     if skill_registry::is_runnable("SKILL.md", text.as_bytes()) {
-        return Err(WebRefusal::RUNNABLE.into());
+        return Err(WebRefusal::RUNNABLE);
     }
-    let named = skill_registry::front_matter_field(&text, "name");
-    let described = skill_registry::front_matter_field(&text, "description")
+    let named = skill_registry::front_matter_field(text, "name");
+    let described = skill_registry::front_matter_field(text, "description")
         .is_some_and(|line| !line.is_empty() && !line.contains(['\n', '\r']));
     if named.as_deref() != Some(name) || !described {
-        return Err(WebRefusal::FRONT_MATTER.into());
+        return Err(WebRefusal::FRONT_MATTER);
     }
-    Ok((
-        content_hash(&text),
-        Checked::Skill {
-            name: name.to_owned(),
-            skill_md: text,
-        },
-    ))
+    Ok(())
+}
+
+/// What a `SKILL.md` may run, measured against the saved one: no new
+/// program file and no new command.
+fn check_skill_code(saved_md: &str, text: &str) -> Result<(), WebRefusal> {
+    if !executable_references(text).is_subset(&executable_references(saved_md)) {
+        return Err(WebRefusal::NEW_SCRIPT);
+    }
+    if !runnable_code(text).is_subset(&runnable_code(saved_md)) {
+        return Err(WebRefusal::NEW_CODE);
+    }
+    Ok(())
+}
+
+/// Check a skill suggestion against the saved skill, and put an edit made
+/// against an older version onto today's `SKILL.md` when Wenlan still has
+/// the text the app read and the edits do not touch the same lines.
+fn check_skill_against(
+    name: &str,
+    skill_md: &str,
+    base_version: &str,
+    base: &crate::rulesync_registry::WebSkillBase<'_>,
+) -> Result<crate::rulesync_registry::WebSkillCheck> {
+    let current_md = base
+        .files
+        .and_then(|files| files.get(Path::new("SKILL.md")))
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    let saved_md = current_md.as_deref().unwrap_or("");
+    if current_md.is_some() && normalized(saved_md) == skill_md {
+        return Err(WebRefusal::UNCHANGED.into());
+    }
+    let base_changed = match base.files {
+        Some(files) => base_version != super::held_skills::files_version(files),
+        None => !base_version.is_empty(),
+    };
+    let earlier = if base_changed && !base_version.is_empty() {
+        base.earlier_skill_md(|files| super::held_skills::files_version(files) == base_version)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        None
+    };
+    let ours = normalized(saved_md);
+    let rebased = rebase(earlier.as_deref(), &ours, skill_md);
+    if let Rebased::Merged(merged) = &rebased {
+        if *merged == ours {
+            return Err(WebRefusal::ALREADY_THERE.into());
+        }
+        // What the card proposes passes every check, whichever side its
+        // lines came from.
+        if check_skill_text(name, merged).is_ok() && check_skill_code(saved_md, merged).is_ok() {
+            return Ok(crate::rulesync_registry::WebSkillCheck {
+                skill_md: merged.clone().into_bytes(),
+                base_changed,
+                base_conflict: false,
+            });
+        }
+    }
+    check_skill_code(saved_md, skill_md)?;
+    Ok(crate::rulesync_registry::WebSkillCheck {
+        skill_md: skill_md.as_bytes().to_vec(),
+        base_changed,
+        base_conflict: rebased != Rebased::AsSent,
+    })
 }
 
 /// Check a suggestion and file it as a card for the person. Nothing is
@@ -613,6 +736,7 @@ pub(super) fn suggest_on(
                     status: existing.status,
                     card_id: existing.card_id.clone(),
                     base_changed: existing.base_changed,
+                    base_conflict: existing.base_conflict,
                     duplicate: true,
                 });
             }
@@ -629,68 +753,60 @@ pub(super) fn suggest_on(
         return Err(WebRefusal::TOO_MANY.into());
     }
 
-    let (card_id, base_changed, discard): (String, bool, DiscardCard) = match checked {
-        Checked::Rules { text, base_changed } => {
-            let plan = super::personal_rules::web_rule_plan(
-                setup,
+    let (card_id, base_changed, base_conflict, discard): (String, bool, bool, DiscardCard) =
+        match checked {
+            Checked::Rules {
                 text,
-                app.to_owned(),
                 base_changed,
-                inputs.generated,
-                &inputs.render,
-            )?;
-            (plan.id, base_changed, super::personal_rules::discard_plan)
-        }
-        Checked::Skill { name, skill_md } => {
-            let adopted = setup.adopted_skill_names()?;
-            let mut base_changed = false;
-            let id = crate::rulesync_registry::propose_web_skill(
-                setup,
-                inputs.registry_root,
-                &adopted,
-                &name,
-                skill_md.clone().into_bytes(),
-                app,
-                |base| {
-                    let current_md = base
-                        .files
-                        .and_then(|files| files.get(Path::new("SKILL.md")))
-                        .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-                    if let Some(current_md) = &current_md {
-                        if normalized(current_md) == skill_md {
-                            return Err(WebRefusal::UNCHANGED.into());
-                        }
+                base_conflict,
+            } => {
+                let plan = super::personal_rules::web_rule_plan(
+                    setup,
+                    text,
+                    app.to_owned(),
+                    base_changed,
+                    base_conflict,
+                    inputs.generated,
+                    &inputs.render,
+                )?;
+                (
+                    plan.id,
+                    base_changed,
+                    base_conflict,
+                    super::personal_rules::discard_plan,
+                )
+            }
+            Checked::Skill { name, skill_md } => {
+                let adopted = setup.adopted_skill_names()?;
+                let mut outcome = (false, false);
+                let id = crate::rulesync_registry::propose_web_skill(
+                    setup,
+                    inputs.registry_root,
+                    &adopted,
+                    &name,
+                    app,
+                    |base| {
+                        let checked = check_skill_against(&name, &skill_md, &base_version, &base)?;
+                        outcome = (checked.base_changed, checked.base_conflict);
+                        Ok(checked)
+                    },
+                )
+                .map_err(|error| {
+                    if error.is::<WebRefusal>() {
+                        error
+                    } else {
+                        tracing::warn!(%error, "[skills] a web skill suggestion could not be filed");
+                        WebRefusal::INVALID.into()
                     }
-                    let known = executable_references(current_md.as_deref().unwrap_or(""));
-                    if !executable_references(&skill_md).is_subset(&known) {
-                        return Err(WebRefusal::NEW_SCRIPT.into());
-                    }
-                    let saved_code = runnable_code(current_md.as_deref().unwrap_or(""));
-                    if !runnable_code(&skill_md).is_subset(&saved_code) {
-                        return Err(WebRefusal::NEW_CODE.into());
-                    }
-                    base_changed = match base.files {
-                        Some(files) => base_version != super::held_skills::files_version(files),
-                        None => !base_version.is_empty(),
-                    };
-                    Ok(base_changed)
-                },
-            )
-            .map_err(|error| {
-                if error.is::<WebRefusal>() {
-                    error
-                } else {
-                    tracing::warn!(%error, "[skills] a web skill suggestion could not be filed");
-                    WebRefusal::INVALID.into()
-                }
-            })?;
-            (
-                id,
-                base_changed,
-                crate::rulesync_registry::discard_web_skill,
-            )
-        }
-    };
+                })?;
+                (
+                    id,
+                    outcome.0,
+                    outcome.1,
+                    crate::rulesync_registry::discard_web_skill,
+                )
+            }
+        };
 
     let declined = records
         .get(&key)
@@ -705,6 +821,7 @@ pub(super) fn suggest_on(
             base_version,
             card_id: card_id.clone(),
             base_changed,
+            base_conflict,
             declined,
         },
     );
@@ -720,6 +837,7 @@ pub(super) fn suggest_on(
         status: WebSuggestionStatus::Pending,
         card_id,
         base_changed,
+        base_conflict,
         duplicate: false,
     })
 }

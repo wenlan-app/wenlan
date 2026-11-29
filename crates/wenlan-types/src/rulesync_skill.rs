@@ -82,6 +82,10 @@ pub struct SkillProposal {
     /// The saved skill changed after the version the proposer read.
     #[serde(default)]
     pub base_changed: bool,
+    /// The proposer's edit and the newer saved skill touch the same lines,
+    /// so accepting replaces the newer lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub base_conflict: bool,
     /// The personal tool ids (as in a rule plan) an accepted change reaches.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reaches_tools: Vec<String>,

@@ -300,6 +300,24 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
 });
 
+it("ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them", async () => {
+  const conflict = { base_changed: true, base_conflict: true };
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "web-plan", kind: "personal_plan", answers: [], plan: {
+      id: "web-plan", proposer: "Muse", ...conflict, blocked_tools: [],
+      changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: "--- shared\n+++ shared\n@@ -1,1 +1,1 @@\n-Newer.\n+Older, edited.\n" }],
+    } },
+    { id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" }, ...conflict,
+      files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,1 @@\n-Newer.\n+Older, edited.\n" }],
+    } },
+  ] }} />);
+  for (const card of screen.getAllByRole("article")) {
+    expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
+    expect(card).toHaveTextContent("Both changed the same lines, so Apply would replace Wenlan's newer lines.");
+  }
+});
+
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({
   diff: `--- pr-proof\n+++ pr-proof\n@@ -1,${before ? 3 : 0} +1,${after ? 3 : 0} @@\n${before.split("\n").filter(Boolean).map((line) => `-${line}`).join("\n")}${before && after ? "\n" : ""}${after.split("\n").filter(Boolean).map((line) => `+${line}`).join("\n")}\n`,
   layer: { kind: "read_when_needed" as const, name: "pr-proof" }, before, after, affected_tools: affected,

@@ -2253,8 +2253,12 @@ and wait for evidence that people need them.
   with the version it last read. Wenlan works out the change, names the card
   after the app the person connected (never a name the AI writes), and shows
   it in the Wenlan app with the whole change, written exactly as the AI wrote
-  it, and how many AI tools it will reach. When Wenlan's own text changed after that version, the card says so
-  and shows the change against today's text; nothing is merged on its own.
+  it, and how many AI tools it will reach. When Wenlan's own text changed after that version, the card says so.
+  If the app's edit and Wenlan's newer lines touch different lines, the card
+  shows only the app's edit on top of today's text, so Wenlan's newer lines
+  stay. If they touch the same lines, the card shows the app's text and says
+  that approving it replaces Wenlan's newer lines. When Wenlan no longer has
+  the text of that version, the card shows the app's text against today's.
   Nothing changes until the person approves the card there. The AI never
   approves, and there is no approve-all. Approved, the change reaches every
   connected AI tool and the web app's next read shows the new version.
@@ -2278,6 +2282,12 @@ and wait for evidence that people need them.
   teammate's AI tool, a web connection limited to one Space and the
   query-only connection never read or suggest.
   Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
+  `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged`,
   `ux_skill_36_a_local_ai_plan_keeps_its_day_and_is_no_web_suggestion`,
   `ux_skill_36_a_new_skill_is_shared_and_holds_only_skill_md`,
   `ux_skill_36_a_pending_record_whose_card_is_gone_reads_as_no_suggestion`,

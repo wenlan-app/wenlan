@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use axum::http::HeaderValue;
-use wenlan_types::personal_rules::{PersonalRuleLayer, PersonalRuleShow};
+use wenlan_types::personal_rules::{PersonalRuleLayer, PersonalRulePlan, PersonalRuleShow};
 use wenlan_types::rulesync_skill::{
     SaveSkillResult, SavedSkillScope, SkillProposal, SkillProposalOrigin, SkillReviewAction,
     SkillReviewRequest,
@@ -125,6 +125,41 @@ impl Web {
 
     fn skill_state(&self, name: &str) -> Option<WebSuggestionState> {
         skill_states(self.setup()).unwrap().remove(name)
+    }
+
+    /// Make the shared rules `text`, the way an approved change does, so
+    /// rule history keeps the version before and after.
+    fn set_shared(&self, text: &str) -> String {
+        let filed = self
+            .suggest_as(
+                "Setup",
+                WebSuggestRequest::Rules {
+                    block: text.into(),
+                    base_version: self.shared().version,
+                },
+            )
+            .unwrap();
+        apply_and_settle(
+            self.setup(),
+            &filed.card_id,
+            None,
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+        let now = self.shared();
+        assert_eq!(now.text, text);
+        now.version
+    }
+
+    /// The one waiting rules card's shared-rules diff.
+    fn rules_card(&self) -> (PersonalRulePlan, String) {
+        let plans = pending_page_plans(self.setup()).unwrap();
+        assert_eq!(plans.len(), 1, "{plans:?}");
+        let plan = plans[0].clone();
+        let diff = plan.changes[0].diff.clone();
+        (plan, diff)
     }
 
     /// No card, no record: a refused suggestion leaves nothing behind.
@@ -283,8 +318,12 @@ fn ux_skill_36_a_stale_base_version_marks_the_card() {
         .rules(&web.rules_with("Read first."), "0000000000000000")
         .unwrap();
     assert!(response.base_changed);
+    // Wenlan has no text for that version: nothing is merged, and the card
+    // says only that Wenlan also changed.
+    assert!(!response.base_conflict);
     let plans = pending_page_plans(web.setup()).unwrap();
     assert!(plans[0].base_changed);
+    assert!(!plans[0].base_conflict);
 
     let saved = files(&[("SKILL.md", &skill_md("notes", "Take notes."))]);
     web.keep("notes", &saved);
@@ -296,7 +335,170 @@ fn ux_skill_36_a_stale_base_version_marks_the_card() {
         )
         .unwrap();
     assert!(stale.base_changed);
-    assert!(web.proposals()[0].base_changed);
+    assert!(!stale.base_conflict);
+    let proposal = &web.proposals()[0];
+    assert!(proposal.base_changed);
+    assert!(!proposal.base_conflict);
+    let diff = proposal.files[0].diff.as_deref().unwrap();
+    assert!(diff.contains("+Take short notes."), "{diff}");
+}
+
+const OLDER: &str = "- Alpha.\n- One.\n- Two.\n- Beta.\n";
+const NEWER: &str = "- Alpha.\n- One.\n- Two.\n- Beta, newer.\n";
+
+#[test]
+fn ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines() {
+    let web = Web::new();
+    let read = web.set_shared(OLDER);
+    web.set_shared(NEWER);
+
+    // An unedited copy of the older text adds nothing to Wenlan's today.
+    assert_eq!(refusal(web.rules(OLDER, &read)), WebRefusal::ALREADY_THERE);
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+
+    let muse = "- Alpha, from Muse.\n- One.\n- Two.\n- Beta.\n";
+    let response = web.rules(muse, &read).unwrap();
+    assert!(response.base_changed);
+    assert!(!response.base_conflict);
+    // The answer the app later reads is about its own text.
+    assert_eq!(response.content_hash, content_hash(muse));
+    let (plan, diff) = web.rules_card();
+    assert!(plan.base_changed);
+    assert!(!plan.base_conflict);
+    assert!(diff.contains("+- Alpha, from Muse."), "{diff}");
+    assert!(diff.contains("-- Alpha."), "{diff}");
+    // Wenlan's newer line is not taken back.
+    assert!(!diff.contains("Beta"), "{diff}");
+
+    apply_and_settle(
+        web.setup(),
+        &plan.id,
+        None,
+        &[],
+        None,
+        &fixture_rule_renderer,
+    )
+    .unwrap();
+    let applied = web.shared();
+    assert_eq!(
+        applied.text,
+        "- Alpha, from Muse.\n- One.\n- Two.\n- Beta, newer.\n"
+    );
+    assert_eq!(
+        applied.last_suggestion,
+        Some(WebSuggestionState {
+            content_hash: content_hash(muse),
+            status: WebSuggestionStatus::Accepted,
+        })
+    );
+}
+
+#[test]
+fn ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so() {
+    let web = Web::new();
+    let read = web.set_shared(OLDER);
+    web.set_shared(NEWER);
+    let muse = "- Alpha.\n- One.\n- Two.\n- Beta, from Muse.\n";
+    let response = web.rules(muse, &read).unwrap();
+    assert!(response.base_changed);
+    assert!(response.base_conflict);
+    let (plan, diff) = web.rules_card();
+    assert!(plan.base_conflict);
+    assert!(diff.contains("-- Beta, newer."), "{diff}");
+    assert!(diff.contains("+- Beta, from Muse."), "{diff}");
+    // A second send of the same edit reports the same card.
+    let again = web.rules(muse, &read).unwrap();
+    assert!(again.duplicate);
+    assert!(again.base_conflict);
+}
+
+fn notes(body: &str) -> String {
+    skill_md("notes", body)
+}
+
+#[test]
+fn ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines() {
+    let web = Web::new();
+    let older = files(&[
+        ("SKILL.md", &notes("Alpha.\nOne.\nTwo.\nBeta.")),
+        ("examples.md", "An example.\n"),
+    ]);
+    web.keep("notes", &older);
+    let read = files_version(&older);
+    web.keep(
+        "notes",
+        &files(&[
+            ("SKILL.md", &notes("Alpha.\nOne.\nTwo.\nBeta, newer.")),
+            ("examples.md", "An example.\n"),
+        ]),
+    );
+
+    let muse = notes("Alpha, from Muse.\nOne.\nTwo.\nBeta.");
+    let response = web.skill("notes", &muse, &read).unwrap();
+    assert!(response.base_changed);
+    assert!(!response.base_conflict);
+    assert_eq!(response.content_hash, content_hash(&muse));
+    let proposals = web.proposals();
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals[0];
+    assert!(proposal.base_changed);
+    assert!(!proposal.base_conflict);
+    assert_eq!(proposal.files.len(), 1, "{proposal:?}");
+    let diff = proposal.files[0].diff.as_deref().unwrap();
+    assert!(diff.contains("+Alpha, from Muse."), "{diff}");
+    assert!(!diff.contains("Beta"), "{diff}");
+}
+
+#[test]
+fn ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so() {
+    let web = Web::new();
+    let older = files(&[("SKILL.md", &notes("Alpha.\nOne.\nTwo.\nBeta."))]);
+    web.keep("notes", &older);
+    let read = files_version(&older);
+    web.keep(
+        "notes",
+        &files(&[("SKILL.md", &notes("Alpha.\nOne.\nTwo.\nBeta, newer."))]),
+    );
+    let muse = notes("Alpha.\nOne.\nTwo.\nBeta, from Muse.");
+    let response = web.skill("notes", &muse, &read).unwrap();
+    assert!(response.base_changed);
+    assert!(response.base_conflict);
+    let proposal = &web.proposals()[0];
+    assert!(proposal.base_conflict);
+    let diff = proposal.files[0].diff.as_deref().unwrap();
+    assert!(diff.contains("-Beta, newer."), "{diff}");
+    assert!(diff.contains("+Beta, from Muse."), "{diff}");
+}
+
+#[test]
+fn ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged() {
+    let web = Web::new();
+    let saved = files(&[("SKILL.md", &notes("Steps:\n```bash\nls notes\n```\nEnd."))]);
+    web.keep("notes", &saved);
+    let read = files_version(&saved);
+    web.keep(
+        "notes",
+        &files(&[(
+            "SKILL.md",
+            &notes("Steps:\n```bash\nls -l notes\n```\nEnd."),
+        )]),
+    );
+    // The app's copy still has the command Wenlan has since changed; the
+    // merged text keeps Wenlan's command and adds only the app's line.
+    let muse = notes("Steps:\n```bash\nls notes\n```\nEnd, then rest.");
+    let response = web.skill("notes", &muse, &read).unwrap();
+    assert!(!response.base_conflict);
+    let diff = web.proposals()[0].files[0].diff.clone().unwrap();
+    assert!(diff.contains("+End, then rest."), "{diff}");
+    assert!(!diff.contains("ls"), "{diff}");
+
+    // Without the text the app read, that older command counts as new.
+    web.review(&response.card_id, SkillReviewAction::Dismiss, None);
+    let other = notes("Steps:\n```bash\nls notes\n```\nEnd, then sleep.");
+    assert_eq!(
+        refusal(web.skill("notes", &other, "0000000000000000")),
+        WebRefusal::NEW_CODE
+    );
 }
 
 #[test]

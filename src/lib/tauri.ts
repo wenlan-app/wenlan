@@ -1324,6 +1324,8 @@ export interface RulesSkillProposal {
   changes?: { removed: string[]; oversized?: unknown[]; permissions?: unknown[] };
   /** Wenlan's own copy changed after the suggesting app last read it. */
   base_changed?: boolean;
+  /** Wenlan's newer lines and the app's edit touch the same lines: the change replaces Wenlan's newer lines. */
+  base_conflict?: boolean;
   /** The AI tools the skill reaches once accepted. */
   reaches_tools?: string[];
 }
@@ -1333,6 +1335,8 @@ export interface PersonalRulePlan {
   proposer: string | null;
   /** Wenlan's rules changed after the suggesting app last read them. */
   base_changed?: boolean;
+  /** Wenlan's newer lines and the app's edit touch the same lines: the change replaces Wenlan's newer lines. */
+  base_conflict?: boolean;
   changes: {
     diff: string;
     layer?: { kind: "shared" } | { kind: "tool"; tool: string } | { kind: "read_when_needed"; name: string };

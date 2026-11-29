@@ -1484,6 +1484,7 @@ mod tests {
             },
             files: Vec::new(),
             base_changed: false,
+            base_conflict: false,
             reaches_tools: Vec::new(),
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],

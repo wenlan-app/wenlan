@@ -20,7 +20,7 @@ pub(crate) use saved_skills::{
     discard_web_skill, has_pending_skill_reviews, kept_skill_sources, pending_skill_reviews,
     propose_web_skill, register, remove_saved_source, retained_new_skill_folders,
     saved_skill_deliveries, skill_proposal_ids, ApprovedSkills, ManagedSkill, SavedSkillDeliveries,
-    SkillHome, SkillModes,
+    SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
 };
 
 // The registry swaps source directories in place. A snapshot taken during

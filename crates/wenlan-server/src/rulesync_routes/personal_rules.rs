@@ -678,6 +678,7 @@ impl Setup {
                 page_merge: request.pages.and_then(PagePlan::preview),
                 removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
                 base_changed: false,
+                base_conflict: false,
             },
             operations,
             next_master,
@@ -764,6 +765,31 @@ pub(super) fn shared_rules_now(setup: &Setup) -> Result<(String, String)> {
     Ok((shown.text, shown.version))
 }
 
+/// The shared rules' text when their `version` was `version`, from rule
+/// history, newest first. `None` when history no longer holds that text.
+pub(super) fn shared_rules_at(setup: &Setup, version: &str) -> Result<Option<String>> {
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    for id in manifest.personal_rule_history.iter().rev() {
+        let kept = match read_version(setup, &manifest, id) {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(%error, "[rules] skipped an unreadable rule history version");
+                continue;
+            }
+        };
+        let shared = kept
+            .rules
+            .into_iter()
+            .find(|rule| matches!(rule.layer, PersonalRuleLayer::Shared));
+        if let Some(rule) = shared {
+            if sync_version(Sha256::new_with_prefix(rule.text.as_bytes())) == version {
+                return Ok(Some(rule.text));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Ids of every plan still waiting for the person.
 pub(super) fn waiting_plan_ids(setup: &Setup) -> Result<BTreeSet<String>> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -787,6 +813,7 @@ pub(super) fn web_rule_plan(
     text: String,
     proposer: String,
     base_changed: bool,
+    base_conflict: bool,
     generated: &[String],
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRulePlan> {
@@ -809,6 +836,7 @@ pub(super) fn web_rule_plan(
         render,
     )?;
     prepared.plan.base_changed = base_changed;
+    prepared.plan.base_conflict = base_conflict;
     prepared.plan.expires_at = NEVER_EXPIRES;
     remember_plan(setup, prepared, edits, None, None, false)
 }
