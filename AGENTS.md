@@ -110,10 +110,13 @@ the authority.
 
 Who merges: an agent enqueues its own PR once CI is green and an independent AI
 reviewer (an agent that did not write the change) reports no open findings. This
-includes UI, copy, and features. The maintainer judges the result on the live dev
-build, not by reading the PR. Only these wait for the maintainer's explicit yes:
-releases, deleting the maintainer's data, login/auth/security changes, and anything
-posted outside the project. Keep PRs small. Put half-done features behind an off-by-
+covers fixes, polish, and building features or designs the maintainer already
+approved. The maintainer judges the result on the live dev build, not by reading
+the PR. Decided by the maintainer before work starts: product direction, new
+features, and big design changes (a sketch first, then the maintainer's OK). Only
+these wait for the maintainer's explicit yes at merge: releases, deleting the
+maintainer's data, login/auth/security changes, and anything posted outside the
+project. Keep PRs small. Put half-done features behind an off-by-
 default switch. When the maintainer reports a merged change as wrong, revert or fix
 it the same day.
 
