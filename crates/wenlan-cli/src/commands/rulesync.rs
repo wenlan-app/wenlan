@@ -424,7 +424,7 @@ fn read_personal_rule_edits(
             };
             let text = std::fs::read_to_string(path)
                 .with_context(|| format!("reading personal rule text from {path}"))?;
-            Ok(PersonalRuleEdit { layer, text })
+            Ok(PersonalRuleEdit { layer, text, remove: false, })
         })
         .collect()
 }
@@ -433,6 +433,9 @@ fn personal_layer_label(layer: &wenlan_types::personal_rules::PersonalRuleLayer)
     match layer {
         wenlan_types::personal_rules::PersonalRuleLayer::Shared => "shared".into(),
         wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool } => format!("tool:{tool}"),
+        wenlan_types::personal_rules::PersonalRuleLayer::ReadWhenNeeded { name } => {
+            format!("read-when-needed:{name}")
+        }
     }
 }
 

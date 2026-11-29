@@ -150,6 +150,7 @@ pub(super) fn settle(manifest: &mut Manifest, path: &Path) {
 
 fn settings_only() -> Manifest {
     let master = PersonalMaster {
+        read_when_needed: Default::default(),
         shared: String::new(),
         overlays: BTreeMap::new(),
         unenrolled_overlays: BTreeSet::new(),

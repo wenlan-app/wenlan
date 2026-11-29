@@ -26,10 +26,11 @@ use wenlan_core::rulesync_personal::credentials::{
 };
 use wenlan_core::rulesync_personal::{
     additional_personal_files, additional_targets, adoption_plan, adoption_token, adoption_tool,
-    check_delivery_paths, check_skill_frontmatter, describe_change, discover_adoption, fingerprint,
-    line_changes, merge_rule_text, personal_target, stage_adopted_skill, system_home,
+    check_delivery_paths, check_read_when_needed_name, check_skill_frontmatter, describe_change,
+    discover_adoption, fingerprint, line_changes, merge_rule_text, personal_target,
+    read_when_needed_file, read_when_needed_path, stage_adopted_skill, system_home,
     verify_adoption_token, write_root_rule, DeliveryWorktrees, GlobalOutput, LineChange, LocalText,
-    PersonalMaster, PersonalTarget, PERSONAL_TARGETS,
+    PersonalMaster, PersonalTarget, ReadWhenNeeded, PERSONAL_TARGETS,
 };
 use wenlan_core::rulesync_personal_files::{location_of, PersonalFeature};
 use wenlan_core::rulesync_renderer::{self, RenderSession};
@@ -61,6 +62,7 @@ mod key_shares;
 mod personal_files;
 pub(crate) mod personal_rules;
 mod personal_settings;
+mod read_when_needed;
 mod restore_rules;
 mod review_list;
 mod rule_line_layers;
@@ -1385,17 +1387,28 @@ enum Kind {
     RuleRevocation {
         accessible: BTreeSet<String>,
     },
+    /// The full text of a read-when-needed rule, delivered under the home
+    /// folder's `.wenlan/rules`. Tool rule files point to it.
+    ReadWhenNeeded {
+        name: String,
+    },
 }
 
 impl Kind {
-    fn rule(master: &PersonalMaster, target: &str, generated: &[String], source: String) -> Self {
+    fn rule(
+        master: &PersonalMaster,
+        target: &str,
+        generated: &[String],
+        source: String,
+        home: &Path,
+    ) -> Self {
         Self::Rule {
             target: target.to_owned(),
             source,
-            base: master.base_rule_text(target, generated),
+            base: master.base_rule_text(target, generated, home),
             authored_ends: Some([
                 master.shared_rule_text(target).len(),
-                master.base_rule_text(target, &[]).len(),
+                master.authored_rule_text(target).len(),
             ]),
             line_layers: Vec::new(),
         }
@@ -1530,7 +1543,7 @@ fn deliveries_match_master(manifest: &Manifest) -> bool {
         let Some([shared_end, _]) = authored_ends else {
             return legacy_delivery_matches(
                 base,
-                &manifest.master.base_rule_text(target, &[]),
+                &manifest.master.authored_rule_text(target),
                 target,
             );
         };
@@ -2259,7 +2272,13 @@ impl Setup {
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
             let kind = match rules.get(path.as_path()) {
-                Some(tool) => Kind::rule(&master, tool, &[], master.rule_text(tool, &[])?),
+                Some(tool) => Kind::rule(
+                    &master,
+                    tool,
+                    &[],
+                    master.rule_text(tool, &[], &self.home)?,
+                    &self.home,
+                ),
                 None if personal_file => Kind::PersonalFile,
                 None if desired.is_directory() => Kind::Directory,
                 None => Kind::Skill,
@@ -3123,7 +3142,7 @@ impl Setup {
             manifest.restored_tool_file_fingerprints = restored_tool_file_fingerprints;
             manifest.rule_share = None;
             manifest.extension_paths.clear();
-            manifest.master = materialize_confirmed_tool_overrides(&manifest);
+            manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -4073,7 +4092,10 @@ impl Setup {
         R: Fn(&str, &str) -> Result<SkillFiles>,
         S: Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     {
+        let (waiting, removals) = self.deliver_read_when_needed(root, manifest, result)?;
+        let blocked = &blocked.union(&waiting).cloned().collect();
         self.deliver_rules(root, manifest, generated, render_rule, blocked, result)?;
+        self.remove_read_when_needed(root, manifest, removals, result)?;
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
         self.sync_skills(root, manifest, blocked, result, &saved, render_skills)?;
         self.sync_personal_settings(root, manifest, result, None)?;
@@ -4118,7 +4140,7 @@ impl Setup {
                     seen = actual;
                 }
             }
-            let source = match manifest.master.rule_text(target, generated) {
+            let source = match manifest.master.rule_text(target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {
                     manifest
@@ -4185,7 +4207,13 @@ impl Setup {
                 path,
                 seen,
                 desired,
-                kind: Some(Kind::rule(&manifest.master, target, generated, source)),
+                kind: Some(Kind::rule(
+                    &manifest.master,
+                    target,
+                    generated,
+                    source,
+                    &self.home,
+                )),
                 allow_link: false,
             });
         }
@@ -5090,7 +5118,7 @@ impl Setup {
                 .scope_reviews
                 .retain(|_, review| review.path != scope.path);
             manifest.scope_review_heads.remove(&scope.path);
-            manifest.master = materialize_confirmed_tool_overrides(&manifest);
+            manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
             return sync(&root, &mut manifest);
         }
@@ -5169,7 +5197,7 @@ impl Setup {
             delivery.observe(draft.current.clone());
             delivery.reviewed |= all_tools;
         }
-        manifest.master = materialize_confirmed_tool_overrides(&manifest);
+        manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
         personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
         sync(&root, &mut manifest)
     }
@@ -6212,7 +6240,11 @@ pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
 fn is_rule_or_skill(kind: &Kind) -> bool {
     matches!(
         kind,
-        Kind::Rule { .. } | Kind::RuleRevocation { .. } | Kind::Skill | Kind::RegistrySkill { .. }
+        Kind::Rule { .. }
+            | Kind::RuleRevocation { .. }
+            | Kind::ReadWhenNeeded { .. }
+            | Kind::Skill
+            | Kind::RegistrySkill { .. }
     )
 }
 
@@ -6706,10 +6738,10 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
 
 /// Fold an older tool-only override into its overlay only when doing so
 /// reproduces the exact effective text. Keep every other override intact.
-fn materialize_tool_overrides(master: &PersonalMaster) -> PersonalMaster {
+fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
     let mut normalized = master.clone();
     for (tool, local) in &master.overrides {
-        let Ok(effective) = normalized.rule_text(tool, &[]) else {
+        let Ok(effective) = normalized.rule_text(tool, &[], home) else {
             continue;
         };
         let overlay = normalized.authored_overlay(tool, &local.base, &effective);
@@ -6717,7 +6749,7 @@ fn materialize_tool_overrides(master: &PersonalMaster) -> PersonalMaster {
         candidate.overlays.insert(tool.clone(), overlay);
         candidate.overrides.remove(tool);
         if candidate
-            .rule_text(tool, &[])
+            .rule_text(tool, &[], home)
             .is_ok_and(|text| text == effective)
         {
             normalized = candidate;
@@ -6726,7 +6758,7 @@ fn materialize_tool_overrides(master: &PersonalMaster) -> PersonalMaster {
     normalized
 }
 
-fn materialize_confirmed_tool_overrides(manifest: &Manifest) -> PersonalMaster {
+fn materialize_confirmed_tool_overrides(manifest: &Manifest, home: &Path) -> PersonalMaster {
     let mut master = manifest.master.clone();
     let mut pending = BTreeMap::new();
     for review in manifest.current_scope_reviews() {
@@ -6739,7 +6771,7 @@ fn materialize_confirmed_tool_overrides(manifest: &Manifest) -> PersonalMaster {
             }
         }
     }
-    let mut normalized = materialize_tool_overrides(&master);
+    let mut normalized = materialize_tool_overrides(&master, home);
     normalized.overrides.extend(pending);
     normalized
 }
@@ -9313,7 +9345,12 @@ mod tests {
     }
 
     pub(super) fn accept_local_rule_additions(f: &Fixture, additions: &str) {
-        f.write(CODEX, &format!("{}{additions}", f.text(CODEX)));
+        accept_local_rule_file(f, &format!("{}{additions}", f.text(CODEX)));
+    }
+
+    /// The person saved `edited` as the Codex rule file; accept it as tool-only.
+    pub(super) fn accept_local_rule_file(f: &Fixture, edited: &str) {
+        f.write(CODEX, edited);
         let card = pullback_file(&f.sync_with(""), CODEX);
         let accepted = review_file(f, &card, PullbackAction::ToolOnly, None).unwrap();
         assert!(accepted.blocked.is_empty(), "{accepted:?}");

@@ -357,6 +357,7 @@ impl Setup {
         let approved: Vec<_> = plan.moving().collect();
         let moving: BTreeSet<_> = approved.iter().copied().collect();
         let mut master = PersonalMaster {
+            read_when_needed: manifest.master.read_when_needed.clone(),
             shared: manifest.master.shared.clone(),
             overlays: manifest.master.overlays.clone(),
             unenrolled_overlays: manifest.master.unenrolled_overlays.clone(),
@@ -388,7 +389,7 @@ impl Setup {
                 {
                     authored.insert(path.clone(), origin);
                 }
-                let base = master.base_rule_text(target.id, generated);
+                let base = master.base_rule_text(target.id, generated, &self.home);
                 let source = rebase_tool_rules(
                     &manifest.master,
                     &master,
@@ -396,6 +397,7 @@ impl Setup {
                     generated,
                     &base,
                     &moving,
+                    &self.home,
                 )
                 .with_context(|| {
                     format!(
@@ -436,7 +438,9 @@ impl Setup {
                     path,
                     seen: seen.clone(),
                     desired,
-                    kind: Some(Kind::rule(&master, target.id, generated, source)),
+                    kind: Some(Kind::rule(
+                        &master, target.id, generated, source, &self.home,
+                    )),
                     allow_link: false,
                 });
             }
@@ -544,11 +548,12 @@ fn rebase_tool_rules(
     generated: &[String],
     base: &str,
     moving: &BTreeSet<&str>,
+    home: &Path,
 ) -> Result<String> {
     if !old.overrides.contains_key(target) {
         return Ok(base.to_owned());
     }
-    let local = without_moves(&old.rule_text(target, generated)?, moving);
+    let local = without_moves(&old.rule_text(target, generated, home)?, moving);
     let previous = old.shared_rule_text(target);
     if let Some(body) = local.strip_prefix(&previous) {
         let body = if !previous.is_empty() && !previous.ends_with('\n') {
@@ -558,7 +563,7 @@ fn rebase_tool_rules(
         };
         Ok(join_text(&new.shared_rule_text(target), body))
     } else {
-        let previous_base = without_moves(&old.base_rule_text(target, generated), moving);
+        let previous_base = without_moves(&old.base_rule_text(target, generated, home), moving);
         merge_rule_text(&previous_base, &local, base)
     }
 }

@@ -62,6 +62,7 @@ fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
     match layer {
         PersonalRuleLayer::Shared => false,
         PersonalRuleLayer::Tool { tool } => tool.trim().is_empty(),
+        PersonalRuleLayer::ReadWhenNeeded { name } => name.trim().is_empty(),
     }
 }
 
@@ -182,6 +183,7 @@ impl WenlanMcpServer {
             .map(|edit| PersonalRuleEdit {
                 layer: edit.layer.into(),
                 text: edit.text,
+                remove: false,
             })
             .collect();
         if edits.iter().any(|edit| invalid_layer(&edit.layer)) {

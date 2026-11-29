@@ -13,14 +13,15 @@ use wenlan_types::personal_rules::{
 };
 
 use crate::rulesync_personal::{
-    credentials::credential_line_numbers, describe_change, line_changes, personal_target,
-    PersonalMaster, PERSONAL_TARGETS,
+    check_read_when_needed_name, credentials::credential_line_numbers, describe_change,
+    line_changes, personal_target, PersonalMaster, ReadWhenNeeded, PERSONAL_TARGETS,
 };
 
 fn label(layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => "shared rules".into(),
         PersonalRuleLayer::Tool { tool } => format!("{tool} rules"),
+        PersonalRuleLayer::ReadWhenNeeded { name } => format!("read-when-needed rule {name}"),
     }
 }
 
@@ -45,14 +46,44 @@ fn check_safe_text(layer: &PersonalRuleLayer, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn layer_text<'a>(master: &'a PersonalMaster, layer: &PersonalRuleLayer) -> Result<&'a str> {
+fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Result<String> {
     match layer {
-        PersonalRuleLayer::Shared => Ok(&master.shared),
+        PersonalRuleLayer::Shared => Ok(master.shared.clone()),
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
-            Ok(master.overlays.get(tool).map_or("", String::as_str))
+            Ok(master.overlays.get(tool).cloned().unwrap_or_default())
+        }
+        PersonalRuleLayer::ReadWhenNeeded { name } => {
+            check_read_when_needed_name(name)?;
+            Ok(master
+                .read_when_needed
+                .get(name)
+                .map(ReadWhenNeeded::document)
+                .unwrap_or_default())
         }
     }
+}
+
+/// The replacement text an edit asks for. A read-when-needed rule is
+/// rewritten into its canonical document, and its removal is empty text.
+fn edit_text(master: &PersonalMaster, edit: &PersonalRuleEdit) -> Result<String> {
+    let PersonalRuleLayer::ReadWhenNeeded { name } = &edit.layer else {
+        ensure!(!edit.remove, "Only a read-when-needed rule can be removed.");
+        return Ok(edit.text.clone());
+    };
+    if edit.remove {
+        ensure!(edit.text.is_empty(), "A removal carries no text.");
+        ensure!(
+            master.read_when_needed.contains_key(name),
+            "There is no read-when-needed rule named {name} to remove."
+        );
+        return Ok(String::new());
+    }
+    ensure!(
+        !edit.text.is_empty(),
+        "Write the rule text, or remove the rule."
+    );
+    Ok(ReadWhenNeeded::parse_document(&edit.text)?.document())
 }
 
 fn affected_tools(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Vec<String> {
@@ -64,6 +95,17 @@ fn affected_tools(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Vec<Str
             .collect(),
         PersonalRuleLayer::Tool { tool } if master.enrolls_target(tool) => vec![tool.clone()],
         PersonalRuleLayer::Tool { .. } => Vec::new(),
+        PersonalRuleLayer::ReadWhenNeeded { name } => PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                master.enrolls_target(target.id)
+                    && master
+                        .read_when_needed
+                        .get(name)
+                        .is_none_or(|item| item.applies_to(target.id))
+            })
+            .map(|target| target.id.to_owned())
+            .collect(),
     }
 }
 
@@ -96,20 +138,21 @@ pub fn personal_rule_edit_diffs(
             "Each layer can appear only once in a plan."
         );
         let before = layer_text(master, &edit.layer)?;
-        check_safe_text(&edit.layer, before)?;
+        check_safe_text(&edit.layer, &before)?;
         check_safe_text(&edit.layer, &edit.text)?;
+        let after = edit_text(master, edit)?;
         // A bounded, complete diff is required; do not rely on describe_change's
         // fallback message when it cannot compare the requested text.
-        line_changes(before, &edit.text).context("Cannot show the complete rule change")?;
-        if before == edit.text {
+        line_changes(&before, &after).context("Cannot show the complete rule change")?;
+        if before == after {
             continue;
         }
-        let (_, _, diff) = describe_change(&label(&edit.layer), before, &edit.text);
+        let (_, _, diff) = describe_change(&label(&edit.layer), &before, &after);
         let diff = crate::skill_registry::printable(&diff).replace('\t', "<U+0009>");
         changes.push(PersonalRulePlanChange {
             layer: edit.layer.clone(),
-            before: before.to_owned(),
-            after: edit.text.clone(),
+            before,
+            after,
             diff,
             affected_tools: affected_tools(master, &edit.layer),
         });
@@ -194,6 +237,7 @@ mod tests {
 
     fn master() -> PersonalMaster {
         PersonalMaster {
+            read_when_needed: Default::default(),
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([
                 ("cursor".into(), "Cursor rule.\n".into()),
@@ -226,12 +270,14 @@ mod tests {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: "Changed shared rule.\n".into(),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: "cursor".into(),
                 },
                 text: "Changed cursor rule.\n".into(),
+                remove: false,
             },
         ];
         let plan = preview_personal_rule_edits(&master, &edits).unwrap();
@@ -252,6 +298,7 @@ mod tests {
         let edit = PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: "A rule.\npassword=not-a-real-secret-9384\n".into(),
+            remove: false,
         };
         let error = preview_personal_rule_edits(&master, &[edit])
             .unwrap_err()
@@ -263,10 +310,12 @@ mod tests {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: "One.\n".into(),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: "Two.\n".into(),
+                remove: false,
             },
         ];
         assert!(preview_personal_rule_edits(&master, &edits).is_err());
@@ -277,6 +326,7 @@ mod tests {
         let edit = PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: "A\tword\u{200b}.\r\n".into(),
+            remove: false,
         };
         let plan = preview_personal_rule_edits(&master(), &[edit]).unwrap();
         assert!(plan[0].diff.contains("<U+0009>"));

@@ -543,7 +543,7 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
     let fixture = adopted_fixture();
     let mut manifest = fixture.setup.load().unwrap().unwrap();
     let tool = "codexcli";
-    let base = manifest.master.base_rule_text(tool, &[]);
+    let base = manifest.master.authored_rule_text(tool);
     let appended = format!("{base}A previously accepted tool-only rule.\n");
     manifest.master.overrides.insert(
         tool.into(),
@@ -553,20 +553,27 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
         },
     );
     let layer = PersonalRuleLayer::Tool { tool: tool.into() };
-    let shown = show_layer(&manifest, &layer).unwrap();
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
     assert!(shown.text.contains("A previously accepted tool-only rule."));
     assert!(manifest.master.overrides.contains_key(tool));
-    let normalized = materialize_tool_overrides(&manifest.master);
+    let normalized = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
     assert!(!normalized.overrides.contains_key(tool));
-    assert_eq!(normalized.rule_text(tool, &[]).unwrap(), appended);
+    assert_eq!(
+        normalized
+            .rule_text(tool, &[], &fixture.setup.home)
+            .unwrap(),
+        appended
+    );
 
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
-    let refused = show_layer(&manifest, &layer).unwrap_err();
+    let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
     assert!(refused.to_string().contains("kept unchanged"));
-    assert!(materialize_tool_overrides(&manifest.master)
-        .overrides
-        .contains_key(tool));
+    assert!(
+        materialize_tool_overrides(&manifest.master, &fixture.setup.home)
+            .overrides
+            .contains_key(tool)
+    );
 }
 
 #[test]
@@ -586,7 +593,7 @@ fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
     let layer = PersonalRuleLayer::Tool {
         tool: "codexcli".into(),
     };
-    let shown = show_layer(&manifest, &layer).unwrap();
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
     assert!(!shown.text.contains("Pending shared edit."));
     let error = fixture
         .setup
@@ -595,6 +602,7 @@ fn personal_rule_plan_waits_for_an_unconfirmed_scope_edit() {
             &[PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: "A new shared rule.\n".into(),
+                remove: false,
             }],
             &[],
             None,
@@ -635,12 +643,14 @@ fn personal_rule_plan_preserves_reviewed_tool_additions_on_setup_restore() {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: format!("{}A later shared plan.\n", master.shared),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: "codexcli".into(),
                 },
                 text: format!("{}A later overlay plan.\n", master.overlays["codexcli"]),
+                remove: false,
             },
         ],
     );
@@ -672,6 +682,7 @@ fn personal_rule_plan_deletion_does_not_restore_a_removed_tool_addition() {
                 tool: "codexcli".into(),
             },
             text: after,
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -694,6 +705,7 @@ fn personal_rule_plan_refuses_an_ambiguous_duplicate_donor_deletion() {
             tool: "codexcli".into(),
         },
         text: before.master.overlays["codexcli"].replacen(line, "", 1),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -757,6 +769,7 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: master.shared.replace(addition, ""),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -802,12 +815,14 @@ fn personal_rule_plan_keeps_a_shared_donor_moved_back_to_its_overlay() {
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: master.shared.replace(addition, ""),
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: "codexcli".into(),
                 },
                 text: format!("{}{addition}", master.overlays["codexcli"]),
+                remove: false,
             },
         ],
     );
@@ -835,6 +850,7 @@ fn personal_rule_plan_can_delete_all_identical_donor_occurrences() {
                 tool: "codexcli".into(),
             },
             text: master.overlays["codexcli"].replace(line, ""),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -857,12 +873,14 @@ fn personal_rule_plan_refuses_an_ambiguous_move_to_another_tool() {
                 tool: "codexcli".into(),
             },
             text: before.master.overlays["codexcli"].replace(line, ""),
+            remove: false,
         },
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Tool {
                 tool: "claudecode".into(),
             },
             text: format!("{}{line}", before.master.overlays["claudecode"]),
+            remove: false,
         },
     ];
     let error = fixture
@@ -892,6 +910,7 @@ fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
                 tool: "codexcli".into(),
             },
             text: format!("{}{line}", master.overlays["codexcli"]),
+            remove: false,
         }],
     );
     apply(&fixture, &add_copy).unwrap();
@@ -899,6 +918,7 @@ fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
     let edit = [PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: before.master.shared.replace(line, ""),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -950,6 +970,7 @@ fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
         let edit = [PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: format!("{}Another shared rule.\n", manifest.master.shared),
+            remove: false,
         }];
         if recoverable {
             let plan = propose(&fixture, edit.to_vec());
@@ -995,6 +1016,7 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
                 "{}Another shared rule.\n",
                 before.master.shared.replace(line, "")
             ),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -1012,6 +1034,7 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
     let edit = [PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: format!("{}A later shared rule.\n", stale.master.shared),
+        remove: false,
     }];
     let error = fixture
         .setup
@@ -1033,7 +1056,7 @@ fn setup_restore_records_a_recovered_legacy_override_with_unknown_origin() {
     let fixture = adopted_fixture();
     let mut manifest = fixture.setup.load().unwrap().unwrap();
     let tool = "codexcli";
-    let base = manifest.master.base_rule_text(tool, &[]);
+    let base = manifest.master.authored_rule_text(tool);
     manifest.master.overrides.insert(
         tool.into(),
         LocalText {
@@ -1079,12 +1102,14 @@ fn shared_and_claude_edits(fixture: &Fixture) -> (Vec<PersonalRuleEdit>, String,
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Shared,
                 text: shared_after,
+                remove: false,
             },
             PersonalRuleEdit {
                 layer: PersonalRuleLayer::Tool {
                     tool: CLAUDE_RULES.into(),
                 },
                 text: overlay_after,
+                remove: false,
             },
         ],
         shared_before,
@@ -1366,6 +1391,7 @@ fn personal_rule_plan_credential_refusal_does_not_echo_the_secret() {
     let edits = canonical_edits(vec![PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
         text: format!("{}Credential: {secret}\n", manifest.master.shared),
+        remove: false,
     }])
     .unwrap();
     let result = {
@@ -1671,6 +1697,7 @@ fn unmanaged_personal_rule_checkpoint_failures_preserve_a_clear_outcome() {
                     tool: "geminicli".into(),
                 },
                 text: "A saved but unmanaged tool rule.\n".into(),
+                remove: false,
             }],
         );
         assert!(plan.unmanaged_tools.contains(&"geminicli".to_owned()));
@@ -1774,12 +1801,14 @@ fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_ov
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: shared_after.clone(),
+            remove: false,
         },
         PersonalRuleEdit {
             layer: PersonalRuleLayer::Tool {
                 tool: "geminicli".into(),
             },
             text: gemini_overlay.clone(),
+            remove: false,
         },
     ];
     let plan = propose(&fixture, edits);
@@ -1812,7 +1841,10 @@ fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_ov
     assert_eq!(retained_change.summary.cause, "change");
 
     std::fs::create_dir_all(fixture.setup.home.join(".gemini")).unwrap();
-    let gemini_file = restored.master.rule_text("geminicli", &[]).unwrap();
+    let gemini_file = restored
+        .master
+        .rule_text("geminicli", &[], &fixture.setup.home)
+        .unwrap();
     fixture.write(".gemini/GEMINI.md", &gemini_file);
     let adoption = fixture
         .setup
@@ -1856,6 +1888,7 @@ fn confirmed_personal_tool_rule_survives_setup_restore() {
                 tool: CLAUDE_RULES.into(),
             },
             text: next_overlay.clone(),
+            remove: false,
         }],
     );
     apply(&fixture, &plan).unwrap();
@@ -1883,6 +1916,7 @@ fn an_ai_proposed_rule_change_waits_in_the_app_and_keep_as_is_drops_it() {
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: format!("{}Reply in the language I write in.\n", master.shared),
+            remove: false,
         }],
     );
     // The person sees it in the app's review list, for about a day.
@@ -1921,7 +1955,7 @@ fn rules_overview_lists_shared_rules_and_each_tools_own_lines() {
         "<!-- Generated from somewhere. -->\n\n".into(),
     );
     manifest.master.overlays.remove("cursor");
-    let overview = rules_overview(&manifest);
+    let overview = rules_overview(&manifest, &fixture.setup.home);
     assert_eq!(overview.shared, manifest.master.shared);
     assert!(overview.shared.contains("One rule."), "{}", overview.shared);
     let tools: Vec<_> = overview
@@ -1948,4 +1982,319 @@ fn readable_lines_ignore_generated_comments() {
     assert!(!has_readable_lines("  \n"));
     assert!(has_readable_lines("<!-- a -->\n- Keep this.\n"));
     assert!(!has_readable_lines("<!-- unclosed"));
+}
+
+const PR_PROOF: &str = "When: Before opening a pull request\n\nShow the evidence.\n";
+
+fn read_when_needed_edit(name: &str, text: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        layer: PersonalRuleLayer::ReadWhenNeeded { name: name.into() },
+        text: text.into(),
+        remove: false,
+    }
+}
+
+fn read_when_needed_removal(name: &str) -> PersonalRuleEdit {
+    PersonalRuleEdit {
+        remove: true,
+        text: String::new(),
+        ..read_when_needed_edit(name, "")
+    }
+}
+
+fn body_file(fixture: &Fixture, name: &str) -> PathBuf {
+    fixture
+        .setup
+        .home
+        .join(wenlan_core::rulesync_personal::read_when_needed_path(name))
+}
+
+fn pointer_line(fixture: &Fixture, name: &str, when: &str) -> String {
+    wenlan_core::rulesync_personal::read_when_needed_pointer(when, &body_file(fixture, name))
+}
+
+#[test]
+fn read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert_eq!(plan.changes.len(), 1);
+    assert_eq!(plan.changes[0].after, PR_PROOF);
+    assert_eq!(plan.changes[0].affected_tools, ["claudecode", "codexcli"]);
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    assert!(!body.exists(), "a proposal writes nothing");
+    apply(&fixture, &plan).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&body).unwrap(),
+        "<!-- managed by Wenlan: edit on the Rules page -->\n\nShow the evidence.\n"
+    );
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert_eq!(text.matches(&pointer).count(), 1, "{text}");
+        assert_eq!(text.matches("## Read when needed").count(), 1, "{text}");
+    }
+    let added = fixture.setup.load().unwrap().unwrap();
+    assert!(added
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    let shown = show_layer(
+        &added,
+        &fixture.setup.home,
+        &PersonalRuleLayer::ReadWhenNeeded {
+            name: "pr-proof".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(shown.text, PR_PROOF);
+    let overview = rules_overview(&added, &fixture.setup.home);
+    assert_eq!(overview.read_when_needed.len(), 1);
+    assert_eq!(
+        overview.read_when_needed[0].path,
+        body.display().to_string()
+    );
+    // The generated pointer section is not the person's own tool text.
+    assert!(!overview
+        .tools
+        .iter()
+        .any(|tool| tool.text.contains("pr-proof")));
+    let after_add = added.personal_rule_history.clone();
+
+    // An edit changes the pointer and the body together.
+    let edited = "When: Before merging\nOnly: codexcli\n\nRead the merge rules.\n";
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", edited)]);
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(std::fs::read_to_string(&body)
+        .unwrap()
+        .ends_with("\n\nRead the merge rules.\n"));
+    let edited_pointer = pointer_line(&fixture, "pr-proof", "Before merging");
+    assert!(fixture.text(CODEX).contains(&edited_pointer));
+    assert!(!fixture.text(CODEX).contains(&pointer));
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    assert!(!fixture.text(CLAUDE).contains(&pointer));
+
+    // Restoring the version before the item removes it as one unit.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let baseline = read_version(&fixture.setup, &manifest, &after_add[0]).unwrap();
+    assert!(baseline
+        .rules
+        .iter()
+        .all(|rule| !matches!(rule.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &baseline).unwrap(),
+        None,
+        Some(baseline),
+    );
+    assert!(plan.changes.iter().all(|change| change.after.is_empty()));
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    let removed = fixture.setup.load().unwrap().unwrap();
+    assert!(removed.master.read_when_needed.is_empty());
+    assert!(!removed
+        .delivered
+        .contains_key(Path::new(".wenlan/rules/pr-proof.md")));
+    for path in [CLAUDE, CODEX] {
+        assert!(!fixture.text(path).contains("Read when needed"));
+    }
+
+    // Restoring the version that had it brings the body and pointers back.
+    let with_item = read_version(&fixture.setup, &removed, &after_add[1]).unwrap();
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&removed, &with_item).unwrap(),
+        None,
+        Some(with_item),
+    );
+    apply(&fixture, &plan).unwrap();
+    assert!(body.exists());
+    assert!(fixture.text(CLAUDE).contains(&pointer));
+
+    // An explicit removal drops the body after the pointers.
+    let plan = propose(&fixture, vec![read_when_needed_removal("pr-proof")]);
+    assert_eq!(plan.changes[0].after, "");
+    apply(&fixture, &plan).unwrap();
+    assert!(!body.exists());
+    assert!(!fixture.text(CLAUDE).contains("Read when needed"));
+    let last = fixture.setup.load().unwrap().unwrap();
+    assert!(last.master.read_when_needed.is_empty());
+    assert!(last
+        .personal_rule_origins
+        .iter()
+        .all(|record| !matches!(record.layer, PersonalRuleLayer::ReadWhenNeeded { .. })));
+}
+
+#[test]
+fn read_when_needed_for_one_tool_reaches_only_that_tool() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = adopted_fixture();
+    let claude_before = fixture.text(CLAUDE);
+    let plan = propose(
+        &fixture,
+        vec![read_when_needed_edit(
+            "codex-notes",
+            "When: Before editing Codex config\nOnly: codexcli\n\nUse the config schema.\n",
+        )],
+    );
+    assert_eq!(plan.changes[0].affected_tools, ["codexcli"]);
+    apply(&fixture, &plan).unwrap();
+    assert!(body_file(&fixture, "codex-notes").exists());
+    assert!(fixture.text(CODEX).contains(&pointer_line(
+        &fixture,
+        "codex-notes",
+        "Before editing Codex config"
+    )));
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+}
+
+#[test]
+fn read_when_needed_waits_for_a_tool_to_be_enrolled() {
+    let fixture = Fixture::plain();
+    fixture.adopt_from_plan();
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(plan.changes[0].affected_tools.is_empty());
+    apply(&fixture, &plan).unwrap();
+    fixture.sync_generated(&[]);
+    assert!(!fixture.setup.home.join(".wenlan").exists());
+    assert!(!fixture.setup.home.join(".codex").exists());
+    assert!(!fixture.setup.home.join(".claude").exists());
+    assert!(!body_file(&fixture, "pr-proof").exists());
+
+    // Only Codex is installed: only its rule file points to the body.
+    std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+    fixture.adopt_from_plan();
+    let report = fixture.sync_generated(&[]);
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(body_file(&fixture, "pr-proof").exists());
+    assert!(fixture.text(".codex/AGENTS.md").contains(&pointer_line(
+        &fixture,
+        "pr-proof",
+        "Before opening a pull request"
+    )));
+    assert!(!fixture.setup.home.join(".claude").exists());
+}
+
+#[test]
+fn read_when_needed_never_replaces_a_file_wenlan_did_not_deliver() {
+    use super::super::tests::CLAUDE;
+
+    let fixture = adopted_fixture();
+    let body = body_file(&fixture, "pr-proof");
+    std::fs::create_dir_all(body.parent().unwrap()).unwrap();
+    std::fs::write(&body, "Not Wenlan's.\n").unwrap();
+    let claude_before = fixture.text(CLAUDE);
+
+    let plan = propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]);
+    assert!(
+        plan.blocked_tools
+            .iter()
+            .any(|reason| reason.contains("pr-proof.md") && reason.contains("did not deliver")),
+        "{plan:?}"
+    );
+    assert!(apply(&fixture, &plan).is_err());
+    assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
+    assert_eq!(fixture.text(CLAUDE), claude_before);
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .read_when_needed
+        .is_empty());
+}
+
+#[test]
+fn read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers() {
+    use super::super::tests::{accept_local_rule_file, CODEX};
+
+    let fixture = adopted_fixture();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    let addition = "A rule written in the tool.\n";
+    let delivered = fixture.text(CODEX);
+    let edited = delivered.replacen("Codex only.\n", &format!("Codex only.\n{addition}"), 1);
+    assert_ne!(edited, delivered);
+    accept_local_rule_file(&fixture, &edited);
+
+    // Folding the accepted edit into the person's own layer must not take the
+    // generated pointer section along.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let master = materialize_confirmed_tool_overrides(&manifest, &fixture.setup.home);
+    assert!(master.overrides.is_empty());
+    assert_eq!(
+        master.overlays["codexcli"],
+        format!("Codex only.\n{addition}")
+    );
+    for text in std::iter::once(&master.shared).chain(master.overlays.values()) {
+        assert!(!text.contains("Read when needed"), "{text}");
+        assert!(!text.contains(&pointer), "{text}");
+    }
+    let first = fixture.text(CODEX);
+    assert_eq!(first, edited);
+    assert_eq!(first.matches(&pointer).count(), 1, "{first}");
+    assert_eq!(first.matches(addition).count(), 1, "{first}");
+    let second = fixture.sync_with("");
+    assert!(second.written.is_empty(), "{second:?}");
+    assert_eq!(fixture.text(CODEX), first);
+}
+
+#[test]
+fn read_when_needed_is_not_offered_to_a_team_share() {
+    use super::super::tests::{CLAUDE, CODEX};
+
+    let fixture = Fixture::new();
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\nCommon rule.\n");
+    fixture.write(
+        CODEX,
+        &format!(
+            "{}Codex only.\nCommon rule.\n",
+            "# Shared\n\nOne rule.\nSecond rule.\n"
+        ),
+    );
+    fixture.adopt_from_plan();
+    apply(
+        &fixture,
+        &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+    )
+    .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let root = fixture.setup.home_files().unwrap();
+    let enrolled: Vec<_> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| manifest.master.overlays.contains_key(target.id))
+        .collect();
+    let (shares, _) = super::super::share_rules::plan(&root, &manifest, &enrolled, &[]).unwrap();
+    assert!(
+        shares.lines.iter().any(|rule| rule.line == "Common rule."),
+        "the control offers the common line: {:?}",
+        shares.lines
+    );
+    // Both tool files carry the same pointer, so only the pointer's origin
+    // keeps it out of the offer.
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    assert!(fixture.text(CLAUDE).contains(&pointer) && fixture.text(CODEX).contains(&pointer));
+    let offered: Vec<_> = shares
+        .lines
+        .iter()
+        .map(|rule| rule.line.as_str())
+        .chain(shares.stays.iter().filter_map(|stay| stay.line.as_deref()))
+        .collect();
+    for line in offered {
+        assert!(
+            !line.contains("Read when needed")
+                && !line.contains("pr-proof")
+                && !line.contains("Show the evidence"),
+            "{line}"
+        );
+    }
 }
