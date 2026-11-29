@@ -39,7 +39,8 @@ selected explicitly with `-p wenlan-app`.
 - Eval quality runs, live GPU smokes, and deployed checks are measurement lanes. Run
   them only when the change or requested evidence requires them.
 - A change to what a person sees (a screen, wording, a flow) is not done on green tests:
-  walk the changed screens with test data, screenshot them, and have an independent
+  walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
+  or the maintainer's dev build after merge), screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
