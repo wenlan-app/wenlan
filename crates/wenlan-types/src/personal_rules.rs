@@ -215,10 +215,19 @@ pub mod refusal {
         )
     }
 
-    /// The change edits a line the tool keeps its own version of.
+    /// The change edits a line the tool keeps its own version of, or adds a
+    /// line right beside it.
     pub fn conflicts_with_kept_line(tool: &str) -> String {
         format!(
-            "{tool}: it keeps its own version of a line this change edits. Edit that line in {tool}'s rule file and choose Use in all tools, then propose the change again."
+            "{tool}: this change touches a line {tool} keeps its own version of. Edit that line in {tool}'s rule file and choose Use in all tools, then propose the change again."
+        )
+    }
+
+    /// A tool that keeps its own version of a shared line can't show its own
+    /// layer apart from that version.
+    pub fn tool_layer_unreadable(tool: &str) -> String {
+        format!(
+            "{tool} keeps its own version of a shared rule, so its own rules can't be shown apart yet. Edit that line in {tool}'s rule file and choose Use in all tools to share it."
         )
     }
 
@@ -236,6 +245,41 @@ pub mod refusal {
                 reason == conflicts_with_open_card(tool)
                     || reason == conflicts_with_kept_line(tool)
                     || reason == tool_layer_kept(tool)
+                    || reason == tool_layer_unreadable(tool)
             })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A new tool fails to compile here until it is added to `TOOLS`.
+        fn position(tool: SavedSkillTool) -> usize {
+            match tool {
+                SavedSkillTool::ClaudeCode => 0,
+                SavedSkillTool::Codex => 1,
+                SavedSkillTool::GeminiCli => 2,
+                SavedSkillTool::Antigravity => 3,
+                SavedSkillTool::CopilotCli => 4,
+                SavedSkillTool::Cursor => 5,
+                SavedSkillTool::OpenCode => 6,
+                SavedSkillTool::MuseCode => 7,
+            }
+        }
+
+        #[test]
+        fn every_tool_has_its_fixed_reasons() {
+            for (index, tool) in TOOLS.iter().enumerate() {
+                assert_eq!(position(*tool), index);
+                let name = tool.display_name();
+                assert!(is_fixed(&conflicts_with_open_card(name)));
+                assert!(is_fixed(&conflicts_with_kept_line(name)));
+                assert!(is_fixed(&tool_layer_kept(name)));
+                assert!(is_fixed(&tool_layer_unreadable(name)));
+            }
+            assert!(is_fixed(SETUP_WRITE_PENDING));
+            assert!(!is_fixed(&conflicts_with_kept_line("/Users/someone")));
+            assert!(!is_fixed(&format!("{SETUP_WRITE_PENDING} extra")));
+        }
     }
 }

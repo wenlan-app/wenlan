@@ -468,7 +468,7 @@ mod tests {
     async fn a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not() {
         for (reason, shown) in [
             (
-                "Codex: it keeps its own version of a line this change edits. Edit that line in Codex's rule file and choose Use in all tools, then propose the change again.",
+                "Codex: this change touches a line Codex keeps its own version of. Edit that line in Codex's rule file and choose Use in all tools, then propose the change again.",
                 true,
             ),
             (

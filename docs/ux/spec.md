@@ -1912,8 +1912,10 @@ and wait for evidence that people need them.
   on a shared line, that tool keeps its own version of the line and still
   gets later shared and read-when-needed changes. A change to that same line,
   or to that tool's own layer, is refused with the step that frees it (edit
-  the line in that tool and choose Use in all tools). An AI that proposes a
-  change gets these refusal reasons word for word, never a generic failure.
+  the line in that tool and choose Use in all tools); restoring a version
+  passes when it leaves that tool's own layer as it is. An AI that proposes
+  a change gets these reasons as written, plus "No rule change was applied.",
+  never a generic failure.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
   `a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules`,
   `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,

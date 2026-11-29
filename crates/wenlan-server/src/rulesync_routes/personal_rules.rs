@@ -219,10 +219,11 @@ fn show_layer_text(
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
-            ensure!(
-                for_history || pending_scope || !master.overrides.contains_key(tool),
-                "This tool has an older tool-only edit that cannot be shown as a separate layer. It was kept unchanged; reconcile it before changing personal rules."
-            );
+            if !(for_history || pending_scope || !master.overrides.contains_key(tool)) {
+                let name =
+                    personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
+                bail!(refusal::tool_layer_unreadable(name));
+            }
             master.overlays.get(tool).cloned().unwrap_or_default()
         }
         PersonalRuleLayer::ReadWhenNeeded { name } => master
@@ -287,21 +288,23 @@ fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Name the open card when a plan collides with the edit it waits on.
-fn conflict_with_open_card(
+/// Name the open card, or the line a tool keeps, when a plan's edit clashes
+/// with it. Any other failure keeps its own reason.
+fn card_or_kept_line_conflict(
     waiting_cards: &BTreeSet<&'static str>,
     master: &PersonalMaster,
     target: &str,
-    error: anyhow::Error,
-) -> anyhow::Error {
+    error: &anyhow::Error,
+) -> Option<anyhow::Error> {
+    error.downcast_ref::<wenlan_core::rulesync_personal::RuleTextConflict>()?;
     let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
     if waiting_cards.contains(target) {
-        return anyhow::anyhow!(refusal::conflicts_with_open_card(tool));
+        return Some(anyhow::anyhow!(refusal::conflicts_with_open_card(tool)));
     }
-    if master.overrides.contains_key(target) {
-        return anyhow::anyhow!(refusal::conflicts_with_kept_line(tool));
-    }
-    error
+    master
+        .overrides
+        .contains_key(target)
+        .then(|| anyhow::anyhow!(refusal::conflicts_with_kept_line(tool)))
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {
@@ -361,9 +364,14 @@ impl Setup {
         // read-when-needed changes merged onto that version. Only its own
         // layer can't be edited, since that layer can't be shown apart.
         if let Some(tool) = request.edits.iter().find_map(|edit| match &edit.layer {
+            // A restore repeats every tool layer; one that keeps the text as
+            // it is changes nothing and passes.
             PersonalRuleLayer::Tool { tool }
                 if current_master.overrides.contains_key(tool)
-                    && !waiting_cards.contains(tool.as_str()) =>
+                    && !waiting_cards.contains(tool.as_str())
+                    && (edit.remove
+                        || current_master.overlays.get(tool).map_or("", String::as_str)
+                            != edit.text) =>
             {
                 Some(tool)
             }
@@ -396,7 +404,7 @@ impl Setup {
                 if changes.iter().any(|change| change.layer == rule.layer) {
                     continue;
                 }
-                let current = show_layer(manifest, &self.home, &rule.layer)?;
+                let current = show_layer_text(manifest, &self.home, &rule.layer, true)?;
                 if current.text == rule.text && current.origins != rule.origins {
                     changes.push(provenance_change(rule.layer.clone(), &rule.text));
                 }
@@ -491,7 +499,8 @@ impl Setup {
             let after = next_master
                 .rule_text(target, &[], &self.home)
                 .map_err(|error| {
-                    conflict_with_open_card(&waiting_cards, &current_master, target, error)
+                    card_or_kept_line_conflict(&waiting_cards, &current_master, target, &error)
+                        .unwrap_or(error)
                 })?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
@@ -547,15 +556,13 @@ impl Setup {
             }
             let source_text = pointing_master
                 .rule_text(target, delivery_generated, &self.home)
-                .map_err(|_| {
-                    conflict_with_open_card(
-                        &waiting_cards,
-                        &current_master,
-                        target,
-                        anyhow::anyhow!(
-                            "{target_name}: the rule change conflicts with a local edit."
-                        ),
-                    )
+                .map_err(|error| {
+                    card_or_kept_line_conflict(&waiting_cards, &current_master, target, &error)
+                        .unwrap_or_else(|| {
+                            anyhow::anyhow!(
+                                "{target_name}: the rule change conflicts with a local edit."
+                            )
+                        })
                 })?;
             if let Some(authored) = next_authored.get_mut(path) {
                 *authored = authored.for_plan(
