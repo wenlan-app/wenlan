@@ -34,20 +34,24 @@ const BANNER = {
 
 const BANNER_COPY = {
   en: {
-    title: ["The living playbook for every AI tool"],
+    title: ["The living library your AI tools work from"],
     font: BANNER.latin,
+    desktopShift: 69,
   },
   "zh-Hant": {
-    title: ["會自己更新的做事手冊，每個 AI 工具都用"],
+    title: ["會自己更新的圖書館，你的 AI 工具都拿來做事"],
+    desktopShift: 45,
     font: '"PingFang TC", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif',
   },
   "zh-Hans": {
-    title: ["会自己更新的做事手册，每个 AI 工具都用"],
+    title: ["会自己更新的图书馆，你的 AI 工具都拿来做事"],
+    desktopShift: 45,
     font: '"PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
   },
   "es-ES": {
-    title: ["El manual vivo para cada herramienta de IA"],
+    title: ["La biblioteca viva de tus herramientas de IA"],
     font: BANNER.latin,
+    desktopShift: 47,
   },
 };
 
@@ -119,7 +123,7 @@ function makeSimpleBanner(viewport, locale) {
   ${text(360, chineseName ? 218 : 215, tagline, 18, BANNER.secondary, 400, "middle")}`
       : `${logoMarkup({ x: 320, y: 32, size: 80, prefix })}
   ${brand(360, 150, chineseName ? 29.12 : 30.24, "middle")}
-  ${text(360, 195, copy.title[0], 32, BANNER.white, 500, "middle")}`
+  ${text(360, 195, copy.title[0], 28, BANNER.white, 500, "middle")}`
     : tagline
       ? `${logoMarkup({ x: 81.28, y: 84.28, size: 181.44, prefix })}
   ${brand(300, chineseName ? 141 : 146, chineseName ? 41.6 : 43.2, "start")}
@@ -133,7 +137,7 @@ function makeSimpleBanner(viewport, locale) {
   <title id="title">Wenlan README banner</title>
   <desc id="desc">${esc(`Wenlan: ${copy.title.join(" ")}`)}</desc>
   <rect width="${width}" height="${height}" fill="${BANNER.dark}"/>
-  ${mobile ? content : `<g transform="translate(172 -45)">${content}</g>`}
+  ${mobile ? content : `<g transform="translate(${copy.desktopShift ?? 172} -45)">${content}</g>`}
   <defs>
     ${logoDefs(prefix)}
   </defs>
@@ -157,7 +161,7 @@ function makeBanner(viewport, locale = "en") {
 
 // GitHub's social preview is the English desktop banner, scaled up and centred on the
 // 1280x640 card GitHub asks for, so the repo link and the README show the same picture.
-const SOCIAL_PREVIEW = { width: 1280, height: 640, scale: 1.4, x: -208, y: 138 };
+const SOCIAL_PREVIEW = { width: 1280, height: 640, scale: 1.4, x: -144, y: 138 };
 
 function makeSocialPreview() {
   const banner = makeSimpleBanner("desktop", "en");
