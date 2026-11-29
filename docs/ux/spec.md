@@ -2162,11 +2162,16 @@ and wait for evidence that people need them.
   Wenlan with two answers: Put it back, or Keep it removed for that tool only.
   A delivered rules file replaced by a link is left alone, the link and the
   file it points to included; the tool reads Needs review and the Rules page
-  and `wenlan rules status` say why. Tests
+  and `wenlan rules status` say why. Put it back restores the file with its
+  earlier permissions. A file kept removed counts no rules for that tool. In
+  the terminal the answers are `put-back` and `keep-removed`, the same words
+  as the buttons. Tests
   `a_rule_file_removed_by_hand_is_not_up_to_date_and_put_it_back_restores_it`,
   `a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed`,
   `a_shared_rule_file_removed_by_hand_gets_the_removal_card`,
-  `a_rule_file_replaced_by_a_link_is_left_alone_with_a_reason`, and the
+  `a_rule_file_replaced_by_a_link_is_left_alone_with_a_reason`,
+  `a_rule_file_put_back_keeps_its_earlier_mode`,
+  `removed_file_card_answers_match_its_buttons`, and the
   "UX-SKILL-30:" Rules page tests.
 - **UX-SKILL-31** `shipped` Wenlan writes no "How I work" text into any tool
   file or into the shared rules, as a block or as a heading. A rule from a page
@@ -2211,6 +2216,23 @@ and wait for evidence that people need them.
   `ux_skill_32_log_once_reports_only_changes`,
   `ux_skill_32_rules_status_prints_the_unreadable_line_only` and
   "UX-SKILL-32: shows only the unreadable saved rules line".
+- **UX-SKILL-33** `shipped` A line the person adds to one tool's file and
+  answers "Keep in <tool> only" becomes that tool's own line: the card clears,
+  the other tools never get it, and rules can still change. When the person
+  instead rewords a rule all their tools share inside one tool, that tool keeps
+  its wording; until the shared wording is back, a rules change refuses with
+  one sentence that names the tool and says how to clear it (put the shared
+  wording back, run `wenlan rules status --sync`, answer "Keep in <tool>
+  only"), and changes nothing. Tests
+  `tool_only_answer_keeps_added_lines_as_the_tools_layer` and
+  `a_tool_wording_of_a_shared_rule_says_how_to_clear_it`.
+- **UX-SKILL-34** `shipped` Sharing rules leaves the person's own file as they
+  wrote it: when every line it shares is already in that file, the file does
+  not change at all, and no run of blank lines is left where lines moved out.
+  Rules the person separated with blank lines stay separated in the other
+  tools, and a tool's own lines stay set off by one blank line. A heading
+  shares together with its section. Test
+  `share_keeps_the_persons_heading_and_spacing`.
 
 ## From the terminal
 
@@ -2324,6 +2346,15 @@ and wait for evidence that people need them.
   `ux_cli_9_a_headless_linux_session_opens_no_browser` and
   `a_launcher_nobody_reads_is_removed_when_the_wait_ends`.
   原文：UX 稽核 2026-11（journey 1-2 S7）。
+- **UX-CLI-10** `shipped` A new user's first rules commands say what happens
+  next. `wenlan rules adopt` asks before it writes, even when it only writes
+  new tool files; with nothing to bring in it says so and how to save a first
+  rule. After bringing tools in, it says to run `wenlan rules share` when
+  there are rules or skills to share. `wenlan rules` with no rules from pages
+  says the rules in the tools' own files are under `wenlan rules status`.
+  Tests `adopt_asks_when_it_only_writes_new_tool_files` and
+  `with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
+  hint is checked by the new-user walk.
 
 ## Adding to Wenlan
 
