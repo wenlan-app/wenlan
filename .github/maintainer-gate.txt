@@ -1,0 +1,51 @@
+# Paths and added-line patterns that make a PR wait for the maintainer's yes.
+# Read by scripts/maintainer_gate.py. Everything else merges on its own once CI
+# is green and an independent AI review is clean (AGENTS.md, "Who merges").
+#
+#   path <reason> <glob>       a changed file matching the glob
+#   line <reason> <glob> <re>  an ADDED line matching the regex, in a matching file
+#
+# Test files (*_test.rs, */tests/*, *.test.*) never match.
+# Reasons: release, security, data, outward.
+
+path release .github/workflows/release*.yml
+path release .github/workflows/signpath-status.yml
+path release release-please-config.json
+path release .release-please-manifest.json
+path release version.txt
+path release CHANGELOG.md
+path release install.sh
+path release scripts/bump-version.sh
+path release scripts/build-release-binaries.sh
+path release scripts/package-release-artifacts.py
+path release scripts/install-macos-app.sh
+path release crates/*/npm/*
+path release app/tauri.conf.json
+path release app/Entitlements.plist
+
+path security crates/wenlan-server/src/cloud_gateway.rs
+path security crates/wenlan-server/src/cloud_pass.rs
+path security crates/wenlan-server/src/person_key.rs
+path security crates/wenlan-server/src/session_routes.rs
+path security crates/wenlan-server/src/team_auth.rs
+path security crates/wenlan-server/src/team_session.rs
+path security crates/wenlan-server/src/truth_guard.rs
+path security crates/wenlan-core/src/person_key.rs
+path security crates/wenlan-cli/src/commands/login.rs
+path security crates/wenlan-cli/src/commands/secret_input.rs
+path security app/capabilities/*
+path security relay/src/*
+path security .github/workflows/claude.yml
+line security crates/* (?i)\b(csp|cors|allow_origin|bearer|password|api[_-]?key|keychain)\b
+
+path data crates/wenlan-core/src/migrations/*
+line data crates/wenlan-core/src/db.rs (?i)\b(alter\s+table|drop\s+table|drop\s+column|pragma\s+user_version)\b
+line data crates/* \bremove_dir_all\b
+
+path outward relay/chatgpt-app-submission.json
+path outward .github/workflows/chatgpt-format-watch.yml
+
+# The gate itself: changing who may merge is the maintainer's call.
+path security .github/maintainer-gate.txt
+path security .github/workflows/maintainer-gate.yml
+path security scripts/maintainer_gate.py

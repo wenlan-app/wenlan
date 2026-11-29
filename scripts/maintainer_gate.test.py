@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/maintainer_gate.py and the shipped rule file."""
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("maintainer_gate", ROOT / "scripts/maintainer_gate.py")
+gate = importlib.util.module_from_spec(SPEC)
+sys.modules["maintainer_gate"] = gate
+SPEC.loader.exec_module(gate)
+RULES = gate.parse_rules((ROOT / ".github/maintainer-gate.txt").read_text())
+
+
+def check(files, added=None, labels=()):
+    return gate.evaluate(RULES, files, added or {}, set(labels))
+
+
+class MaintainerGate(unittest.TestCase):
+    def test_ordinary_ui_change_merges_on_its_own(self):
+        self.assertEqual(check(["src/pages/Rules.tsx", "crates/wenlan-core/src/rulesync_renderer.rs"]), [])
+
+    def test_docs_and_scripts_merge_on_their_own(self):
+        self.assertEqual(check(["AGENTS.md", "scripts/dev-channel.sh"]), [])
+
+    def test_release_files_wait(self):
+        reasons = check(["version.txt", ".github/workflows/release.yml"])
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("release", reasons[0])
+
+    def test_auth_file_waits(self):
+        self.assertIn("security", check(["crates/wenlan-server/src/team_auth.rs"])[0])
+
+    def test_test_files_never_wait(self):
+        self.assertEqual(check(["crates/wenlan-server/src/team_auth_test.rs",
+                                "crates/wenlan-cli/tests/login.rs"]), [])
+
+    def test_migration_waits(self):
+        self.assertIn("data", check(["crates/wenlan-core/src/migrations/m42.rs"])[0])
+
+    def test_schema_line_in_db_waits_but_other_db_edits_do_not(self):
+        path = "crates/wenlan-core/src/db.rs"
+        self.assertIn("data", check([path], {path: ["ALTER TABLE pages ADD COLUMN x"]})[0])
+        self.assertEqual(check([path], {path: ["let rows = query(conn).await?;"]}), [])
+
+    def test_new_recursive_delete_waits(self):
+        path = "crates/wenlan-core/src/pages.rs"
+        self.assertIn("data", check([path], {path: ["std::fs::remove_dir_all(&dir)?;"]})[0])
+
+    def test_reviewer_label_waits(self):
+        self.assertIn("direction", check(["src/App.tsx"], labels=["needs-maintainer"])[0])
+
+    def test_added_lines_follow_their_file(self):
+        diff = (
+            "diff --git a/x b/x\n--- a/x\n+++ b/crates/a.rs\n@@ -1 +1 @@\n+one\n"
+            "diff --git a/y b/y\n--- a/y\n+++ /dev/null\n@@ -1 +0,0 @@\n"
+        )
+        self.assertEqual(gate.added_lines(diff), {"crates/a.rs": ["one"]})
+
+    def test_bad_rule_is_refused(self):
+        with self.assertRaises(ValueError):
+            gate.parse_rules("path nope foo\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
