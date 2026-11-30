@@ -54,6 +54,10 @@ export interface ProxyOptions {
    * device (503) and from a request-scoped denial (403).
    */
   grantActive?: (route: ConnectorRoute) => Promise<boolean>;
+  /** Whether this grant belongs to a ChatGPT connection, read from the grant's
+   * own record. Asked only for the card button's call; absent means no.
+   */
+  chatGptGrant?: () => Promise<boolean>;
 }
 
 export const QUERY_SCOPE = 'wenlan:query';
@@ -83,6 +87,18 @@ export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read
 export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
 /** Read and suggest changes to the owner's own rules and skills, only for a whole-library write grant. */
 export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill']);
+/** The owner's answer to a waiting rule change, only for a whole-library write
+ * grant. `ask_to_sync_rules` puts the question in front of the person;
+ * `answer_rule_plan` is the card's button. The MCP server counts a yes only
+ * from the host's own prompt or the button's tagged call; the relay passes
+ * the call through unchanged.
+ */
+export const OWNER_ANSWER_TOOLS = new Set(['ask_to_sync_rules', 'answer_rule_plan']);
+/** The card button's tag is ChatGPT's, and any caller can write it. So the
+ * button's call is forwarded only for a ChatGPT connection, whose token only
+ * OpenAI's servers hold; every other client is refused it.
+ */
+export const CARD_BUTTON_TOOL = 'answer_rule_plan';
 const REQUEST_HEADERS = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const MAX_BODY_BYTES = 64 * 1024;
@@ -401,6 +417,16 @@ export function isWriteToolCall(bytes: Uint8Array): boolean {
   }
 }
 
+/** The tool a tools/call names, or null for anything else. */
+function toolCallName(bytes: Uint8Array): string | null {
+  try {
+    const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
+    return rpc?.method === 'tools/call' && typeof rpc.params?.name === 'string' ? rpc.params.name : null;
+  } catch {
+    return null;
+  }
+}
+
 function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
@@ -410,7 +436,7 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
     // holds no library data, and the result data comes with the tool call.
     if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
-    const owner = write && space === WHOLE_LIBRARY_SPACE && OWNER_TOOLS.has(name);
+    const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
     if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
     const args = rpc.params.arguments ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
@@ -426,6 +452,12 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
   } catch {
     return false;
   }
+}
+
+/** Only a positive answer from the grant's record counts; a missing check or a failed read is a no. */
+async function chatGptCaller(options: ProxyOptions): Promise<boolean> {
+  if (!options.chatGptGrant) return false;
+  try { return await options.chatGptGrant() === true; } catch { return false; }
 }
 
 /** Policy boundary after OAuth verification; not a standalone auth server. */
@@ -449,6 +481,9 @@ export async function forwardQuery(
       return failure(413, 'Invalid or oversized request body');
     }
     if (!allowedRpc(body, grant.space, isWriteGrant(grant))) return failure(403, 'Operation is not authorized');
+    if (toolCallName(body) === CARD_BUTTON_TOOL && !await chatGptCaller(options)) {
+      return failure(403, 'Operation is not authorized');
+    }
   }
 
   // Check revocation after reading the body, not against a pre-upload snapshot.

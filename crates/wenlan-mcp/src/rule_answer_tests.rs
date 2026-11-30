@@ -1,0 +1,448 @@
+// SPDX-License-Identifier: Apache-2.0
+//! UX-CHAT-17: the person answers a waiting rule change inside their AI tool.
+//! The yes counts only from the host's own prompt or the card's button.
+
+use serde_json::{json, Value};
+use wiremock::matchers::{body_json, header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::plan_answer::{AI_TOOL_MARKER, ASK_TOOL_NAME, CARD_ANSWER_TOOL_NAME};
+use crate::updated_tool_tests::{server, McpTestClient};
+
+const WAITING: &str = "/api/rules/personal/ai-tool/waiting";
+const ANSWER: &str = "/api/rules/personal/ai-tool/answer";
+const PLAN_ID: &str = "plan_7f3c2a";
+const FINGERPRINT: &str = "9a4f0c1d2e3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5";
+
+fn waiting_body() -> Value {
+    json!([{
+        "id": PLAN_ID,
+        "expires_at": 4_102_444_800_i64,
+        "rule_count": 3,
+        "tools": ["Claude Code", "codex"],
+        "fingerprint": FINGERPRINT,
+    }])
+}
+
+fn summary_body() -> Value {
+    json!({
+        "id": "v_1",
+        "time": 1,
+        "cause": "page_merge",
+        "author": null,
+        "proposer": null,
+        "confirmer": null,
+        "answered_via": "ai_tool",
+        "layers": [],
+    })
+}
+
+async fn daemon_with_waiting_plan() -> MockServer {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body()))
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+/// The relayed yes, which must carry the AI-tool marker and name the plan
+/// that was shown. `expect` is how many times it may arrive.
+async fn expect_answer(daemon: &MockServer, expect: u64) {
+    Mock::given(method("POST"))
+        .and(path(ANSWER))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_json(
+            json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .expect(expect)
+        .mount(daemon)
+        .await;
+}
+
+fn client_info() -> Value {
+    json!({"name": "claude-code", "version": "1.0.0"})
+}
+
+fn text_of(reply: &Value) -> String {
+    reply["result"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_error(reply: &Value) -> bool {
+    reply["result"]["isError"] == json!(true)
+}
+
+/// Call the card tool as a client would, with a daemon that accepts no answer.
+async fn call_card_tool(meta: Option<Value>) -> (Value, MockServer) {
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let mut params = json!({
+        "name": CARD_ANSWER_TOOL_NAME,
+        "arguments": {"plan_id": PLAN_ID, "fingerprint": FINGERPRINT},
+    });
+    if let Some(meta) = meta {
+        params["_meta"] = meta;
+    }
+    (client.request("tools/call", params).await, daemon)
+}
+
+/// Ask with a client that offers the host prompt, answering it with `action`.
+/// Returns the tool reply and the prompt the host was shown.
+async fn ask_with_host_prompt(daemon: &MockServer, action: Option<&str>) -> (Value, Value) {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Value::Null;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |request| {
+                assert_eq!(request["method"], "elicitation/create");
+                shown = request["params"].clone();
+                action.map(|action| json!({"action": action}))
+            },
+        )
+        .await;
+    (reply, shown)
+}
+
+#[tokio::test]
+async fn ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused() {
+    let (reply, daemon) = call_card_tool(None).await;
+    assert!(is_error(&reply), "{reply}");
+    assert_eq!(
+        text_of(&reply),
+        "Only the person can turn this on. Ask them to answer it in Wenlan."
+    );
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_chat_17_a_card_call_naming_another_action_is_refused() {
+    for meta in [
+        json!({"openai/action_name": "write_page"}),
+        json!({"openai/action_name": ASK_TOOL_NAME}),
+        json!({"openai/action_name": true}),
+        json!({"openai/widget_action": CARD_ANSWER_TOOL_NAME}),
+    ] {
+        let (reply, daemon) = call_card_tool(Some(meta.clone())).await;
+        assert!(is_error(&reply), "{meta}: {reply}");
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_17_the_card_button_call_turns_it_on() {
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 1).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client
+        .request(
+            "tools/call",
+            json!({
+                "name": CARD_ANSWER_TOOL_NAME,
+                "arguments": {"plan_id": PLAN_ID, "fingerprint": FINGERPRINT},
+                "_meta": {"openai/action_name": CARD_ANSWER_TOOL_NAME},
+            }),
+        )
+        .await;
+    assert!(!is_error(&reply), "{reply}");
+    assert_eq!(
+        text_of(&reply),
+        "Turned on. Your rules now go to your tools and stay in sync."
+    );
+    daemon.verify().await;
+    // The relayed request carries the AI-tool marker once and nothing that
+    // speaks for the person.
+    let (marker, value) = AI_TOOL_MARKER;
+    for request in daemon.received_requests().await.unwrap_or_default() {
+        assert!(request
+            .headers
+            .keys()
+            .all(|name| !name.as_str().contains("person")));
+        let marks: Vec<_> = request.headers.get_all(marker).iter().collect();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].as_bytes(), value.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_17_a_changed_plan_is_not_turned_on() {
+    let daemon = daemon_with_waiting_plan().await;
+    Mock::given(method("POST"))
+        .and(path(ANSWER))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "changed"})))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client
+        .request(
+            "tools/call",
+            json!({
+                "name": CARD_ANSWER_TOOL_NAME,
+                "arguments": {"plan_id": PLAN_ID, "fingerprint": "stale"},
+                "_meta": {"openai/action_name": CARD_ANSWER_TOOL_NAME},
+            }),
+        )
+        .await;
+    assert!(is_error(&reply), "{reply}");
+    assert!(text_of(&reply).starts_with("The change waiting is not the one that was shown."));
+}
+
+#[tokio::test]
+async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 1).await;
+    let (reply, shown) = ask_with_host_prompt(&daemon, Some("accept")).await;
+    assert!(!is_error(&reply), "{reply}");
+    assert_eq!(
+        text_of(&reply),
+        "Turned on. Your rules now go to your tools and stay in sync."
+    );
+    assert_eq!(
+        shown["message"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+    );
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_chat_17_declining_or_cancelling_the_host_prompt_leaves_it_waiting() {
+    for action in ["decline", "cancel"] {
+        let daemon = daemon_with_waiting_plan().await;
+        expect_answer(&daemon, 0).await;
+        let (reply, _) = ask_with_host_prompt(&daemon, Some(action)).await;
+        assert!(!is_error(&reply), "{action}: {reply}");
+        assert_eq!(
+            text_of(&reply),
+            "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.",
+            "{action}"
+        );
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer() {
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.call_tool(ASK_TOOL_NAME, json!({})).await;
+    assert!(!is_error(&reply), "{reply}");
+    let text = text_of(&reply);
+    assert_eq!(
+        text,
+        "Send your 3 rules to Claude Code and Codex and keep them in sync? \
+         Only you can answer this. Please answer it in Wenlan."
+    );
+    // The card gets the question and the button's target, and nothing else.
+    let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
+    assert_eq!(
+        card["question"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?"
+    );
+    assert_eq!(card["answer_tool"], CARD_ANSWER_TOOL_NAME);
+    assert_eq!(card["plan_id"], PLAN_ID);
+    assert_eq!(card["fingerprint"], FINGERPRINT);
+    daemon.verify().await;
+}
+
+/// The owner's whole-library web connection, as Wenlan starts it for the
+/// relay (`--tool-profile web-write`).
+fn web_owner(uri: String) -> crate::tools::WenlanMcpServer {
+    crate::updated_tool_tests::disable_autostart();
+    crate::tools::WenlanMcpServer::new(
+        crate::client::WenlanClient::new(uri),
+        crate::tools::TransportMode::Http,
+        "web-ai".into(),
+        None,
+    )
+    .with_tool_profile(crate::tools::ToolProfile::WebWrite)
+}
+
+/// Over the web the host's prompt is never sent, even when the host offers
+/// one: the relay forwards no answer to it. The person gets the card and the
+/// words to answer in Wenlan, as with a host that has no prompt. A tool on
+/// this computer with the same prompt still gets it.
+#[tokio::test]
+async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_sent() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        web_owner(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut asked = Vec::new();
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |request| {
+                asked.push(request["method"].clone());
+                Some(json!({"action": "accept"}))
+            },
+        )
+        .await;
+    assert!(asked.is_empty(), "no request may reach the host: {asked:?}");
+    assert!(!is_error(&reply), "{reply}");
+    assert_eq!(
+        text_of(&reply),
+        "Send your 3 rules to Claude Code and Codex and keep them in sync? \
+         Only you can answer this. Please answer it in Wenlan."
+    );
+    let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
+    assert_eq!(
+        card["question"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?"
+    );
+    assert_eq!(card["answer_tool"], CARD_ANSWER_TOOL_NAME);
+    assert_eq!(card["plan_id"], PLAN_ID);
+    assert_eq!(card["fingerprint"], FINGERPRINT);
+    daemon.verify().await;
+
+    // The same host on this computer is asked through its own prompt.
+    let local = daemon_with_waiting_plan().await;
+    expect_answer(&local, 1).await;
+    let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
+    assert_eq!(
+        text_of(&reply),
+        "Turned on. Your rules now go to your tools and stay in sync."
+    );
+    assert_eq!(
+        shown["message"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+    );
+    local.verify().await;
+}
+
+#[tokio::test]
+async fn ux_chat_17_nothing_waiting_says_so() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.call_tool(ASK_TOOL_NAME, json!({})).await;
+    assert_eq!(
+        text_of(&reply),
+        "No rule change is waiting for your answer."
+    );
+}
+
+/// Every sentence the person can read: no ids, paths, JSON or hashes, and
+/// nothing about what the host can or cannot do.
+#[test]
+fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
+    use crate::tools::rule_answer_tool as copy;
+    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: PLAN_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["claude-code".into()],
+        fingerprint: FINGERPRINT.into(),
+    };
+    let question = copy::question(&plan, "Claude Code");
+    assert_eq!(
+        question,
+        "Send your 1 rule to Claude Code and keep it in sync?"
+    );
+    let card_html = crate::updated::UPDATED_CARD_HTML;
+    // The card says the same words the tool does.
+    for shared in [
+        copy::ONLY_YOU,
+        copy::ANSWER_IN_WENLAN,
+        copy::LEFT_WAITING,
+        copy::TURNED_ON,
+    ] {
+        assert!(card_html.contains(shared), "card lacks {shared:?}");
+    }
+    let mut sentences = vec![
+        question,
+        copy::ONLY_YOU.to_string(),
+        copy::ANSWER_IN_WENLAN.to_string(),
+        copy::NOTHING_WAITING.to_string(),
+        copy::LEFT_WAITING.to_string(),
+        copy::NO_ANSWER.to_string(),
+        copy::TURNED_ON.to_string(),
+        copy::ONLY_THE_PERSON.to_string(),
+    ];
+    for literal in [
+        "Turn on",
+        "Not now",
+        "Still waiting. Please answer it in Wenlan.",
+    ] {
+        assert!(card_html.contains(literal), "card lacks {literal}");
+        sentences.push(literal.to_string());
+    }
+    for sentence in &sentences {
+        for forbidden in [
+            PLAN_ID,
+            FINGERPRINT,
+            "plan_id",
+            "fingerprint",
+            "{",
+            "}",
+            "/",
+            "\\",
+            "_",
+            "elicit",
+            "host",
+            "prompt",
+            "capab",
+            "support",
+        ] {
+            assert!(
+                !sentence.contains(forbidden),
+                "{sentence:?} contains {forbidden:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card() {
+    let (mut client, _, _task) =
+        McpTestClient::connect(server("http://127.0.0.1:9".into()), client_info()).await;
+    let reply = client.request("tools/list", json!({})).await;
+    let tools = reply["result"]["tools"].as_array().expect("tools");
+    let find = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} listed"))
+            .clone()
+    };
+    let card_tool = find(CARD_ANSWER_TOOL_NAME);
+    let meta = &card_tool["_meta"];
+    assert_eq!(meta["ui"], json!({"visibility": ["app"]}), "{meta}");
+    assert_eq!(meta["openai/widgetAccessible"], json!(true));
+    assert!(meta.get("openai/outputTemplate").is_none(), "{meta}");
+    assert!(meta["ui"].get("resourceUri").is_none(), "{meta}");
+    assert!(meta.get("ui/resourceUri").is_none(), "{meta}");
+
+    let ask_tool = find(ASK_TOOL_NAME);
+    assert_eq!(
+        ask_tool["_meta"]["openai/outputTemplate"],
+        crate::updated::UPDATED_CARD_URI
+    );
+    assert!(ask_tool["_meta"].get("openai/widgetAccessible").is_none());
+}

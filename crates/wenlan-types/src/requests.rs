@@ -18,6 +18,8 @@ use std::collections::HashMap;
 pub const CALLER_HEADER: &str = "x-wenlan-caller";
 /// The value of [`CALLER_HEADER`] that marks the person, in the app.
 pub const PERSON_CALLER_VALUE: &str = "person";
+/// A local MCP caller, never a person credential.
+pub const MCP_CALLER_VALUE: &str = "ai-tool";
 /// Header that carries the person key next to [`CALLER_HEADER`]. Only the
 /// Wenlan app, the `wenlan` command and the page the daemon serves send it;
 /// `wenlan-mcp` never does.

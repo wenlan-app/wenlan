@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The person's yes to a waiting rule change, asked inside their AI tool.
+//!
+//! `ask_to_sync_rules` puts Wenlan's waiting page-move offer in front of the
+//! person: through the host's own prompt when the host offers one and runs on
+//! this computer, otherwise on the card, whose "Turn on" button calls the
+//! card-only `answer_rule_plan`, with the words to answer in Wenlan.
+//! Which answers count is decided in one place,
+//! [`crate::plan_answer::plan_answer_source`]; a plain call from the model
+//! never turns anything on.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use rmcp::model::{
+    CallToolResult, ContentBlock, ElicitRequestParams, ElicitationAction, ElicitationSchema, Meta,
+};
+use rmcp::service::{ElicitationMode, RoleServer};
+use rmcp::{ErrorData as McpError, Peer};
+use serde::Deserialize;
+use wenlan_types::personal_rules::{
+    AiToolAnswerRequest, AiToolWaitingPlan, PersonalRuleVersionSummary,
+};
+
+use super::WenlanMcpServer;
+use crate::client::WenlanError;
+use crate::plan_answer::{
+    plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
+    CARD_ANSWER_TOOL_NAME,
+};
+use crate::updated::{display_client_name, WaitingPlanQuestion};
+
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting";
+const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
+/// How long the host's prompt may wait for the person.
+const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) const ONLY_YOU: &str = "Only you can answer this.";
+pub(crate) const ANSWER_IN_WENLAN: &str = "Please answer it in Wenlan.";
+pub(crate) const NOTHING_WAITING: &str = "No rule change is waiting for your answer.";
+pub(crate) const LEFT_WAITING: &str =
+    "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.";
+pub(crate) const NO_ANSWER: &str =
+    "No answer came, so nothing changed. It is still waiting, and you can answer it in Wenlan.";
+pub(crate) const TURNED_ON: &str = "Turned on. Your rules now go to your tools and stay in sync.";
+pub(crate) const ONLY_THE_PERSON: &str =
+    "Only the person can turn this on. Ask them to answer it in Wenlan.";
+const GONE: &str = "This change is no longer waiting here. Please answer it in Wenlan.";
+const CHANGED: &str =
+    "The change waiting is not the one that was shown. Ask again to see the current one.";
+const NOT_TURNED_ON: &str =
+    "Wenlan could not turn it on, so nothing changed. Please answer it in Wenlan.";
+const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskToSyncRulesParams {}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerRulePlanParams {
+    /// The waiting change, exactly as the card received it.
+    pub plan_id: String,
+    /// The change's fingerprint, exactly as the card received it.
+    pub fingerprint: String,
+}
+
+/// "Send your 3 rules to Claude Code and Codex and keep them in sync?"
+pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
+    let (rules, them) = if plan.rule_count == 1 {
+        ("1 rule".to_string(), "it")
+    } else {
+        (format!("{} rules", plan.rule_count), "them")
+    };
+    let mut tools: Vec<String> = Vec::new();
+    for tool in &plan.tools {
+        let name = display_client_name(tool, None);
+        if !tools.contains(&name) {
+            tools.push(name);
+        }
+    }
+    if tools.is_empty() {
+        tools.push(this_tool.to_string());
+    }
+    format!(
+        "Send your {rules} to {} and keep {them} in sync?",
+        join_names(&tools)
+    )
+}
+
+fn join_names(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn text(message: &str) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(message)])
+}
+
+fn refusal(message: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
+}
+
+/// Ask through the host's own prompt. `None` when no answer came.
+async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
+    let params = ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: format!("{question}\n{ONLY_YOU}"),
+        requested_schema: ElicitationSchema::new(BTreeMap::new()),
+    };
+    match peer
+        .create_elicitation_with_timeout(params, Some(HOST_PROMPT_TIMEOUT))
+        .await
+    {
+        Ok(result) => match result.action {
+            ElicitationAction::Accept => Some(HostAnswer::Accept),
+            ElicitationAction::Decline => Some(HostAnswer::Decline),
+            _ => Some(HostAnswer::Cancel),
+        },
+        Err(error) => {
+            tracing::debug!(%error, "The host's prompt gave no answer");
+            None
+        }
+    }
+}
+
+impl WenlanMcpServer {
+    async fn waiting_rule_plan(&self) -> Result<Option<AiToolWaitingPlan>, WenlanError> {
+        let plans: Vec<AiToolWaitingPlan> = self
+            .client
+            .get_with_header(WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+            .await?;
+        Ok(plans.into_iter().max_by_key(|plan| plan.expires_at))
+    }
+
+    /// Relay the person's yes. Only called once `plan_answer_source` said
+    /// where it came from.
+    async fn relay_answer(
+        &self,
+        source: AnswerSource,
+        plan_id: String,
+        fingerprint: String,
+    ) -> CallToolResult {
+        tracing::debug!(
+            ?source,
+            "Relaying the person's answer to a waiting rule change"
+        );
+        let request = AiToolAnswerRequest {
+            plan_id,
+            fingerprint,
+        };
+        match self
+            .client
+            .post_with_header::<_, PersonalRuleVersionSummary>(
+                ANSWER_PATH,
+                &request,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await
+        {
+            Ok(_) => text(TURNED_ON),
+            Err(WenlanError::Api {
+                status: 404 | 422, ..
+            }) => refusal(GONE),
+            Err(WenlanError::Api { status: 409, .. }) => refusal(CHANGED),
+            Err(_) => refusal(NOT_TURNED_ON),
+        }
+    }
+
+    fn this_tool_name(&self, peer: &Peer<RoleServer>) -> String {
+        match peer.peer_info() {
+            Some(info) => {
+                display_client_name(&info.client_info.name, info.client_info.title.as_deref())
+            }
+            None => display_client_name(&self.agent_identity.current(), None),
+        }
+    }
+
+    /// The host's own prompt is used only by a tool on this computer. A web
+    /// connection reaches this server only through a connector profile, which
+    /// Wenlan fixes when it starts that server (`--tool-profile web-write`) and
+    /// no request can change. Over the web, the relay forwards no answer to a
+    /// prompt anyway, so asking would only wait out the timeout; the card and
+    /// "answer in Wenlan" are the answer there.
+    fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
+        !crate::serve::is_connector_profile(self.tool_profile)
+            && peer
+                .supported_elicitation_modes()
+                .contains(&ElicitationMode::Form)
+    }
+
+    pub(super) async fn ask_to_sync_rules_impl(
+        &self,
+        peer: &Peer<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let plan = match self.waiting_rule_plan().await {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return Ok(text(NOTHING_WAITING)),
+            Err(_) => return Ok(refusal(NOT_REACHED)),
+        };
+        let question = question(&plan, &self.this_tool_name(peer));
+        if !self.host_prompt_reaches_the_person(peer) {
+            let mut result = text(&format!("{question} {ONLY_YOU} {ANSWER_IN_WENLAN}"));
+            crate::updated::attach_waiting_plan(
+                &mut result,
+                WaitingPlanQuestion {
+                    question,
+                    plan_id: plan.id,
+                    fingerprint: plan.fingerprint,
+                    answer_tool: CARD_ANSWER_TOOL_NAME.to_string(),
+                },
+            )?;
+            return Ok(result);
+        }
+        let Some(answer) = ask_host(peer, &question).await else {
+            return Ok(text(NO_ANSWER));
+        };
+        match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
+            Ok(source) => Ok(self.relay_answer(source, plan.id, plan.fingerprint).await),
+            Err(_) => Ok(text(LEFT_WAITING)),
+        }
+    }
+
+    pub(super) async fn answer_rule_plan_impl(
+        &self,
+        meta: &Meta,
+        params: AnswerRulePlanParams,
+    ) -> Result<CallToolResult, McpError> {
+        match plan_answer_source(CARD_ANSWER_TOOL_NAME, Some(meta), None) {
+            Ok(source @ AnswerSource::CardButton) => Ok(self
+                .relay_answer(source, params.plan_id, params.fingerprint)
+                .await),
+            _ => Ok(refusal(ONLY_THE_PERSON)),
+        }
+    }
+}

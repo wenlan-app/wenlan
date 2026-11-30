@@ -4,7 +4,7 @@ import { WRITE_SCOPE, type QueryGrant } from './proxy.ts';
 import type { SessionIdentity } from './sessions.ts';
 import { hashSecret } from './secrets.ts';
 import { authenticatedDeviceTransaction, deviceKey, type DeviceRecord } from './devices.ts';
-import { displayName } from './client-identity.ts';
+import { chatGptClient, displayName } from './client-identity.ts';
 
 export interface GrantReceipt {
   id: string; clientId: string; subject: string; connectorId: string; space: string;
@@ -205,6 +205,25 @@ export async function authorizationGrantEnd(
       || !Number.isFinite(device.expiresAt) || device.expiresAt <= Date.now()) return null;
     const consent = await consentEnd(tx, receipt.subject, receipt.clientId, receipt.authorizationId);
     return consent === null ? null : Math.min(receipt.expiresAt, consent, device.expiresAt);
+  });
+}
+
+/** Whether this active grant belongs to a ChatGPT connection, by both its
+ * receipt and its current consent. Both were fixed at consent from the
+ * validated redirect URI; a grant missing either, or recorded for any other
+ * client, is not.
+ */
+export async function chatGptGrant(
+  store: PairingStore, identity: SessionIdentity,
+  grant: Pick<QueryGrant, 'subject' | 'connectorId' | 'space' | 'generation'>,
+): Promise<boolean> {
+  const bound = await binding(identity, grant);
+  return store.transaction(async tx => {
+    const receipt = await tx.get<GrantReceipt>(bound.key);
+    if (!receipt || !receipt.active || receipt.owner !== bound.owner) return false;
+    const consent = await tx.get<ClientAuthorization>(await clientKey(receipt.subject, receipt.clientId));
+    if (!consent || consent.authorizationId !== receipt.authorizationId) return false;
+    return chatGptClient(receipt) && chatGptClient(consent) && receipt.redirectHost === consent.redirectHost;
   });
 }
 

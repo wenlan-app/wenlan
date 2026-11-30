@@ -310,6 +310,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_space_rules",
     "read_personal_rules",
     "propose_personal_rules",
+    "ask_to_sync_rules",
     "report_space_rule_use",
     "add_rule",
     "remove_rule",
@@ -401,6 +402,8 @@ const WEB_WRITE_TOOL_NAMES: &[&str] = &[
     "delete_page",
     "update_brief",
     "handoff",
+    "ask_to_sync_rules",
+    "answer_rule_plan",
 ];
 /// Local-only tools whose HTTP-transport block the web-write profile lifts.
 /// `write_page` is not listed: only its refresh branch is blocked, inline.
@@ -415,6 +418,10 @@ const WEB_WRITE_LIFTED_TOOL_NAMES: &[&str] = &[
     "delete_page",
     "update_brief",
     "handoff",
+    // The person's own answer to a waiting rule change: the host's prompt
+    // or the card's button, never the model (`crate::plan_answer`).
+    "ask_to_sync_rules",
+    "answer_rule_plan",
 ];
 /// Web-write tools a hosted team member never sees or calls. The daemon's
 /// `PATCH /api/brief` takes its Space from the request body and is not in the
@@ -427,13 +434,18 @@ const TEAM_MEMBER_WITHHELD_TOOL_NAMES: &[&str] = &[
     "propose_personal_rules",
     "read_skill",
     "save_skill",
+    "ask_to_sync_rules",
+    "answer_rule_plan",
 ];
-/// Tools for the person's own rules and skills on a whole-library web connection.
+/// Tools for the person's own rules and skills on a whole-library web connection,
+/// including the person's own answer to a waiting rule change.
 const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "read_skill",
     "save_skill",
+    "ask_to_sync_rules",
+    "answer_rule_plan",
 ];
 /// Ceiling for the summed length of every visible stdio tool description:
 /// the total measured by `scripts/measure-mcp-surface.py` when the 30-tool
@@ -450,13 +462,14 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `list_skills`'s (322) and `search_skills`'s (399),
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
 /// then by the read-when-needed layer in the two personal-rules tools (268),
-/// then by `read_skill`'s (232).
+/// then by `read_skill`'s (232),
+/// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 23725;
+const DESCRIPTION_BUDGET_CHARS: usize = 23958;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
-    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff. The owner's whole-library connection also allows read_personal_rules, propose_personal_rules, read_skill, and save_skill.";
+    "This tool is not available in the web-write profile. Allowed tools: brief, recall, get_page_sources, read_space_rules, report_space_rule_use, read_page, list_pages, capture, write_page, rename_page, forget, delete_page, update_brief, handoff. The owner's whole-library connection also allows read_personal_rules, propose_personal_rules, read_skill, save_skill, ask_to_sync_rules, and answer_rule_plan.";
 const WEB_WRITE_SPACE_REFUSAL_MESSAGE: &str =
     "Nothing was changed: this item was not found in the Space this connection is limited to.";
 const WEB_WRITE_BAD_ID_MESSAGE: &str =
@@ -7482,6 +7495,9 @@ pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
 };
+#[path = "rule_answer_tool.rs"]
+pub(crate) mod rule_answer_tool;
+pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
 #[path = "held_skill_tool.rs"]
 mod held_skill_tool;
 pub use held_skill_tool::ReadSkillParams;
@@ -8688,6 +8704,40 @@ impl WenlanMcpServer {
         Ok(result)
     }
     #[tool(
+        description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
+        annotations(
+            title = "Ask to sync rules",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn ask_to_sync_rules(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(_params): Parameters<AskToSyncRulesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.ask_to_sync_rules_impl(&peer).await
+    }
+    #[tool(
+        description = "Used only by Wenlan's card button. A call from the model is refused.",
+        annotations(
+            title = "Answer a waiting rule change",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn answer_rule_plan(
+        &self,
+        meta: rmcp::model::Meta,
+        Parameters(params): Parameters<AnswerRulePlanParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.answer_rule_plan_impl(&meta, params).await
+    }
+    #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
         annotations(
             read_only_hint = true,
@@ -8969,6 +9019,10 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     "remove_rule",
     "read_personal_rules",
     "propose_personal_rules",
+    // The person's answer to a waiting rule change, relayed to this
+    // computer's Wenlan.
+    "ask_to_sync_rules",
+    "answer_rule_plan",
     // The person's own skills folders, and a search this computer makes.
     "list_skills",
     "search_skills",
@@ -9436,7 +9490,7 @@ impl ServerHandler for WenlanMcpServer {
             );
             if self.owner_web_reads_personal_rules() {
                 instructions.push_str(
-                    " Use read_personal_rules to read the person's own working rules. Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app.",
+                    " Use read_personal_rules to read the person's own working rules. Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app. Use ask_to_sync_rules to ask the person whether to send the rules from their pages to their tools; only the person answers, and answer_rule_plan is the card's button, never yours to call.",
                 );
             }
             return InitializeResult::new(Self::server_capabilities())
@@ -10175,6 +10229,8 @@ mod tests {
             "accept_revision",
             "dismiss_revision",
             "propose_note_change",
+            "ask_to_sync_rules",
+            "answer_rule_plan",
         ] {
             assert!(stdio.iter().any(|candidate| candidate == name));
             assert!(!http.iter().any(|candidate| candidate == name));
@@ -10560,7 +10616,9 @@ mod tests {
 
     // ===== web-write profile =====
 
-    const WEB_WRITE_EXPECTED_TOOLS: [&str; 18] = [
+    const WEB_WRITE_EXPECTED_TOOLS: [&str; 20] = [
+        "answer_rule_plan",
+        "ask_to_sync_rules",
         "brief",
         "capture",
         "delete_page",
@@ -10719,6 +10777,8 @@ mod tests {
                 "delete_page",
                 "update_brief",
                 "handoff",
+                "ask_to_sync_rules",
+                "answer_rule_plan",
             ]
             .contains(name);
             assert_eq!(
@@ -10727,7 +10787,7 @@ mod tests {
                 "web-write local-only gate for {name}"
             );
         }
-        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 9);
+        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 11);
 
         // Every other profile keeps refusing all of them over HTTP.
         for profile in [ToolProfile::Standard, ToolProfile::QueryOnly] {
@@ -17904,6 +17964,8 @@ mod tests {
             ("read_space_rules", (true, false, false)),
             ("read_personal_rules", (true, false, false)),
             ("propose_personal_rules", (false, false, false)),
+            ("ask_to_sync_rules", (false, false, false)),
+            ("answer_rule_plan", (false, false, false)),
             ("add_rule", (false, false, false)),
             ("remove_rule", (false, true, false)),
             ("list_skills", (true, false, false)),
@@ -18345,6 +18407,8 @@ mod tests {
             "update_organize_run",
             "propose_source_classifications",
             "propose_personal_rules",
+            "ask_to_sync_rules",
+            "answer_rule_plan",
             "propose_research_dispute",
             "read_research_dispute",
             "recall",
