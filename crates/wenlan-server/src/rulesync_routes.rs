@@ -2846,6 +2846,22 @@ impl Setup {
         } else {
             report("Adopted the local tool setup")
         };
+        // A kept tool takes the shared rules again: its backup becomes what
+        // restore would give right now, the original with the person's edits
+        // since the keep, so a later restore keeps them. When Wenlan can't
+        // tell its lines from the person's, the file as it stands. A file a
+        // restore left as it is takes the file as it stands in
+        // `record_originals`.
+        for op in &operations {
+            if kept_own_rule_file(&manifest, &op.path)
+                && manifest.backup.contains_key(&op.path)
+                && !manifest.left_as_is_backups.contains(&op.path)
+            {
+                let original = restore_rules::restored_kept_rule(&manifest, &op.path, &op.seen)?
+                    .unwrap_or_else(|| op.seen.clone());
+                manifest.backup.insert(op.path.clone(), original);
+            }
+        }
         let outcomes = self
             .run_batch(root, &mut manifest, operations, mode, Some(&links))
             .with_context(|| {

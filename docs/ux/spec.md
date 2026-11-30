@@ -2540,7 +2540,11 @@ and wait for evidence that people need them.
   afterwards and skips that tool. When that tool later uses the shared rules
   again, the file as it is right then becomes its original, so a later
   restore gives back exactly what the person had before Wenlan wrote it
-  again. Using the shared rules again forgets what
+  again. When any kept tool uses the shared rules again, its original
+  becomes what restore would give at that moment (the original with the
+  person's edits, or the file as it is when Wenlan can't tell them apart),
+  so a line the person typed there is still in the file after a later
+  restore. Using the shared rules again forgets what
   Wenlan last wrote to that tool's file. On a setup that never recorded
   which tool file a later shared rule came from, restore still puts the files
   back, and that rule stays in the shared rules, as restore says. A 0.22.10

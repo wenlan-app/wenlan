@@ -4463,6 +4463,18 @@ fn ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_line
             assert!(!report.message.contains("left as it is"), "{case}");
             continue;
         }
+        if case == "use the shared rules again" {
+            // Patch 11: using the shared rules again put the person's line
+            // in the original, so it is no longer only in the own layer and
+            // the merge keeps it.
+            assert_eq!(
+                fixture.text(CLAUDE),
+                format!("{IMPORT_FILE}Mine.\n"),
+                "{case}"
+            );
+            assert!(!report.message.contains("left as it is"), "{case}");
+            continue;
+        }
         assert_eq!(claude_bytes(&fixture), kept, "{case}");
         assert!(
             report.message.contains(&format!(
@@ -4482,19 +4494,20 @@ fn ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_line
 
 /// Patch 10: a kept file a restore left as it is holds the person's lines.
 /// When the tool uses the shared rules again, the file as it stands is its
-/// original, so a later restore gives back what the person had then. The
-/// control: a tool kept within one Bring in still gets back its true
-/// original.
+/// original, so a later restore gives back what the person had then.
+/// Patch 11: a tool kept within one Bring in gets back its true original
+/// with the line the person typed in the kept file, or, when Wenlan can't
+/// tell its lines from the person's, the file as it was.
 #[test]
 fn ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lines() {
     use super::super::tests::CLAUDE;
-    for case in ["left as is", "control"] {
+    for case in ["left as is", "cannot tell", "control"] {
         let fixture = adopted_fixture();
-        // Both Wenlan and the person changed a shared rule's line, so the
-        // first restore can't tell them apart and leaves the file.
+        // Both Wenlan and the person changed a shared rule's line, so
+        // Wenlan can't tell them apart: the first restore leaves the file.
         let text = match case {
-            "left as is" => KEPT.replace("One rule.", "One rule, my way."),
-            _ => KEPT.to_owned(),
+            "control" => KEPT.to_owned(),
+            _ => KEPT.replace("One rule.", "One rule, my way."),
         };
         let kept = keep_and_edit(&fixture, &format!("{text}Mine.\n"));
         if case == "left as is" {
@@ -4539,8 +4552,12 @@ fn ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lin
         assert!(report.blocked.is_empty(), "{case}: {report:?}");
         assert!(!report.message.contains("left as it is"), "{case}");
         if case == "control" {
-            // The true original stays the backup.
-            assert_eq!(fixture.text(CLAUDE), IMPORT_FILE, "{case}");
+            // The true original, with the person's line.
+            assert_eq!(
+                fixture.text(CLAUDE),
+                format!("{IMPORT_FILE}Mine.\n"),
+                "{case}"
+            );
         } else {
             assert_eq!(claude_bytes(&fixture), before, "{case}");
         }
