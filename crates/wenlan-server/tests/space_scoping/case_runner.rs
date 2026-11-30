@@ -445,7 +445,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        75
+        76
     );
     assert_eq!(
         rows.iter()
