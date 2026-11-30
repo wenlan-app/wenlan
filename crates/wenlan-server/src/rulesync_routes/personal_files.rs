@@ -198,6 +198,7 @@ pub(super) fn draft(
         diff,
         diff_codes,
         needs_review: true,
+        loaded: Loaded::default(),
     })
 }
 

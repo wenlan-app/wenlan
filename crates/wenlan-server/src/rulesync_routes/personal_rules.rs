@@ -222,7 +222,11 @@ fn show_layer_text(
             if !(for_history || pending_scope || !master.overrides.contains_key(tool)) {
                 let name =
                     personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-                bail!(refusal::tool_layer_unreadable(name));
+                bail!(if keeps_own_lines(&master, tool) {
+                    refusal::tool_layer_unreadable(name)
+                } else {
+                    refusal::tool_layer_left_out_unreadable(name)
+                });
             }
             master.overlays.get(tool).cloned().unwrap_or_default()
         }
@@ -301,10 +305,35 @@ fn card_or_kept_line_conflict(
     if waiting_cards.contains(target) {
         return Some(anyhow::anyhow!(refusal::conflicts_with_open_card(tool)));
     }
-    master
-        .overrides
-        .contains_key(target)
-        .then(|| anyhow::anyhow!(refusal::conflicts_with_kept_line(tool)))
+    master.overrides.contains_key(target).then(|| {
+        anyhow::anyhow!(if keeps_own_lines(master, target) {
+            refusal::conflicts_with_kept_line(tool)
+        } else {
+            refusal::conflicts_with_left_out_line(tool)
+        })
+    })
+}
+
+/// Whether the version a tool keeps holds a rule line of its own, one that is
+/// neither shared nor in its own layer. A version that only leaves shared
+/// lines out (an empty file, a bare `@` line) holds none, and sharing it
+/// would remove those lines from every tool.
+pub(super) fn keeps_own_lines(master: &PersonalMaster, tool: &str) -> bool {
+    let Some(local) = master.overrides.get(tool) else {
+        return false;
+    };
+    let known: BTreeSet<&str> = master
+        .shared
+        .lines()
+        .chain(master.overlays.get(tool).map_or("", String::as_str).lines())
+        .map(str::trim)
+        .collect();
+    local
+        .edited
+        .lines()
+        .map(str::trim)
+        .filter(|line| !known.contains(line))
+        .any(|line| super::holds_rules(line))
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {
@@ -378,7 +407,11 @@ impl Setup {
             _ => None,
         }) {
             let name = personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-            bail!(refusal::tool_layer_kept(name));
+            bail!(if keeps_own_lines(&current_master, tool) {
+                refusal::tool_layer_kept(name)
+            } else {
+                refusal::tool_layer_left_out(name)
+            });
         }
         let page_edit;
         let mut page_origins = None;

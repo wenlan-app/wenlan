@@ -3262,3 +3262,238 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
         "- Check the receipt.\n"
     );
 }
+
+/// What Claude Code loads from its rule file, following `@` imports.
+fn claude_loads(fixture: &Fixture) -> String {
+    use super::super::tests::CLAUDE;
+    let text = fixture.text(CLAUDE);
+    wenlan_core::rulesync_adopt::claude_effective_rules(
+        &fixture.setup.home,
+        Path::new(CLAUDE),
+        &text,
+    )
+    .unwrap()
+    .unwrap_or(text)
+}
+
+/// A setup script rewrote Claude's file as an import of the shared rules plus
+/// its own part, the shape a real harness writes.
+fn import_only_claude(fixture: &Fixture) {
+    use super::super::tests::CLAUDE;
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\n");
+    let report = fixture.sync_with("");
+    assert!(
+        report.proposals.is_empty() && report.blocked.is_empty(),
+        "{report:?}"
+    );
+    assert_eq!(fixture.text(CLAUDE), "@~/.agents/AGENTS.md\nClaude only.\n");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_none());
+    assert!(manifest.master.overrides.is_empty());
+}
+
+#[test]
+fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
+    let fixture = adopted_fixture();
+    import_only_claude(&fixture);
+
+    // The same rule an AI proposed, then a different later one.
+    for line in ["Reply in English by default.", "Run the tests first."] {
+        let plan = add_shared_line(&fixture, line);
+        assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+        apply(&fixture, &plan).unwrap();
+        assert!(claude_loads(&fixture).contains(line), "{}", claude_loads(&fixture));
+    }
+    // A line added in the middle of the shared rules.
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: master.shared.replace("One rule.\n", "One rule.\nA middle rule.\n"),
+            remove: false,
+        }],
+    );
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    // A Claude-only rule.
+    let overlay = fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES].clone();
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Tool {
+                tool: CLAUDE_RULES.into(),
+            },
+            text: format!("{overlay}Claude-only new rule.\n"),
+            remove: false,
+        }],
+    );
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+
+    let loads = claude_loads(&fixture);
+    for line in [
+        "One rule.\nA middle rule.\n",
+        "Reply in English by default.",
+        "Run the tests first.",
+        "Claude only.",
+        "Claude-only new rule.",
+    ] {
+        assert!(loads.contains(line), "{line}: {loads}");
+    }
+    let report = fixture.sync_with("");
+    assert!(
+        report.proposals.is_empty() && report.blocked.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_claude_import_wenlan_cannot_read_is_named_on_the_row_with_no_card() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    let text = "@~/.agents/gone.md\nClaude only.\n";
+    fixture.write(CLAUDE, text);
+    let report = fixture.sync_with("");
+    assert!(report.proposals.is_empty(), "{report:?}");
+    assert!(
+        report
+            .blocked_codes
+            .iter()
+            .any(|notice| notice.code == wenlan_types::rulesync::RulesSetupCode::RuleImportUnreadable),
+        "{report:?}"
+    );
+    assert_eq!(fixture.text(CLAUDE), text);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.is_empty());
+}
+
+#[test]
+fn keeping_an_imported_claude_file_keeps_the_lines_it_loads_not_the_at_line() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE, SHARED_RULES};
+    use wenlan_types::rulesync::PullbackAction;
+    let fixture = adopted_fixture();
+    // The harness's shared file moved on by one line, and Claude's file is
+    // an import of it: the only real difference is that line.
+    fixture.write(
+        SHARED_RULES,
+        &fixture
+            .text(SHARED_RULES)
+            .replace("One rule.", "One rule, newer wording."),
+    );
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\n");
+    let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+    assert!(card.diff.contains("newer wording"), "{}", card.diff);
+    assert!(!card.diff.contains("@~/.agents"), "{}", card.diff);
+
+    let answered = review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    assert!(answered.blocked.is_empty(), "{answered:?}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let kept = &manifest.master.overrides[CLAUDE_RULES];
+    assert!(!kept.edited.contains("@~/"), "{}", kept.edited);
+    assert!(kept.edited.contains("One rule, newer wording."), "{}", kept.edited);
+
+    // A later shared rule still reaches Claude, next to the kept line.
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let loads = claude_loads(&fixture);
+    for line in ["One rule, newer wording.", "Reply in English by default.", "Claude only."] {
+        assert!(loads.contains(line), "{line}: {loads}");
+    }
+}
+
+#[test]
+fn a_kept_bare_at_line_from_an_older_version_is_healed_to_what_it_loads() {
+    use super::super::tests::SHARED_RULES;
+    let fixture = adopted_fixture();
+    fixture.write(
+        SHARED_RULES,
+        &fixture
+            .text(SHARED_RULES)
+            .replace("One rule.", "One rule, newer wording."),
+    );
+    // The state an older version left after "Keep in Claude Code only".
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let base = manifest.master.authored_rule_text(CLAUDE_RULES);
+    manifest.master.overrides.insert(
+        CLAUDE_RULES.into(),
+        LocalText {
+            base,
+            edited: "@~/.agents/AGENTS.md\nClaude only.\n".into(),
+        },
+    );
+    let healed = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
+    let text = healed.rule_text(CLAUDE_RULES, &[], &fixture.setup.home).unwrap();
+    assert!(!text.contains("@~/"), "{text}");
+    assert!(text.contains("One rule, newer wording."), "{text}");
+    assert!(text.contains("Claude only."), "{text}");
+}
+
+#[test]
+fn use_in_all_tools_on_a_file_with_no_rules_is_refused_and_keeps_the_shared_rules() {
+    use super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+    let fixture = adopted_fixture();
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    fixture.write(CODEX, "Codex only.\n");
+    let card = pullback_file(&fixture.sync_with(""), CODEX);
+    let error = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        wenlan_types::personal_rules::refusal::all_tools_would_empty("Codex")
+    );
+    assert_eq!(fixture.setup.load().unwrap().unwrap().master.shared, shared);
+}
+
+#[test]
+fn a_kept_version_that_only_leaves_rules_out_never_advises_use_in_all_tools() {
+    use super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::personal_rules::refusal;
+    use wenlan_types::rulesync::PullbackAction;
+    let fixture = adopted_fixture();
+    fixture.write(CODEX, &fixture.text(CODEX).replace("One rule.\n", ""));
+    let card = pullback_file(&fixture.sync_with(""), CODEX);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.contains_key("codexcli"));
+    assert!(!keeps_own_lines(&manifest.master, "codexcli"));
+
+    let layer = PersonalRuleLayer::Tool {
+        tool: "codexcli".into(),
+    };
+    let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
+    assert_eq!(shown.to_string(), refusal::tool_layer_left_out_unreadable("Codex"));
+    let overlay = manifest.master.overlays.get("codexcli").cloned().unwrap_or_default();
+    let refused = |edit: PersonalRuleEdit| {
+        fixture
+            .setup
+            .prepare_rule_plan(&manifest, &[edit], &[], None, &fixture_rule_renderer)
+            .err()
+            .expect("refused")
+            .to_string()
+    };
+    assert_eq!(
+        refused(PersonalRuleEdit {
+            layer,
+            text: format!("{overlay}Another Codex rule.\n"),
+            remove: false,
+        }),
+        refusal::tool_layer_left_out("Codex")
+    );
+    assert_eq!(
+        refused(PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: manifest.master.shared.replace("One rule.", "A different rule."),
+            remove: false,
+        }),
+        refusal::conflicts_with_left_out_line("Codex")
+    );
+    for text in [
+        refusal::conflicts_with_left_out_line("Codex"),
+        refusal::tool_layer_left_out_unreadable("Codex"),
+        refusal::tool_layer_left_out("Codex"),
+    ] {
+        assert!(!text.contains("Use in all tools"), "{text}");
+    }
+}

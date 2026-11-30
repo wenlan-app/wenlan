@@ -238,6 +238,35 @@ pub mod refusal {
         )
     }
 
+    /// The tool keeps a version that only leaves shared rules out, so
+    /// sharing it would remove them from every tool: ask to put them back.
+    pub fn conflicts_with_left_out_line(tool: &str) -> String {
+        format!(
+            "{tool}: this change touches a shared rule {tool}'s rule file leaves out. Put the shared rules back in {tool}'s rule file and sync, then propose the change again."
+        )
+    }
+
+    /// Like `tool_layer_unreadable`, for a version that only leaves rules out.
+    pub fn tool_layer_left_out_unreadable(tool: &str) -> String {
+        format!(
+            "{tool}'s rule file leaves out some shared rules, so its own rules can't be shown apart yet. Put the shared rules back in {tool}'s rule file and sync."
+        )
+    }
+
+    /// Like `tool_layer_kept`, for a version that only leaves rules out.
+    pub fn tool_layer_left_out(tool: &str) -> String {
+        format!(
+            "{tool}'s rule file leaves out some shared rules, so its own rules can't be changed here yet. Change the shared rules instead, or put them back in {tool}'s rule file and sync."
+        )
+    }
+
+    /// Sharing the tool's version would leave no shared rule in any tool.
+    pub fn all_tools_would_empty(tool: &str) -> String {
+        format!(
+            "{tool}'s rule file holds no shared rules, so using it in all tools would remove every shared rule from all your tools. Choose Keep in {tool} only, or put the rules back in its file."
+        )
+    }
+
     /// Whether `reason` is exactly one of the fixed reasons above.
     pub fn is_fixed(reason: &str) -> bool {
         reason == SETUP_WRITE_PENDING
@@ -246,6 +275,10 @@ pub mod refusal {
                     || reason == conflicts_with_kept_line(tool)
                     || reason == tool_layer_kept(tool)
                     || reason == tool_layer_unreadable(tool)
+                    || reason == conflicts_with_left_out_line(tool)
+                    || reason == tool_layer_left_out_unreadable(tool)
+                    || reason == tool_layer_left_out(tool)
+                    || reason == all_tools_would_empty(tool)
             })
     }
 
@@ -276,6 +309,10 @@ pub mod refusal {
                 assert!(is_fixed(&conflicts_with_kept_line(name)));
                 assert!(is_fixed(&tool_layer_kept(name)));
                 assert!(is_fixed(&tool_layer_unreadable(name)));
+                assert!(is_fixed(&conflicts_with_left_out_line(name)));
+                assert!(is_fixed(&tool_layer_left_out_unreadable(name)));
+                assert!(is_fixed(&tool_layer_left_out(name)));
+                assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
             assert!(!is_fixed(&conflicts_with_kept_line("/Users/someone")));
