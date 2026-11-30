@@ -2522,8 +2522,9 @@ and wait for evidence that people need them.
   preview is being prepared the app says so. The preview for one tool is the
   file as it stands after the next background round, Wenlan's own part
   included, and the first write already holds it. An `@` line in that file
-  that reads in a file holding most of the shared rules is dropped there, so
-  the tool doesn't read them twice. A rule change that hits lines a tool's own
+  that reads in a file holding only shared rules (at least half of them, no
+  line of its own) is dropped there, so the tool doesn't read them twice; a
+  file with any line of its own keeps its `@` line. A rule change that hits lines a tool's own
   kept edit changed is refused with a fixed reason that names that tool and
   the step: answer in that tool first. An AI's reply to a rule change names the
   kept tools in its text. Once a tool keeps its own version, its rule file is
@@ -2544,9 +2545,8 @@ and wait for evidence that people need them.
   `ux_skill_37_restore_of_a_kept_tool_with_no_backup_leaves_its_file`,
   `ux_skill_37_using_the_shared_rules_again_after_a_linked_original_takes_the_file_as_it_stands`,
   `ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_persons_lines`,
-  `a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules`,
-  `a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules`,
-  `a_big_file_holding_a_shared_line_is_not_the_shared_rules`,
+  `a_file_with_a_line_of_its_own_is_not_the_shared_rules`,
+  `a_file_of_only_shared_rules_is_the_shared_rules`,
   `ux_skill_37_restore_of_an_older_setup_puts_rule_files_back_after_a_later_shared_rule`,
   `rulesync_restore_of_an_old_share_without_donor_information_puts_files_back`,
   `ux_skill_37_a_0_22_10_keep_with_its_card_still_waiting_carries_over`,

@@ -1649,14 +1649,11 @@ fn without_saved_imports(
     Ok(body)
 }
 
-/// Whether a file is the shared rules: it holds at least half of the shared
-/// rules' lines, and enough of them to be clearly that file: three or more
-/// in a file at most four times as large, or with fewer shared lines all of
-/// them in a file at most twice as large. A big file that happens to hold a
-/// shared line or two is the person's; a copy of the shared rules with many
-/// lines of its own is still the shared rules. Headings, code fence lines
-/// and horizontal rules say nothing about which file it is, so they don't
-/// count.
+/// Whether a file is the shared rules: every rule line in it is a shared
+/// rule, and it holds at least half of them. A file with any line of its own
+/// is the person's: dropping the line that loads it would stop those lines
+/// reaching the tool, so it stays. Headings, code fence lines and horizontal
+/// rules say nothing about which file it is, so they don't count.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
         text.lines()
@@ -1674,10 +1671,7 @@ fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let shared = lines(shared);
     let held = lines(text);
     let common = shared.intersection(&held).count();
-    !shared.is_empty()
-        && common * 2 >= shared.len()
-        && ((common >= 3 && held.len() <= shared.len() * 4)
-            || (common == shared.len() && held.len() <= shared.len() * 2))
+    !shared.is_empty() && common == held.len() && common * 2 >= shared.len()
 }
 
 /// A Markdown horizontal rule: three or more of one of `-`, `*` or `_`,
@@ -2262,60 +2256,38 @@ impl SkillTree {
 
 #[cfg(test)]
 mod tests {
-    /// Patch 7 (S2): a file counts as the shared rules only when both sides
-    /// agree. A long file of the person's own notes holding one of the shared
-    /// lines is not, so its `@` line stays.
+    /// A file with a line of its own is the person's, however many shared
+    /// rules it also holds: its `@` line stays, so the tool keeps reading it.
     #[test]
-    fn a_big_file_holding_a_shared_line_is_not_the_shared_rules() {
+    fn a_file_with_a_line_of_its_own_is_not_the_shared_rules() {
         let shared = "# Shared\n\n- Use pnpm.\n- Never force-push.\n";
-        let mut style = String::from("# Style\n\n- Use pnpm.\n");
-        for at in 0..200 {
-            style.push_str(&format!("- Style note {at}.\n"));
-        }
-        assert!(!super::holds_most_shared_lines(&style, shared));
-        let one_shared = "# Shared\n\n- Use pnpm.\n";
-        assert!(!super::holds_most_shared_lines(&style, one_shared));
-        // The control: a copy of the shared rules with a line of its own.
-        assert!(super::holds_most_shared_lines(
+        assert!(!super::holds_most_shared_lines(
             &format!("{shared}- One more.\n"),
             shared
         ));
-    }
-
-    /// Patch 8 (S4): the imported file holds every shared rule and more
-    /// lines of its own than shared ones. It is still the shared rules file.
-    #[test]
-    fn a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules() {
-        let mut shared = String::from("# Shared\n\n");
-        for at in 0..10 {
-            shared.push_str(&format!("- Shared rule {at}.\n"));
-        }
-        let mut file = shared.clone();
-        for at in 0..12 {
-            file.push_str(&format!("- My own line {at}.\n"));
-        }
-        assert!(super::holds_most_shared_lines(&file, &shared));
-    }
-
-    /// Patch 9 (S2): a big notes file that shares only fence lines, a
-    /// horizontal rule and three lines with a small shared rules file is
-    /// still the person's notes.
-    #[test]
-    fn a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules() {
-        let shared =
-            "# Shared\n\n```\nUse pnpm.\n```\n---\nNever force-push.\nKeep pull requests small.\n";
-        let mut notes = String::from(
-            "# Notes\n\n```\n---\n```\nUse pnpm.\nNever force-push.\nKeep pull requests small.\n",
-        );
+        let mut notes = String::from("# Notes\n\n- Use pnpm.\n");
         for at in 0..200 {
             notes.push_str(&format!("- Note {at}.\n"));
         }
         assert!(!super::holds_most_shared_lines(&notes, shared));
-        // The control: the same lines without the notes are the shared rules.
+    }
+
+    /// A file whose rule lines are all shared rules, at least half of them,
+    /// is the shared rules. Headings, fences and horizontal rules don't count.
+    #[test]
+    fn a_file_of_only_shared_rules_is_the_shared_rules() {
+        let shared = "# Shared\n\n- Use pnpm.\n- Never force-push.\n- Small pull requests.\n";
+        assert!(super::holds_most_shared_lines(shared, shared));
         assert!(super::holds_most_shared_lines(
-            &format!("{shared}- One more.\n"),
+            "# My rules\n\n---\n```\n- Use pnpm.\n```\n- Never force-push.\n",
             shared
         ));
+        assert!(!super::holds_most_shared_lines("- Use pnpm.\n", shared));
+        assert!(!super::holds_most_shared_lines(
+            "# Only a heading\n",
+            shared
+        ));
+        assert!(!super::holds_most_shared_lines(shared, ""));
     }
 
     use super::*;

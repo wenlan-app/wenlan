@@ -3996,7 +3996,7 @@ fn ux_skill_37_using_the_shared_rules_again_previews_the_file_the_next_round_lea
     assert_eq!(fixture.text(CLAUDE), written);
 }
 
-/// Patch 6 (d): a setup brought in before 0.22.8 recorded no imported rule
+/// A setup brought in before 0.22.8 recorded no imported rule
 /// files, so Claude's `@` line to the shared rules stayed next to the copy
 /// written in, and Claude read them twice. A line that loads a file holding
 /// the shared rules goes too.
@@ -4037,7 +4037,7 @@ fn ux_skill_37_using_the_shared_rules_again_drops_the_import_an_older_setup_did_
     assert_eq!(written.matches("Claude only.").count(), 1, "{written}");
 }
 
-/// Patch 6 (f): a setup brought in before Wenlan recorded where each shared
+/// A setup brought in before Wenlan recorded where each shared
 /// rule came from was refused for every rule file once a rule was shared
 /// after Bring in. Restore now puts the files back and says the shared rule
 /// stays in the saved shared rules.

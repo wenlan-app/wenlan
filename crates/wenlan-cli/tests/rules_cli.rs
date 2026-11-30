@@ -1614,7 +1614,7 @@ fn ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again() {
                 .stderr(predicate::str::contains(
                     "Only you can use the shared rules again in a tool that keeps its own version.",
                 ))
-                // Patch 6 (i): the command to type names the tool, not `<tool>`.
+                // The command to type names the tool, not `<tool>`.
                 .stderr(predicate::str::contains(
                     "Run `wenlan rules use-shared-again codex` from your own terminal",
                 ));

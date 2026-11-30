@@ -1992,7 +1992,7 @@ mod tests {
         legacy.authored_rules.clear();
         f.setup.save(&legacy).unwrap();
 
-        // Patch 6 (f): restore undoes Wenlan even when it can't tell which
+        // Restore undoes Wenlan even when it can't tell which
         // tool file a shared rule came from. The rule stays in the saved
         // shared rules, and restore says so.
         let restored = f.setup.restore().unwrap();
