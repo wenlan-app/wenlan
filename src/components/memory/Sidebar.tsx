@@ -11,8 +11,8 @@ import { storeRuleCount, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listInstalledSkills, type RegisteredSource } from "../../lib/tauri";
-import { INSTALLED_SKILLS_KEY } from "./skills/FindSkillsView";
+import { listHeldSkills, type RegisteredSource } from "../../lib/tauri";
+import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
@@ -118,9 +118,9 @@ export default function Sidebar({
   // Skills the person took in or installed live in the skill store, not pages.
   // A held skill that also has a Skills page counts once.
   const exampleWiki = useExampleWikiActive();
-  const heldSkills = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
+  const heldSkills = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
   if (counts.skills !== undefined && !exampleWiki) {
-    const pageTitles = new Set(sections.bySection.skills.map((page) => page.title));
+    const pageTitles = new Set(sections.bySection.skills.filter((page) => page.status === "active").map((page) => page.title));
     counts.skills += heldSkills.filter((skill) => !pageTitles.has(skill.name)).length;
   }
   const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)

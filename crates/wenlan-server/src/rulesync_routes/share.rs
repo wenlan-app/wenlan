@@ -64,6 +64,17 @@ impl KeyAnswer {
     }
 }
 
+fn hooks_left_message(count: usize) -> String {
+    let (hooks, place) = if count == 1 {
+        ("hook copy", "it")
+    } else {
+        ("hook copies", "those")
+    };
+    format!(
+        "Left {count} {hooks} unmade. Only the person can share {place}, by running `wenlan rules share` in their own terminal."
+    )
+}
+
 fn keys_left_message(count: usize, answer: KeyAnswer) -> String {
     let servers = if count == 1 { "server" } else { "servers" };
     let place = if count == 1 { "it is" } else { "they are" };
@@ -290,15 +301,30 @@ impl Setup {
             .legacy_rules(&manifest.master.shared, generated);
         let root = self.home_files()?;
         self.claim_key_intents(&root, &mut manifest)?;
-        let share = self.plan_share(&root, &manifest, keep_rule, &render_skills)?;
+        let mut share = self.plan_share(&root, &manifest, keep_rule, &render_skills)?;
         ensure!(
             share.plan.token == plan_token(token),
             "The setup changed after the preview. Run `wenlan rules share --dry-run` again."
         );
+        // Hooks run code. Only the person's own yes in their terminal adds
+        // one; the AI confirm route leaves every hook where it is.
+        let held_hooks = if answer == KeyAnswer::NotAsked {
+            let before = share.settings.len();
+            share.settings.retain(|addition| !addition.is_hook());
+            before - share.settings.len()
+        } else {
+            0
+        };
         let key_yes = answer == KeyAnswer::Yes && !share.keys.is_empty();
         let preview = key_yes.then(|| KeyPreview::take(self, token)).flatten();
-        let left = (!key_yes && !share.plan.key_servers.is_empty())
-            .then(|| keys_left_message(share.plan.key_servers.len(), answer));
+        let left = [
+            (!key_yes && !share.plan.key_servers.is_empty())
+                .then(|| keys_left_message(share.plan.key_servers.len(), answer)),
+            (held_hooks > 0).then(|| hooks_left_message(held_hooks)),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(|first, second| format!("{first}\n{second}"));
         let empty = share.is_empty() && preview.is_none();
         let mut result = report(if empty {
             NOTHING_TO_SHARE
@@ -494,10 +520,12 @@ impl Setup {
             listing.stay(tool, item, reason);
         }
         for addition in &settings.additions {
-            listing
-                .tool(addition.to_tool)
-                .mcp_servers
-                .push(addition.name.clone());
+            let tool = listing.tool(addition.to_tool);
+            if addition.is_hook() {
+                tool.hooks.push(addition.name.clone());
+            } else {
+                tool.mcp_servers.push(addition.name.clone());
+            }
         }
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut worktree_writes = BTreeMap::new();
@@ -512,6 +540,7 @@ impl Setup {
                 &mut tool.commands,
                 &mut tool.subagents,
                 &mut tool.mcp_servers,
+                &mut tool.hooks,
             ] {
                 names.sort();
                 names.dedup();
@@ -2036,6 +2065,143 @@ mod tests {
         );
         adopt(&f);
         f
+    }
+
+    #[test]
+    fn ux_skill_26_rulesync_share_copies_lifecycle_hooks_only_on_the_persons_yes() {
+        const CLAUDE_SETTINGS: &str = r#"{"hooks":{
+            "Stop":[{"hooks":[{"type":"command","command":"~/bin/turn-done.sh"}]}],
+            "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/bin/gate.sh"}]}]
+        }}
+"#;
+        // Wenlan's own installed Codex hook is neither offered nor listed.
+        const CODEX_HOOKS: &str = r#"{"hooks":{"SessionStart":[
+            {"hooks":[{"type":"command","command":"WENLAN_HOOK_HOST=codex bash '/fixture/wenlan-hooks/brief.sh'","timeout":5}]},
+            {"hooks":[{"type":"command","command":"~/bin/codex-start.sh"}]}
+        ],"Stop":[
+            {"hooks":[{"type":"command","command":"WENLAN_HOOK_HOST=codex bash '/fixture/wenlan-hooks/handoff.sh'","timeout":5}]}
+        ]}}
+"#;
+        let f = unmanaged_fixture();
+        write(
+            &f,
+            &[
+                (".codex/hooks.json", CODEX_HOOKS),
+                (".claude/settings.json", CLAUDE_SETTINGS),
+            ],
+        );
+        let before = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert_eq!(tool(&before, "Codex").hooks, ["Stop: ~/bin/turn-done.sh"]);
+        assert_eq!(
+            tool(&before, "Claude Code").hooks,
+            ["SessionStart: ~/bin/codex-start.sh"]
+        );
+        let shown = serde_json::to_string(&before).unwrap();
+        assert!(!shown.contains("WENLAN_HOOK_HOST"), "{shown}");
+        assert!(before
+            .tools
+            .iter()
+            .all(|tool| tool.hooks.iter().all(|hook| !hook.contains("gate.sh"))));
+        assert!(
+            before
+                .stays
+                .iter()
+                .any(|stay| stay.item == "hook PreToolUse: ~/bin/gate.sh"
+                    && stay
+                        .reason
+                        .contains("only session-start and turn-end hooks")),
+            "{:?}",
+            before.stays
+        );
+        assert!(
+            before
+                .stays
+                .iter()
+                .all(|stay| !stay.item.contains("turn-done") && !stay.item.contains("codex-start")),
+            "{:?}",
+            before.stays
+        );
+
+        // The AI confirm route never adds a hook.
+        let ai = f
+            .setup
+            .share_with_keys(&before.token, KeyAnswer::NotAsked, fixture_skill_renderer)
+            .unwrap();
+        assert!(
+            ai.message.contains("Left 2 hook copies unmade")
+                && ai.message.contains("Only the person can share"),
+            "{}",
+            ai.message
+        );
+        assert_eq!(f.text(".codex/hooks.json"), CODEX_HOOKS);
+        assert_eq!(f.text(".claude/settings.json"), CLAUDE_SETTINGS);
+
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        let report = f
+            .setup
+            .share_using(&plan.token, fixture_skill_renderer)
+            .unwrap();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        let codex: serde_json::Value = serde_json::from_str(&f.text(".codex/hooks.json")).unwrap();
+        let stops = codex["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stops.len(), 2, "{codex}");
+        assert_eq!(stops[1]["hooks"][0]["command"], "~/bin/turn-done.sh");
+        assert!(codex["hooks"].get("PreToolUse").is_none(), "{codex}");
+        assert_eq!(codex["hooks"]["SessionStart"].as_array().unwrap().len(), 2);
+        let claude: serde_json::Value =
+            serde_json::from_str(&f.text(".claude/settings.json")).unwrap();
+        let starts = claude["hooks"]["SessionStart"].as_array().unwrap();
+        assert_eq!(starts.len(), 1, "{claude}");
+        assert_eq!(starts[0]["hooks"][0]["command"], "~/bin/codex-start.sh");
+        assert_eq!(
+            claude["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "~/bin/gate.sh"
+        );
+        let again = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert!(
+            again.tools.iter().all(|tool| tool.hooks.is_empty()),
+            "{again:?}"
+        );
+
+        // A later change to the shared hook replaces its copy, not adds one.
+        let changed = f
+            .text(".claude/settings.json")
+            .replace("turn-done.sh", "turn-finished.sh");
+        f.write(".claude/settings.json", &changed);
+        let sync = f.sync_with("");
+        let card = sync
+            .proposals
+            .iter()
+            .find(|card| card.diff.contains("turn-finished.sh"))
+            .unwrap_or_else(|| panic!("{sync:?}"));
+        assert!(card.diff.contains("All-tools delivery"), "{card:?}");
+        assert!(f.setup.hook_review(&card.id).unwrap());
+        f.setup
+            .review_using(
+                &PullbackDecision {
+                    id: card.id.clone(),
+                    action: PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        let codex: serde_json::Value = serde_json::from_str(&f.text(".codex/hooks.json")).unwrap();
+        let stops = codex["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stops.len(), 2, "{codex}");
+        assert!(stops[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("handoff.sh"));
+        assert_eq!(stops[1]["hooks"][0]["command"], "~/bin/turn-finished.sh");
+        // Nothing waits for review afterwards, Wenlan's own hooks included.
+        let settled = f.sync_with("");
+        assert!(settled.proposals.is_empty(), "{settled:?}");
+        let again = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert!(
+            again.tools.iter().all(|tool| tool.hooks.is_empty()),
+            "{again:?}"
+        );
     }
 
     #[test]

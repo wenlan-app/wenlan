@@ -1128,6 +1128,24 @@ impl WenlanClient {
             .map_err(|error| team_user_error("draft", error))
     }
 
+    pub async fn team_library_sent(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamSent, String> {
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        let path = format!(
+            "/api/team/library/sent?kind={kind}&id={}",
+            percent_encode_path_segment(id)
+        );
+        self.get_json_as_person(&path)
+            .await
+            .map_err(|error| team_user_error("sent", error))
+    }
+
     pub async fn team_library_spaces(
         &self,
     ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {

@@ -1123,6 +1123,22 @@ fn rules_restore_refused_in_session() {
 #[test]
 fn rules_review_answer_refused_in_session() {
     session_rules_refused(&["rules", "review", "card-1", "all-tools"]);
+    session_rules_refused(&["rules", "review", "card-1"]);
+}
+#[test]
+fn rules_review_answer_refused_for_a_named_agent() {
+    let state = tempfile::tempdir().unwrap();
+    for args in [
+        &["rules", "review", "card-1"][..],
+        &["rules", "review", "card-1", "all-tools"],
+    ] {
+        personal_rules_cli(state.path())
+            .env("WENLAN_AGENT_NAME", "fixture-agent")
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("outside an AI session"));
+    }
 }
 
 #[test]
@@ -1146,6 +1162,7 @@ fn personal_rules_setup_requires_interactive_confirmation() {
         &["rules", "share"],
         &["rules", "restore"],
         &["rules", "settings", "local-settings"],
+        &["rules", "review", "card-1"],
         &[
             "rules",
             "review",

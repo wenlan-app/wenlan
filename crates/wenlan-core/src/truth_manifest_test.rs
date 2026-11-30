@@ -375,9 +375,10 @@ fn manifest_counts_match_the_spec() {
     // The team host's own Rules review (list, propose, decide) brings it to 442.
     // The read-only list of the rules every tool gets brings it to 443.
     // Listing and reading the person's held skills brings it to 445.
+    // Where the owner sent a personal page on its team brings it to 446.
     assert_eq!(
         HTTP_READERS.len(),
-        445,
+        446,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -392,7 +393,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        457, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read
+        458, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: where a page was sent
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -400,7 +401,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        440, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read
+        441, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: where a page was sent
         "main builder entries"
     );
     assert_eq!(
@@ -612,7 +613,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        435 // The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read.
+        436 // The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 where a page was sent.
     );
 }
 

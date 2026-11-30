@@ -51,6 +51,8 @@ selected explicitly with `-p wenlan-app`.
 
 ## Writing changes
 
+- Everything a person or an AI tool does through the CLI or MCP works fully without the
+  desktop app or web UI. The app may offer the same change, but it is never the only way.
 - A rare case the change cannot handle safely (a crash mid-write, an unusual permission,
   a concurrent edit) is refused with a clear reason and left untouched, with one test for
   the refusal. Add handling for it only when real use shows people hit it.
