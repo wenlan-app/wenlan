@@ -132,7 +132,7 @@ pub struct WebSuggestResponse {
     /// newer lines. When false and `base_changed`, the card keeps Wenlan's
     /// newer lines and adds only the app's edit, if Wenlan still had the
     /// text the app read.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub base_conflict: bool,
     /// The same suggestion was already waiting; nothing new was created.
     pub duplicate: bool,
