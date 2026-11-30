@@ -84,7 +84,9 @@ export function SectionListPage({
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
   // Stored rules stay visible after a restore turns delivery off: the store
   // still holds them, and the sidebar counts them.
-  const showStore = section === "rules" && !!rulesSetup;
+  // Unreadable saved rules already say so above; the store has nothing to list.
+  const savedRulesUnreadable = !!rulesSetup?.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
+  const showStore = section === "rules" && !!rulesSetup && !savedRulesUnreadable;
   const overview = useRulesOverview(showStore);
   const storeHasRules = showStore && overviewHasRules(overview.data);
   // "No rules yet" waits for the overview, and never sits beside its load error.

@@ -60,7 +60,7 @@ async fn execute<T: Send + 'static>(
     require_local_person(&headers)?;
     if !rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
 

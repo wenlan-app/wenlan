@@ -36,7 +36,9 @@ async fn checkout(
 ) -> Result<Json<CheckoutRulesReceipt>, ServerError> {
     require_local_person(&headers)?;
     if !rulesync_personal::enabled() {
-        return Err(ServerError::Conflict("WENLAN_RULESYNC is off".into()));
+        return Err(ServerError::Conflict(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
     }
     let personal = crate::skill_grow::general_tool_rules(&state).await?;
     tokio::task::spawn_blocking(move || Setup::system()?.checkout(&request.repo, &personal))

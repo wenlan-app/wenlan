@@ -802,6 +802,10 @@ fn switch_path() -> std::path::PathBuf {
 }
 
 /// One switch for every writer to the person's tool folders.
+/// What a person sees when personal tool sync is off: what is wrong and the
+/// command that turns it on.
+pub const SYNC_OFF: &str = "Tool sync is off. Turn it on with `wenlan rules on`.";
+
 pub fn enabled() -> bool {
     match std::env::var_os("WENLAN_RULESYNC") {
         Some(value) => value == "1",
@@ -1552,6 +1556,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         note_codes.push(RulesSetupNotice {
             code: Code::AddTools,
             tools: adoption.added_tools.clone(),
+            path: None,
         });
         notes.push(format!(
             "Add to the existing setup: {}.",

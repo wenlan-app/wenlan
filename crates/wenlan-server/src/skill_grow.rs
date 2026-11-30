@@ -2797,7 +2797,9 @@ async fn sync_rules_files(
                     .into(),
             ),
             Ok(Err(error)) => {
-                tracing::warn!(%error, "[rules setup] automatic delivery stopped");
+                if !crate::rulesync_routes::saved_rules_unreadable(&error) {
+                    tracing::warn!(%error, "[rules setup] automatic delivery stopped");
+                }
                 ToolFiles::NotUpdated(format!("the tool files could not be written: {error:#}"))
             }
             Err(error) => {
@@ -2887,7 +2889,7 @@ pub(crate) async fn sync_rules_files_reporting(
     match sync_rules_files(db, page_root, &SkillDirs::system()).await {
         Ok(tool_files) => tool_files,
         Err(error) => {
-            tracing::warn!(%error, "[skills] rules files not updated");
+            warn_rules_files_not_updated(&error);
             ToolFiles::NotUpdated(error.to_string())
         }
     }
@@ -2910,6 +2912,14 @@ async fn sync_rules_files_in(db: &MemoryDB, page_root: Option<&Path>, dirs: &Ski
 
 async fn sync_rules_files_locked(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
     if let Err(error) = sync_rules_files(db, page_root, dirs).await {
+        warn_rules_files_not_updated(&error);
+    }
+}
+
+/// Saved rules that can't be read are logged once where they are read, not
+/// on every 30-second round; every other failure still logs each time.
+fn warn_rules_files_not_updated(error: &ServerError) {
+    if !crate::rulesync_routes::names_unreadable_saved_rules(&error.to_string()) {
         tracing::warn!(%error, "[skills] rules files not updated");
     }
 }
