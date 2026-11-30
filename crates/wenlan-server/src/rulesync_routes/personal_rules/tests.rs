@@ -655,6 +655,55 @@ fn an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable() {
     }
 }
 
+/// After two edits in Codex, "Put the shared rules back" on the current card
+/// previews exactly what it writes: both edits go, and both are shown.
+#[test]
+fn putting_the_shared_rules_back_previews_every_edit_it_undoes() {
+    use super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::rulesync::{PullbackAction, PullbackDecision};
+
+    let fixture = adopted_fixture();
+    fixture.write(CODEX, &fixture.text(CODEX).replace("One rule.", "Edit A."));
+    pullback_file(&fixture.sync_with(""), CODEX);
+    fixture.write(
+        CODEX,
+        &fixture.text(CODEX).replace("Second rule.", "Edit B."),
+    );
+    let card = pullback_file(&fixture.sync_with(""), CODEX);
+    let edited = fixture.text(CODEX);
+    assert!(
+        edited.contains("Edit A.") && edited.contains("Edit B."),
+        "{edited}"
+    );
+
+    let preview = fixture
+        .setup
+        .preview_review(&PullbackDecision {
+            id: card.id.clone(),
+            action: PullbackAction::Revert,
+            file: None,
+        })
+        .unwrap();
+    assert!(
+        preview.diff.contains("-Edit A.") && preview.diff.contains("-Edit B."),
+        "{}",
+        preview.diff
+    );
+    review_file(&fixture, &card, PullbackAction::Revert, None).unwrap();
+    let written = fixture.text(CODEX);
+    assert!(
+        written.contains("One rule.") && written.contains("Second rule."),
+        "{written}"
+    );
+    let personal = |text: &str| crate::rulesync_layers::only_personal(text).unwrap();
+    let (_, _, shown) = wenlan_core::rulesync_personal::describe_change(
+        CODEX,
+        &personal(&edited),
+        &personal(&written),
+    );
+    assert_eq!(preview.diff, shown);
+}
+
 #[test]
 fn a_rule_change_touching_the_line_an_open_card_edited_names_the_card() {
     let fixture = adopted_fixture();
@@ -3617,6 +3666,81 @@ fn ux_skill_37_one_tool_action_needs_a_tool_that_keeps_its_own_version() {
     );
 }
 
+/// A kept file Wenlan can't write (here a link) is refused for the one-tool
+/// action, preview and apply alike, and the setup stays as it was: the tool
+/// still keeps its own version and can come back once the file is regular.
+#[cfg(unix)]
+#[test]
+fn ux_skill_37_using_the_shared_rules_again_on_a_linked_file_is_refused_and_changes_nothing() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    keep_claude_version(&fixture, IMPORT_FILE);
+    let home = &fixture.setup.home;
+    std::fs::create_dir_all(home.join("notes")).unwrap();
+    std::fs::write(home.join("notes/claude.md"), IMPORT_FILE).unwrap();
+    std::fs::remove_file(home.join(CLAUDE)).unwrap();
+    std::os::unix::fs::symlink(home.join("notes/claude.md"), home.join(CLAUDE)).unwrap();
+    let before = fixture.setup.load().unwrap().unwrap();
+    let preview = fixture
+        .setup
+        .preview_adoption_of(
+            Some(CLAUDE_RULES),
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap_err();
+    assert!(
+        format!("{preview:#}").contains("Nothing was changed"),
+        "{preview:#}"
+    );
+    let applied = fixture
+        .setup
+        .adopt_of(
+            Some(CLAUDE_RULES),
+            "any",
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap_err();
+    assert!(
+        format!("{applied:#}").contains("Nothing was changed"),
+        "{applied:#}"
+    );
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(
+        after.master.kept_own_rule_files,
+        before.master.kept_own_rule_files
+    );
+    assert!(after.master.kept_own_rule_files.contains(CLAUDE_RULES));
+    assert_eq!(after.master.overlays, before.master.overlays);
+    assert!(after.delivered.keys().eq(before.delivered.keys()));
+    assert!(!after.delivered.contains_key(Path::new(CLAUDE)));
+    assert!(home.join(CLAUDE).is_symlink());
+    // A regular file again: the way back works.
+    std::fs::remove_file(home.join(CLAUDE)).unwrap();
+    fixture.write(CLAUDE, IMPORT_FILE);
+    let plan = fixture
+        .setup
+        .preview_adoption_of(
+            Some(CLAUDE_RULES),
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    fixture
+        .setup
+        .adopt_of(
+            Some(CLAUDE_RULES),
+            &plan.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.kept_own_rule_files.is_empty());
+    assert!(manifest.delivered.contains_key(Path::new(CLAUDE)));
+}
+
 #[tokio::test]
 async fn ux_skill_37_an_ai_tool_cannot_use_the_shared_rules_again() {
     use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE};
@@ -3746,6 +3870,46 @@ fn ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here() {
     apply(&fixture, &plan).unwrap();
 }
 
+/// With every tool keeping its own version, an AI working in one of them
+/// proposes a shared change: no tool gets it, and the plan still names each
+/// kept tool, so neither the person nor the AI reads it as reaching anyone.
+#[test]
+fn ux_skill_37_a_shared_change_with_every_tool_kept_names_each_kept_tool() {
+    use super::super::tests::{review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+    let fixture = adopted_fixture();
+    keep_claude_version(&fixture, IMPORT_FILE);
+    let card = open_codex_scope_card(&fixture);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(
+        PERSONAL_TARGETS
+            .iter()
+            .all(|target| !manifest.master.delivers_rules(target.id)),
+        "every tool keeps its own version: {:?}",
+        manifest.master.kept_own_rule_files
+    );
+    let (claude, codex) = (fixture.text(CLAUDE), fixture.text(CODEX));
+
+    // The proposer, Claude Code, is itself a kept tool.
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert_eq!(plan.proposer.as_deref(), Some("claude-code"));
+    let mut kept = plan.kept_tools.clone();
+    kept.sort();
+    assert_eq!(kept, vec!["claudecode".to_owned(), "codexcli".to_owned()]);
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    assert!(plan.unmanaged_tools.is_empty(), "{plan:?}");
+    assert!(
+        plan.changes
+            .iter()
+            .all(|change| change.affected_tools.is_empty()),
+        "{plan:?}"
+    );
+    apply(&fixture, &plan).unwrap();
+    assert_eq!(fixture.text(CLAUDE), claude);
+    assert_eq!(fixture.text(CODEX), codex);
+}
+
 #[test]
 fn an_at_mention_is_a_rule_line() {
     assert!(super::super::holds_rules("@alice reviews every PR\n"));
@@ -3853,6 +4017,66 @@ fn ux_skill_37_restore_leaves_a_kept_file_as_it_is_and_completes() {
             )
             .unwrap();
         assert!(fixture.setup.load().unwrap().unwrap().adopted, "{text:?}");
+    }
+}
+
+/// Keep in that tool only on an edit that changes only spacing or a heading
+/// keeps the edit: the heading stays as Claude's own line, the spaced line
+/// stays as saved, Claude stays managed, and a later shared change reaches it
+/// without losing either.
+#[test]
+fn ux_skill_37_keep_in_that_tool_only_never_drops_a_heading_or_spacing_edit() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE};
+    use wenlan_types::rulesync::PullbackAction;
+    let edits: [(&str, fn(&str) -> String, &str); 2] = [
+        (
+            "a new heading",
+            |text| format!("# My heading\n{text}"),
+            "# My heading",
+        ),
+        (
+            "trailing spaces",
+            |text| {
+                let first = text
+                    .lines()
+                    .find(|line| super::super::rule_line_layers::rule_line(line).is_some())
+                    .unwrap()
+                    .to_owned();
+                text.replacen(&first, &format!("{first}   "), 1)
+            },
+            "   \n",
+        ),
+    ];
+    for (name, edit, marker) in edits {
+        let fixture = adopted_fixture();
+        let saved = edit(&fixture.text(CLAUDE));
+        fixture.write(CLAUDE, &saved);
+        let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+        let answered = review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+        assert!(answered.blocked.is_empty(), "{name}: {answered:?}");
+        let written = fixture.text(CLAUDE);
+        assert!(
+            written.contains(marker),
+            "{name}: the edit was dropped: {written:?}"
+        );
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(
+            !manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
+            "{name}: spacing or a heading does not leave the shared rules"
+        );
+        assert!(manifest.delivered.contains_key(Path::new(CLAUDE)), "{name}");
+        let next = add_shared_line(&fixture, "Run the tests first.");
+        assert!(next.blocked_tools.is_empty(), "{name}: {next:?}");
+        apply(&fixture, &next).unwrap();
+        let written = fixture.text(CLAUDE);
+        assert!(
+            written.contains("Run the tests first."),
+            "{name}: {written}"
+        );
+        assert!(
+            written.contains(marker),
+            "{name}: lost after a shared change: {written:?}"
+        );
     }
 }
 

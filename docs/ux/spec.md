@@ -1970,9 +1970,9 @@ and wait for evidence that people need them.
   restoring the setup still waits for the card. After Keep in that tool only
   on an edit that drops or changes a shared line, that tool keeps its own
   version of its rule file (UX-SKILL-37). A change to that tool's own layer is
-  refused with the step that frees it (use the shared rules again in that
-  tool); restoring a version from history applies to every other tool and
-  leaves that tool as it is. An AI that proposes
+  refused with the step that frees it: only the person, never an AI tool, can
+  use the shared rules again in that tool; restoring a version from history
+  applies to every other tool and leaves that tool as it is. An AI that proposes
   a change gets these reasons as written, plus "No rule change was applied.",
   never a generic failure.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
@@ -2374,16 +2374,28 @@ and wait for evidence that people need them.
   person and for the AI that proposed it. A "Keep in
   <tool> only" answer saved by 0.22.10 that no longer folds into the shared
   rules is turned into this once, on load. The terminal answers are
-  `keep-own-version` and `put-back`.
+  `keep-own-version` and `put-back`. An edit that changes only spacing or a
+  heading never leaves the shared rules, and Keep in <tool> only keeps it as
+  saved. Put the shared rules back previews every edit it undoes. Using the
+  shared rules again where Wenlan can't write the file (it became a link) is
+  refused and changes nothing.
   Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
   `ux_skill_37_an_edit_that_keeps_every_shared_line_stays_managed`,
   `ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load`,
   `ux_skill_37_a_kept_override_that_folds_stays_for_its_review`,
   `ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed`,
+  `ux_skill_37_a_kept_tool_is_not_in_a_full_bring_in`,
+  `ux_skill_37_one_tool_action_needs_a_tool_that_keeps_its_own_version`,
+  `ux_skill_37_using_the_shared_rules_again_on_a_linked_file_is_refused_and_changes_nothing`,
   `ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here`,
   `ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again`,
+  `ux_skill_37_an_ai_tool_cannot_use_the_shared_rules_again`,
   `ux_skill_37_a_rule_plan_names_a_tool_that_keeps_its_own_version`,
+  `ux_skill_37_a_shared_change_with_every_tool_kept_names_each_kept_tool`,
   `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
+  `ux_skill_37_keep_in_that_tool_only_never_drops_a_heading_or_spacing_edit`,
+  `ux_skill_37_spacing_and_headings_do_not_leave_the_shared_rules`,
+  `putting_the_shared_rules_back_previews_every_edit_it_undoes`,
   and the app tests named `UX-SKILL-37`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：工具保留自己的版本時，Wenlan 不再更新那個檔，也不擋其他工具；要回來就用「帶進來」。
 

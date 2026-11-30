@@ -1017,6 +1017,20 @@ pub fn discover_kept_rule_file(
     adoption.skipped.clear();
     check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
     delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
+    // Only writing that file brings the tool back. When Wenlan can't write it
+    // (a linked file, say), refuse and leave the setup as it is.
+    let destination = Path::new(target.rules.destination);
+    if !adoption.files.contains_key(destination) {
+        let reason = adoption
+            .skipped_rules
+            .get(destination)
+            .map_or(String::new(), |skip| format!(" {}", skip.reason));
+        bail!(
+            "Wenlan can't write {} for {} now, so it still keeps its own version. Nothing was changed.{reason}",
+            destination.display(),
+            target.tool.display_name()
+        );
+    }
     Ok(adoption)
 }
 
@@ -1714,7 +1728,8 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     pub unenrolled_overlays: BTreeSet<String>,
     /// Tools that keep their own version of their rule file: one that drops
     /// or changes a shared rule. Wenlan doesn't write that file; shared
-    /// changes reach every other tool. Bring in takes it back.
+    /// changes reach every other tool. Only the person takes it back, with
+    /// "use the shared rules again" for that one tool; a full Bring in skips it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub kept_own_rule_files: BTreeSet<String>,
     /// None denotes a setup saved before Claude import provenance was recorded.

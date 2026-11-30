@@ -50,7 +50,8 @@ pub enum RulesSetupCode {
     RuleFileLinked,
     /// The tool keeps its own version of its rules file, chosen in a review.
     /// Wenlan doesn't write that file; every other tool still gets shared
-    /// changes. Bring in uses the shared rules there again.
+    /// changes. Only the person uses the shared rules there again, for that
+    /// one tool; a full Bring in skips it.
     RuleFileOwnVersion,
     PersonalFileEdit,
     CompetingPersonalFiles,

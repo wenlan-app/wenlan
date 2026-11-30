@@ -5299,10 +5299,19 @@ impl Setup {
                 CREDENTIAL_FILE_REASON
             );
             let diff = if action == PullbackAction::Revert {
+                // Putting the shared rules back drops the tool's whole
+                // version, earlier edits included, so show all of it.
+                let Some(Kind::Rule { base, .. }) = manifest
+                    .delivered
+                    .get(&scope.path)
+                    .map(|delivery| &delivery.kind)
+                else {
+                    bail!("the proposal no longer belongs to a managed rule");
+                };
                 describe_change(
                     &scope.path.display().to_string(),
                     &scope.after,
-                    &scope.before,
+                    &rulesync_layers::only_personal(base)?,
                 )
                 .2
             } else {
@@ -6447,8 +6456,9 @@ fn with_missing_parents(
     Ok(batch)
 }
 
-/// The rule file of a tool that keeps its own version. Bring in takes it back
-/// and keeps the backup Wenlan made when it first took the file.
+/// The rule file of a tool that keeps its own version. Using the shared rules
+/// again in that tool takes it back and keeps the backup Wenlan made when it
+/// first took the file; a full Bring in skips it.
 fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
     !manifest.delivered.contains_key(path)
         && manifest.master.kept_own_rule_files.iter().any(|tool| {
@@ -7248,12 +7258,13 @@ fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> boo
 /// after the shared ones. An override that changes or drops a shared line
 /// cannot be a layer and stays intact.
 fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
-    // Spacing and bare headings do not change a rule, so an override that
-    // differs only there still folds into a layer.
+    // Every saved line, headings and spacing included, must survive the fold:
+    // the person's edit is never thrown away. Whether spacing or a heading
+    // leaves the shared rules is decided apart, in `leaves_shared_rules`.
     fn sorted_lines(text: &str) -> Vec<&str> {
         let mut lines: Vec<_> = text
             .lines()
-            .filter_map(rule_line_layers::rule_line)
+            .filter(|line| !line.trim().is_empty())
             .collect();
         lines.sort_unstable();
         lines
@@ -7263,16 +7274,6 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         let Ok(effective) = normalized.rule_text(tool, &[], home) else {
             continue;
         };
-        let mut unchanged = normalized.clone();
-        unchanged.overrides.remove(tool);
-        if unchanged
-            .rule_text(tool, &[], home)
-            .is_ok_and(|text| sorted_lines(&text) == sorted_lines(&effective))
-        {
-            // Only spacing or headings differ: the layers already hold it.
-            normalized = unchanged;
-            continue;
-        }
         let overlay = normalized.authored_overlay(tool, &local.base, &effective);
         let mut candidate = normalized.clone();
         candidate.overlays.insert(tool.clone(), overlay);
@@ -7355,9 +7356,12 @@ fn rule_outcome(
     };
     let mut kept = manifest.clone();
     keep(&mut kept).ok()?;
+    // An override that only differs in spacing or headings stays an override
+    // without leaving the shared rules.
     let leaves = materialize_confirmed_tool_overrides(&kept, home)
         .overrides
-        .contains_key(target);
+        .get(target)
+        .is_some_and(|local| leaves_shared_rules(&kept.master.shared, local));
     let mut promoted = manifest.master.clone();
     let empties = promoted.promote_tool_edit(target, before, after).is_ok()
         && holds_rules(&manifest.master.shared)
@@ -7413,7 +7417,8 @@ fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> Pullbac
 /// A tool's own version that drops or changes a shared rule can't be a layer
 /// on top of the shared rules, so that tool keeps its own rule file: Wenlan
 /// stops writing it, shared changes still reach every other tool, and a card
-/// open on the file goes with it. Bring in takes the file back. A version
+/// open on the file goes with it. Using the shared rules again in that tool
+/// takes the file back; a full Bring in skips it. A version
 /// whose scope card is still waiting stays until that card is answered.
 fn release_kept_versions(manifest: &mut Manifest) {
     if !manifest.adopted {
@@ -7423,7 +7428,15 @@ fn release_kept_versions(manifest: &mut Manifest) {
         .current_scope_reviews()
         .map(|review| review.path.clone())
         .collect();
-    let kept: Vec<String> = manifest.master.overrides.keys().cloned().collect();
+    // A version that differs only in spacing or headings stays the tool's
+    // override, as saved; it doesn't leave the shared rules.
+    let kept: Vec<String> = manifest
+        .master
+        .overrides
+        .iter()
+        .filter(|(_, local)| leaves_shared_rules(&manifest.master.shared, local))
+        .map(|(tool, _)| tool.clone())
+        .collect();
     for tool in kept {
         let paths: Vec<PathBuf> = manifest
             .delivered
@@ -7451,6 +7464,22 @@ fn release_kept_versions(manifest: &mut Manifest) {
                 .retain(|_, review| review.path != path);
         }
     }
+}
+
+/// Whether a tool's own version drops or changes a shared rule line it was
+/// edited from. Spacing and bare headings alone do not count.
+fn leaves_shared_rules(shared: &str, local: &LocalText) -> bool {
+    let line_set = |text: &str| -> BTreeSet<String> {
+        text.lines()
+            .filter_map(rule_line_layers::rule_line)
+            .map(str::to_owned)
+            .collect()
+    };
+    let base = line_set(&local.base);
+    let edited = line_set(&local.edited);
+    line_set(shared)
+        .iter()
+        .any(|line| base.contains(line) && !edited.contains(line))
 }
 
 /// An older version (0.22.10) kept a tool's own version of a shared rule as

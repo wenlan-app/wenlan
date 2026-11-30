@@ -220,10 +220,11 @@ pub mod refusal {
     }
 
     /// The tool keeps its own version of its rule file, so Wenlan neither
-    /// shows nor changes that tool's own rules.
+    /// shows nor changes that tool's own rules. This reaches AI tools as
+    /// written, so it names the person as the only one who can undo it.
     pub fn tool_keeps_own_version(tool: &str) -> String {
         format!(
-            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. To change it here, use the shared rules again in {tool} first."
+            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in {tool}: in the Wenlan app, or with `wenlan rules use-shared-again` in their own terminal."
         )
     }
 
@@ -269,6 +270,9 @@ pub mod refusal {
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
                 assert!(is_fixed(&tool_keeps_own_version(name)));
+                // It reaches AI tools: it must not tell them to do what only
+                // the person can.
+                assert!(tool_keeps_own_version(name).contains("Only the person, not an AI tool"));
                 assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
