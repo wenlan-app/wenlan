@@ -2475,13 +2475,15 @@ and wait for evidence that people need them.
   rules is turned into this once, on load. The terminal answers are
   `keep-own-version` and `put-back`. An edit that changes only spacing or a
   heading never leaves the shared rules, and Keep in <tool> only keeps it as
-  saved. Such an edit never blocks a rule change: when a change edits or
+  saved. A spacing-only edit never blocks a rule change: when a change edits or
   removes the line it sits on, that tool gets the new shared line and the
-  spacing edit is dropped. Put the shared rules back previews every edit it undoes. Using the
+  spacing edit is dropped. A version that also adds or changes a rule line is
+  never dropped that way. Put the shared rules back previews every edit it undoes. Using the
   shared rules again where Wenlan can't write the file (it became a link) is
   refused and changes nothing, and the app shows that reason.
   Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
   `ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change`,
+  `ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped`,
   `every_personal_target_agent_id_matches_its_tool`,
   `ux_skill_37_an_edit_that_keeps_every_shared_line_stays_managed`,
   `ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load`,

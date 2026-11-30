@@ -322,7 +322,8 @@ it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", as
     ] };
     if (command === "get_rules_delivery") return { tools: [] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
-    if (command === "rules_setup_use_shared_again_preview") throw new Error(reason);
+    // The shape the app command rejects with: the request line, then the daemon's JSON body.
+    if (command === "rules_setup_use_shared_again_preview") throw `HTTP POST /api/rules/setup/use-shared-again/preview returned 409 Conflict: ${JSON.stringify({ error: reason })}`;
     return undefined;
   });
   mount(<RulesSetupSettings />);
@@ -333,6 +334,7 @@ it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", as
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(`Couldn’t open the preview: ${reason}`);
   expect(alert).not.toHaveTextContent(i18n.t("rulesSetup.previewFailed"));
+  expect(alert).not.toHaveTextContent("HTTP POST");
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 

@@ -7578,23 +7578,31 @@ fn leaves_shared_rules(shared: &str, local: &LocalText) -> bool {
         .any(|line| base.contains(line) && !edited.contains(line))
 }
 
-/// A tool's own version that differs from the shared rules only in spacing
-/// or headings never blocks a rule change. When a change edits or removes
-/// the line it sits on, the tool gets the new shared text instead. A tool
-/// whose card is still waiting keeps its edit; that card names the clash.
-/// `shared_before` is the shared text the overrides were saved against.
+/// A tool's own version that differs from what it was edited from only in
+/// spacing never blocks a rule change. When a change edits or removes the
+/// line it sits on, the tool gets the new shared text instead. A version that
+/// also adds, drops or changes a rule line is never dropped here: its text is
+/// the person's. A tool whose card is still waiting keeps its edit; that card
+/// names the clash.
 fn drop_spacing_overrides_in_the_way(
     master: &mut PersonalMaster,
-    shared_before: &str,
     home: &Path,
     waiting: &BTreeSet<&str>,
 ) {
+    fn rule_lines(text: &str) -> Vec<&str> {
+        let mut lines: Vec<_> = text
+            .lines()
+            .filter_map(rule_line_layers::rule_line)
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
     let in_the_way: Vec<String> = master
         .overrides
         .iter()
         .filter(|(tool, local)| {
             !waiting.contains(tool.as_str())
-                && !leaves_shared_rules(shared_before, local)
+                && rule_lines(&local.base) == rule_lines(&local.edited)
                 && master
                     .rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
                     .is_err()

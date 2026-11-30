@@ -466,12 +466,7 @@ impl Setup {
                 }
             }
         }
-        super::drop_spacing_overrides_in_the_way(
-            &mut next_master,
-            &current_master.shared,
-            &self.home,
-            &waiting_cards,
-        );
+        super::drop_spacing_overrides_in_the_way(&mut next_master, &self.home, &waiting_cards);
 
         // A merge moves the page lines into shared now; the lines still
         // generated after it (conversation preferences) keep being delivered.

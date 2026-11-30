@@ -4336,6 +4336,51 @@ fn ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change() {
     }
 }
 
+/// A version that changes spacing on a shared line and also adds a line of
+/// its own is the person's text: a rule change to that shared line never
+/// drops it. The change is refused and nothing is lost.
+#[test]
+fn ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE};
+    use wenlan_types::rulesync::PullbackAction;
+    let fixture = adopted_fixture();
+    let saved = format!(
+        "{}My own Claude line.\n",
+        fixture
+            .text(CLAUDE)
+            .replacen("One rule.", "One rule.   ", 1)
+    );
+    fixture.write(CLAUDE, &saved);
+    let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overrides.contains_key(CLAUDE_RULES));
+    let kept = fixture.text(CLAUDE);
+    assert!(kept.contains("My own Claude line."), "{kept}");
+
+    let refused = fixture.setup.prepare_rule_plan(
+        &manifest,
+        &[PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: manifest
+                .master
+                .shared
+                .replacen("One rule.", "First rule.", 1),
+            remove: false,
+        }],
+        &crate::skill_grow::tfl(&[]),
+        None,
+        &fixture_rule_renderer,
+    );
+    assert!(
+        refused.is_err(),
+        "the person's own line must not be dropped"
+    );
+    let after = fixture.setup.load().unwrap().unwrap();
+    assert!(after.master.overrides.contains_key(CLAUDE_RULES));
+    assert_eq!(fixture.text(CLAUDE), kept);
+}
+
 /// A Claude file that holds the shared rules and a line of its own.
 fn claude_with_own_line() -> (Fixture, String) {
     use super::super::tests::CLAUDE;

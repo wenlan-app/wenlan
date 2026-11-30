@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  adoptRulesSetup, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
+  adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesReviewItem, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -47,7 +47,8 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
     } catch (error) {
       // One tool's preview is refused for a reason the person can act on
       // (its file is a link, say), so that reason is shown as it came back.
-      const reason = oneTool ? (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim() : "";
+      // Only the daemon's own sentence, never the request line around it.
+      const reason = oneTool ? daemonErrorMessage(error) : null;
       setFeedback({ failed: true, message: reason ? t("rulesSetup.previewRefused", { message: reason }) : t("rulesSetup.previewFailed") });
     } finally {
       setBusy(false);
