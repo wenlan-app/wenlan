@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=43eaf7c44b92f36a89062bcad8a9087c0205dd7c2b37aaac4ca850711e9ac0b7 -->
+<!-- README_SYNC: source=README.md sha256=85e5f331256b587d97b6d690d587343f2a0311cc77088af6105ab543c5125ab5 -->
 
 <p align="center">
   <picture>
@@ -30,9 +30,7 @@
   <a href="#license"><img alt="授權：Apache-2.0 與 AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/vM2GXS6UjyA"><img src="./docs/assets/readme-video-cover-zh-Hant.png" alt="觀看 Wenlan 介紹影片（1:44，英文）" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 <a id="why-wenlan"></a>
 
@@ -111,6 +109,8 @@
 - 成員打開邀請連結，用自己的 AI 工具加入。
 - 在 App 裡把頁面或空間分享給團隊，成員在自己的 App 就看得到。
 
+https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
+
 支援 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[設定說明](docs/setup-with-ai.md)。
 
 <a id="what-can-i-bring-in"></a>
@@ -188,6 +188,10 @@ OKF 資料夾也可以。掃描版 PDF 須先擷取文字。[匯入教學](docs/
 - **技能：** 把你已有的技能收進來，或找新的來裝。文瀾會建議怎麼改，你按了才改。
 - **在你的 AI 工具裡：** 用平常的話說，提到文瀾就行。裝了插件還有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
 - **在 App 裡：** 不連 AI 也能加資料、改頁面、看你的規則、審核修改建議。
+
+https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+
+https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
 
 已經用 Claude Code 或 Codex 管一個筆記資料夾？繼續用就好。文瀾補上引用檢查和每一頁的修改控制。
 
