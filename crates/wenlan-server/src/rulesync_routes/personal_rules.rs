@@ -1129,7 +1129,7 @@ impl Setup {
     }
 }
 
-pub(super) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>> {
+pub(crate) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (plans, _) = load_plans(setup)?;
     Ok(plans.values().map(|plan| plan.response.clone()).collect())

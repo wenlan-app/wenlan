@@ -2279,12 +2279,12 @@ impl Setup {
         let synced = match sync() {
             Ok(synced) => synced,
             Err(error) => {
+                // The full error chain can carry file paths: it goes to the
+                // log, and the person reads the short reason.
                 tracing::warn!("rules sync after Bring in failed: {error:#}");
                 report.block(
                     wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending,
-                    format!(
-                        "Your rules were brought in, but the tool files couldn't be updated yet: {error:#}"
-                    ),
+                    "Your rules were brought in, but the tool files couldn't be updated yet.",
                 );
                 return Ok(report);
             }

@@ -5037,6 +5037,92 @@ async fn skill_grow_person_page_accept_applies_with_history_and_ai_accept_waits(
     assert!(!rules.to_string().contains(GENERAL_QUOTE));
 }
 
+/// A waiting shared-rules plan made from a rules page can never apply once
+/// that page has changed: confirming it is refused, and the plan leaves the
+/// review list with that refusal instead of waiting forever.
+#[tokio::test]
+async fn skill_grow_waiting_page_plan_whose_page_changed_is_refused_and_leaves() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    assert!(crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let space = scratch
+        .db
+        .create_space("Habits", None, false)
+        .await
+        .unwrap();
+    let page_id = create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Habits",
+        "Working agreements",
+        GENERAL_QUOTE,
+    )
+    .await;
+    let mut model = GrowModel::new();
+    model.general_in = Some("Habits".into());
+    assert_eq!(refresh(&scratch, &model).await.suggestions, 1);
+    let accept = format!(
+        "/api/skills/spaces/{}/accept?this_space_only=true",
+        space.id
+    );
+    let (status, answer) = page_rule_api(
+        &scratch,
+        "POST",
+        &accept,
+        serde_json::Value::Null,
+        Some("codex"),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+    let plan_id = answer["status"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("pending personal-rule plan ")
+        .unwrap()
+        .to_string();
+    let waiting = || async {
+        crate::rulesync_routes::personal_rules::pending_page_plans(
+            &crate::rulesync_routes::Setup::system().unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .any(|plan| plan.id == plan_id)
+    };
+    assert!(waiting().await);
+
+    // The person edits the page the plan was made from.
+    let page = scratch.db.get_page(&page_id).await.unwrap().unwrap();
+    person_saves(
+        &scratch,
+        &page.id,
+        &format!(
+            "{}\n\nWrite the changelog before each release.\n",
+            page.content
+        ),
+    )
+    .await;
+
+    let (status, refused) = page_rule_api(
+        &scratch,
+        "POST",
+        "/api/rules/personal/apply",
+        serde_json::json!({"plan_id": plan_id}),
+        None,
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{refused}");
+    assert!(
+        !waiting().await,
+        "a plan that can never apply leaves with its refusal"
+    );
+}
+
 #[tokio::test]
 async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands() {
     let _lock = crate::TEST_DATA_DIR_LOCK

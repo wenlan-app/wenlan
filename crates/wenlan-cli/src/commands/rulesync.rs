@@ -1904,7 +1904,7 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
         }
     }
     if let Some(note) = pending {
-        eprint!("{}", wrap_setup_text(&adopt_note_line(&note))?);
+        eprint!("{}", adopt_note_text(&note));
     }
     Ok(true)
 }
@@ -2206,6 +2206,14 @@ fn render_plan(
 }
 
 /// The note a committed Bring in leaves when its follow-up sync failed.
+/// The note, wrapped for the terminal when it can be. A word too long to
+/// wrap is printed as it is: the Bring in already succeeded, so the note
+/// must never turn into a setup failure.
+fn adopt_note_text(note: &str) -> String {
+    let line = adopt_note_line(note);
+    wrap_setup_text(&line).unwrap_or(line)
+}
+
 fn adopt_note_line(note: &str) -> String {
     format!(
         "{}. The next background check tries again; `wenlan rules sync` tries now.\n",
@@ -2903,17 +2911,25 @@ mod tests {
         };
         report.block(
             RulesSetupCode::AdoptedSyncPending,
-            "Your rules were brought in, but the tool files couldn't be updated yet: disk full",
+            "Your rules were brought in, but the tool files couldn't be updated yet.",
         );
         assert!(report.adopted_sync_pending().is_some());
         let text = report_for_a_person(&report, false, &[]);
         assert!(!text.contains("Blocked"), "{text}");
         assert!(
             text.contains(
-                "Your rules were brought in, but the tool files couldn't be updated yet: disk full. The next background check tries again"
+                "Your rules were brought in, but the tool files couldn't be updated yet. The next background check tries again"
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_bring_in_note_with_a_word_too_long_to_wrap_still_prints() {
+        let path = format!("/Users/someone/{}/AGENTS.md", "deep".repeat(30));
+        let text = adopt_note_text(&format!("The tool files couldn't be updated: {path}"));
+        assert!(text.contains(&path), "{text}");
+        assert!(text.contains("`wenlan rules sync` tries now"), "{text}");
     }
 
     #[test]
