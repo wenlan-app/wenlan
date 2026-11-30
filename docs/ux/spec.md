@@ -2537,7 +2537,10 @@ and wait for evidence that people need them.
   it was changed and that it can be edited by hand,
   its original stays in the backup and the tool keeps its own version, while
   every other file is restored and restore completes. Bring in still works
-  afterwards and skips that tool. Using the shared rules again forgets what
+  afterwards and skips that tool. When that tool later uses the shared rules
+  again, the file as it is right then becomes its original, so a later
+  restore gives back exactly what the person had before Wenlan wrote it
+  again. Using the shared rules again forgets what
   Wenlan last wrote to that tool's file. On a setup that never recorded
   which tool file a later shared rule came from, restore still puts the files
   back, and that rule stays in the shared rules, as restore says. A 0.22.10
@@ -2553,6 +2556,7 @@ and wait for evidence that people need them.
   `ux_skill_37_restore_keeps_a_kept_files_line_later_shared_from_another_tool`,
   `ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart`,
   `ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_lines`,
+  `ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lines`,
   `ux_skill_37_using_the_shared_rules_again_forgets_the_kept_text`,
   `a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules`,
   `a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules`,

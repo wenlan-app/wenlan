@@ -735,6 +735,7 @@ fn map_contents<From, To>(
         dismissed_skill_updates: manifest.dismissed_skill_updates.clone(),
         kept_share_rules: manifest.kept_share_rules.clone(),
         kept_rule_text: manifest.kept_rule_text.clone(),
+        left_as_is_backups: manifest.left_as_is_backups.clone(),
         credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),
         keys: manifest.keys.clone(),

@@ -1906,6 +1906,11 @@ struct Manifest<Content = Vec<u8>> {
     /// delivered there. The delivery record itself is gone once kept.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     kept_rule_text: BTreeMap<PathBuf, KeptRuleText>,
+    /// Kept rule files a restore left as they were: their backup holds the
+    /// file from before an earlier Bring in, not what the person had when
+    /// Wenlan started writing it again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    left_as_is_backups: BTreeSet<PathBuf>,
     /// Locations we can report without retaining the original text or its hash.
     #[serde(default, skip_serializing_if = "CredentialLocations::is_empty")]
     credentials: CredentialLocations,
@@ -1996,6 +2001,7 @@ impl Manifest {
             dismissed_skill_updates: BTreeMap::new(),
             kept_share_rules: BTreeSet::new(),
             kept_rule_text: BTreeMap::new(),
+            left_as_is_backups: BTreeSet::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),
         }
@@ -3617,6 +3623,7 @@ impl Setup {
             manifest.adopted = false;
             // A kept rule file left as it is keeps its backup and its keep.
             manifest.backup.retain(|path, _| left_as_is.contains(path));
+            manifest.left_as_is_backups = left_as_is.iter().cloned().collect();
             // The restored native files now contain their own additions. A
             // later adoption takes a new backup and must not add them twice.
             manifest.authored_rules.clear();
@@ -6786,7 +6793,11 @@ fn record_originals(
         if matches!(kind, Kind::SettingsParent) {
             continue;
         }
-        if manifest.backup.contains_key(&op.path)
+        // A file a restore left as it is now holds the person's lines: when
+        // Wenlan writes it again, the file as it stands is its original.
+        let left_as_is = manifest.left_as_is_backups.remove(&op.path);
+        if !left_as_is
+            && manifest.backup.contains_key(&op.path)
             && !(adopting && unclaimed_original(manifest, &op.path))
         {
             continue;

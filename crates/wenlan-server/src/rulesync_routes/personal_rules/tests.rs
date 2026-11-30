@@ -4480,6 +4480,75 @@ fn ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_line
     }
 }
 
+/// Patch 10: a kept file a restore left as it is holds the person's lines.
+/// When the tool uses the shared rules again, the file as it stands is its
+/// original, so a later restore gives back what the person had then. The
+/// control: a tool kept within one Bring in still gets back its true
+/// original.
+#[test]
+fn ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lines() {
+    use super::super::tests::CLAUDE;
+    for case in ["left as is", "control"] {
+        let fixture = adopted_fixture();
+        // Both Wenlan and the person changed a shared rule's line, so the
+        // first restore can't tell them apart and leaves the file.
+        let text = match case {
+            "left as is" => KEPT.replace("One rule.", "One rule, my way."),
+            _ => KEPT.to_owned(),
+        };
+        let kept = keep_and_edit(&fixture, &format!("{text}Mine.\n"));
+        if case == "left as is" {
+            let report = fixture.setup.restore().unwrap();
+            assert!(report.message.contains("left as it is"), "{report:?}");
+            assert_eq!(claude_bytes(&fixture), kept);
+            let preview = fixture
+                .setup
+                .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+                .unwrap();
+            fixture
+                .setup
+                .adopt_using(
+                    &preview.token,
+                    fixture_rule_renderer,
+                    fixture_skill_renderer,
+                )
+                .unwrap();
+            assert_eq!(claude_bytes(&fixture), kept);
+        }
+        let before = claude_bytes(&fixture);
+        let lines = crate::skill_grow::tfl(&[]);
+        let plan = fixture
+            .setup
+            .preview_adoption_of(
+                Some((CLAUDE_RULES, &lines)),
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        fixture
+            .setup
+            .adopt_of(
+                Some((CLAUDE_RULES, &lines)),
+                &plan.token,
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        assert_ne!(claude_bytes(&fixture), before, "{case}: Wenlan wrote it");
+        let report = fixture.setup.restore().unwrap();
+        assert!(report.blocked.is_empty(), "{case}: {report:?}");
+        assert!(!report.message.contains("left as it is"), "{case}");
+        if case == "control" {
+            // The true original stays the backup.
+            assert_eq!(fixture.text(CLAUDE), IMPORT_FILE, "{case}");
+        } else {
+            assert_eq!(claude_bytes(&fixture), before, "{case}");
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.left_as_is_backups.is_empty(), "{case}");
+    }
+}
+
 /// Patch 8 (S3): using the shared rules again forgets what Wenlan delivered
 /// to the kept file, so a later keep never reuses it.
 #[test]
