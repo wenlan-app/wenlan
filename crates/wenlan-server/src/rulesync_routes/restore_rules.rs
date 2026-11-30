@@ -361,8 +361,9 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
 /// like every other file Wenlan wrote: restore undoes Wenlan. The person's
 /// edits since Wenlan last delivered the file are put in place on the
 /// original, byte for byte. `None` when Wenlan can't tell its lines from the
-/// person's: it has no record of what it delivered there, or both changed
-/// the same lines. The caller then leaves the file as it is.
+/// person's: it has no record of what it delivered there, the tool's own
+/// layer holds a line that isn't the original's (one the person typed), or
+/// both changed the same lines. The caller then leaves the file as it is.
 pub(super) fn restored_kept_rule(
     manifest: &Manifest,
     path: &Path,
@@ -380,6 +381,11 @@ pub(super) fn restored_kept_rule(
         Snapshot::Symlink { .. } => "",
         snapshot => text(snapshot)?,
     };
+    // A line the person typed may have been taken into the tool's own layer,
+    // which Wenlan then rendered: the merge would drop it as Wenlan's.
+    if !kept.own_layer_is_original(original_text) {
+        return Ok(None);
+    }
     let Some(restored) =
         wenlan_core::rulesync_personal::rebase_line_edits(&kept.delivered, current, original_text)
     else {

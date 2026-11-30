@@ -4351,7 +4351,7 @@ fn ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart() {
         assert_eq!(claude_bytes(&fixture), kept, "{case}");
         assert!(
             report.message.contains(&format!(
-                "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours."
+                "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours, so nothing in it was changed. You can edit it by hand."
             )),
             "{case}: {}",
             report.message
@@ -4387,6 +4387,92 @@ fn ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart() {
         assert_eq!(claude_bytes(&fixture), kept, "{case}");
         let manifest = fixture.setup.load().unwrap().unwrap();
         assert!(manifest.adopted, "{case}");
+        assert!(
+            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
+            "{case}"
+        );
+    }
+}
+
+/// Patch 9: a line the person typed that Wenlan took into the tool's own
+/// layer is in the text Wenlan rendered, so a merge can't tell it from
+/// Wenlan's. Restore leaves that file as it is and names it. The control:
+/// an own layer of original lines only still merges.
+#[test]
+fn ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_lines() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE};
+    use wenlan_types::rulesync::PullbackAction;
+    let drop_second = |text: String| {
+        assert!(text.contains("Second rule.\n"), "{text:?}");
+        text.replace("Second rule.\n", "")
+    };
+    for case in [
+        "keep in Claude only",
+        "use the shared rules again",
+        "control",
+    ] {
+        let fixture = adopted_fixture();
+        match case {
+            "keep in Claude only" => {
+                fixture.write(CLAUDE, &format!("{DELIVERED}Mine typed.\n"));
+                let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+                let answered =
+                    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+                assert!(answered.blocked.is_empty(), "{answered:?}");
+                let manifest = fixture.setup.load().unwrap().unwrap();
+                assert!(manifest.master.kept_own_rule_files.is_empty(), "{case}");
+                keep_claude_version(&fixture, &drop_second(fixture.text(CLAUDE)));
+            }
+            "use the shared rules again" => {
+                keep_and_edit(&fixture, &format!("{KEPT}Mine.\n"));
+                let lines = crate::skill_grow::tfl(&[]);
+                let plan = fixture
+                    .setup
+                    .preview_adoption_of(
+                        Some((CLAUDE_RULES, &lines)),
+                        fixture_rule_renderer,
+                        fixture_skill_renderer,
+                    )
+                    .unwrap();
+                fixture
+                    .setup
+                    .adopt_of(
+                        Some((CLAUDE_RULES, &lines)),
+                        &plan.token,
+                        fixture_rule_renderer,
+                        fixture_skill_renderer,
+                    )
+                    .unwrap();
+                assert!(fixture.text(CLAUDE).contains("Mine.\n"), "{case}");
+                keep_claude_version(&fixture, &drop_second(fixture.text(CLAUDE)));
+            }
+            _ => {
+                keep_and_edit(&fixture, KEPT);
+            }
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(
+            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
+            "{case}"
+        );
+        let kept = claude_bytes(&fixture);
+        let report = fixture.setup.restore().unwrap();
+        assert!(report.blocked.is_empty(), "{case}: {report:?}");
+        if case == "control" {
+            assert_eq!(fixture.text(CLAUDE), IMPORT_FILE, "{case}");
+            assert!(!report.message.contains("left as it is"), "{case}");
+            continue;
+        }
+        assert_eq!(claude_bytes(&fixture), kept, "{case}");
+        assert!(
+            report.message.contains(&format!(
+                "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours"
+            )),
+            "{case}: {}",
+            report.message
+        );
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.backup.contains_key(Path::new(CLAUDE)), "{case}");
         assert!(
             manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
             "{case}"

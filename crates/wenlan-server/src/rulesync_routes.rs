@@ -3522,7 +3522,7 @@ impl Setup {
         let mut kept = kept;
         kept.extend(left_as_is.iter().map(|path| {
             format!(
-                "{} was left as it is: Wenlan can't tell its lines from yours. Its original is still in the backup.",
+                "{} was left as it is: Wenlan can't tell its lines from yours, so nothing in it was changed. You can edit it by hand.",
                 path.display()
             )
         }));
@@ -7786,19 +7786,49 @@ fn release_kept_versions(manifest: &mut Manifest) {
 struct KeptRuleText {
     /// The text Wenlan last rendered for the file from its own rules: the
     /// bytes it wrote there, or, when it wrote back the tool's own version
-    /// the person saved, the text that version was edited from. The
-    /// person's lines are never in it.
+    /// the person saved, the text that version was edited from. It holds the
+    /// tool's own layer, which may hold lines the person typed.
     delivered: String,
+    /// The tool's own layer within `delivered`. `None` when the delivery
+    /// didn't record where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_layer: Option<String>,
 }
 
 impl KeptRuleText {
     fn of(delivery: &Delivery) -> Option<Self> {
-        let Kind::Rule { base, .. } = &delivery.kind else {
+        let Kind::Rule {
+            base,
+            authored_ends,
+            ..
+        } = &delivery.kind
+        else {
             return None;
         };
         Some(Self {
             delivered: base.clone(),
+            own_layer: authored_ends
+                .and_then(|[shared, authored]| base.get(shared..authored))
+                .map(str::to_owned),
         })
+    }
+
+    /// Whether every line of the tool's own layer is a line of the original
+    /// file, so none of it is a line the person typed. Lines compare by
+    /// their exact bytes; only blank lines and line endings are passed over.
+    fn own_layer_is_original(&self, original: &str) -> bool {
+        let Some(own_layer) = &self.own_layer else {
+            return false;
+        };
+        let line = |raw: &'_ str| -> String {
+            let raw = raw.strip_suffix('\n').unwrap_or(raw);
+            raw.strip_suffix('\r').unwrap_or(raw).to_owned()
+        };
+        let original: BTreeSet<String> = original.split_inclusive('\n').map(line).collect();
+        own_layer
+            .split_inclusive('\n')
+            .filter(|raw| !raw.trim().is_empty())
+            .all(|raw| original.contains(&line(raw)))
     }
 }
 

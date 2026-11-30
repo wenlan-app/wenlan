@@ -2531,8 +2531,10 @@ and wait for evidence that people need them.
   and the tool no longer keeps its own version. For a kept file, the person's
   edits are the changes from the text Wenlan last wrote there to the file now,
   put on the original byte for byte. When Wenlan can't tell its lines from the
-  person's (no record of what it wrote, or the edits touch the same lines as
-  the original's), that one file is left exactly as it is: restore names it,
+  person's (no record of what it wrote, a line the person typed sits in that
+  tool's own layer, or the edits touch the same lines as the original's),
+  that one file is left exactly as it is: restore names it, says nothing in
+  it was changed and that it can be edited by hand,
   its original stays in the backup and the tool keeps its own version, while
   every other file is restored and restore completes. Bring in still works
   afterwards and skips that tool. Using the shared rules again forgets what
@@ -2550,8 +2552,10 @@ and wait for evidence that people need them.
   `ux_skill_37_restore_keeps_lines_saved_in_the_kept_version`,
   `ux_skill_37_restore_keeps_a_kept_files_line_later_shared_from_another_tool`,
   `ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart`,
+  `ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_lines`,
   `ux_skill_37_using_the_shared_rules_again_forgets_the_kept_text`,
   `a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules`,
+  `a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules`,
   `ux_skill_37_restore_drops_generated_lines_of_a_kept_file_and_keeps_the_persons`,
   `ux_skill_37_restore_of_a_kept_file_checks_its_windows_owner`,
   `a_big_file_holding_a_shared_line_is_not_the_shared_rules`,

@@ -1650,15 +1650,24 @@ fn without_saved_imports(
 }
 
 /// Whether a file is the shared rules: it holds at least half of the shared
-/// rules' lines, and enough of them to be clearly that file: three or more,
-/// or with fewer shared lines all of them in a file not much larger. A big
-/// file that happens to hold a shared line or two is the person's; a copy
-/// of the shared rules with many lines of its own is still the shared rules.
+/// rules' lines, and enough of them to be clearly that file: three or more
+/// in a file at most four times as large, or with fewer shared lines all of
+/// them in a file at most twice as large. A big file that happens to hold a
+/// shared line or two is the person's; a copy of the shared rules with many
+/// lines of its own is still the shared rules. Headings, code fence lines
+/// and horizontal rules say nothing about which file it is, so they don't
+/// count.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
         text.lines()
             .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter(|line| {
+                !line.is_empty()
+                    && !line.starts_with('#')
+                    && !line.starts_with("```")
+                    && !line.starts_with("~~~")
+                    && !is_horizontal_rule(line)
+            })
             .map(str::to_owned)
             .collect()
     };
@@ -1667,7 +1676,18 @@ fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let common = shared.intersection(&held).count();
     !shared.is_empty()
         && common * 2 >= shared.len()
-        && (common >= 3 || (common == shared.len() && held.len() <= shared.len() * 2))
+        && ((common >= 3 && held.len() <= shared.len() * 4)
+            || (common == shared.len() && held.len() <= shared.len() * 2))
+}
+
+/// A Markdown horizontal rule: three or more of one of `-`, `*` or `_`,
+/// with spaces allowed between them.
+fn is_horizontal_rule(line: &str) -> bool {
+    let marks: String = line.chars().filter(|ch| *ch != ' ').collect();
+    marks.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|mark| marks.chars().all(|ch| ch == *mark))
 }
 
 fn looks_like_import_path(import: &str) -> bool {
@@ -2275,6 +2295,27 @@ mod tests {
             file.push_str(&format!("- My own line {at}.\n"));
         }
         assert!(super::holds_most_shared_lines(&file, &shared));
+    }
+
+    /// Patch 9 (S2): a big notes file that shares only fence lines, a
+    /// horizontal rule and three lines with a small shared rules file is
+    /// still the person's notes.
+    #[test]
+    fn a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules() {
+        let shared =
+            "# Shared\n\n```\nUse pnpm.\n```\n---\nNever force-push.\nKeep pull requests small.\n";
+        let mut notes = String::from(
+            "# Notes\n\n```\n---\n```\nUse pnpm.\nNever force-push.\nKeep pull requests small.\n",
+        );
+        for at in 0..200 {
+            notes.push_str(&format!("- Note {at}.\n"));
+        }
+        assert!(!super::holds_most_shared_lines(&notes, shared));
+        // The control: the same lines without the notes are the shared rules.
+        assert!(super::holds_most_shared_lines(
+            &format!("{shared}- One more.\n"),
+            shared
+        ));
     }
 
     use super::*;

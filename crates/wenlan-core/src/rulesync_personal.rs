@@ -2180,8 +2180,9 @@ pub fn merge_rule_text(base: &str, left: &str, right: &str) -> Result<String> {
 }
 
 /// The edits made since `base` in `ours`, put in place on `theirs`, which
-/// was also made from `base`. Every line keeps its bytes: blank lines, line
-/// endings and code fences are never touched. A line added right before or
+/// was also made from `base`. Every line keeps its bytes (blank lines, line
+/// endings and code fences), except that an unterminated last line gets a
+/// "\n" when a line follows it. A line added right before or
 /// after lines the other side changed stays where it was. `None` when both
 /// sides changed the same lines in different ways, or the texts are too
 /// long to compare safely: no guess is made.
