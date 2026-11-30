@@ -199,7 +199,7 @@ mod drift_guard {
     fn ux_skill_36_empty_lines_only_at_checked_sites() {
         const ALLOWED: &[(&str, &str, usize)] = &[
             ("rulesync_routes.rs", "nothing_generated()", 3),
-            ("rulesync_routes.rs", "AUTHORED_ONLY", 2),
+            ("rulesync_routes.rs", "AUTHORED_ONLY", 4),
             ("personal_rules.rs", "AUTHORED_ONLY", 2),
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
         ];

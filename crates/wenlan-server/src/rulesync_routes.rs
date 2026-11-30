@@ -7035,8 +7035,10 @@ fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> boo
         return false;
     }
     match (
-        trial.master.rule_text(target, &[], home),
-        folded.rule_text(target, &[], home),
+        trial
+            .master
+            .rule_text(target, crate::skill_grow::AUTHORED_ONLY, home),
+        folded.rule_text(target, crate::skill_grow::AUTHORED_ONLY, home),
     ) {
         (Ok(written), Ok(rendered)) => written != rendered,
         _ => false,
