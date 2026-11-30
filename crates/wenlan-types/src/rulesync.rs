@@ -136,6 +136,9 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// Bring in succeeded, but the sync that follows it in the same request
+    /// failed; the next background check tries again.
+    AdoptedSyncPending,
     #[serde(other)]
     Unknown,
 }

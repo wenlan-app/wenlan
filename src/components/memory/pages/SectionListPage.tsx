@@ -5,7 +5,7 @@ import { CaretLeft } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { knowledgeFolderCreate, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page } from "../../../lib/tauri";
+import { knowledgeFolderCreate, listInstalledSkills, listSpaceRulesSuggestions, scanLocalSkills, skillsFromLibraryEnabled, type Page } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -14,6 +14,7 @@ import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { HOW_I_WORK_QUERY_KEYS, howIWorkPageTitle } from "../skills/howIWorkModel";
 import { SpaceRulesAsk } from "../skills/SpaceRulesAsk";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
+import { INSTALLED_SKILLS_KEY, InstalledPane, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
 import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
 import { useScope } from "../team/scope";
@@ -283,7 +284,12 @@ export function SectionListPage({
   // there is no corresponding Skills page in the library.
   const pageBackedUpdates = new Set(rows.filter((page) => page.status === "active").map((page) => page.title));
   const localUpdates = [...(skillUpdates ?? [])].filter((name) => !pageBackedUpdates.has(name));
-  const empty = sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
+  // The person's own skills live in Wenlan's skill store, not in pages: list
+  // them here too, so the Skills page never reads empty while they exist.
+  const ownSkills = section === "skills" && folder === null && !member && !exampleWiki;
+  const installedSkills = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: ownSkills, retry: false });
+  const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: ownSkills, retry: false });
+  const empty = (installedSkills.data?.length ?? 0) === 0 && (localSkills.data?.length ?? 0) === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -368,6 +374,8 @@ export function SectionListPage({
       ) : (
         <>
           {showStore && <RulesStoreList />}
+          {ownSkills && <LocalPane />}
+          {ownSkills && <InstalledPane compact />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

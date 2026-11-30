@@ -24,6 +24,7 @@
 .share-dialog button { white-space:nowrap;font:inherit;cursor:pointer; }
 .share-dialog button:disabled { opacity:.45;cursor:default; }
 .share-primary { border:0;background:var(--mem-accent-indigo);color:var(--mem-text-on-accent);padding:8px 14px;border-radius:var(--mem-r-5); }
+.share-primary:disabled { opacity:1;background:transparent;border:1px solid var(--mem-border);color:var(--mem-text-tertiary);padding:7px 13px;cursor:not-allowed; }
 .share-secondary { border:1px solid var(--mem-border);background:transparent;color:var(--mem-text);padding:7px 12px;border-radius:var(--mem-r-5); }
 .share-danger { border:0;background:transparent;color:var(--mem-danger);padding:8px 0; }
 .share-link { border:0;background:transparent;color:var(--mem-text-secondary);padding:0;text-decoration:underline;text-underline-offset:3px; }

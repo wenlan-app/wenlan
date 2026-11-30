@@ -2269,12 +2269,26 @@ impl Setup {
         if !has_library
             || !report.blocked.is_empty()
             || !self
-                .load_if_present()?
-                .is_some_and(|manifest| manifest.adopted)
+                .load_if_present()
+                .is_ok_and(|manifest| manifest.is_some_and(|manifest| manifest.adopted))
         {
             return Ok(report);
         }
-        let synced = sync()?;
+        // The adoption is committed: a failed sync is a note on its report,
+        // not an error that reads as if Bring in failed.
+        let synced = match sync() {
+            Ok(synced) => synced,
+            Err(error) => {
+                tracing::warn!("rules sync after Bring in failed: {error:#}");
+                report.block(
+                    wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending,
+                    format!(
+                        "Your rules were brought in, but the tool files couldn't be updated yet: {error}"
+                    ),
+                );
+                return Ok(report);
+            }
+        };
         for path in synced.written {
             if !report.written.contains(&path) {
                 report.written.push(path);

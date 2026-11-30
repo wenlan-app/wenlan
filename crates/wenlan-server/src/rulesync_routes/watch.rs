@@ -615,6 +615,30 @@ mod tests {
         );
     }
 
+    /// Bring in that committed reports success even when the sync after it
+    /// fails; the sync problem is a note the person sees.
+    #[test]
+    fn adopt_reports_success_when_the_sync_after_it_fails() {
+        let f = Fixture::new();
+        let report = f
+            .setup
+            .adopt_then_sync(
+                true,
+                || Ok(f.adopt_from_plan()),
+                || Err(anyhow::anyhow!("the tool folder is busy")),
+            )
+            .expect("Bring in committed");
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+        assert_eq!(
+            report.blocked_codes,
+            vec![wenlan_types::rulesync::RulesSetupNotice::from(
+                wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending
+            )],
+            "{report:?}"
+        );
+        assert!(report.blocked[0].contains("brought in"), "{report:?}");
+    }
+
     #[test]
     fn rulesync_scope_dismiss_matches_tool_only_through_watch_delivery() {
         let resolve = |action| {

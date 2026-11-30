@@ -39,7 +39,10 @@ impl ToolFileLines {
 
     /// [`Self::now`] from the library and its page folder.
     pub(crate) async fn read(db: &MemoryDB, page_root: Option<&Path>) -> Result<Self, ServerError> {
-        let merged = crate::rulesync_routes::personal_rules::page_rules_merged()?;
+        let merged =
+            tokio::task::spawn_blocking(crate::rulesync_routes::personal_rules::page_rules_merged)
+                .await
+                .map_err(|error| ServerError::Internal(error.to_string()))??;
         let general = if merged {
             Vec::new()
         } else {
@@ -187,5 +190,49 @@ mod drift_guard {
             found.is_empty(),
             "pass ToolFileLines (or AUTHORED_ONLY for a comparison): {found:#?}"
         );
+    }
+
+    /// The two ways to say "no generated lines" are allowed only where they
+    /// have been checked: a preview or a comparison of the person's own text.
+    /// A new use is a new write site to review, then add here.
+    #[test]
+    fn ux_skill_36_empty_lines_only_at_checked_sites() {
+        const ALLOWED: &[(&str, &str, usize)] = &[
+            ("rulesync_routes.rs", "nothing_generated()", 3),
+            ("rulesync_routes.rs", "AUTHORED_ONLY", 2),
+            ("personal_rules.rs", "AUTHORED_ONLY", 2),
+            ("skill_grow.rs", "AUTHORED_ONLY", 1),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        let mut found = Vec::new();
+        for (path, text) in &files {
+            let name = path.file_name().unwrap().to_string_lossy();
+            if name == "tool_file_lines.rs" {
+                continue;
+            }
+            let cut = text
+                .match_indices("#[cfg(test)]\nmod ")
+                .map(|(at, _)| at)
+                .find(|&at| {
+                    text[at..]
+                        .lines()
+                        .nth(1)
+                        .is_some_and(|line| line.ends_with('{'))
+                })
+                .unwrap_or(text.len());
+            for needle in ["nothing_generated()", "AUTHORED_ONLY"] {
+                let count = text[..cut].matches(needle).count();
+                let allowed = ALLOWED
+                    .iter()
+                    .find(|(file, call, _)| *file == name && *call == needle)
+                    .map_or(0, |(_, _, count)| *count);
+                if count != allowed {
+                    found.push(format!("{name}: {needle} {count}, allowed {allowed}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "review each new site: {found:#?}");
     }
 }

@@ -587,7 +587,7 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
     let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
-    assert!(refused.to_string().contains("kept unchanged"));
+    assert!(refused.to_string().contains("can't be shown apart"));
     assert!(
         materialize_tool_overrides(&manifest.master, &fixture.setup.home)
             .overrides
@@ -713,6 +713,112 @@ fn after_sharing_an_open_card_the_next_rule_change_needs_no_card() {
     let codex = fixture.text(CODEX);
     assert!(
         codex.contains("Second new rule.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+}
+
+#[test]
+fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
+    use super::super::tests::{review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let card = open_codex_scope_card(&fixture);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_none());
+
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        codex.contains("Reply in English by default.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+    let claude = fixture.text(CLAUDE);
+    assert!(
+        claude.contains("Reply in English by default.") && !claude.contains("Pending shared edit."),
+        "{claude}"
+    );
+
+    // Editing the very line Codex keeps its own version of says what to do.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: manifest
+                    .master
+                    .shared
+                    .replace("One rule.", "A different rule."),
+                remove: false,
+            }],
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("a change to the line Codex keeps must be refused");
+    assert!(
+        error
+            .to_string()
+            .contains("Codex: this change touches a line Codex keeps"),
+        "{error:#}"
+    );
+    // Its own layer can't be edited while that version stands apart.
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "codexcli".into(),
+                },
+                text: "A Codex-only rule.\n".into(),
+                remove: false,
+            }],
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("its own layer stays closed");
+    assert!(
+        error
+            .to_string()
+            .contains("Change the shared rules instead"),
+        "{error:#}"
+    );
+    // Reading that layer says the same, in words an AI may be told.
+    let error = show_layer(
+        &manifest,
+        &fixture.setup.home,
+        &PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+    )
+    .expect_err("its own layer can't be shown apart");
+    assert!(
+        wenlan_types::personal_rules::refusal::is_fixed(&error.to_string()),
+        "{error:#}"
+    );
+    // Restoring the version before the new line repeats Codex's layer
+    // unchanged, so it passes and Codex keeps its own line.
+    let history = &manifest.personal_rule_history;
+    let before = read_version(&fixture.setup, &manifest, &history[history.len() - 2]).unwrap();
+    let restore = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &before).unwrap(),
+        None,
+        Some(before),
+    );
+    apply(&fixture, &restore).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        !codex.contains("Reply in English by default.") && codex.contains("Pending shared edit."),
         "{codex}"
     );
 }
@@ -1351,6 +1457,8 @@ fn apply_refuses_a_plan_other_than_the_one_the_person_saw() {
     );
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert_eq!(manifest.master.shared, shared_before);
+    // Nothing was applied, so the card stays waiting.
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
 
     let plan = propose(&fixture, shared_and_claude_edits(&fixture).0);
     fixture
@@ -1700,6 +1808,42 @@ fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
     let after = fixture.setup.load().unwrap().unwrap();
     assert_eq!(after.master.shared, before.master.shared);
     assert_eq!(after.master.overlays, before.master.overlays);
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+}
+
+#[test]
+fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
+    let fixture = adopted_fixture();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let shared_after = format!("{}Added shared rule.\n", manifest.master.shared);
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: shared_after,
+            remove: false,
+        }],
+    );
+    // A Space rule or folder mapping changes only the lines Wenlan writes, and
+    // the background sync rewrites the tool files before the person answers.
+    let generated = ["Space rule added after the preview.".to_string()];
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            Some(&plan),
+            &crate::skill_grow::tfl(&generated),
+            None,
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    for file in [super::super::tests::CLAUDE, super::super::tests::CODEX] {
+        let text = fixture.text(file);
+        assert!(text.contains("Added shared rule."), "{file}: {text}");
+        assert!(text.contains(&generated[0]), "{file}: {text}");
+    }
     assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
 }
 
@@ -3364,24 +3508,28 @@ fn ux_skill_36_after_the_move_plans_and_confirms_keep_the_space_part() {
 
     // What the routes read after the move: only the part.
     let after = crate::skill_grow::tfl(&[part]);
-    // The second review's failure: a plan signed over nothing generated is
-    // refused when applied with the part. Writers take ToolFileLines, so no
-    // route can sign one that way any more.
-    let unsigned = propose_with_lines(
+    // The second review's failure was a plan made with other generated lines
+    // refused when applied with the part. A plan is about the person's text,
+    // so it now applies and the tool file keeps the part.
+    let earlier = propose_with_lines(
         &fixture,
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
-            text: pages::with_shared_line(&manifest.master.shared, "Use pnpm, not npm."),
+            text: pages::with_shared_line(&manifest.master.shared, "Write the test first."),
             remove: false,
         }],
         &crate::skill_grow::ToolFileLines::nothing_generated(),
         Some("claude-code".into()),
         None,
     );
-    assert!(fixture
+    fixture
         .setup
-        .apply_rule_plan(&unsigned.id, &after, &fixture_rule_renderer)
-        .is_err());
+        .apply_rule_plan(&earlier.id, &after, &fixture_rule_renderer)
+        .expect("a plan made before the generated lines changed");
+    let text = codex();
+    assert!(text.contains("Write the test first."), "{text}");
+    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
     let text = pages::with_shared_line(&manifest.master.shared, "Use pnpm, not npm.");
     let plan = propose_with_lines(
         &fixture,

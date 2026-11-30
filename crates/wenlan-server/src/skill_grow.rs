@@ -2454,13 +2454,21 @@ fn space_rules_part(
     (section, count)
 }
 
+/// Which Spaces are shared, read off the async runtime: it reads settings
+/// files.
+async fn space_facts_now() -> Result<SpaceFacts, ServerError> {
+    tokio::task::spawn_blocking(SpaceFacts::here)
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))
+}
+
 /// The part of rules for one project as it stands now, and its rule count.
 async fn space_part_now(
     db: &MemoryDB,
     page_root: Option<&Path>,
 ) -> Result<(Option<String>, usize), ServerError> {
     let (_, layers) = rules_by_layer(db, page_root).await?;
-    Ok(space_rules_part(&layers, &SpaceFacts::here()))
+    Ok(space_rules_part(&layers, &space_facts_now().await?))
 }
 
 /// The rules used in every Space, and each Space folder's own with the
@@ -2556,7 +2564,7 @@ async fn rules_delivery(
 ) -> Result<RulesDeliveryResponse, ServerError> {
     let (general, layers) = rules_by_layer(db, page_root).await?;
     let rule_count = skill_grow::tool_rules(&general).len();
-    let (space_part, space_count) = space_rules_part(&layers, &SpaceFacts::here());
+    let (space_part, space_count) = space_rules_part(&layers, &space_facts_now().await?);
     let agents = db.list_agents().await?;
     if wenlan_core::rulesync_personal::enabled() {
         let mut deliveries = tokio::task::spawn_blocking(crate::rulesync_routes::delivery_status)
@@ -2769,7 +2777,7 @@ async fn sync_rules_files(
         &home,
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
-    let (space_part, _) = space_rules_part(&layers, &SpaceFacts::here());
+    let (space_part, _) = space_rules_part(&layers, &space_facts_now().await?);
     let tool_files = if wenlan_core::rulesync_personal::enabled() {
         // After the move every line reaches tools from shared rules.
         let rules = ToolFileLines::from_parts(projected.is_some(), &general, space_part.as_deref());
