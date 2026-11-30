@@ -499,7 +499,6 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
                 .flat_map(|local| [&local.base, &local.edited]),
         )
         .chain(&manifest.kept_share_rules)
-        .chain(manifest.kept_rule_text.values().map(|kept| &kept.delivered))
         .chain(
             manifest
                 .authored_rules
@@ -734,8 +733,6 @@ fn map_contents<From, To>(
         scope_review_heads: manifest.scope_review_heads.clone(),
         dismissed_skill_updates: manifest.dismissed_skill_updates.clone(),
         kept_share_rules: manifest.kept_share_rules.clone(),
-        kept_rule_text: manifest.kept_rule_text.clone(),
-        left_as_is_backups: manifest.left_as_is_backups.clone(),
         credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),
         keys: manifest.keys.clone(),

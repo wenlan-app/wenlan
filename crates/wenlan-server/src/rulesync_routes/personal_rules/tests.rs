@@ -4037,56 +4037,6 @@ fn ux_skill_37_using_the_shared_rules_again_drops_the_import_an_older_setup_did_
     assert_eq!(written.matches("Claude only.").count(), 1, "{written}");
 }
 
-/// Patch 6 (f): restore is "undo Wenlan". A rule file a tool kept as its
-/// own version goes back to its original too, with the lines the person
-/// added there, and the tool no longer keeps its own version.
-#[test]
-fn ux_skill_37_restore_puts_a_kept_rule_file_back_and_forgets_the_keep() {
-    use super::super::tests::{CLAUDE, CODEX};
-    let fixture = adopted_fixture();
-    let original_claude = IMPORT_FILE;
-    let original_codex = fixture
-        .setup
-        .load()
-        .unwrap()
-        .unwrap()
-        .backup
-        .get(Path::new(CODEX))
-        .cloned()
-        .unwrap();
-    keep_claude_version(
-        &fixture,
-        "@~/.agents/AGENTS.md\nClaude only.\nA line I wrote.\n",
-    );
-    assert!(fixture
-        .setup
-        .load()
-        .unwrap()
-        .unwrap()
-        .master
-        .kept_own_rule_files
-        .contains(CLAUDE_RULES));
-    let restored = fixture.setup.restore().unwrap();
-    assert!(restored.blocked.is_empty(), "{restored:?}");
-    assert_eq!(
-        fixture.text(CLAUDE),
-        format!("{original_claude}A line I wrote.\n")
-    );
-    let codex = std::fs::read(fixture.setup.home.join(CODEX)).unwrap();
-    assert!(
-        matches!(&original_codex, crate::rulesync_apply::Snapshot::File { bytes, .. } if *bytes == codex),
-        "Codex is back as before Wenlan"
-    );
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest.master.kept_own_rule_files.is_empty());
-    assert!(!manifest.adopted);
-    assert!(
-        !restored.message.contains("keeps its own version"),
-        "{}",
-        restored.message
-    );
-}
-
 /// Patch 6 (f): a setup brought in before Wenlan recorded where each shared
 /// rule came from was refused for every rule file once a rule was shared
 /// after Bring in. Restore now puts the files back and says the shared rule
@@ -4168,404 +4118,6 @@ fn keep_and_edit(fixture: &Fixture, text: &str) -> Vec<u8> {
     claude_bytes(fixture)
 }
 
-/// [`keep_and_edit`], then restore. Returns the report.
-fn keep_then_restore(fixture: &Fixture, text: &str) -> RulesSyncReport {
-    keep_and_edit(fixture, text);
-    let report = fixture.setup.restore().unwrap();
-    assert!(report.blocked.is_empty(), "{text:?}: {report:?}");
-    report
-}
-
-/// Patch 8: restore puts the person's edits since Wenlan's last delivery
-/// on top of the original, byte for byte, wherever they sit: before,
-/// between and after Wenlan's text, in code fences, indented, with blank
-/// lines and CRLF. Only what Wenlan delivered leaves.
-#[test]
-fn ux_skill_37_restore_puts_the_persons_edits_on_the_original() {
-    use super::super::tests::CLAUDE;
-    use wenlan_core::skill_grow::{TOOL_RULES_END, TOOL_RULES_START};
-    let fenced = "`````text\n```\nOne rule.\n```\n\n# Shared\n`````\n";
-    for (name, text, expected) in [
-        // B1: a marker line and everything after it stay.
-        (
-            "marker",
-            format!("{KEPT}{TOOL_RULES_START}\nMine 1.\nMine 2.\n"),
-            format!("{IMPORT_FILE}{TOOL_RULES_START}\nMine 1.\nMine 2.\n"),
-        ),
-        // B1: lines between the markers stay too.
-        (
-            "markers",
-            format!("{KEPT}{TOOL_RULES_START}\nMine inside.\n{TOOL_RULES_END}\nMine after.\n"),
-            format!(
-                "{IMPORT_FILE}{TOOL_RULES_START}\nMine inside.\n{TOOL_RULES_END}\nMine after.\n"
-            ),
-        ),
-        // S1: a longer fence holding a shorter one and a shared line, after
-        // the person took Wenlan's copy of that line out.
-        (
-            "fence",
-            format!("{}{fenced}", KEPT.replace("One rule.\n", "")),
-            format!("{IMPORT_FILE}{fenced}"),
-        ),
-        // S2: an indented copy of a shared line is the person's.
-        (
-            "indented",
-            format!("{}    One rule.\n", KEPT.replace("One rule.\n", "")),
-            format!("{IMPORT_FILE}    One rule.\n"),
-        ),
-        // A shared line the person retyped after deleting Wenlan's copy.
-        (
-            "retyped",
-            format!("{}One rule.\n", KEPT.replace("One rule.\n", "")),
-            format!("{IMPORT_FILE}One rule.\n"),
-        ),
-        // Before, between and after Wenlan's text, blank lines and CRLF
-        // (the person put the dropped shared rule back, too).
-        (
-            "around",
-            format!(
-                "Before.\r\n\r\n{}Between.\n\n{}After.\r\n",
-                "# Shared\n\nOne rule.\nSecond rule.\n", "Claude only.\n"
-            ),
-            "Before.\r\n\r\n@~/.agents/AGENTS.md\nBetween.\n\nClaude only.\nAfter.\r\n".to_owned(),
-        ),
-        // An original line the person edited keeps their version once.
-        (
-            "edited original",
-            DELIVERED.replace("Claude only.", "Claude only, mostly."),
-            "@~/.agents/AGENTS.md\nClaude only, mostly.\n".to_owned(),
-        ),
-        // The control: a file the person didn't touch goes back as it was.
-        ("untouched", KEPT.to_owned(), IMPORT_FILE.to_owned()),
-    ] {
-        let fixture = adopted_fixture();
-        let report = keep_then_restore(&fixture, &text);
-        assert_eq!(fixture.text(CLAUDE), expected, "{name}");
-        assert!(
-            !report.message.contains("left as it is"),
-            "{name}: {report:?}"
-        );
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(manifest.master.kept_own_rule_files.is_empty(), "{name}");
-        assert!(manifest.kept_rule_text.is_empty(), "{name}");
-        assert!(manifest.backup.is_empty(), "{name}");
-    }
-}
-
-/// Patch 8: Wenlan writes the kept version back when it keeps it, so the
-/// text it last wrote holds the person's lines. Those stay on restore: the
-/// record is the text Wenlan rendered from its own rules.
-#[test]
-fn ux_skill_37_restore_keeps_lines_saved_in_the_kept_version() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    keep_claude_version(&fixture, &format!("Mine first.\n{KEPT}Mine at keep.\n"));
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(
-        manifest.kept_rule_text[Path::new(CLAUDE)].delivered,
-        DELIVERED
-    );
-    let report = fixture.setup.restore().unwrap();
-    assert!(report.blocked.is_empty(), "{report:?}");
-    assert_eq!(
-        fixture.text(CLAUDE),
-        format!("Mine first.\n{IMPORT_FILE}Mine at keep.\n")
-    );
-}
-
-/// Patch 8: what Wenlan generated after the shared rules leaves by what it
-/// delivered, and a line the person added after it stays.
-#[test]
-fn ux_skill_37_restore_drops_generated_lines_of_a_kept_file_and_keeps_the_persons() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    fixture.sync_generated(&["Generated rule.".to_owned()]);
-    let delivered = fixture.text(CLAUDE);
-    assert!(delivered.contains("- Generated rule.\n"), "{delivered}");
-    let kept = format!(
-        "{}Appended by me.\n",
-        delivered.replace("Second rule.\n", "")
-    );
-    keep_claude_version(&fixture, &kept);
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert_eq!(
-        manifest.kept_rule_text[Path::new(CLAUDE)].delivered,
-        delivered
-    );
-    let report = fixture.setup.restore().unwrap();
-    assert!(report.blocked.is_empty(), "{report:?}");
-    assert_eq!(
-        fixture.text(CLAUDE),
-        format!("{IMPORT_FILE}Appended by me.\n")
-    );
-}
-
-/// Patch 8 (B2): the person's line in a kept file stays on restore even
-/// when the same line was later shared from another tool. The shared rules
-/// were never delivered to the kept file, so they say nothing about it.
-#[test]
-fn ux_skill_37_restore_keeps_a_kept_files_line_later_shared_from_another_tool() {
-    use super::super::tests::{pullback_file, review_file, CLAUDE, CODEX};
-    use wenlan_types::rulesync::PullbackAction;
-    let fixture = adopted_fixture();
-    keep_and_edit(&fixture, &format!("{KEPT}Always use pnpm.\n"));
-    let codex = fixture.text(CODEX);
-    fixture.write(CODEX, &format!("{codex}Always use pnpm.\n"));
-    let card = pullback_file(&fixture.sync_with(""), CODEX);
-    let shared = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
-    assert!(shared.blocked.is_empty(), "{shared:?}");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest.master.shared.contains("Always use pnpm."));
-    assert!(manifest.master.kept_own_rule_files.contains(CLAUDE_RULES));
-    let report = fixture.setup.restore().unwrap();
-    assert!(report.blocked.is_empty(), "{report:?}");
-    assert_eq!(
-        fixture.text(CLAUDE),
-        format!("{IMPORT_FILE}Always use pnpm.\n")
-    );
-}
-
-/// Patch 8: when Wenlan can't tell its lines from the person's, a kept file
-/// is left exactly as it is, its backup and keep stay, and the message
-/// names it. Everything else is restored, and Bring in works again.
-#[test]
-fn ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart() {
-    use super::super::tests::{CLAUDE, CODEX};
-    for case in ["no record", "conflict"] {
-        let fixture = adopted_fixture();
-        let codex_backup = fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)].clone();
-        let text = match case {
-            // Both Wenlan and the person changed the shared rules' lines.
-            "conflict" => KEPT.replace("One rule.", "One rule, my way."),
-            _ => format!("{KEPT}Mine.\n"),
-        };
-        let kept = keep_and_edit(&fixture, &text);
-        if case == "no record" {
-            // Kept before this build, or a delivery with no text.
-            let mut manifest = fixture.setup.load().unwrap().unwrap();
-            assert!(manifest.kept_rule_text.remove(Path::new(CLAUDE)).is_some());
-            fixture.setup.save(&manifest).unwrap();
-        }
-        let report = fixture.setup.restore().unwrap();
-        assert!(report.blocked.is_empty(), "{case}: {report:?}");
-        assert_eq!(claude_bytes(&fixture), kept, "{case}");
-        assert!(
-            report.message.contains(&format!(
-                "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours, so nothing in it was changed. You can edit it by hand."
-            )),
-            "{case}: {}",
-            report.message
-        );
-        let codex = std::fs::read(fixture.setup.home.join(CODEX)).unwrap();
-        assert!(
-            matches!(&codex_backup, crate::rulesync_apply::Snapshot::File { bytes, .. } if *bytes == codex),
-            "{case}: Codex is back as before Wenlan"
-        );
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(!manifest.adopted, "{case}");
-        assert!(manifest.backup.contains_key(Path::new(CLAUDE)), "{case}");
-        assert_eq!(manifest.backup.len(), 1, "{case}");
-        assert!(
-            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
-            "{case}"
-        );
-        // Bring in works again and skips the kept tool.
-        let status = fixture.setup.status().unwrap();
-        assert!(status.can_adopt, "{case}: {status:?}");
-        let preview = fixture
-            .setup
-            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
-            .unwrap();
-        fixture
-            .setup
-            .adopt_using(
-                &preview.token,
-                fixture_rule_renderer,
-                fixture_skill_renderer,
-            )
-            .unwrap();
-        assert_eq!(claude_bytes(&fixture), kept, "{case}");
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(manifest.adopted, "{case}");
-        assert!(
-            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
-            "{case}"
-        );
-    }
-}
-
-/// Patch 9: a line the person typed that Wenlan took into the tool's own
-/// layer is in the text Wenlan rendered, so a merge can't tell it from
-/// Wenlan's. Restore leaves that file as it is and names it. The control:
-/// an own layer of original lines only still merges.
-#[test]
-fn ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_lines() {
-    use super::super::tests::{pullback_file, review_file, CLAUDE};
-    use wenlan_types::rulesync::PullbackAction;
-    let drop_second = |text: String| {
-        assert!(text.contains("Second rule.\n"), "{text:?}");
-        text.replace("Second rule.\n", "")
-    };
-    for case in [
-        "keep in Claude only",
-        "use the shared rules again",
-        "control",
-    ] {
-        let fixture = adopted_fixture();
-        match case {
-            "keep in Claude only" => {
-                fixture.write(CLAUDE, &format!("{DELIVERED}Mine typed.\n"));
-                let card = pullback_file(&fixture.sync_with(""), CLAUDE);
-                let answered =
-                    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
-                assert!(answered.blocked.is_empty(), "{answered:?}");
-                let manifest = fixture.setup.load().unwrap().unwrap();
-                assert!(manifest.master.kept_own_rule_files.is_empty(), "{case}");
-                keep_claude_version(&fixture, &drop_second(fixture.text(CLAUDE)));
-            }
-            "use the shared rules again" => {
-                keep_and_edit(&fixture, &format!("{KEPT}Mine.\n"));
-                let lines = crate::skill_grow::tfl(&[]);
-                let plan = fixture
-                    .setup
-                    .preview_adoption_of(
-                        Some((CLAUDE_RULES, &lines)),
-                        fixture_rule_renderer,
-                        fixture_skill_renderer,
-                    )
-                    .unwrap();
-                fixture
-                    .setup
-                    .adopt_of(
-                        Some((CLAUDE_RULES, &lines)),
-                        &plan.token,
-                        fixture_rule_renderer,
-                        fixture_skill_renderer,
-                    )
-                    .unwrap();
-                assert!(fixture.text(CLAUDE).contains("Mine.\n"), "{case}");
-                keep_claude_version(&fixture, &drop_second(fixture.text(CLAUDE)));
-            }
-            _ => {
-                keep_and_edit(&fixture, KEPT);
-            }
-        }
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(
-            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
-            "{case}"
-        );
-        let kept = claude_bytes(&fixture);
-        let report = fixture.setup.restore().unwrap();
-        assert!(report.blocked.is_empty(), "{case}: {report:?}");
-        if case == "control" {
-            assert_eq!(fixture.text(CLAUDE), IMPORT_FILE, "{case}");
-            assert!(!report.message.contains("left as it is"), "{case}");
-            continue;
-        }
-        if case == "use the shared rules again" {
-            // Patch 11: using the shared rules again put the person's line
-            // in the original, so it is no longer only in the own layer and
-            // the merge keeps it.
-            assert_eq!(
-                fixture.text(CLAUDE),
-                format!("{IMPORT_FILE}Mine.\n"),
-                "{case}"
-            );
-            assert!(!report.message.contains("left as it is"), "{case}");
-            continue;
-        }
-        assert_eq!(claude_bytes(&fixture), kept, "{case}");
-        assert!(
-            report.message.contains(&format!(
-                "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours"
-            )),
-            "{case}: {}",
-            report.message
-        );
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(manifest.backup.contains_key(Path::new(CLAUDE)), "{case}");
-        assert!(
-            manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
-            "{case}"
-        );
-    }
-}
-
-/// Patch 10: a kept file a restore left as it is holds the person's lines.
-/// When the tool uses the shared rules again, the file as it stands is its
-/// original, so a later restore gives back what the person had then.
-/// Patch 11: a tool kept within one Bring in gets back its true original
-/// with the line the person typed in the kept file, or, when Wenlan can't
-/// tell its lines from the person's, the file as it was.
-#[test]
-fn ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lines() {
-    use super::super::tests::CLAUDE;
-    for case in ["left as is", "cannot tell", "control"] {
-        let fixture = adopted_fixture();
-        // Both Wenlan and the person changed a shared rule's line, so
-        // Wenlan can't tell them apart: the first restore leaves the file.
-        let text = match case {
-            "control" => KEPT.to_owned(),
-            _ => KEPT.replace("One rule.", "One rule, my way."),
-        };
-        let kept = keep_and_edit(&fixture, &format!("{text}Mine.\n"));
-        if case == "left as is" {
-            let report = fixture.setup.restore().unwrap();
-            assert!(report.message.contains("left as it is"), "{report:?}");
-            assert_eq!(claude_bytes(&fixture), kept);
-            let preview = fixture
-                .setup
-                .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
-                .unwrap();
-            fixture
-                .setup
-                .adopt_using(
-                    &preview.token,
-                    fixture_rule_renderer,
-                    fixture_skill_renderer,
-                )
-                .unwrap();
-            assert_eq!(claude_bytes(&fixture), kept);
-        }
-        let before = claude_bytes(&fixture);
-        let lines = crate::skill_grow::tfl(&[]);
-        let plan = fixture
-            .setup
-            .preview_adoption_of(
-                Some((CLAUDE_RULES, &lines)),
-                fixture_rule_renderer,
-                fixture_skill_renderer,
-            )
-            .unwrap();
-        fixture
-            .setup
-            .adopt_of(
-                Some((CLAUDE_RULES, &lines)),
-                &plan.token,
-                fixture_rule_renderer,
-                fixture_skill_renderer,
-            )
-            .unwrap();
-        assert_ne!(claude_bytes(&fixture), before, "{case}: Wenlan wrote it");
-        let report = fixture.setup.restore().unwrap();
-        assert!(report.blocked.is_empty(), "{case}: {report:?}");
-        assert!(!report.message.contains("left as it is"), "{case}");
-        if case == "control" {
-            // The true original, with the person's line.
-            assert_eq!(
-                fixture.text(CLAUDE),
-                format!("{IMPORT_FILE}Mine.\n"),
-                "{case}"
-            );
-        } else {
-            assert_eq!(claude_bytes(&fixture), before, "{case}");
-        }
-        let manifest = fixture.setup.load().unwrap().unwrap();
-        assert!(manifest.left_as_is_backups.is_empty(), "{case}");
-    }
-}
-
 /// Uses the shared rules again for Claude, through the one-tool action.
 fn use_the_shared_rules_again(fixture: &Fixture) -> RulesSyncReport {
     let lines = crate::skill_grow::tfl(&[]);
@@ -4588,79 +4140,13 @@ fn use_the_shared_rules_again(fixture: &Fixture) -> RulesSyncReport {
         .unwrap()
 }
 
-/// Patch 12 (B1): a line the person typed in Claude's file and shared with
-/// every tool sits in what Wenlan delivered there. When the tool later keeps
-/// its own version, restore can't tell that line from Wenlan's: it leaves
-/// the file as it is and names it. After using the shared rules again, the
-/// file as it stood is the original, line included. The control: without a
-/// keep, restore puts the line back on the original.
-#[test]
-fn ux_skill_37_restore_keeps_a_line_a_kept_file_shared_with_every_tool() {
-    use super::super::tests::{pullback_file, review_file, CLAUDE};
-    use wenlan_types::rulesync::PullbackAction;
-    for case in ["control", "keep", "keep, then use the shared rules again"] {
-        let fixture = adopted_fixture();
-        fixture.write(CLAUDE, &format!("{DELIVERED}Mine typed.\n"));
-        let card = pullback_file(&fixture.sync_with(""), CLAUDE);
-        let answered = review_file(&fixture, &card, PullbackAction::AllTools, None).unwrap();
-        assert!(answered.blocked.is_empty(), "{case}: {answered:?}");
-        assert!(fixture.text(CLAUDE).contains("Mine typed.\n"), "{case}");
-        if case != "control" {
-            keep_claude_version(
-                &fixture,
-                &fixture.text(CLAUDE).replace("Second rule.\n", ""),
-            );
-        }
-        let kept = claude_bytes(&fixture);
-        if case == "keep, then use the shared rules again" {
-            use_the_shared_rules_again(&fixture);
-            assert_ne!(claude_bytes(&fixture), kept, "{case}: Wenlan wrote it");
-        }
-        let before = claude_bytes(&fixture);
-        let report = fixture.setup.restore().unwrap();
-        assert!(report.blocked.is_empty(), "{case}: {report:?}");
-        match case {
-            "control" => {
-                assert_eq!(
-                    fixture.text(CLAUDE),
-                    format!("{IMPORT_FILE}Mine typed.\n"),
-                    "{case}"
-                );
-                assert!(!report.message.contains("left as it is"), "{case}");
-            }
-            "keep" => {
-                assert_eq!(claude_bytes(&fixture), before, "{case}");
-                assert!(
-                    report.message.contains(&format!(
-                        "{CLAUDE} was left as it is: Wenlan can't tell its lines from yours"
-                    )),
-                    "{case}: {}",
-                    report.message
-                );
-                let manifest = fixture.setup.load().unwrap().unwrap();
-                assert!(
-                    manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
-                    "{case}"
-                );
-            }
-            _ => {
-                assert_eq!(claude_bytes(&fixture), kept, "{case}");
-                assert!(!report.message.contains("left as it is"), "{case}");
-            }
-        }
-    }
-}
-
-/// Patch 12 (S1): the original was a link, and the person typed a line in
-/// the kept file. Restore can't put the link back without losing that line,
-/// so using the shared rules again takes the file as it stands as the
-/// original, and a later restore gives it back.
+/// The original was a link, and the person typed a line in the kept file.
+/// Using the shared rules again takes the file as it stands as the
+/// original, and a later restore gives it back, not the link.
 #[cfg(unix)]
 #[test]
 fn ux_skill_37_using_the_shared_rules_again_after_a_linked_original_takes_the_file_as_it_stands() {
     use super::super::tests::CLAUDE;
-    // The linked file has no lines of its own, so Wenlan can tell its lines
-    // from the person's, and restore would remove the link.
     const LINKED: &str = "@~/.agents/AGENTS.md\n";
     let fixture = Fixture::new();
     let home = &fixture.setup.home;
@@ -4693,6 +4179,60 @@ fn ux_skill_37_using_the_shared_rules_again_after_a_linked_original_takes_the_fi
     );
 }
 
+/// Once a tool keeps its own version, its rule file is the person's. After
+/// using the shared rules again, restore gives back the file exactly as it
+/// was right before that, with every line the person typed.
+#[test]
+fn ux_skill_37_restore_after_using_the_shared_rules_again_gives_back_the_file_from_right_before() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    let before = keep_and_edit(&fixture, &format!("Mine first.\n{KEPT}Mine.\n"));
+    let used = use_the_shared_rules_again(&fixture);
+    assert!(used.blocked.is_empty(), "{used:?}");
+    assert_ne!(claude_bytes(&fixture), before, "Wenlan wrote it");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(!manifest.master.kept_own_rule_files.contains(CLAUDE_RULES));
+    assert!(
+        matches!(
+            manifest.backup.get(Path::new(CLAUDE)),
+            Some(Snapshot::File { bytes, .. }) if *bytes == before
+        ),
+        "the backup is the file from right before"
+    );
+    let report = fixture.setup.restore().unwrap();
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert_eq!(claude_bytes(&fixture), before);
+    assert!(
+        !report.message.contains("keeps its own version"),
+        "{}",
+        report.message
+    );
+}
+
+/// A kept tool can have no backup entry: a recovery drops the one Wenlan
+/// made while the tool was using the shared rules again. Restore leaves
+/// the file as it is, names it, and completes.
+#[test]
+fn ux_skill_37_restore_of_a_kept_tool_with_no_backup_leaves_its_file() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    let kept = keep_and_edit(&fixture, &format!("{KEPT}Mine.\n"));
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.backup.remove(Path::new(CLAUDE)).is_some());
+    fixture.setup.save(&manifest).unwrap();
+    let report = fixture.setup.restore().unwrap();
+    assert!(report.blocked.is_empty(), "{report:?}");
+    assert!(
+        report.message.contains(&format!(
+            "{CLAUDE}: Claude Code keeps its own version, so restore left it as it is."
+        )),
+        "{}",
+        report.message
+    );
+    assert_eq!(claude_bytes(&fixture), kept);
+    assert!(!fixture.setup.load().unwrap().unwrap().adopted);
+}
+
 /// Runs the one-tool action for Claude in a child process that a crash
 /// hook stops.
 #[cfg(unix)]
@@ -4717,18 +4257,22 @@ fn ux_skill_37_using_the_shared_rules_again_crash_helper() {
     panic!("the injected process exit was not reached");
 }
 
-/// Patch 12 (S2): a crash while a kept tool uses the shared rules again,
-/// before its file is written, keeps the true original as the backup and
-/// the tool kept, and leaves the file's bytes as they were. A later restore
-/// then puts the person's line on the true original.
+/// A crash while a kept tool uses the shared rules again: right after the
+/// write is journaled, staged, or swapped in with the old file set aside.
+/// Every line the person typed is in the file after the recovery and after
+/// the restore that follows.
 #[cfg(unix)]
 #[test]
-fn ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_true_original() {
+fn ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_persons_lines() {
     use super::super::tests::CLAUDE;
-    for point in ["journaled:CLAUDE.md", "staged:CLAUDE.md"] {
+    let typed = ["Mine first.", "Mine."];
+    for point in [
+        "journaled:CLAUDE.md",
+        "staged:CLAUDE.md",
+        "displaced:CLAUDE.md",
+    ] {
         let fixture = adopted_fixture();
-        let kept = keep_and_edit(&fixture, &format!("{KEPT}Mine.\n"));
-        let original = fixture.setup.load().unwrap().unwrap().backup[Path::new(CLAUDE)].clone();
+        let kept = keep_and_edit(&fixture, &format!("Mine first.\n{KEPT}Mine.\n"));
         let plan = fixture
             .setup
             .preview_adoption_of(
@@ -4754,92 +4298,45 @@ fn ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_true_origina
             let mut manifest = fixture.setup.load().unwrap().unwrap();
             fixture.setup.recover(&root, &mut manifest).unwrap();
             assert!(manifest.pending.is_empty(), "{point}");
-            assert_eq!(
-                manifest.backup.get(Path::new(CLAUDE)),
-                Some(&original),
-                "{point}"
-            );
+            // After recovery: Claude still keeps its own version, and the
+            // backup made for the use-again is gone with the addition.
             assert!(
                 manifest.master.kept_own_rule_files.contains(CLAUDE_RULES),
                 "{point}"
             );
+            assert!(!manifest.backup.contains_key(Path::new(CLAUDE)), "{point}");
+        }
+        let text = fixture.text(CLAUDE);
+        for line in typed {
+            assert!(
+                text.contains(line),
+                "{point}: {line:?} after recovery: {text}"
+            );
         }
         assert_eq!(claude_bytes(&fixture), kept, "{point}");
-        // The restore that recovers, then the restore itself.
-        fixture.setup.restore().unwrap();
+        // Restore leaves the kept file as it is and names it. After it, no
+        // tool keeps its own version: Wenlan manages nothing.
         let report = fixture.setup.restore().unwrap();
         assert!(report.blocked.is_empty(), "{point}: {report:?}");
-        assert_eq!(
-            fixture.text(CLAUDE),
-            format!("{IMPORT_FILE}Mine.\n"),
-            "{point}"
+        assert!(
+            report
+                .message
+                .contains("keeps its own version, so restore left it as it is"),
+            "{point}: {}",
+            report.message
         );
+        let text = fixture.text(CLAUDE);
+        for line in typed {
+            assert!(
+                text.contains(line),
+                "{point}: {line:?} after restore: {text}"
+            );
+        }
+        assert_eq!(claude_bytes(&fixture), kept, "{point}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(!manifest.adopted, "{point}");
+        assert!(manifest.master.kept_own_rule_files.is_empty(), "{point}");
     }
-}
-
-/// Patch 8 (S3): using the shared rules again forgets what Wenlan delivered
-/// to the kept file, so a later keep never reuses it.
-#[test]
-fn ux_skill_37_using_the_shared_rules_again_forgets_the_kept_text() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    keep_and_edit(&fixture, &format!("{KEPT}Mine.\n"));
-    assert!(fixture
-        .setup
-        .load()
-        .unwrap()
-        .unwrap()
-        .kept_rule_text
-        .contains_key(Path::new(CLAUDE)));
-    let plan = fixture
-        .setup
-        .preview_adoption_of(
-            Some((CLAUDE_RULES, &crate::skill_grow::tfl(&[]))),
-            fixture_rule_renderer,
-            fixture_skill_renderer,
-        )
-        .unwrap();
-    fixture
-        .setup
-        .adopt_of(
-            Some((CLAUDE_RULES, &crate::skill_grow::tfl(&[]))),
-            &plan.token,
-            fixture_rule_renderer,
-            fixture_skill_renderer,
-        )
-        .unwrap();
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest.master.kept_own_rule_files.is_empty());
-    assert!(
-        manifest.kept_rule_text.is_empty(),
-        "{:?}",
-        manifest.kept_rule_text
-    );
-}
-
-/// Patch 7 (S1): restore of a kept file checks the Windows owner the same
-/// way every other restore does.
-#[cfg(windows)]
-#[test]
-fn ux_skill_37_restore_of_a_kept_file_checks_its_windows_owner() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    let kept = keep_claude_version(&fixture, "@~/.agents/AGENTS.md\nClaude only.\nMine.\n");
-    let mut manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest
-        .windows_backup_owners
-        .remove(Path::new(CLAUDE))
-        .is_some());
-    fixture.setup.save(&manifest).unwrap();
-    let report = fixture.setup.restore().unwrap();
-    assert!(
-        report
-            .blocked
-            .iter()
-            .any(|item| item.contains("no verified Windows permissions")),
-        "{report:?}"
-    );
-    assert_eq!(claude_bytes(&fixture), kept);
 }
 
 #[test]
@@ -5204,31 +4701,24 @@ fn ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back() {
     assert!(card.leaves_shared.is_empty(), "{card:?}");
 }
 
-/// Restore puts a kept file back to its original with the lines the person
-/// wrote there, and completes, whether or not its bytes match the original.
+/// A kept file is the person's: restore leaves it as it is, says so, and
+/// completes, whether or not its bytes match the saved original.
 #[test]
-fn ux_skill_37_restore_puts_a_kept_file_back_and_completes() {
+fn ux_skill_37_restore_leaves_a_kept_file_as_it_is_and_completes() {
     use super::super::tests::CLAUDE;
     use wenlan_types::rulesync::RulesSetupCode;
-    for (text, expected) in [
-        // Wenlan had taken the import line out; the person added their
-        // own text, which stays as they wrote it.
-        (
-            "# Shared\n\nOne rule.\nSecond rule.\nClaude only.\nMy own Claude rules.\n",
-            "@~/.agents/AGENTS.md\nClaude only.\nMy own Claude rules.\n".to_owned(),
-        ),
-        (IMPORT_FILE, IMPORT_FILE.to_owned()),
-    ] {
+    for text in ["My own Claude rules.\n", IMPORT_FILE] {
         let fixture = adopted_fixture();
-        keep_claude_version(&fixture, text);
+        let bytes = keep_claude_version(&fixture, text);
         let report = fixture.setup.restore().unwrap();
         assert!(report.blocked.is_empty(), "{text:?}: {report:?}");
         assert!(
-            !report.message.contains("keeps its own version"),
+            report.message.contains(&format!(
+                "{CLAUDE}: Claude Code keeps its own version, so restore left it as it is."
+            )),
             "{report:?}"
         );
-        // The original, with the line the person wrote there.
-        assert_eq!(fixture.text(CLAUDE), expected, "{text:?}");
+        assert_eq!(claude_bytes(&fixture), bytes, "{text:?}");
         let manifest = fixture.setup.load().unwrap().unwrap();
         assert!(!manifest.adopted);
         assert!(manifest.backup.is_empty(), "{text:?}");

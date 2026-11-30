@@ -58,13 +58,6 @@ struct AuthoredLine {
 type PositionedLine = (usize, AuthoredLine);
 
 impl AuthoredRules {
-    /// Whether the person shared a line from this file with every tool:
-    /// restore puts it back on the original, though it sits in the shared
-    /// rules Wenlan delivered.
-    pub(super) fn shared_a_line(&self) -> bool {
-        self.lines.iter().any(|line| line.shared)
-    }
-
     pub(super) fn text(&self) -> impl Iterator<Item = &String> {
         self.lines
             .iter()
@@ -268,7 +261,11 @@ impl AuthoredRules {
             .cloned()
             .unwrap_or_default();
         previous.check_shared_known(&manifest.master.shared)?;
-        let original = match &manifest.backup[path] {
+        let original = match manifest
+            .backup
+            .get(path)
+            .context("the backup is incomplete")?
+        {
             Snapshot::Symlink { .. } => base,
             snapshot => text(snapshot)?,
         };
@@ -315,7 +312,10 @@ impl AuthoredRules {
 }
 
 pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -> Result<Snapshot> {
-    let original = &manifest.backup[path];
+    let original = manifest
+        .backup
+        .get(path)
+        .context("the backup is incomplete")?;
     if seen == original {
         return Ok(original.clone());
     }
@@ -362,63 +362,6 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         "{CREDENTIAL_FILE_REASON}"
     );
     Ok(restored)
-}
-
-/// A rule file a tool kept as its own version goes back to its original,
-/// like every other file Wenlan wrote: restore undoes Wenlan. The person's
-/// edits since Wenlan last delivered the file are put in place on the
-/// original, byte for byte. `None` when Wenlan can't tell its lines from the
-/// person's: it has no record of what it delivered there, the person
-/// shared a line from this file with every tool before the keep (or the
-/// keep didn't record whether they did), the tool's own layer holds a line
-/// that isn't the original's (one the person typed), or both changed the
-/// same lines. The caller then leaves the file as it is.
-pub(super) fn restored_kept_rule(
-    manifest: &Manifest,
-    path: &Path,
-    seen: &Snapshot,
-) -> Result<Option<Snapshot>> {
-    let original = &manifest.backup[path];
-    if seen == original {
-        return Ok(Some(original.clone()));
-    }
-    let Some(kept) = manifest.kept_rule_text.get(path) else {
-        return Ok(None);
-    };
-    let current = text(seen)?;
-    let original_text = match original {
-        Snapshot::Symlink { .. } => "",
-        snapshot => text(snapshot)?,
-    };
-    // A line the person typed may have been taken into the tool's own layer
-    // or the shared rules, which Wenlan then rendered: the merge would drop
-    // it as Wenlan's.
-    if kept.authored != Some(false) || !kept.own_layer_is_original(original_text) {
-        return Ok(None);
-    }
-    let Some(restored) =
-        wenlan_core::rulesync_personal::rebase_line_edits(&kept.delivered, current, original_text)
-    else {
-        return Ok(None);
-    };
-    if restored == original_text {
-        return Ok(Some(original.clone()));
-    }
-    ensure!(
-        !matches!(original, Snapshot::Symlink { .. }),
-        "Restoring the original link would remove rules added to this file."
-    );
-    let mode_from = if *original == Snapshot::Absent {
-        seen
-    } else {
-        original
-    };
-    let restored = with_bytes(mode_from, restored.into_bytes());
-    ensure!(
-        !snapshot_has_credentials(&restored),
-        "{CREDENTIAL_FILE_REASON}"
-    );
-    Ok(Some(restored))
 }
 
 fn line_key(raw: &str) -> &str {
