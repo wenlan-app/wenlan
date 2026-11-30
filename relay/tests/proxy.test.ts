@@ -440,7 +440,7 @@ test('the rule answer tools pass only for a whole-library write grant, with the 
     assert.deepEqual(brief(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name)), { status: 403, forwarded: 0 });
     assert.deepEqual(brief(await statusOf({ ...grant, scopes: ['wenlan:query', 'wenlan:write'] }, route, name)), { status: 403, forwarded: 0 });
   }
-  // Only these two: other personal-rule writes stay on the person's computer.
+  // Applying or bulk-answering plans stays on the person's computer.
   for (const name of ['apply_rule_plan', 'answer_rule_plans']) {
     const denied = await statusOf(wholeWrite, wholeRoute, name, { 'openai/action_name': name });
     assert.deepEqual([denied.status, denied.forwarded], [403, 0], name);
