@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 68 tools. The table below calls
+The local stdio surface is locked at exactly 70 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -80,6 +80,8 @@ queue.
 | `read_space_rules` | Read the working rules for one Space, with source page titles and rule ids. A rule the person asked to be saved says which tool it was saved from. |
 | `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Choose the layer explicitly; local stdio only. |
 | `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. Changes nothing; after the person confirms the exact plan, they apply it with `wenlan rules shared apply <plan-id>`. Local stdio only. |
+| `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
+| `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
 | `report_space_rule_use` | Report that one rule changed your plan using the same Space, rule id and fixed `changed_plan` outcome; no free text is accepted. |
 | `add_rule` | Save one of the user's own working rules (a rule saved for a Space also goes into AGENTS.md, as a project rule, in each repository connected to that Space, unless the Space shares its rules with a team, when the team's approved rules go there instead; team-approved rules come only from the Space's Rules page or a proposal approved there) when the user explicitly asks ("save this as a rule: ..."), with their own words in `person_asked`. It counts at once, reaches the user's AI tools, and is listed as saved from this tool. One rule per call; for a Space unless `every_space` is set. Local stdio only. |
 | `remove_rule` | Remove a rule saved that way, by the rule id `read_space_rules` gives, when the user explicitly asks, with their own words in `person_asked`. Local stdio only. |

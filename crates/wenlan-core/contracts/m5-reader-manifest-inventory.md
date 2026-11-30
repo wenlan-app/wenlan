@@ -939,6 +939,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/merge-pages` | main | no | not_applicable | `none` | — | person declines the local move offer; response contains no page text |
 | `GET` | `/api/rules/personal/plan/{id}` | main | yes | automatic | `none` | personal_rules::plan | private in-memory preview can contain an eligible page's rules |
 | `POST` | `/api/rules/personal/apply` | main | no | not_applicable | `none` | — | person-confirmed local personal rule version; no Page records |
+| `GET` | `/api/rules/personal/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting page-move offer ids, rule counts, tool names and fingerprints for the local AI tool; no page text |
+| `POST` | `/api/rules/personal/ai-tool/answer` | main | no | not_applicable | `none` | — | person-answered local personal rule version summary relayed by the AI tool; no Page records |
 | `GET` | `/api/rules/personal/history` | main | no | not_applicable | `none` | — | local personal rule version summaries; no Page records |
 | `GET` | `/api/rules/personal/history/{id}` | main | no | not_applicable | `none` | — | local personal rule history snapshot; no Page records |
 | `POST` | `/api/rules/personal/history/{id}/propose` | main | no | not_applicable | `none` | — | local personal rule restore preview; no Page records |
@@ -1069,6 +1071,8 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `report_space_rule_use` | no | not_applicable | `none` | structured rule id and fixed changed_plan outcome only; no Page prose |
 | `list_skills` | no | not_applicable | `none` | held SKILL.md folders: names, scope, source and safety verdict; no Page prose |
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |
+| `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
+| `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
 | `remove_rule` | no | not_applicable | `none` | receipt: status, the rule id sent and the saved-rules page's title; never the rule's text |
 
@@ -1989,7 +1993,7 @@ carrying the authority of agreement.
 | `server/skill_grow.rs::write_maintained_rules_page` | `private` | no | no | `server/skill_grow.rs::process_space` | `core/db.rs::get_page`, `core/db.rs::try_update_page_content_with_changelog_at_version_and_basis` |
 | `server/skill_grow/page_rules.rs::pending_space_rules` | `pub(super)` | no | no | `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::get_page` |
 | `server/skill_grow/page_rules.rs::projected_rules` | `pub(super)` | no | no | `server/skill_grow.rs::handle_read_rules`, `server/skill_grow.rs::sync_rules_files` | `core/db.rs::get_page` |
-| `server/skill_grow/page_rules.rs::revisions_match` | `pub(crate)` | no | no | `server/rulesync_routes/personal_rules.rs::apply` | `core/db.rs::get_page` |
+| `server/skill_grow/page_rules.rs::revisions_match` | `pub(crate)` | no | no | `server/rulesync_routes/personal_rules.rs::apply_waiting` | `core/db.rs::get_page` |
 | `server/skill_grow/page_rules.rs::snapshot` | `pub(super)` | yes | no | — | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::make_page` | `private` | no | no | `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::page_of` | `pub(super)` | no | no | `server/skill_grow.rs::load_saved`, `server/skill_grow/saved_rules.rs::page_ids`, `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |

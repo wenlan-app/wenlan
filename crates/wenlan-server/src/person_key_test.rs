@@ -54,6 +54,27 @@ fn ux_skill_13_missing_key_is_an_unnamed_caller() {
 }
 
 #[test]
+fn mcp_marker_is_preserved_without_counting_as_person() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CALLER_HEADER,
+        HeaderValue::from_static(wenlan_types::requests::MCP_CALLER_VALUE),
+    );
+    let headers = sifted(None, headers);
+    assert_eq!(
+        headers[CALLER_HEADER],
+        wenlan_types::requests::MCP_CALLER_VALUE
+    );
+    assert!(!crate::memory_routes::caller_is_person(&headers));
+    let mut forwarded = headers;
+    forwarded.insert(
+        crate::team_actor::SECRET_HEADER,
+        HeaderValue::from_static("guess"),
+    );
+    assert!(!sifted(None, forwarded).contains_key(CALLER_HEADER));
+}
+
+#[test]
 fn ux_skill_13_wrong_key_is_an_unnamed_caller() {
     let key = PersonKey::new("ab".repeat(32));
     for wrong in [

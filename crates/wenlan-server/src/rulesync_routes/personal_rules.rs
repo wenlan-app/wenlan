@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preview and commit personal shared and per-tool rule changes.
 
+pub(super) mod ai_tool;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use wenlan_core::rulesync_rule_plan::{
     preview_personal_rule_edits,
 };
 use wenlan_types::personal_rules::refusal;
+use wenlan_types::personal_rules::{AiToolAnswerRequest, AiToolWaitingPlan, AnsweredVia};
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
@@ -881,8 +883,22 @@ pub(super) async fn apply(
     Json(request): Json<PersonalRuleApplyRequest>,
 ) -> Result<Json<PersonalRuleVersion>, ServerError> {
     require_local_person(&headers)?;
+    apply_waiting(&state, request.plan_id, request.expected_plan, None)
+        .await
+        .map(Json)
+}
+
+/// The one way a waiting plan takes effect: the person's yes in Wenlan
+/// ([`apply`]) or their yes in the AI tool ([`ai_tool::answer`]), which
+/// records `answered_via`.
+async fn apply_waiting(
+    state: &SharedState,
+    plan_id: String,
+    expected: Option<PersonalRulePlan>,
+    answered_via: Option<AnsweredVia>,
+) -> Result<PersonalRuleVersion, ServerError> {
     let setup = pages_setup().map_err(server_error)?;
-    let held = find_plan(&setup, &request.plan_id, false).map_err(server_error)?;
+    let held = find_plan(&setup, &plan_id, false).map_err(server_error)?;
     let _pages_lock = if held.pages.is_some() {
         Some(crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await)
     } else {
@@ -890,11 +906,11 @@ pub(super) async fn apply(
     };
     let merge = match &held.pages {
         Some(PagePlan::Merge(_)) => {
-            Some(crate::skill_grow::page_rules::merge_snapshot(&state).await?)
+            Some(crate::skill_grow::page_rules::merge_snapshot(state).await?)
         }
         Some(PagePlan::Change { snapshot, .. }) => {
-            if !crate::skill_grow::page_rules::revisions_match(&state, &snapshot.revisions).await? {
-                find_plan(&setup, &request.plan_id, true).map_err(server_error)?;
+            if !crate::skill_grow::page_rules::revisions_match(state, &snapshot.revisions).await? {
+                find_plan(&setup, &plan_id, true).map_err(server_error)?;
                 return Err(ServerError::Conflict(
                     "A page changed after the preview. Propose the change again.".into(),
                 ));
@@ -903,21 +919,21 @@ pub(super) async fn apply(
         }
         None => None,
     };
-    let generated = crate::skill_grow::general_tool_rules(&state).await?;
+    let generated = crate::skill_grow::general_tool_rules(state).await?;
     tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
-        setup.apply_plan(
-            &request.plan_id,
-            request.expected_plan.as_ref(),
+        setup.apply_plan_answered(
+            &plan_id,
+            expected.as_ref(),
             &generated,
             merge,
+            answered_via,
             &|tool, text| setup.render_member_rule(&session, tool, text),
         )
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
     .map_err(server_error)
 }
 
@@ -1251,7 +1267,7 @@ impl Setup {
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
         if confirmed {
             let held = find_plan(self, &plan.id, true)?;
-            self.commit_rule_plan(&held, generated, render)
+            self.commit_rule_plan(&held, generated, None, render)
                 .context("The page was saved, but shared rules did not change")?;
             Ok(None)
         } else {
@@ -1567,6 +1583,7 @@ pub(super) fn stage_team_rules_moved_history(setup: &Setup, manifest: &mut Manif
             author: None,
             proposer: None,
             confirmer: None,
+            answered_via: None,
             layers: Vec::new(),
         },
     )?);
@@ -1847,6 +1864,7 @@ fn snapshot_baseline(manifest: &Manifest, home: &Path, id: String) -> Result<Per
             author: None,
             proposer: None,
             confirmer: None,
+            answered_via: None,
             layers: Vec::new(),
         },
     )
@@ -2085,6 +2103,7 @@ fn stage_master_history_with_origin(
             author: confirmer.clone(),
             proposer,
             confirmer,
+            answered_via: None,
             layers: changes.iter().map(|change| change.layer.clone()).collect(),
         },
     );
@@ -2259,12 +2278,26 @@ impl Setup {
         self.apply_plan(id, None, generated, None, render)
     }
 
+    #[cfg(test)]
     fn apply_plan(
         &self,
         id: &str,
         expected: Option<&PersonalRulePlan>,
         generated: &[String],
         current_merge: Option<PageRuleSnapshot>,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<PersonalRuleVersion> {
+        self.apply_plan_answered(id, expected, generated, current_merge, None, render)
+    }
+
+    /// Apply a waiting plan, recording where the person answered.
+    fn apply_plan_answered(
+        &self,
+        id: &str,
+        expected: Option<&PersonalRulePlan>,
+        generated: &[String],
+        current_merge: Option<PageRuleSnapshot>,
+        answered_via: Option<AnsweredVia>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let _lock = self.lock()?;
@@ -2281,13 +2314,14 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
-        self.commit_rule_plan(&held, generated, render)
+        self.commit_rule_plan(&held, generated, answered_via, render)
     }
 
     fn commit_rule_plan(
         &self,
         held: &HeldPlan,
         generated: &[String],
+        answered_via: Option<AnsweredVia>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let root = self.home_files()?;
@@ -2361,6 +2395,7 @@ impl Setup {
                     .then(|| "person".into()),
                 proposer: held.response.proposer.clone(),
                 confirmer: Some("person".into()),
+                answered_via,
                 layers: held
                     .response
                     .changes

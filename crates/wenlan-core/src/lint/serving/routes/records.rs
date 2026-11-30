@@ -81,6 +81,8 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Post,"/api/rules/personal/merge-pages","personal_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/rules/personal/plan/{id}","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/rules/personal/apply","personal_rules",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Get,"/api/rules/personal/ai-tool/waiting","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/rules/personal/ai-tool/answer","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/rules/personal/history","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/rules/personal/history/{id}","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/rules/personal/history/{id}/propose","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),

@@ -697,6 +697,31 @@ and wait for evidence that people need them.
   only the change and never mentioning host drawing capability. Test
   `ux_chat_16_updated_plain_text_describes_only_the_change`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-17** `shipped` When Wenlan offers to send the rules from the
+  person's pages to their AI tools and keep them in sync, and the offer waits
+  for their yes, they can answer inside the AI tool. The AI tool asks "Send
+  your N rules to Claude Code and Codex and keep them in sync?" with "Only
+  you can answer this." in the AI tool's own question box when it has one,
+  and on the Wenlan card with "Turn on" and "Not now" in ChatGPT. Only a yes
+  in that box or a press of "Turn on" counts; the model asking on its own is
+  refused, and "Not now", a closed box or no answer leaves the offer waiting
+  and says so. Elsewhere the AI tool tells the person to answer in Wenlan.
+  A yes given this way shows in history as "answered in the AI tool". This
+  is safe because the answer is only relayed by Wenlan's own connection on
+  this computer, for that one offer as it was shown, once, and the offer can
+  only send the person's own rules from their own pages. Tests
+  `ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused`,
+  `ux_chat_17_a_card_call_naming_another_action_is_refused`,
+  `ux_chat_17_the_card_button_call_turns_it_on`,
+  `ux_chat_17_the_host_prompt_accept_turns_it_on`,
+  `ux_chat_17_declining_or_cancelling_the_host_prompt_leaves_it_waiting`,
+  `ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer`,
+  `ux_chat_17_copy_has_no_ids_paths_json_or_host_talk`,
+  `ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card`,
+  the daemon's `ux_chat_17_*` route tests and the relay's
+  `relay/tests/proxy.test.ts` ("the rule answer tools pass only for a
+  whole-library write grant").
+  原文：Qi-Xuan 2026-11-29（card B: answer in the AI tool）。
 
 ## The big map
 
@@ -1519,7 +1544,9 @@ and wait for evidence that people need them.
   folder). The Wenlan app and the `wenlan` command read it and send it with
   the person's own actions; the page `wenlan open` opens is let in once, and a
   page opened another way, an AI tool's connection and a teammate's call never
-  have it. A request that says it is the person without the key is treated as
+  have it. The AI side never holds the person key; a yes the person gives
+  through the host's own prompt or the card button is recorded as answered
+  in the AI tool (UX-CHAT-17). A request that says it is the person without the key is treated as
   any unnamed caller, so it cannot remove a saved rule in one press, install,
   take in or remove a skill, or accept a card, and history never says "you"
   for it. There is no sign-in and nothing for the person to do or see. The

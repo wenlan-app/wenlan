@@ -178,7 +178,51 @@ pub struct PersonalRuleVersionSummary {
     pub author: Option<String>,
     pub proposer: Option<String>,
     pub confirmer: Option<String>,
+    /// Where the person gave their yes, when not in Wenlan itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_via: Option<AnsweredVia>,
     pub layers: Vec<PersonalRuleLayer>,
+}
+
+/// Where a person answered a waiting rule change outside Wenlan's own app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnsweredVia {
+    /// The person said yes in their AI tool: the host's own prompt or the
+    /// card's button, never the model's own call.
+    AiTool,
+}
+
+impl AnsweredVia {
+    /// The words a person reads in history.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AiTool => "answered in the AI tool",
+        }
+    }
+}
+
+/// A waiting rule change the person can answer in their AI tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolWaitingPlan {
+    pub id: String,
+    /// Unix time in seconds.
+    pub expires_at: i64,
+    /// How many of the person's rules the change sends.
+    pub rule_count: usize,
+    /// The tools that receive the rules, by display name.
+    pub tools: Vec<String>,
+    /// sha256 hex of the plan as the daemon holds it; the answer must name it.
+    pub fingerprint: String,
+}
+
+/// The person's yes from their AI tool, bound to the plan they were shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolAnswerRequest {
+    pub plan_id: String,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

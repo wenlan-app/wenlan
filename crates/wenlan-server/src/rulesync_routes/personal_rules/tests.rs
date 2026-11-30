@@ -184,6 +184,8 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
     assert_eq!(version.summary.proposer.as_deref(), Some(PAGES_PROPOSER));
     assert_eq!(version.summary.confirmer.as_deref(), Some("person"));
     assert_eq!(version.summary.author, None);
+    // The person's own yes in Wenlan records no other place.
+    assert_eq!(version.summary.answered_via, None);
     let shared = &version.rules[0];
     let shared_line = |text| {
         shared
@@ -3367,5 +3369,280 @@ fn ux_skill_33_tool_only_answer_keeps_added_lines_as_the_tools_layer() {
         let file = fixture.text(CLAUDE);
         assert!(fixture.sync_with("").written.is_empty(), "{name}");
         assert_eq!(fixture.text(CLAUDE), file, "{name}");
+    }
+}
+
+/// UX-CHAT-17: the page move waiting for the person, as the AI tool sees it.
+fn ai_tool_page_move(fixture: &Fixture) -> (PersonalRulePlan, PageRuleSnapshot, Vec<String>) {
+    let generated: Vec<String> = vec!["One rule.".into(), "Check the original receipt.".into()];
+    fixture.sync_generated(&generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule(&generated[0], "rule-page", 4),
+            page_rule(&generated[1], "rule-page", 7),
+        ],
+        revisions: BTreeMap::from([("rule-page".into(), 3)]),
+        ..Default::default()
+    };
+    let plan = preview_page_move(fixture, snapshot.clone(), &generated);
+    (plan, snapshot, generated)
+}
+
+fn ai_tool_answer(plan: &PersonalRulePlan) -> AiToolAnswerRequest {
+    AiToolAnswerRequest {
+        plan_id: plan.id.clone(),
+        fingerprint: ai_tool::fingerprint(plan).unwrap(),
+    }
+}
+
+/// UX-CHAT-17: a yes relayed from the AI tool applies the page move through
+/// the person's own apply, is recorded as answered in the AI tool, and
+/// counts once.
+#[test]
+fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
+    let fixture = adopted_fixture();
+    let (plan, snapshot, generated) = ai_tool_page_move(&fixture);
+    let listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, plan.id);
+    assert_eq!(listed[0].rule_count, 2);
+    assert_eq!(listed[0].expires_at, plan.expires_at);
+    assert!(!listed[0].tools.is_empty(), "{listed:?}");
+    assert!(listed[0].tools.iter().all(|tool| !tool.contains('/')));
+    assert_eq!(listed[0].fingerprint, ai_tool::fingerprint(&plan).unwrap());
+    assert_eq!(listed[0].fingerprint.len(), 64);
+
+    let request = ai_tool_answer(&plan);
+    let shown = ai_tool::shown_plan(&fixture.setup, &request).unwrap();
+    assert_eq!(shown, plan);
+    let version = fixture
+        .setup
+        .apply_plan_answered(
+            &shown.id,
+            Some(&shown),
+            &generated,
+            Some(snapshot),
+            Some(AnsweredVia::AiTool),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(version.summary.cause, MERGE_CAUSE);
+    assert_eq!(version.summary.confirmer.as_deref(), Some("person"));
+    assert_eq!(version.summary.answered_via, Some(AnsweredVia::AiTool));
+    assert_eq!(
+        serde_json::to_value(&version.summary).unwrap()["answered_via"],
+        "ai_tool"
+    );
+    assert_eq!(AnsweredVia::AiTool.label(), "answered in the AI tool");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    let stored = read_version(&fixture.setup, &manifest, &version.summary.id).unwrap();
+    assert_eq!(stored.summary.answered_via, Some(AnsweredVia::AiTool));
+
+    // The plan is gone: a second answer is refused and changes nothing.
+    let after = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+    let again = ai_tool::shown_plan(&fixture.setup, &request).unwrap_err();
+    assert!(matches!(again, ServerError::NotFound(_)), "{again}");
+    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        after
+    );
+}
+
+/// UX-CHAT-17: a wrong fingerprint, an unknown id and an expired plan are
+/// refused, and the plan keeps waiting where it still can.
+#[test]
+fn ux_chat_17_ai_tool_answer_refuses_wrong_fingerprint_unknown_and_expired() {
+    let fixture = adopted_fixture();
+    let (plan, _, _) = ai_tool_page_move(&fixture);
+    let before = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
+
+    let mut wrong = ai_tool_answer(&plan);
+    wrong.fingerprint = "0".repeat(64);
+    let error = ai_tool::shown_plan(&fixture.setup, &wrong).unwrap_err();
+    assert!(matches!(error, ServerError::Conflict(_)), "{error}");
+    assert_eq!(ai_tool::relayable_plans(&fixture.setup).unwrap().len(), 1);
+
+    for id in [Uuid::new_v4().simple().to_string(), "not-a-plan".into()] {
+        let unknown = AiToolAnswerRequest {
+            plan_id: id,
+            fingerprint: ai_tool::fingerprint(&plan).unwrap(),
+        };
+        let error = ai_tool::shown_plan(&fixture.setup, &unknown).unwrap_err();
+        assert!(matches!(error, ServerError::NotFound(_)), "{error}");
+    }
+
+    let plans_file = fixture.setup.data.join(PLANS_FILE);
+    let mut plans: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&plans_file).unwrap()).unwrap();
+    plans[&plan.id]["response"]["expires_at"] = 1.into();
+    std::fs::write(&plans_file, serde_json::to_vec(&plans).unwrap()).unwrap();
+    let error = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(&plan)).unwrap_err();
+    assert!(matches!(error, ServerError::NotFound(_)), "{error}");
+    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
+    assert_eq!(
+        std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
+        before
+    );
+}
+
+/// UX-CHAT-17: a change an AI tool proposed is never relayed: it is not
+/// listed, and an answer naming it is told to answer in Wenlan.
+#[test]
+fn ux_chat_17_ai_tool_cannot_answer_a_change_an_ai_proposed() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
+    let error = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(&plan)).unwrap_err();
+    assert!(matches!(error, ServerError::ValidationError(_)), "{error}");
+    assert!(error.to_string().contains("answer it in Wenlan"), "{error}");
+    // Still waiting for the person in Wenlan.
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
+}
+
+/// UX-CHAT-17: only `wenlan-mcp` on this computer gets past the door: the
+/// AI-tool marker once, a loopback peer, a loopback bind, and no browser,
+/// proxy or team-gate header.
+#[test]
+fn ux_chat_17_ai_tool_routes_refuse_everyone_but_the_local_mcp_server() {
+    use crate::security::BindScope;
+    use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE};
+
+    let loopback: Option<std::net::SocketAddr> = Some("127.0.0.1:50000".parse().unwrap());
+    let mcp = || {
+        let mut headers = HeaderMap::new();
+        headers.insert(CALLER_HEADER, MCP_CALLER_VALUE.parse().unwrap());
+        headers.insert("x-agent-name", "codex".parse().unwrap());
+        headers
+    };
+    let check = |headers: &HeaderMap, peer, bind| ai_tool::require_ai_tool(headers, peer, bind);
+    assert!(check(&mcp(), loopback, BindScope::Unset).is_ok());
+    assert!(check(&mcp(), loopback, BindScope::Loopback).is_ok());
+    assert!(check(
+        &mcp(),
+        Some("[::1]:50000".parse().unwrap()),
+        BindScope::Unset
+    )
+    .is_ok());
+
+    let refused = |headers: &HeaderMap, peer, bind| {
+        let error = check(headers, peer, bind).unwrap_err();
+        assert!(
+            error.to_string().contains("Only the person's AI tool"),
+            "{error}"
+        );
+    };
+    // No caller, the person's marker, a second marker, another value.
+    refused(&HeaderMap::new(), loopback, BindScope::Unset);
+    let mut person = HeaderMap::new();
+    person.insert(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+    refused(&person, loopback, BindScope::Unset);
+    let mut twice = mcp();
+    twice.append(CALLER_HEADER, MCP_CALLER_VALUE.parse().unwrap());
+    refused(&twice, loopback, BindScope::Unset);
+    let mut both = mcp();
+    both.append(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+    refused(&both, loopback, BindScope::Unset);
+    // Not this computer: no peer, a remote peer, an exposed bind.
+    refused(&mcp(), None, BindScope::Unset);
+    refused(
+        &mcp(),
+        Some("192.168.1.20:50000".parse().unwrap()),
+        BindScope::Unset,
+    );
+    refused(&mcp(), loopback, BindScope::External);
+    refused(&mcp(), loopback, BindScope::Unparseable);
+    // Forwarded by a browser, a proxy or the team gate.
+    for header in [
+        "origin",
+        "sec-fetch-site",
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-real-ip",
+        "cf-connecting-ip",
+        crate::team_actor::SECRET_HEADER,
+    ] {
+        let mut headers = mcp();
+        headers.insert(header, "x".parse().unwrap());
+        refused(&headers, loopback, BindScope::Unset);
+    }
+}
+
+/// UX-CHAT-17: the routes are wired behind the door. Through the daemon's
+/// own router, a request without a loopback peer, or with the person's
+/// marker and key, is refused before any plan is read.
+#[tokio::test]
+async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server() {
+    use axum::body::Body;
+    use axum::extract::connect_info::ConnectInfo;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+    use wenlan_types::requests::{
+        CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE, PERSON_KEY_HEADER,
+    };
+
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let body = serde_json::json!({
+        "plan_id": Uuid::new_v4().simple().to_string(),
+        "fingerprint": "0".repeat(64),
+    })
+    .to_string();
+    let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
+    let cases: [(&str, &str, Option<&str>, bool); 3] = [
+        ("POST", MCP_CALLER_VALUE, None, false),
+        ("GET", MCP_CALLER_VALUE, None, false),
+        (
+            "POST",
+            PERSON_CALLER_VALUE,
+            Some(crate::person_key::test_key()),
+            true,
+        ),
+    ];
+    for (method, caller, key, with_peer) in cases {
+        let uri = if method == "GET" {
+            "/api/rules/personal/ai-tool/waiting"
+        } else {
+            "/api/rules/personal/ai-tool/answer"
+        };
+        let mut request = HttpRequest::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, caller);
+        if let Some(key) = key {
+            request = request.header(PERSON_KEY_HEADER, key);
+        }
+        let mut request = request
+            .body(Body::from(if method == "GET" {
+                String::new()
+            } else {
+                body.clone()
+            }))
+            .unwrap();
+        if with_peer {
+            request.extensions_mut().insert(peer);
+        }
+        let response = crate::router::build_router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Only the person's AI tool"),
+            "{method} {caller}: {answer}"
+        );
     }
 }

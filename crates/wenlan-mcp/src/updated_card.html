@@ -193,6 +193,58 @@
     word-break: break-word;
     overflow-wrap: anywhere;
   }
+  .question {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    margin: 0 0 4px 0;
+    overflow-wrap: break-word;
+  }
+
+  .note {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .button {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text);
+  }
+
+  .button-primary {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #ffffff;
+  }
+
+  .button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .outcome {
+    font-size: 12px;
+    color: var(--text);
+    margin-top: 10px;
+    overflow-wrap: break-word;
+  }
 </style>
 </head>
 <body>
@@ -234,15 +286,116 @@
     });
   }
 
+  // A waiting rule change the person can answer here. The yes goes through
+  // the card-only tool; the host tags the button's call, and Wenlan refuses
+  // the same call from the model.
+  var ONLY_YOU = "Only you can answer this.";
+  var ANSWER_IN_WENLAN = "Please answer it in Wenlan.";
+  var TURNED_ON = "Turned on. Your rules now go to your tools and stay in sync.";
+  var STILL_WAITING = "Still waiting. Please answer it in Wenlan.";
+  var LEFT_WAITING = "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.";
+
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function paragraph(className, text) {
+    var el = document.createElement("p");
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
+  // Say "Turned on" only when Wenlan said so; anything else may not have.
+  function turnedOn(result) {
+    if (!result || result.isError === true) return false;
+    if (!Array.isArray(result.content)) return result.isError === false;
+    return result.content.some(function (block) {
+      return block && block.text === TURNED_ON;
+    });
+  }
+
+  function canCallTool() {
+    return !!(window.openai && typeof window.openai.callTool === "function");
+  }
+
+  function renderWaitingPlan(plan, header, itemsEl) {
+    var brand = document.createElement("span");
+    brand.className = "brand";
+    brand.textContent = "Wenlan";
+    header.appendChild(brand);
+
+    var body = document.createElement("div");
+    body.appendChild(paragraph("question", plan.question || ""));
+    body.appendChild(paragraph("note", ONLY_YOU));
+
+    var outcome = paragraph("outcome", "");
+    outcome.hidden = true;
+    function finish(text) {
+      if (actions.parentNode) actions.parentNode.removeChild(actions);
+      outcome.textContent = text;
+      outcome.hidden = false;
+      reportSize();
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "actions";
+    if (canCallTool() && typeof plan.answer_tool === "string") {
+      var turnOn = document.createElement("button");
+      turnOn.type = "button";
+      turnOn.className = "button button-primary";
+      turnOn.textContent = "Turn on";
+      var notNow = document.createElement("button");
+      notNow.type = "button";
+      notNow.className = "button";
+      notNow.textContent = "Not now";
+      turnOn.addEventListener("click", function () {
+        turnOn.disabled = true;
+        notNow.disabled = true;
+        Promise.resolve()
+          .then(function () {
+            return window.openai.callTool(plan.answer_tool, {
+              plan_id: plan.plan_id,
+              fingerprint: plan.fingerprint
+            });
+          })
+          .then(function (result) {
+            finish(turnedOn(result) ? TURNED_ON : STILL_WAITING);
+          }, function () {
+            finish(STILL_WAITING);
+          });
+      });
+      notNow.addEventListener("click", function () {
+        finish(LEFT_WAITING);
+      });
+      actions.appendChild(turnOn);
+      actions.appendChild(notNow);
+      body.appendChild(actions);
+    } else {
+      body.appendChild(paragraph("outcome", ANSWER_IN_WENLAN));
+    }
+    body.appendChild(outcome);
+    itemsEl.appendChild(body);
+  }
+
   function render(updated) {
-    if (!updated || !Array.isArray(updated.items)) return;
+    if (!updated) return;
+    var plan = updated.waiting_plan;
+    if (!plan && !Array.isArray(updated.items)) return;
 
     var card = document.getElementById("card");
     var header = document.getElementById("header");
     var itemsEl = document.getElementById("items");
 
-    while (header.firstChild) header.removeChild(header.firstChild);
-    while (itemsEl.firstChild) itemsEl.removeChild(itemsEl.firstChild);
+    clear(header);
+    clear(itemsEl);
+
+    if (plan) {
+      renderWaitingPlan(plan, header, itemsEl);
+      card.hidden = false;
+      reportSize();
+      return;
+    }
 
     var count = typeof updated.count === "number" ? updated.count : updated.items.length;
     var allWaiting = updated.items.length > 0 && updated.items.every(function (it) {

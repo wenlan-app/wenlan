@@ -461,6 +461,41 @@ impl WenlanClient {
         Self::parse_response(&bytes)
     }
 
+    /// [`Self::get`] with one extra header, named by the caller.
+    pub async fn get_with_header<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        (name, value): (&str, &str),
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.get(&url).header(name, value);
+                self.attach_common_headers(req)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
+    /// [`Self::post`] with one extra header, named by the caller.
+    pub async fn post_with_header<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        (name, value): (&str, &str),
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.post(&url).json(body).header(name, value);
+                self.attach_common_headers(req)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
     /// [`Self::post`] for a save, with [`SAVE_DEADLINE`]: an AI tool gives
     /// up on a call after a few minutes with a bare error, so the save says
     /// first that Wenlan is still busy and the save may still land.

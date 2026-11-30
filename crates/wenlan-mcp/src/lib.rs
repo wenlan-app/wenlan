@@ -3,6 +3,7 @@ pub mod client;
 pub mod folder_space;
 pub mod lock_state;
 mod map_tree;
+pub mod plan_answer;
 mod query_output;
 pub mod self_update_check;
 pub mod serve;
@@ -13,5 +14,7 @@ pub mod types;
 pub mod updated;
 pub mod version_check;
 
+#[cfg(test)]
+mod rule_answer_tests;
 #[cfg(test)]
 mod updated_tool_tests;
