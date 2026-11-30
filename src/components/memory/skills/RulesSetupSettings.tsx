@@ -110,6 +110,18 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
     card.focus({ preventScroll: true });
     setFocusTool(null);
   }, [reviewOpen, focusTool, review.data]);
+  // Saved rules that can't be read leave nothing to show or do but start over.
+  const unreadable = status.notice_codes?.find((notice) => notice.code === "saved_rules_unreadable");
+  if (unreadable) {
+    return (
+      <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
+        <div className="rules-setup-status rules-setup-blocked" role="alert">
+          <p>{rulesSetupMessage(t, "saved_rules_unreadable")}</p>
+          {unreadable.path && <p><code className="rules-setup-path">{unreadable.path}</code></p>}
+        </div>
+      </section>
+    );
+  }
   return (
     <section ref={sectionRef} className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
       {/* Before the first Bring in it is the only way to start, so it is a button. */}
@@ -151,7 +163,9 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
           {(() => {
             const state = shownState(tool);
-            const label = state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
+            // A linked file has nothing to review: say Wenlan isn't updating it, and why.
+            const label = tool.reason_code === "rule_file_linked" ? t("rulesSetup.statusLinked")
+              : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
             // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
             // file's reason lives on its review card, which this row's Review button opens.
             const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;

@@ -56,6 +56,9 @@ pub enum RulesSetupCode {
     RestoreReview,
     ShareRule,
     KeepRule,
+    /// Keeping a tool's added lines in that tool moves them below the shared
+    /// rules in its file. No line is lost.
+    ToolOnlyMovesLines,
     PersonalOnly,
     PersonalShare,
     KeepEdit,
@@ -139,6 +142,8 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// The saved rules name a stored file that is missing or damaged.
+    SavedRulesUnreadable,
     #[serde(other)]
     Unknown,
 }
@@ -149,6 +154,9 @@ pub struct RulesSetupNotice {
     /// Tool display names from the catalog, in display order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// The folder the notice is about, when the person has to find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl From<RulesSetupCode> for RulesSetupNotice {
@@ -156,6 +164,7 @@ impl From<RulesSetupCode> for RulesSetupNotice {
         Self {
             code,
             tools: Vec::new(),
+            path: None,
         }
     }
 }
@@ -165,6 +174,7 @@ impl RulesSetupNotice {
         Self {
             code,
             tools: vec![tool.into()],
+            path: None,
         }
     }
 }
@@ -496,6 +506,10 @@ pub struct RulesSetupStatus {
     /// different thing: edits found in a tool's own files).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_plans: Vec<WaitingRulePlan>,
+    /// Localizable states of the whole setup, such as saved rules that can't
+    /// be read. `notes` carries the same in plain terminal words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notice_codes: Vec<RulesSetupNotice>,
 }
 
 /// One rule plan waiting for the person to confirm it.
@@ -636,6 +650,10 @@ pub struct ProjectTeamRulesRequest {
 pub struct SharedRulesProposalRequest {
     pub markdown: String,
 }
+/// The adoption note for a setup that is already adopted and has nothing new.
+pub const NOTHING_NEW_TO_ADOPT_NOTE: &str =
+    "No additional tools, commands, subagents or settings found.";
+
 /// A confirmed shared edit is based on a superseded approved revision.
 pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
 pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";

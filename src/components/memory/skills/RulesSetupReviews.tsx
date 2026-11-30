@@ -209,15 +209,16 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
       : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
-    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} />)}
+    {/* The heading card says first that every rule stays, then shows only the heading going. */}
+    {plan.removes_heading && !move && <p>{t("rulesSetup.removeHeadingEffect")}</p>}
+    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} hideMoved={plan.removes_heading} />)}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
       <ul className="rules-setup-files">{move.excluded.map(({ page_id, line }) => (
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!move && <p>{t(plan.removes_heading ? "rulesSetup.removeHeadingEffect"
-      : onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
+    {!move && !plan.removes_heading && <p>{t(onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
@@ -253,9 +254,9 @@ export function readWhenNeededScope(t: TFunction, language: string | undefined, 
     : t("rulesSetup.readWhenNeededAllTools");
 }
 
-function PersonalRuleChange({ change, titled }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean }) {
+function PersonalRuleChange({ change, titled, hideMoved = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly hideMoved?: boolean }) {
   const { t, i18n } = useTranslation();
-  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} /> : null;
+  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} hideMoved={hideMoved} skipBlank={hideMoved} /> : null;
   const kind = readWhenNeededKind(change);
   const text = kind === "remove" ? change.before : change.after;
   const when = readWhenNeededWhen(text);

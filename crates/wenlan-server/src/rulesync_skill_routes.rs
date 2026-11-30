@@ -53,7 +53,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerError> {
     if !rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     if !matches!(

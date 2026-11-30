@@ -1308,13 +1308,18 @@ pub async fn read_space_rules(
     Ok(())
 }
 
+/// Working rules come from pages; the person's own rules for their AI tools
+/// live elsewhere, so an empty list says where to find those.
 fn no_rules_line(space_name: &str) -> String {
-    if space_name.is_empty() {
-        "No approved working rules.".to_string()
+    let empty = if space_name.is_empty() {
+        "No approved working rules from your pages.".to_string()
     } else {
-        format!("No approved working rules for {space_name}.")
-    }
+        format!("No approved working rules from your pages for {space_name}.")
+    };
+    format!("{empty}\n{TOOL_RULES_HINT}")
 }
+
+const TOOL_RULES_HINT: &str = "The rules in your AI tools' own files: run `wenlan rules status`.";
 
 /// The rules as a person reads them in a terminal: the line, then the page it
 /// came from. Ids, revisions and quotes stay in the JSON form.
@@ -1633,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_space_the_heading_and_the_empty_line_name_no_space() {
+    fn ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space() {
         let response = SpaceRulesResponse {
             space_id: String::new(),
             space_name: String::new(),
@@ -1645,11 +1650,12 @@ mod tests {
             rules_for_a_person(&response),
             "Working rules used in every Space\n\n- Pitfall: Never skip a failing test.\n  from \"How I test\", used in every Space\n"
         );
-        assert_eq!(no_rules_line(""), "No approved working rules.");
         assert_eq!(
-            no_rules_line("Wenlan"),
-            "No approved working rules for Wenlan."
+            no_rules_line(""),
+            format!("No approved working rules from your pages.\n{TOOL_RULES_HINT}")
         );
+        assert!(no_rules_line("Wenlan")
+            .starts_with("No approved working rules from your pages for Wenlan.\n"));
     }
 
     // ── `wenlan skills` ─────────────────────────────────────────────────

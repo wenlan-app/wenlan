@@ -567,6 +567,13 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
         appended
     );
 
+    // An earlier answer that put the line first now converts as well.
+    manifest.master.overrides.get_mut(tool).unwrap().edited =
+        format!("A previously accepted tool-only rule.\n{base}");
+    let normalized = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
+    assert!(!normalized.overrides.contains_key(tool));
+    assert!(normalized.overlays[tool].contains("A previously accepted tool-only rule."));
+
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
     let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
@@ -3548,5 +3555,106 @@ fn a_kept_version_that_only_leaves_rules_out_never_advises_use_in_all_tools() {
         refusal::tool_layer_left_out("Codex"),
     ] {
         assert!(!text.contains("Use in all tools"), "{text}");
+    }
+}
+
+fn plan_with_new_shared_rule(fixture: &Fixture) -> Result<()> {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let text = format!("{}New shared.\n", manifest.master.shared);
+    fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text,
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .map(|_| ())
+}
+
+type Edit = fn(&str) -> String;
+
+fn tool_only_card(fixture: &Fixture, edit: Edit) -> PullbackCard {
+    use super::super::tests::CLAUDE;
+    fixture.adopt_from_plan();
+    fixture.sync_with("");
+    fixture.write(CLAUDE, &edit(&fixture.text(CLAUDE)));
+    fixture
+        .sync_with("")
+        .proposals
+        .into_iter()
+        .find(|card| {
+            card.files
+                .iter()
+                .any(|path| Path::new(path) == Path::new(CLAUDE))
+        })
+        .expect("a card for the edited file")
+}
+
+#[test]
+fn ux_skill_33_tool_only_answer_keeps_added_lines_as_the_tools_layer() {
+    use super::super::tests::{preview_choice, review_file, CLAUDE};
+    fn sorted_lines(text: &str) -> Vec<&str> {
+        let mut lines: Vec<_> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
+    // (case, edit, whether the answer moves the added lines)
+    let cases: [(&str, Edit, bool); 3] = [
+        ("top", |text| format!("Claude extra.\n{text}"), true),
+        (
+            "between",
+            |text| text.replacen("One rule.\n", "One rule.\nClaude extra.\n", 1),
+            true,
+        ),
+        ("end", |text| format!("{text}Claude extra.\n"), false),
+    ];
+    for (name, edit, moves) in cases {
+        let fixture = Fixture::new();
+        let card = tool_only_card(&fixture, edit);
+        let written = fixture.text(CLAUDE);
+        let preview = preview_choice(&fixture, &card, PullbackAction::ToolOnly, None);
+        let notice = preview.plan_codes.iter().any(|notice| {
+            notice.code == wenlan_types::rulesync::RulesSetupCode::ToolOnlyMovesLines
+        });
+        assert_eq!(notice, moves, "{name}: {preview:?}");
+        assert_eq!(
+            preview.plan.contains("move below the shared rules"),
+            moves,
+            "{name}"
+        );
+        review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+        // Every line the person wrote is still in the file; only a line
+        // the card said would move has moved.
+        let kept = fixture.text(CLAUDE);
+        assert_eq!(
+            sorted_lines(&kept),
+            sorted_lines(&written),
+            "{name}: {kept:?}"
+        );
+        if !moves {
+            assert_eq!(kept, written, "{name}");
+        }
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(manifest.master.overrides.is_empty(), "{name}");
+        let overlay = &manifest.master.overlays[CLAUDE_RULES];
+        assert!(overlay.contains("Claude extra.\n"), "{name}: {overlay:?}");
+        assert!(overlay.contains("Claude only."), "{name}: {overlay:?}");
+        let layer = PersonalRuleLayer::Tool {
+            tool: CLAUDE_RULES.into(),
+        };
+        show_layer(&manifest, &fixture.setup.home, &layer).unwrap();
+        plan_with_new_shared_rule(&fixture).unwrap();
+        let file = fixture.text(CLAUDE);
+        assert!(fixture.sync_with("").written.is_empty(), "{name}");
+        assert_eq!(fixture.text(CLAUDE), file, "{name}");
     }
 }
