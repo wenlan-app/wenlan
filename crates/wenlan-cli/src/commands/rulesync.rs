@@ -748,8 +748,8 @@ pub enum RulesSetupCmd {
         #[arg(long, conflicts_with = "dry_run")]
         confirm: Option<String>,
     },
-    /// Share your rule lines, skills, commands, subagents and MCP servers with
-    /// every managed tool that supports them.
+    /// Share your rule lines, skills, commands, subagents, MCP servers and
+    /// hooks with every managed tool that supports them.
     Share {
         /// Preview what each tool would get.
         #[arg(long)]
@@ -1463,6 +1463,7 @@ fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> Strin
             ("command", &tool.commands),
             ("subagent", &tool.subagents),
             ("MCP server", &tool.mcp_servers),
+            ("hook", &tool.hooks),
         ];
         let counts = (tool.rules > 0)
             .then(|| plural(tool.rules, "rule"))
@@ -1497,6 +1498,9 @@ fn sharing_for_a_person(plan: &SharingPlan, details: bool, setup: bool) -> Strin
             }
         )
         .unwrap();
+    }
+    if plan.tools.iter().any(|tool| !tool.hooks.is_empty()) {
+        out.push_str("\nHooks run commands on your computer. Only you can copy them, here in your own terminal.\n");
     }
     if !plan.key_servers.is_empty() {
         // Names and tools only; no value of these servers is ever shown.

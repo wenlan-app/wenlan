@@ -2036,7 +2036,21 @@ and wait for evidence that people need them.
   own tool. Other copies go through the same backup as adoption, so
   `wenlan rules restore` removes them. A second run says
   "Nothing to share". The app has no Share action yet.
-  Tests `ux_skill_26_rulesync_share_offers_each_item_to_every_supporting_tool_and_restores`,
+  Hooks travel too, between Claude Code and Codex, when the hook runs at
+  session start or the end of a turn, as a group of plain commands with no
+  matcher, variable or relative path. A later change to a shared hook goes
+  through the usual review card and replaces its copy; when the copy cannot
+  be told apart from other unnamed hooks there, it stays as it was. Hooks around tool use, prompts or
+  permissions stay in their own tool with that reason, and Wenlan's own
+  installed hooks are neither shared nor listed. The preview names each hook
+  by its event and command. Hooks run commands, so only the person's own yes
+  in their terminal copies one (the CLI tells an AI tool apart by its session
+  or agent name): on the AI confirm route every hook copy is
+  left unmade and the result says only the person can share it. An AI caller
+  cannot review a changed hook either; `wenlan rules review` says only the
+  person can, in their own terminal.
+  Tests `ux_skill_26_rulesync_share_copies_lifecycle_hooks_only_on_the_persons_yes`,
+  `ux_skill_26_rulesync_share_offers_each_item_to_every_supporting_tool_and_restores`,
   `ux_skill_26_rulesync_share_moves_common_rules_and_preserves_tool_only_files`,
   `rulesync_share_offers_other_tools_rules_when_a_live_tool_file_holds_a_key`,
   `rulesync_adoption_does_not_duplicate_shared_rules_via_a_protected_claude_import`,
