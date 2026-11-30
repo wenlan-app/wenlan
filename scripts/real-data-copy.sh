@@ -24,7 +24,8 @@
 set -euo pipefail
 
 REAL_HOME="${HOME:?HOME is not set}"
-DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/Repos/wenlan-e2e-state/real-copy}"
+# Outside ~/Repos: AI tool folders inside a Git checkout read as project folders.
+DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/wenlan-real-copy}"
 WITH_LOGINS=0
 while (($#)); do
   case "$1" in
@@ -47,6 +48,15 @@ COPY="$DEST_ROOT/$STAMP"
 case "$COPY/" in
   "$REAL_DATA/"*|"$REAL_HOME/.wenlan/"*) echo "refusing: destination is inside real data" >&2; exit 1 ;;
 esac
+
+# The copy's fake home must not sit inside a Git checkout: Wenlan then treats
+# every AI tool folder in it as part of that project and refuses to write it.
+# Any ancestor with a .git entry counts, even an empty one, as Wenlan reads it.
+dir="$DEST_ROOT"
+while [[ "$dir" != "/" && -n "$dir" ]]; do
+  [[ -e "$dir/.git" ]] && { echo "refusing: $DEST_ROOT is inside the Git folder $dir; pick a --dest outside it" >&2; exit 1; }
+  dir="$(dirname "$dir")"
+done
 
 # A copy takes a few GB where APFS cannot clone. A full disk also breaks the
 # person's real Wenlan, so refuse rather than fill it.
