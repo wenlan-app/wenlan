@@ -1,15 +1,15 @@
-<!-- README_SYNC: source=README.md sha256=89b9d0ef8c9ef409550cecfadeec07c98a6f3890ceb4fb8f7c4adf0090674787 -->
+<!-- README_SYNC: source=README.md sha256=43eaf7c44b92f36a89062bcad8a9087c0205dd7c2b37aaac4ca850711e9ac0b7 -->
 
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="./docs/assets/readme-banner-zh-Hans-mobile.png">
-    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="文澜：会自己更新的做事手册，每个 AI 工具都用。" width="100%">
+    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="文澜：会自己更新的图书馆，你的 AI 工具都拿来做事。" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <strong>文档、技能和规则，你和 AI 工具都照着做，而且会保持最新。</strong><br>
-  笔记和知识都能放进来，每个页面都附出处。免费、开源，个人和团队都能用。
+  <strong>给你、团队和 AI 代理的文档、技能和规则，保持最新，各处同步。</strong><br>
+  把笔记和记忆写成附出处的页面，做过的成果每次都能再用。
 </p>
 
 <p align="center">
@@ -40,12 +40,12 @@
 
 ## 为什么用文澜
 
-每个 AI 工具各记各的、规则各一份。有了文澜，你定下的事，每个工具、代理和队友都拿得到。
+每个 AI 工具各记各的、规则各一份。有了文澜，你定下的事，你的工具、代理和队友都拿得到。
 
-给每天用好几个 AI 工具的人，和小团队，全是工程师或混着其他角色都行。
+免费、开源。给每天用好几个 AI 工具的人，和小团队，全是工程师或混着其他角色都行。
 
 - **有出处的页面。** 保存前，文澜会确认每个引用的来源支持那一句。
-- **技能和规则只有一份。** 同一份，在你连上的每个 AI 工具和平台上都能用。
+- **技能和规则只有一份。** Claude Code、Codex、Copilot 等工具从自己的文件读到同一份。
 - **整理过的记忆。** 你定下的事会整理进文档、技能和规则，所以它们一直是新的。
 - **你说了算。** 改了什么都看得到、能还原；锁定的页面，AI 会先问你。
 - **文件优先，可以自己架，带得走。** 都是纯 Markdown 文件，数据库只是索引。
@@ -57,7 +57,7 @@
 
 只用一个工具、一个仓库时，一份规则文件（AGENTS.md、CLAUDE.md、.cursor/rules）就够了。再多的话：
 
-- **一份，每个工具都用。** 不用每个工具各复制一份、再手动对齐。
+- **一份，你的工具都用。** 不用每个工具各复制一份、再手动对齐。
 - **旧规则不会一直留着。** 来源变了，你的 AI 工具会更新那一页。
 - **不只规则。** 文档、技能和记忆就放在旁边。
 
@@ -79,13 +79,13 @@
 
 **自己用。** 从你的 AI 工具开始，不用装 App。
 
-1. 运行一行命令（需要 Node.js）。它会装好、启动文澜，并连上它找到的 AI 工具。
+1. 运行一行命令（需要 Node.js）。它会装好、启动文澜，连上它找到的 AI 工具，并把这些工具已有的规则和技能带进来。
 
    ```sh
    npx -y wenlan setup
    ```
 
-   它会问一次要不要带入一个放笔记或文档的文件夹，按 Enter 跳过。[其他安装方式](docs/setup-and-data.zh-Hans.md#installation)。
+   它会问一次要不要带入一个放笔记或文档的文件夹，再问一次要不要让这些工具共用你的规则和技能，按 Enter 跳过。[其他安装方式](docs/setup-and-data.zh-Hans.md#installation)。
 
    之后：`wenlan connect cursor` 再连一个工具，`wenlan sources add ~/notes` 再加一个文件夹。[更多](docs/import-guide.md)。
 
@@ -99,7 +99,7 @@
 
 3. 你的 AI 工具把你定下的事整理成文档和规则，每条都附出处。装了[插件](docs/setup-with-ai.md)的 Claude Code，下次打开时会自己开始；其他情况，跟你的 AI 工具说“帮我写页面”。装了本地模型或 API 密钥，文澜也可以在后台自己做。
 
-   第一次会问你一次。你说好之后，规则就写进各个 AI 工具自己的规则文件。
+   你让 AI 工具存的规则马上生效。AI 自己提议的规则，要等你在 App 的规则页或 `wenlan rules review` 点头。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
 
 4. 在浏览器里看和改你的页面：`wenlan open`。
 
@@ -108,7 +108,8 @@
 **团队用。** 架一台文澜服务器。[团队服务器说明](docs/team-server.md)。
 
 - 每个人用自己的密钥连上，每个空间可以设成只能看或可以改。
-- 成员打开邀请链接，用自己的 AI 工具加入。桌面 App 会自己同步。
+- 成员打开邀请链接，用自己的 AI 工具加入。
+- 在 App 里把页面或空间分享给团队，成员在自己的 App 就看得到。
 
 支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。
 
@@ -186,7 +187,7 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 - **两种方式：** 你的 AI 工具边工作边写（默认），或由你选的模型在后台处理。[沉淀指南](docs/steep.md)。
 - **技能：** 把你已有的技能收进来，或找新的来装。文澜会建议怎么改，你点了才改。
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
-- **在 App 里：** 不连 AI 也能加资料、改页面、查回引用、审核修改建议。
+- **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。
 
 已经用 Claude Code 或 Codex 管一个笔记文件夹？继续用就好。文澜补上引用检查和每一页的修改控制。
 

@@ -346,7 +346,7 @@ describe("How-I-work page", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
-  it("UX-SKILL-11: the dots differ in shape as well as colour: a check when delivered, a ring when connected, an exclamation mark when not delivered", async () => {
+  it("UX-SKILL-11: the dots differ in shape as well as colour: a check when delivered, a plain filled dot when connected, an exclamation mark when not delivered", async () => {
     api.delivery.mockResolvedValue([
       tool("claude-code", "Claude Code", {}),
       tool("cursor", "Cursor", { method: "mcp", state: "on_request" }),
@@ -360,6 +360,12 @@ describe("How-I-work page", () => {
     expect(marks.delivered).toBeUndefined();
     expect(marks.problem).toContain("rules-tools-dot-glyph");
     expect(marks.connected).toBeUndefined();
+    // Connected is a working state, so its dot is filled like the others,
+    // never a hollow ring that reads as off.
+    fireEvent.focus(screen.getByRole("button", { name: "Cursor" }));
+    const connected = screen.getByRole("tooltip").querySelector('.rules-tools-dot[data-dot="connected"]')!;
+    expect(connected.querySelector("circle")).toHaveAttribute("fill", "currentColor");
+    expect(connected.querySelector(".rules-tools-dot-glyph")).toBeNull();
   });
 
   const entry = (version: number, at: number, edited_by: string, text: string) => ({ version, at, edited_by, text });

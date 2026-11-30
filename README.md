@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="./docs/assets/readme-banner-mobile.png">
-    <img src="./docs/assets/readme-banner.png" alt="Wenlan: the living playbook for every AI tool." width="100%">
+    <img src="./docs/assets/readme-banner.png" alt="Wenlan: the living library your AI tools work from." width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <strong>Docs, skills and rules you and your AI tools both work from, kept current.</strong><br>
-  Bring your notes and knowledge. Every page cites its sources. Free, open source, for you and your team.
+  <strong>Docs, skills and rules for you, your team and your agents, kept current and in sync.</strong><br>
+  Turn notes and memories into source-backed pages and reuse your artifacts across sessions.
 </p>
 
 <p align="center">
@@ -38,12 +38,12 @@
 
 ## Why Wenlan
 
-Each AI tool keeps its own memory and rules. Wenlan gives every tool, agent and teammate what you settled.
+Each AI tool keeps its own memory and rules. Wenlan gives your tools, agents and team what you settled.
 
-For people who use several AI tools daily, and small teams, all engineers or mixed.
+Free and open source, for people who use several AI tools daily, and small teams, all engineers or mixed.
 
 - **Pages with sources.** Wenlan checks that each cited source supports its sentence before saving.
-- **One copy of skills and rules.** It runs in every AI tool and platform you connect.
+- **One copy of skills and rules.** Claude Code, Codex, Copilot and more read it from their own files.
 - **Organized memory.** What you settle is sorted into your docs, skills and rules, so they stay current.
 - **You stay in charge.** See every change, undo it, and lock a page so AI asks you first.
 - **Files first, self-hosted, portable.** Plain Markdown files; the database is only an index.
@@ -55,7 +55,7 @@ For people who use several AI tools daily, and small teams, all engineers or mix
 
 A rules file (AGENTS.md, CLAUDE.md, .cursor/rules) is enough for one tool in one repository. Beyond that:
 
-- **One copy for every tool.** No more copying a file per tool and keeping them in step by hand.
+- **One copy for all your tools.** No more copying a file per tool and keeping them in step by hand.
 - **Old rules don't linger.** Your AI tools update a page when its source changes.
 - **More than rules.** Docs, skills and memory sit next to them.
 
@@ -77,13 +77,13 @@ More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn]
 
 **On your own.** Start from your AI tool. No app needed.
 
-1. Run one command (needs Node.js). It installs and starts Wenlan, and connects the AI tools it finds.
+1. Run one command (needs Node.js). It installs and starts Wenlan, connects the AI tools it finds, and brings in their rules and skills.
 
    ```sh
    npx -y wenlan setup
    ```
 
-   It asks once whether to bring in a folder of notes or docs. Enter skips. [Other ways to install](docs/setup-and-data.md#installation).
+   It asks once whether to bring in a folder of notes or docs, and once whether to share your rules and skills across those tools. Enter skips. [Other ways to install](docs/setup-and-data.md#installation).
 
    Later: `wenlan connect cursor` adds another tool, `wenlan sources add ~/notes` another folder. [More](docs/import-guide.md).
 
@@ -97,7 +97,7 @@ More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn]
 
 3. Your AI tool sorts what you settled into docs and rules, each with its source. With the [plugin](docs/setup-with-ai.md), Claude Code starts on it the next time you open it; otherwise, ask your AI tool to write your pages. With a local model or an API key, Wenlan can do it in the background.
 
-   The first time, it asks you once. After your yes, the rules go into your AI tools’ own rules files.
+   A rule you ask your AI tool to save counts at once. A rule it suggests waits for your OK on the app's Rules page or in `wenlan rules review`. Then Claude Code, Codex and the other tools Wenlan manages get it in their own rules files.
 
 4. Read and edit your pages in your browser: `wenlan open`.
 
@@ -106,7 +106,8 @@ Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest
 **With a team.** Run one Wenlan server. [Team server guide](docs/team-server.md).
 
 - Each person connects with their own key, with view-only or edit access to each Space.
-- Members join from an invite link with their own AI tool. Desktop apps sync by themselves.
+- Members join from an invite link with their own AI tool.
+- Share a page or Space from the app; members see it in their own app.
 
 Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md).
 
@@ -172,7 +173,7 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 - **Two ways to run it:** your AI tool as it works (default), or a background model you pick. [Steep guide](docs/steep.md).
 - **Skills:** Take in the skills you already have, or find new ones. Wenlan suggests edits; you decide.
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
-- **In the app:** add material, edit pages, follow citations, and review changes without connecting an AI.
+- **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI.
 
 Already run Claude Code on a notes folder? Keep it. Wenlan adds citation checks and per-page control.
 

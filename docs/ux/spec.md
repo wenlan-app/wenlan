@@ -1447,7 +1447,12 @@ and wait for evidence that people need them.
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
   failed a safety check, and lists one with warnings only when asked.
-  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。
+  In the app, the Skills page itself lists the skills Wenlan holds and the
+  skills the AI tools already have that Wenlan does not hold yet (with one
+  press to take them all in), and the sidebar count includes the held
+  skills, so the page never reads 0 while the person has skills. A skill that
+  cannot be taken in because a file is too large says so in a plain line.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
 - **UX-SKILL-13** `shipped` Only the person installs, takes in or removes a
   skill, because that puts files into every AI tool's folder or takes them
   away. They do it in the app, or in their own terminal: `wenlan skills
@@ -1918,8 +1923,17 @@ and wait for evidence that people need them.
   that tool's edit, every tool gets the change, and the card stays open with
   both choices. A change to the same lines is refused and names the card; a
   file edited again since Wenlan last saw it still holds back that tool;
-  restoring the setup still waits for the card.
+  restoring the setup still waits for the card. After Keep in that tool only
+  on a shared line, that tool keeps its own version of the line and still
+  gets later shared and read-when-needed changes. A change to that same line,
+  or to that tool's own layer, is refused with the step that frees it (edit
+  the line in that tool and choose Use in all tools); restoring a version
+  passes when it leaves that tool's own layer as it is. An AI that proposes
+  a change gets these reasons as written, plus "No rule change was applied.",
+  never a generic failure.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
+  `a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules`,
+  `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,
   `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
   `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
   `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
