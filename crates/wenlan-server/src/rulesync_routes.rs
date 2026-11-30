@@ -733,17 +733,17 @@ async fn execute(
     } else {
         None
     };
-    let generated = if matches!(
-        operation,
-        Operation::Sync | Operation::Review(_) | Operation::Share(_)
-    ) {
+    let has_db = state.read().await.db.is_some();
+    // Adopt syncs right after it, so it needs the lines too. Only a Restore,
+    // which puts back files as they were, and a setup with no library on
+    // this computer have none.
+    let generated = if has_db && !matches!(operation, Operation::Restore(_)) {
         crate::skill_grow::general_tool_rules(&state).await?
     } else {
-        Vec::new()
+        crate::skill_grow::ToolFileLines::nothing_generated()
     };
-    let has_db = state.read().await.db.is_some();
     let empty_page_rules = page_serial.is_some()
-        && generated.is_empty()
+        && generated.page_lines_empty()
         && has_db
         && personal_rules::page_rules_unanswered()?
         && !crate::skill_grow::page_rules::merge_snapshot(&state)
@@ -765,11 +765,22 @@ async fn execute(
                     let plan = setup.preview_adoption(home)?;
                     validate_confirmed_adoption(&request, &plan)?;
                 }
-                let report = setup.adopt(&request)?;
-                if empty_page_rules {
-                    setup.mark_empty_page_rules()?;
-                }
-                Ok(report)
+                let caller = if ai_caller {
+                    SyncCaller::Agent
+                } else {
+                    SyncCaller::Person
+                };
+                setup.adopt_then_sync(
+                    has_db,
+                    || {
+                        let report = setup.adopt(&request)?;
+                        if empty_page_rules {
+                            setup.mark_empty_page_rules()?;
+                        }
+                        Ok(report)
+                    },
+                    || setup.sync_for_caller(&generated, caller),
+                )
             }
             Operation::Share(request) => {
                 let approval = &request.approval;
@@ -826,7 +837,10 @@ pub(crate) enum PageDelivery {
     Synced { waiting: usize },
 }
 
-pub(crate) fn sync_from_pages(generated: &[String], empty: bool) -> Result<PageDelivery> {
+pub(crate) fn sync_from_pages(
+    generated: &crate::skill_grow::ToolFileLines,
+    empty: bool,
+) -> Result<PageDelivery> {
     let setup = Setup::system()?;
     if empty {
         setup.mark_empty_page_rules()?;
@@ -853,6 +867,8 @@ pub(crate) struct DeliveryStatus {
     pub path: PathBuf,
     pub at: Option<i64>,
     pub blocked: Option<&'static str>,
+    /// Rules for one project in the file as Wenlan last wrote it.
+    pub space_rules: usize,
 }
 
 pub(crate) fn delivery_status() -> BTreeMap<String, DeliveryStatus> {
@@ -1395,6 +1411,7 @@ impl Setup {
                         path: self.home.join(path),
                         at: None,
                         blocked: Some("symlink_requires_adoption"),
+                        space_rules: 0,
                     },
                 );
             }
@@ -1421,6 +1438,14 @@ impl Setup {
                     path: self.home.join(path),
                     at,
                     blocked,
+                    space_rules: match &delivery.delivered {
+                        Snapshot::File { bytes, .. } => {
+                            wenlan_core::skill_grow::space_rules_written(&String::from_utf8_lossy(
+                                bytes,
+                            ))
+                        }
+                        _ => 0,
+                    },
                 },
             );
         }
@@ -1581,7 +1606,7 @@ impl Kind {
     fn rule(
         master: &PersonalMaster,
         target: &str,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         source: String,
         home: &Path,
     ) -> Self {
@@ -2443,6 +2468,50 @@ impl Setup {
         Ok(result)
     }
 
+    /// The adopted files hold the person's own text as previewed. Sync them
+    /// in the same request so they also carry what Wenlan generates (the
+    /// part of rules for one project), not only from the next background
+    /// check. With no library there is nothing to add.
+    fn adopt_then_sync(
+        &self,
+        has_library: bool,
+        adopt: impl FnOnce() -> Result<RulesSyncReport>,
+        sync: impl FnOnce() -> Result<RulesSyncReport>,
+    ) -> Result<RulesSyncReport> {
+        let mut report = adopt()?;
+        if !has_library
+            || !report.blocked.is_empty()
+            || !self
+                .load_if_present()
+                .is_ok_and(|manifest| manifest.is_some_and(|manifest| manifest.adopted))
+        {
+            return Ok(report);
+        }
+        // The adoption is committed: a failed sync is a note on its report,
+        // not an error that reads as if Bring in failed.
+        let synced = match sync() {
+            Ok(synced) => synced,
+            Err(error) => {
+                // The full error chain can carry file paths: it goes to the
+                // log, and the person reads the short reason.
+                tracing::warn!("rules sync after Bring in failed: {error:#}");
+                report.block(
+                    wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending,
+                    "Your rules were brought in, but the tool files couldn't be updated yet.",
+                );
+                return Ok(report);
+            }
+        };
+        for path in synced.written {
+            if !report.written.contains(&path) {
+                report.written.push(path);
+            }
+        }
+        report.blocked.extend(synced.blocked);
+        report.blocked_codes.extend(synced.blocked_codes);
+        Ok(report)
+    }
+
     fn stage_adoption(
         &self,
         adoption: &mut Adoption,
@@ -2545,13 +2614,18 @@ impl Setup {
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
             let kind = match rules.get(path.as_path()) {
-                Some(tool) => Kind::rule(
-                    &master,
-                    tool,
-                    &[],
-                    master.rule_text(tool, &[], &self.home)?,
-                    &self.home,
-                ),
+                // The adoption writes the previewed bytes exactly; the sync
+                // that follows it in the same request adds the generated lines.
+                Some(tool) => {
+                    let previewed = crate::skill_grow::ToolFileLines::nothing_generated();
+                    Kind::rule(
+                        &master,
+                        tool,
+                        &previewed,
+                        master.rule_text(tool, &previewed, &self.home)?,
+                        &self.home,
+                    )
+                }
                 None if personal_file => Kind::PersonalFile,
                 None if desired.is_directory() => Kind::Directory,
                 None => Kind::Skill,
@@ -3314,7 +3388,7 @@ impl Setup {
                 &RenderSession::new(&self.binary),
                 &wenlan_core::shared_space::settings_path(),
                 None,
-                &[],
+                &crate::skill_grow::ToolFileLines::nothing_generated(),
                 false,
             );
             result.written.extend(checkouts.written);
@@ -3897,7 +3971,11 @@ impl Setup {
         self.apply_batch(root, manifest, approved, BatchMode::Continue)
     }
 
-    fn sync_for_caller(&self, generated: &[String], caller: SyncCaller) -> Result<RulesSyncReport> {
+    fn sync_for_caller(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+        caller: SyncCaller,
+    ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let root = self.home_files()?;
         let mut manifest = self.load()?.context("run wenlan rules adopt first")?;
@@ -3944,7 +4022,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         caller: SyncCaller,
     ) -> Result<RulesSyncReport> {
         ensure!(manifest.adopted, "finish restoring the local setup first");
@@ -3987,7 +4065,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        (generated, caller): (&[String], SyncCaller),
+        (generated, caller): (&crate::skill_grow::ToolFileLines, SyncCaller),
         (settings, layers): (&Path, &[TeamRuleLayer]),
         renderers: (&R, &S),
         result: &mut RulesSyncReport,
@@ -4091,7 +4169,7 @@ impl Setup {
     pub(crate) fn checkout(
         &self,
         repo: &Path,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
     ) -> Result<wenlan_types::rulesync::CheckoutRulesReceipt> {
         let _lock = self.lock()?;
         let manifest = self
@@ -4264,7 +4342,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render_rule: impl Fn(&str, &str) -> Result<BTreeMap<PathBuf, Vec<u8>>>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
@@ -4291,7 +4369,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        (generated, accept_overlay_edits): (&[String], bool),
+        (generated, accept_overlay_edits): (&crate::skill_grow::ToolFileLines, bool),
         renderers: (&R, &S),
         result: &mut RulesSyncReport,
         held_for_notice: &BTreeSet<PathBuf>,
@@ -4333,7 +4411,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
@@ -4373,7 +4451,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         (render_rule, render_skills): (&R, &S),
         blocked: &BTreeSet<PathBuf>,
         result: &mut RulesSyncReport,
@@ -4405,7 +4483,7 @@ impl Setup {
         &self,
         root: &FileRoot,
         manifest: &mut Manifest,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render_rule: &impl Fn(&str, &str) -> Result<SkillFiles>,
         blocked: &BTreeSet<PathBuf>,
         held: &BTreeSet<String>,
@@ -5257,7 +5335,11 @@ impl Setup {
         packages
     }
 
-    fn review(&self, request: &PullbackDecision, generated: &[String]) -> Result<RulesSyncReport> {
+    fn review(
+        &self,
+        request: &PullbackDecision,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> Result<RulesSyncReport> {
         self.review_using(request, |root, manifest| {
             self.sync_member(root, manifest, generated, SyncCaller::Background)
         })
@@ -7256,8 +7338,10 @@ fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> boo
         return false;
     }
     match (
-        trial.master.rule_text(target, &[], home),
-        folded.rule_text(target, &[], home),
+        trial
+            .master
+            .rule_text(target, crate::skill_grow::AUTHORED_ONLY, home),
+        folded.rule_text(target, crate::skill_grow::AUTHORED_ONLY, home),
     ) {
         (Ok(written), Ok(rendered)) => written != rendered,
         _ => false,
@@ -7282,7 +7366,8 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
     }
     let mut normalized = master.clone();
     for (tool, local) in &master.overrides {
-        let Ok(effective) = normalized.rule_text(tool, &[], home) else {
+        let Ok(effective) = normalized.rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
+        else {
             continue;
         };
         let overlay = normalized.authored_overlay(tool, &local.base, &effective);
@@ -7290,7 +7375,7 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         candidate.overlays.insert(tool.clone(), overlay);
         candidate.overrides.remove(tool);
         if candidate
-            .rule_text(tool, &[], home)
+            .rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
             .is_ok_and(|text| sorted_lines(&text) == sorted_lines(&effective))
         {
             normalized = candidate;
@@ -7510,7 +7595,9 @@ fn drop_spacing_overrides_in_the_way(
         .filter(|(tool, local)| {
             !waiting.contains(tool.as_str())
                 && !leaves_shared_rules(shared_before, local)
-                && master.rule_text(tool, &[], home).is_err()
+                && master
+                    .rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
+                    .is_err()
         })
         .map(|(tool, _)| tool.clone())
         .collect();
@@ -8094,7 +8181,7 @@ mod tests {
                 .sync_locked(
                     &root,
                     &mut manifest,
-                    &[],
+                    &crate::skill_grow::tfl(&[]),
                     |target, text| {
                         let path = personal_target(target).unwrap().rules.destination;
                         Ok(BTreeMap::from([(
@@ -8108,6 +8195,7 @@ mod tests {
         }
 
         pub(super) fn sync_generated(&self, generated: &[String]) -> RulesSyncReport {
+            let generated = &crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
             let root = self.setup.home_files().unwrap();
             let _lock = self.setup.lock().unwrap();
             let mut manifest = self.setup.load().unwrap().unwrap();
@@ -8138,7 +8226,7 @@ mod tests {
             self.setup.sync_locked(
                 root,
                 manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 fixture_rule_renderer,
                 fixture_skill_renderer,
             )
@@ -9895,8 +9983,13 @@ mod tests {
             }
         };
         let sync = |root: &FileRoot, manifest: &mut Manifest| {
-            f.setup
-                .sync_locked(root, manifest, &[], render_rules, render_skills)
+            f.setup.sync_locked(
+                root,
+                manifest,
+                &crate::skill_grow::tfl(&[]),
+                render_rules,
+                render_skills,
+            )
         };
         let run_sync = || {
             let _lock = f.setup.lock().unwrap();
@@ -10214,7 +10307,10 @@ mod tests {
         let before = f.setup.load().unwrap().unwrap();
         let edited = f.text(CODEX).replace("Codex only.", "Local file edit.");
         f.write(CODEX, &edited);
-        let report = f.setup.sync_for_caller(&[], SyncCaller::Agent).unwrap();
+        let report = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Agent)
+            .unwrap();
         let after = f.setup.load().unwrap().unwrap();
         assert_eq!(after.master.overlays, before.master.overlays);
         assert_eq!(after.personal_rule_history, before.personal_rule_history);
@@ -10764,7 +10860,10 @@ mod tests {
             BTreeSet::from([command.into()])
         );
         assert!(!interrupted.pending.is_empty());
-        let sync = f.setup.sync_for_caller(&[], SyncCaller::Person).unwrap();
+        let sync = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
+            .unwrap();
         assert!(
             sync.message.contains("Earlier tools are still managed"),
             "{sync:?}"
@@ -10817,7 +10916,10 @@ mod tests {
         assert!(manifest.adopted && manifest.extension_paths.contains(command));
         drop(lock);
 
-        let recovered = f.setup.sync_for_caller(&[], SyncCaller::Person).unwrap();
+        let recovered = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
+            .unwrap();
         assert!(
             recovered
                 .message
@@ -10852,7 +10954,10 @@ mod tests {
         }));
         f.write(command, "Edited while Wenlan was stopped.\n");
 
-        let recovered = f.setup.sync_for_caller(&[], SyncCaller::Person).unwrap();
+        let recovered = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
+            .unwrap();
         assert!(
             !recovered
                 .blocked
@@ -11294,7 +11399,7 @@ mod tests {
                     setup.sync_locked(
                         root,
                         manifest,
-                        &[],
+                        &crate::skill_grow::tfl(&[]),
                         fixture_rule_renderer,
                         fixture_skill_renderer,
                     )
@@ -12060,7 +12165,7 @@ mod tests {
             .sync_locked(
                 &root,
                 &mut manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 normalized,
                 fixture_skill_renderer,
             )
@@ -12077,8 +12182,13 @@ mod tests {
         let edited = format!("{expected}Keep this rule for Antigravity.\n");
         f.write(path, &edited);
         let sync = |root: &FileRoot, manifest: &mut Manifest| {
-            f.setup
-                .sync_locked(root, manifest, &[], normalized, fixture_skill_renderer)
+            f.setup.sync_locked(
+                root,
+                manifest,
+                &crate::skill_grow::tfl(&[]),
+                normalized,
+                fixture_skill_renderer,
+            )
         };
         let proposal = pullback_file(&sync(&root, &mut manifest).unwrap(), path);
         let accepted = f
@@ -12674,7 +12784,13 @@ mod tests {
             let root = FileRoot::open_home(&setup.home).unwrap();
             let _lock = setup.lock().unwrap();
             let synced = setup
-                .sync_locked(&root, &mut manifest, &[], render_rule, render_skills)
+                .sync_locked(
+                    &root,
+                    &mut manifest,
+                    &crate::skill_grow::tfl(&[]),
+                    render_rule,
+                    render_skills,
+                )
                 .unwrap();
             assert!(synced.blocked.is_empty(), "{synced:?}");
         }
@@ -14228,7 +14344,8 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
 
         for result in [
-            f.setup.sync_for_caller(&[], SyncCaller::Person),
+            f.setup
+                .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person),
             f.setup.restore(),
         ] {
             let message = format!("{:#}", result.unwrap_err());
@@ -14692,7 +14809,7 @@ mod tests {
             .sync_member_files(
                 &root,
                 &mut manifest,
-                (&[], caller),
+                (&crate::skill_grow::tfl(&[]), caller),
                 (&f.setup.data.join("settings.toml"), &[]),
                 (&fixture_rule_renderer, &fixture_skill_renderer),
                 &mut result,
@@ -14735,7 +14852,7 @@ mod tests {
             .sync_member_files(
                 &root,
                 &mut manifest,
-                (&[], SyncCaller::Person),
+                (&crate::skill_grow::tfl(&[]), SyncCaller::Person),
                 (&settings, &layers),
                 (&fixture_rule_renderer, &fixture_skill_renderer),
                 &mut result,
@@ -14793,7 +14910,7 @@ mod tests {
             .sync_member_files(
                 &root,
                 &mut manifest,
-                (&[], SyncCaller::Person),
+                (&crate::skill_grow::tfl(&[]), SyncCaller::Person),
                 (&settings, &layers),
                 (&render_rule, &render_skills),
                 &mut result,
@@ -16062,7 +16179,7 @@ mod tests {
             .sync_locked(
                 &root,
                 &mut manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 |target, text| {
                     let path = if target == "codexcli" { CODEX } else { CLAUDE };
                     Ok(BTreeMap::from([(path.into(), text.as_bytes().to_vec())]))
@@ -16103,7 +16220,7 @@ mod tests {
             .sync_locked(
                 &root,
                 &mut manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 |target, text| {
                     let path = if target == "codexcli" { CODEX } else { CLAUDE };
                     Ok(BTreeMap::from([(path.into(), text.as_bytes().to_vec())]))
@@ -16165,7 +16282,13 @@ mod tests {
         let mut manifest = f.setup.load().unwrap().unwrap();
         let sync = f
             .setup
-            .sync_locked(&root, &mut manifest, &[], fixture_rule_renderer, preview)
+            .sync_locked(
+                &root,
+                &mut manifest,
+                &crate::skill_grow::tfl(&[]),
+                fixture_rule_renderer,
+                preview,
+            )
             .unwrap();
         assert!(
             sync.written.is_empty() && sync.blocked.is_empty() && sync.proposals.is_empty(),
@@ -16262,7 +16385,7 @@ mod tests {
                 .sync_locked(
                     &root,
                     &mut manifest,
-                    &[],
+                    &crate::skill_grow::tfl(&[]),
                     |target, source| {
                         let path = if target == "codexcli" { CODEX } else { CLAUDE };
                         Ok(BTreeMap::from([(
@@ -16365,7 +16488,7 @@ mod tests {
                     setup.sync_locked(
                         root,
                         manifest,
-                        &[],
+                        &crate::skill_grow::tfl(&[]),
                         fixture_rule_renderer,
                         fixture_skill_renderer,
                     )
@@ -16475,7 +16598,10 @@ mod tests {
             allow_link: false,
         });
         f.setup.save(&manifest).unwrap();
-        let receipt = f.setup.sync_for_caller(&[], SyncCaller::Agent).unwrap();
+        let receipt = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Agent)
+            .unwrap();
         assert!(receipt.message.contains("interrupted"), "{receipt:?}");
         assert_eq!(f.setup.load().unwrap().unwrap().pending.len(), 1);
     }
@@ -16528,7 +16654,10 @@ mod tests {
         assert_eq!(f.text(gemini), "Adopted rules.\n");
         f.write(gemini, "Original overlay.\n");
         drop(_lock);
-        let ai_receipt = f.setup.sync_for_caller(&[], SyncCaller::Agent).unwrap();
+        let ai_receipt = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Agent)
+            .unwrap();
         assert!(ai_receipt.message.contains("interrupted"), "{ai_receipt:?}");
         assert_eq!(f.text(cursor), "Adopted rules.\n");
         let _lock = f.setup.lock().unwrap();
@@ -16840,7 +16969,9 @@ mod tests {
         assert!(status.tools.is_empty());
 
         let refused = [
-            f.setup.sync_for_caller(&[], SyncCaller::Person).map(drop),
+            f.setup
+                .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
+                .map(drop),
             f.setup.restore().map(drop),
             f.setup.adoptable_manifest().map(drop),
         ];
@@ -17058,7 +17189,7 @@ mod tests {
                 .sync_locked(
                     &root,
                     &mut manifest,
-                    &[],
+                    &crate::skill_grow::tfl(&[]),
                     |target, text| {
                         if target == "codexcli" {
                             bail!("failed to render Codex");
@@ -17588,7 +17719,7 @@ mod tests {
             .sync_locked(
                 &root,
                 &mut manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 |_, _| Ok(BTreeMap::new()),
                 fixture_skill_renderer,
             )
@@ -17600,7 +17731,7 @@ mod tests {
             .sync_locked(
                 &root,
                 &mut manifest,
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 fixture_rule_renderer,
                 fixture_skill_renderer,
             )
@@ -17803,7 +17934,10 @@ mod tests {
             .iter()
             .any(|note| note == RULE_IMPORT_NOTICE));
 
-        let sync = f.setup.sync_for_caller(&[], SyncCaller::Person).unwrap();
+        let sync = f
+            .setup
+            .sync_for_caller(&crate::skill_grow::tfl(&[]), SyncCaller::Person)
+            .unwrap();
         assert!(
             sync.written.is_empty() && sync.blocked.is_empty(),
             "{sync:?}"

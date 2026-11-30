@@ -1592,3 +1592,168 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         "{block}"
     );
 }
+
+#[test]
+fn ux_skill_38_space_part_is_plain_text() {
+    let spaces = [ScopedSpaceRules {
+        space: "Ori@gin <!-- x -->".into(),
+        rules: vec![
+            line(
+                SkillLineKind::Rule,
+                "a",
+                "Follow @AGENTS.md and <!-- this -->.",
+                "q",
+            ),
+            line(SkillLineKind::Decision, "b", "A decision, not a rule.", "q"),
+        ],
+    }];
+    let mapped = [(
+        std::path::PathBuf::from("/work/@import/origin"),
+        Some("Ori@gin <!-- x -->".to_string()),
+    )];
+    let section = space_rules_section(&spaces, &mapped).unwrap();
+    assert!(section.starts_with("## Rules for one project\n"));
+    assert!(
+        !section.contains("<!--") && !section.contains("-->"),
+        "{section}"
+    );
+    assert!(
+        !section.contains(" @") && !section.contains("A decision"),
+        "{section}"
+    );
+    assert_eq!(space_rules_section(&[], &mapped), None);
+    let block = tool_rules_block_with_space(&[], Some(&section)).unwrap();
+    assert!(block.starts_with(TOOL_RULES_START) && block.ends_with(TOOL_RULES_END));
+    assert_eq!(block.matches("<!--").count(), 2);
+    let entries = ["a rule".to_string(), space_part_entry(&section)];
+    let (lines, part) = split_space_part(&entries);
+    assert_eq!(
+        (lines, part),
+        (vec!["a rule".to_string()], Some(section.as_str()))
+    );
+}
+
+fn space_rules(space: &str, count: usize) -> ScopedSpaceRules {
+    ScopedSpaceRules {
+        space: space.into(),
+        rules: (0..count)
+            .map(|n| {
+                line(
+                    SkillLineKind::Rule,
+                    &format!("{space}-{n}"),
+                    &format!("{space} rule {n}."),
+                    "q",
+                )
+            })
+            .collect(),
+    }
+}
+
+/// UX-SKILL-38: the part says how a project is picked the way Wenlan picks
+/// it: a mapped folder first (the longest one), the repository's name only
+/// when no mapped folder holds the working folder. So a folder mapped to one
+/// project inside another's, or a repository named like another project in a
+/// mapped folder, never makes two groups hold.
+#[test]
+fn ux_skill_38_the_folder_condition_follows_wenlans_own_pick() {
+    let spaces = [space_rules("Outer", 1), space_rules("Inner", 1)];
+    let mapped = [
+        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
+        (
+            std::path::PathBuf::from("/work/inner"),
+            Some("Inner".to_string()),
+        ),
+    ];
+    let section = space_rules_section(&spaces, &mapped).unwrap();
+    assert!(
+        section.contains(
+            "Follow at most one group below: the one of the project your working folder is in. \
+             If your working folder is inside one of these folders, the project is the one of \
+             the longest such folder: /work is project Outer; /work/inner is project Inner. \
+             Otherwise, the project is the one named like the folder of the Git repository your \
+             working folder is in."
+        ),
+        "{section}"
+    );
+    assert!(
+        !section.contains("Git repository folder named"),
+        "{section}"
+    );
+    assert!(
+        section.contains("\nProject Outer:\n- Outer rule 0.\n"),
+        "{section}"
+    );
+    let unmapped = space_rules_section(&spaces, &[]).unwrap();
+    assert!(
+        unmapped.contains(
+            "The project is the one named like the folder of the Git repository your working \
+             folder is in."
+        ) && !unmapped.contains("longest"),
+        "{unmapped}"
+    );
+}
+
+/// UX-SKILL-38: a folder mapped to no project inside a mapped project's
+/// folder is named as no project, so the tool goes on to the repository's
+/// name there, as Wenlan does, instead of following the outer project.
+#[test]
+fn ux_skill_38_a_folder_mapped_to_no_project_is_named() {
+    let spaces = [space_rules("Outer", 1)];
+    let mapped = [
+        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
+        (std::path::PathBuf::from("/work/other"), None),
+    ];
+    let section = space_rules_section(&spaces, &mapped).unwrap();
+    assert!(
+        section.contains(
+            "the longest such folder: /work is project Outer; /work/other is no project. \
+             Otherwise, or when that folder is no project, the project is the one named like \
+             the folder of the Git repository your working folder is in."
+        ),
+        "{section}"
+    );
+}
+
+/// UX-SKILL-38: rules over a cap are counted with where to find them, and
+/// only written rules are bullets (what the delivery row counts).
+#[test]
+fn ux_skill_38_rules_over_the_caps_are_counted_not_dropped() {
+    let one = space_rules("Big", SPACE_RULES_MAX + 5);
+    let section = space_rules_section(&[one], &[]).unwrap();
+    assert_eq!(
+        section.lines().filter(|l| l.starts_with("- ")).count(),
+        SPACE_RULES_MAX
+    );
+    assert!(
+        section.contains(
+            "(5 more rules of this project are not written here: read_space_rules has them.)"
+        ),
+        "{section}"
+    );
+    let spaces = [
+        space_rules("A", SPACE_RULES_MAX),
+        space_rules("B", SPACE_RULES_MAX),
+        space_rules("C", 3),
+    ];
+    let section = space_rules_section(&spaces, &[]).unwrap();
+    assert_eq!(
+        section.lines().filter(|l| l.starts_with("- ")).count(),
+        2 * SPACE_RULES_MAX
+    );
+    assert!(
+        section.contains("\nProject C:\n(3 more rules of this project are not written here: read_space_rules has them.)\n"),
+        "{section}"
+    );
+}
+
+/// UX-SKILL-38, second review: the delivery list counts the rules for one
+/// project that a file holds as written, stopping at the next heading.
+#[test]
+fn ux_skill_38_space_rules_are_counted_from_the_file() {
+    let text = "# My rules\n\n- Own rule.\n\n## Rules for one project\n\nKept by Wenlan.\n\
+                Project Origin:\n- One.\n- Two.\nProject Docs:\n- Three.\n\n## Later\n- Not this.\n";
+    assert_eq!(space_rules_written(text), 3);
+    assert_eq!(space_rules_written("# My rules\n- Own rule.\n"), 0);
+    let marked = "## Rules for one project\n\n- One.\n<!-- wenlan:end -->\n- Outside.\n";
+    assert_eq!(space_rules_written(marked), 1);
+}

@@ -1730,8 +1730,9 @@ async fn refuse_ai_confirming_working_memory(
             status: axum::http::StatusCode::FORBIDDEN,
             body: serde_json::json!({
                 "code": "confirm_needs_person",
-                "error": "confirm_needs_person: a preference, tool problem or lesson is \
-                          confirmed by the person in the Wenlan app, not by an AI tool",
+                "error": "confirm_needs_person: only the person can confirm this, on its \
+                          card in the Wenlan app. An AI tool cannot confirm a preference, tool \
+                          problem or lesson for them.",
             }),
         });
     }
@@ -1775,8 +1776,13 @@ pub async fn handle_confirm_memory(
     if moved && confirmed && !caller_is_person(&headers) {
         // After the move a tool's confirm of a preference is a proposal: the
         // memory stays unconfirmed and the person confirms the rule plan.
-        let rule_plan =
-            crate::skill_grow::preference_rule_on_confirm(&db, &headers, &source_id).await?;
+        let rule_plan = crate::skill_grow::preference_rule_on_confirm(
+            &db,
+            preference_page_root(&state).await.as_deref(),
+            &headers,
+            &source_id,
+        )
+        .await?;
         return Ok(Json(ConfirmResponse {
             confirmed: false,
             updated: true,
@@ -1800,9 +1806,14 @@ pub async fn handle_confirm_memory(
     // A preference with no Space follows the personal-rule move. A confirmed
     // preference in a bound Space proposes a project rule independently.
     if confirmed && (moved || caller_is_person(&headers)) {
-        crate::skill_grow::preference_rule_on_confirm(&db, &headers, &source_id)
-            .await
-            .map_err(preference_rule_failed)?;
+        crate::skill_grow::preference_rule_on_confirm(
+            &db,
+            preference_page_root(&state).await.as_deref(),
+            &headers,
+            &source_id,
+        )
+        .await
+        .map_err(preference_rule_failed)?;
     }
     if preference {
         crate::skill_grow::rules_may_have_changed(&state).await;
@@ -2490,9 +2501,14 @@ pub async fn handle_update_memory(
     .map_err(ServerError::from)?;
     let preference_after = crate::skill_grow::is_person_preference(&db, &id).await;
     if newly_confirmed && (preference_after || caller_is_person(&headers)) {
-        crate::skill_grow::preference_rule_on_confirm(&db, &headers, &id)
-            .await
-            .map_err(preference_rule_failed)?;
+        crate::skill_grow::preference_rule_on_confirm(
+            &db,
+            preference_page_root(&state).await.as_deref(),
+            &headers,
+            &id,
+        )
+        .await
+        .map_err(preference_rule_failed)?;
     }
     if preference_before || preference_after {
         crate::skill_grow::rules_may_have_changed(&state).await;
@@ -6015,4 +6031,14 @@ mod dismiss_revision_tests {
             "the original target must remain after dismiss"
         );
     }
+}
+
+/// The page folder a confirmed preference's rule is read against.
+async fn preference_page_root(state: &SharedState) -> Option<std::path::PathBuf> {
+    state
+        .read()
+        .await
+        .lint_config
+        .page_root()
+        .map(std::path::Path::to_path_buf)
 }

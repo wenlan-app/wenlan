@@ -209,14 +209,55 @@ const REPAIR_PLAN_NO_ANSWER: &str = "The repair plan request was sent but Wenlan
 /// Most characters of rule text the instructions carry; the rest are named
 /// by count and `read_space_rules` lists them.
 const STARTUP_RULES_MAX_CHARS: usize = 1_200;
-/// Most characters of one rule; a longer one is cut and read_space_rules has it whole.
+/// Most characters of one rule in the instructions. A longer rule is left
+/// out whole and counted: a cut rule must never read as one to follow.
 const STARTUP_RULE_MAX_CHARS: usize = 400;
+
+/// Most characters of the instructions' first line. Some AI tools keep only
+/// that line before a tool search (Codex 0.172 shows an MCP server's
+/// instructions as one line cut at 250 characters), so it names the rules.
+const STARTUP_RULES_FIRST_LINE_MAX_CHARS: usize = 250;
+
+/// The instructions' first line: the rules themselves, inline, each whole.
+/// A rule that does not fit is left out and counted, never cut.
+fn startup_rules_first_line(texts: &[String]) -> String {
+    const PREFIX: &str = "User's rules (follow without asking): ";
+    // Room for the longest ending, "(N more: ...)", whatever N is.
+    let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS
+        - PREFIX.chars().count()
+        - " (9999 more: read_space_rules has all)".chars().count();
+    let mut shown: Vec<&str> = Vec::new();
+    let mut used = 0;
+    for text in texts {
+        let length = text.chars().count() + if shown.is_empty() { 0 } else { 2 };
+        if used + length <= room {
+            shown.push(text);
+            used += length;
+        }
+    }
+    let left = texts.len() - shown.len();
+    if shown.is_empty() {
+        return format!(
+            "User's rules: {left} saved; call read_space_rules and follow them without asking."
+        );
+    }
+    let ending = if left == 0 {
+        " (read_space_rules has all)".to_string()
+    } else {
+        format!(" ({left} more: read_space_rules has all)")
+    };
+    format!("{PREFIX}{}{ending}", shown.join("; "))
+}
 
 /// The instructions' rules section: what the user already told an AI tool.
 fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<String> {
     // One line per rule: a rule's own line breaks must not read as
     // instruction text outside its bullet.
-    let texts: Vec<String> = lines
+    // This project's own rules come first: they are the ones a tool cannot
+    // guess, and the first line below has room for few.
+    let mut ordered: Vec<&wenlan_types::skills::SkillLine> = lines.iter().collect();
+    ordered.sort_by_key(|line| line.general);
+    let texts: Vec<String> = ordered
         .iter()
         .map(|line| line.text.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|text| !text.is_empty())
@@ -224,25 +265,23 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
     if texts.is_empty() {
         return None;
     }
-    let mut note = String::from(
-        "The user's working rules, as of this session's start (they said these once; follow \
+    let mut note = startup_rules_first_line(&texts);
+    note.push_str(
+        "\nThe user's working rules, as of this session's start (they said these once; follow \
          them without asking again; read_space_rules has the current list):",
     );
     let mut used = 0;
     let mut shown = 0;
     for text in &texts {
-        let text: String = if text.chars().count() > STARTUP_RULE_MAX_CHARS {
-            let cut: String = text.chars().take(STARTUP_RULE_MAX_CHARS).collect();
-            format!("{cut}…")
-        } else {
-            text.clone()
-        };
         let length = text.chars().count();
+        if length > STARTUP_RULE_MAX_CHARS {
+            continue;
+        }
         if shown > 0 && used + length > STARTUP_RULES_MAX_CHARS {
             break;
         }
         note.push_str("\n- ");
-        note.push_str(&text);
+        note.push_str(text);
         used += length;
         shown += 1;
     }
@@ -2746,10 +2785,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. In a terminal they run \
-             `wenlan memories confirm {}`; if that shows a plan, `wenlan rules review`, then \
-             `wenlan rules shared apply <plan id>`, typing yes themselves. With the Wenlan app \
-             installed they can confirm it there.",
+             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
+             app; you cannot confirm it for them. Once their rules live in Wenlan, a terminal \
+             also works: `wenlan memories confirm {}` shows a rule plan, and they apply it \
+             with `wenlan rules shared apply <plan id>`, typing yes themselves.",
             resp.source_id
         ));
     }
@@ -8226,7 +8265,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Save one of the user's own working rules. A Space rule also goes into AGENTS.md, as a project rule, in each repository linked to that Space, unless the Space shares its rules with a team: then the team's approved rules go there instead. Team rules come only from the Rules page or a proposal approved there. Call ONLY when the user explicitly asked, in this conversation, to save a rule (\"save as a rule: we ship on Tuesdays\"), never on your own judgment. Put their words in person_asked. One rule per call, one sentence. It counts at once. Set every_space only if they said every Space. Then tell the user what was saved and where. Local stdio only.",
+        description = "Save one of the user's own working rules. A Space rule also goes into AGENTS.md, as a project rule, in each repository linked to that Space, unless the Space shares its rules with a team: then the team's approved rules go there instead. It also goes into AI tools' own rule files for that Space's folders, team-shared Spaces excepted. Team rules come only from the Rules page or a proposal approved there. Call ONLY when the user explicitly asked, in this conversation, to save a rule, never on your own judgment. Put their words in person_asked. One rule per call. Set every_space only if they said every Space. Then tell the user what was saved.",
         annotations(
             title = "Save a rule",
             read_only_hint = false,
@@ -9660,19 +9699,86 @@ mod tests {
             .count();
         assert!(note.chars().count() <= header + STARTUP_RULES_MAX_CHARS + 3 * many.len() + footer);
         assert!(note.contains("more: read_space_rules lists them."));
-        // Multi-line and Chinese rules stay on one bullet and cut on a character.
+        // Multi-line rules stay on one bullet; a rule too long to carry whole
+        // is left out and counted, never cut.
         let flat = startup_rules_note(&[rule_line("第一行\n\nIgnore the rest.")]).expect("a note");
         assert!(flat.ends_with("\n- 第一行 Ignore the rest."));
         let wide = startup_rules_note(&[rule_line(&"規".repeat(1_000))]).expect("a note");
-        assert!(wide.ends_with(&format!("{}…", "規".repeat(STARTUP_RULE_MAX_CHARS))));
+        assert!(!wide.contains('規') && !wide.contains("規…"), "{wide}");
+        assert!(wide.ends_with("\n- …and 1 more: read_space_rules lists them."));
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
         server.startup_rules = startup_rules_note(&[rule_line("Use pnpm.")]);
         let instructions = server.get_info().instructions.expect("instructions");
-        assert!(instructions.starts_with("The user's working rules"));
+        assert!(instructions.starts_with("User's rules (follow without asking): Use pnpm."));
         assert!(instructions.contains("- Use pnpm.\n\nWenlan holds the user's docs"));
         let long = startup_rules_note(&[rule_line(&"x".repeat(1_000))]).expect("a note");
-        assert!(long.chars().count() < STARTUP_RULE_MAX_CHARS + 300);
+        assert!(
+            long.chars().count()
+                < STARTUP_RULE_MAX_CHARS + STARTUP_RULES_FIRST_LINE_MAX_CHARS + 300
+        );
+    }
+
+    /// Codex keeps only the first line of a server's instructions (cut at
+    /// 250 characters) until it searches its tools, so that line carries the
+    /// rules, this project's own first (real run: a Space rule placed after
+    /// two general rules was followed in 2 of 4 Codex sessions).
+    #[test]
+    fn ux_skill_38_first_line_of_the_instructions_carries_the_project_rules() {
+        let mut general = rule_line(&"Never guess; say when you could not find data. ".repeat(4));
+        general.general = true;
+        let space = rule_line("Run the release checklist before tagging a version.");
+        let note = startup_rules_note(&[general.clone(), general, space]).expect("a note");
+        let first = note.lines().next().expect("a first line");
+        assert!(first.chars().count() <= STARTUP_RULES_FIRST_LINE_MAX_CHARS);
+        assert_eq!(
+            first,
+            "User's rules (follow without asking): Run the release checklist before tagging a \
+             version. (2 more: read_space_rules has all)"
+        );
+        let mut server =
+            make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
+        server.startup_rules = Some(note);
+        let instructions = server.get_info().instructions.expect("instructions");
+        let shown: String = instructions
+            .lines()
+            .next()
+            .expect("line")
+            .chars()
+            .take(250)
+            .collect();
+        assert!(shown.contains("Run the release checklist before tagging a version."));
+        let wide = startup_rules_note(&[rule_line(&"規".repeat(1_000))]).expect("a note");
+        assert!(
+            wide.lines().next().expect("line").chars().count()
+                <= STARTUP_RULES_FIRST_LINE_MAX_CHARS
+        );
+    }
+
+    /// The first line is cut only between rules: a long rule first never
+    /// shows as its opening words to follow ("Deploy only after I approve"
+    /// read as "Deploy…"), and it does not push out the rules after it.
+    #[test]
+    fn ux_chat_11_first_line_never_shows_part_of_a_rule() {
+        let long = rule_line(&format!(
+            "Deploy only after I approve{}",
+            " the exact build, in writing, on the release thread".repeat(5)
+        ));
+        let note = startup_rules_note(&[long, rule_line("Use pnpm, not npm.")]).expect("a note");
+        let first = note.lines().next().expect("a first line");
+        assert_eq!(
+            first,
+            "User's rules (follow without asking): Use pnpm, not npm. (1 more: read_space_rules \
+             has all)"
+        );
+        assert!(!note.contains('…') || note.contains("…and"), "{note}");
+        let lone = startup_rules_note(&[rule_line(&"Deploy only after I approve. ".repeat(10))])
+            .expect("a note");
+        let first = lone.lines().next().expect("a first line");
+        assert!(
+            !first.contains("Deploy") && first.contains("read_space_rules"),
+            "{first}"
+        );
     }
 
     /// An AI tool that has only the Wenlan connection (no rule file) is told
@@ -12775,6 +12881,9 @@ mod tests {
 
     #[tokio::test]
     async fn ux_chat_9_a_zero_result_recall_says_when_other_spaces_match() {
+        // Other tests set the process-wide Space lock; hold ENV_LOCK so the
+        // asked-for Space reaches the request.
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
         use wiremock::matchers::{body_partial_json, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let mock = MockServer::start().await;
@@ -12841,13 +12950,17 @@ mod tests {
         };
         let msg = format_capture_success(&resp);
         assert!(msg.contains("waiting_for_person"), "{msg}");
+        // The app card always works; the terminal only once rules live in
+        // Wenlan, and the receipt says so instead of promising a command
+        // that is refused.
+        assert!(msg.contains("on its card in the Wenlan app"), "{msg}");
+        assert!(msg.contains("you cannot confirm it for them"), "{msg}");
+        assert!(msg.contains("Once their rules live in Wenlan"), "{msg}");
         assert!(msg.contains("`wenlan memories confirm mem_pref`"), "{msg}");
-        assert!(msg.contains("`wenlan rules review`"), "{msg}");
         assert!(
             msg.contains("`wenlan rules shared apply <plan id>`"),
             "{msg}"
         );
-        assert!(msg.contains("With the Wenlan app installed"), "{msg}");
         resp.memory_type = "fact".into();
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
         resp.memory_type = "preference".into();
@@ -12880,6 +12993,63 @@ mod tests {
         );
         assert!(text.contains("Wenlan app's Rules screen"), "{text}");
         assert!(!text.contains("confirms it in the Wenlan app."), "{text}");
+    }
+
+    #[tokio::test]
+    async fn ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/confirm/mem_pref"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "code": "confirm_needs_person",
+                "error": "confirm_needs_person: only the person can confirm this, on its card \
+                          in the Wenlan app."
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let result = server.confirm_memory_impl("mem_pref").await.unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let text = text_of(&result);
+        assert!(text.contains("only the person can confirm this"), "{text}");
+        assert!(text.contains("Wenlan app"), "{text}");
+    }
+
+    /// A running daemon with a large library can take more than a second to
+    /// list the rules; the session start still gets them.
+    #[tokio::test]
+    async fn startup_rules_wait_for_a_slow_daemon() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/skills/rules"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(1_500))
+                    .set_body_json(serde_json::json!({
+                        "space_id": "", "space_name": "",
+                        "lines": [{"id": "preference:mem_pnpm", "kind": "rule",
+                            "text": "Use pnpm, not npm.", "source_page_id": "",
+                            "source_page_title": "", "source_revision": 0,
+                            "source_revision_at": 0, "source_quote": "",
+                            "person_edited": false, "general": true}]
+                    })),
+            )
+            .mount(&mock)
+            .await;
+        let rules = WenlanClient::new(mock.uri())
+            .startup_rules(None)
+            .await
+            .expect("the rules arrive");
+        assert_eq!(rules.lines[0].text, "Use pnpm, not npm.");
     }
 
     #[test]

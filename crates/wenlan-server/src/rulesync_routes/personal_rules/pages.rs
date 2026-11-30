@@ -29,11 +29,16 @@ impl PageRulesState {
     /// move that is every line. After it, page rules and confirmed
     /// preferences both live in shared, so nothing is generated: each line
     /// reaches a tool once, from shared rules.
-    pub(crate) fn legacy_rules(&self, _shared: &str, generated: &[String]) -> Vec<String> {
+    pub(crate) fn legacy_rules(
+        &self,
+        _shared: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> crate::skill_grow::ToolFileLines {
         if *self == Self::Merged {
-            return Vec::new();
+            // The part of rules for one project is not a page rule: it stays.
+            return generated.after_move();
         }
-        generated.to_vec()
+        generated.clone()
     }
 }
 

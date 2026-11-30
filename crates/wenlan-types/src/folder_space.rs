@@ -49,7 +49,25 @@ pub fn folder_space_hint(
 /// The Space of the longest `[[mapping]]` prefix in `config` that holds
 /// `cwd`. Equal-length prefixes go to the first one defined.
 pub fn mapped_space(cwd: &Path, config: &Path, home: Option<&Path>) -> Option<String> {
-    let body = std::fs::read_to_string(config).ok()?;
+    mappings(config, home)
+        .into_iter()
+        // `.rev()` makes `max_by_key` below (which returns the LAST maximum)
+        // return the FIRST-defined mapping among equal-length prefix matches,
+        // matching the documented tie-break (plugin/skills/README.md,
+        // plugin/examples/spaces.toml) and resolve-space.sh's strict `>` check.
+        .rev()
+        .filter(|(expanded, _)| cwd.starts_with(expanded))
+        .max_by_key(|(expanded, _)| expanded.as_os_str().len())
+        .map(|(_, space)| space)
+}
+
+/// Every `[[mapping]]` of `config` as its folder (with `~` expanded against
+/// `home`) and Space, in the order defined. A prefix that needs a `home` that
+/// is not known is left out.
+pub fn mappings(config: &Path, home: Option<&Path>) -> Vec<(PathBuf, String)> {
+    let Ok(body) = std::fs::read_to_string(config) else {
+        return Vec::new();
+    };
     let mut mappings: Vec<(String, String)> = Vec::new();
     let mut prefix: Option<String> = None;
     let mut space: Option<String> = None;
@@ -73,11 +91,6 @@ pub fn mapped_space(cwd: &Path, config: &Path, home: Option<&Path>) -> Option<St
 
     mappings
         .into_iter()
-        // `.rev()` makes `max_by_key` below (which returns the LAST maximum)
-        // return the FIRST-defined mapping among equal-length prefix matches,
-        // matching the documented tie-break (plugin/skills/README.md,
-        // plugin/examples/spaces.toml) and resolve-space.sh's strict `>` check.
-        .rev()
         .filter_map(|(prefix, space)| {
             let expanded = if prefix == "~" {
                 home.map(Path::to_path_buf)
@@ -86,11 +99,9 @@ pub fn mapped_space(cwd: &Path, config: &Path, home: Option<&Path>) -> Option<St
             } else {
                 Some(PathBuf::from(prefix))
             }?;
-            cwd.starts_with(&expanded)
-                .then_some((expanded.as_os_str().len(), space))
+            Some((expanded, space))
         })
-        .max_by_key(|(length, _)| *length)
-        .map(|(_, space)| space)
+        .collect()
 }
 
 fn parse_toml_string(line: &str, key: &str) -> Option<String> {
