@@ -257,6 +257,27 @@ fn show_layer_text(
     })
 }
 
+/// The person's rules, or the plan itself, changed after the preview: this
+/// plan can never apply as shown.
+#[derive(Debug)]
+struct PlanOutOfDate(&'static str);
+
+const PAGE_CHANGED_AFTER_PREVIEW: &str =
+    "A page changed after the preview. Propose the change again.";
+
+impl std::fmt::Display for PlanOutOfDate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for PlanOutOfDate {}
+
+/// What a plan's yes is bound to: the person's rules and the files the plan
+/// writes. It leaves out the lines Wenlan generates and the bytes of each
+/// write, which a background sync rewrites (a new Space rule, a folder
+/// mapping) without touching anything the person was shown. The apply re-reads
+/// the files and refuses when what the person was shown changed.
 #[derive(Serialize)]
 struct PlanBinding<'a> {
     shared: &'a str,
@@ -266,7 +287,6 @@ struct PlanBinding<'a> {
     read_when_needed: &'a BTreeMap<String, ReadWhenNeeded>,
     codex_sync_replaced: bool,
     claude_imported_rules: &'a Option<BTreeSet<String>>,
-    generated: &'a [String],
     page_rules: PageRulesState,
     pages: Option<&'a PagePlan>,
     origins: &'a [PersonalRuleLayerOrigins],
@@ -274,7 +294,7 @@ struct PlanBinding<'a> {
     authored: &'a BTreeMap<PathBuf, restore_rules::AuthoredRules>,
     changes: &'a [wenlan_types::personal_rules::PersonalRulePlanChange],
     proposer: &'a Option<String>,
-    operations: &'a [Pending],
+    writes: Vec<&'a Path>,
     blocked: &'a [String],
     unmanaged: &'a [String],
 }
@@ -332,7 +352,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         edits: &[PersonalRuleEdit],
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -353,7 +373,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         request: PlanEdits<'_>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -499,9 +519,10 @@ impl Setup {
             else {
                 continue;
             };
-            let before = current_master.rule_text(target, &[], &self.home)?;
+            let before =
+                current_master.rule_text(target, crate::skill_grow::AUTHORED_ONLY, &self.home)?;
             let after = next_master
-                .rule_text(target, &[], &self.home)
+                .rule_text(target, crate::skill_grow::AUTHORED_ONLY, &self.home)
                 .map_err(|error| {
                     card_or_kept_line_conflict(&waiting_cards, &current_master, target, &error)
                         .unwrap_or(error)
@@ -688,7 +709,6 @@ impl Setup {
             read_when_needed: &manifest.master.read_when_needed,
             codex_sync_replaced: manifest.master.codex_sync_replaced,
             claude_imported_rules: &manifest.master.claude_imported_rules,
-            generated,
             page_rules: manifest.page_rules,
             pages: request.pages,
             origins: &manifest.personal_rule_origins,
@@ -696,7 +716,10 @@ impl Setup {
             authored: &manifest.authored_rules,
             changes: &changes,
             proposer: &proposer,
-            operations: &operations,
+            writes: operations
+                .iter()
+                .map(|operation| operation.path.as_path())
+                .collect(),
             blocked: &blocked,
             unmanaged: &unmanaged,
         };
@@ -855,7 +878,7 @@ pub(super) fn web_rule_plan(
     base: WebRuleBase<'_>,
     text: String,
     proposer: String,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRulePlan> {
     let _lock = setup.lock()?;
@@ -1003,10 +1026,10 @@ pub(super) async fn apply(
         }
         Some(PagePlan::Change { snapshot, .. }) => {
             if !crate::skill_grow::page_rules::revisions_match(&state, &snapshot.revisions).await? {
-                find_plan(&setup, &request.plan_id, true).map_err(server_error)?;
-                return Err(ServerError::Conflict(
-                    "A page changed after the preview. Propose the change again.".into(),
-                ));
+                // This plan can never apply as shown, so it leaves too.
+                let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
+                let _ = setup.settle_plan::<()>(&request.plan_id, true, Err(changed.into()));
+                return Err(ServerError::Conflict(PAGE_CHANGED_AFTER_PREVIEW.into()));
             }
             None
         }
@@ -1038,7 +1061,7 @@ pub(super) fn apply_and_settle(
     setup: &Setup,
     plan_id: &str,
     expected: Option<&PersonalRulePlan>,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     merge: Option<PageRuleSnapshot>,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRuleVersion> {
@@ -1191,7 +1214,7 @@ impl Setup {
         &self,
         manifest: &Manifest,
         pages: &PagePlan,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         proposer: Option<String>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Prepared> {
@@ -1243,7 +1266,7 @@ impl Setup {
     }
 }
 
-pub(super) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>> {
+pub(crate) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (plans, _) = load_plans(setup)?;
     Ok(plans.values().map(|plan| plan.response.clone()).collect())
@@ -1254,7 +1277,7 @@ pub(super) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>>
 /// never holds a rule the tools are not told while the person decides.
 pub(crate) async fn propose_shared_line(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     line: String,
     add: bool,
 ) -> Result<String, ServerError> {
@@ -1297,7 +1320,7 @@ pub(crate) async fn propose_shared_line(
 /// The exact local-person gate is the authority for an immediate apply.
 pub(crate) async fn page_change(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
 ) -> Result<Option<String>, ServerError> {
@@ -1310,6 +1333,7 @@ pub(crate) async fn page_change(
 /// person to confirm. `proposer` is the tool the preference came from.
 pub(crate) async fn preference_change(
     headers: &HeaderMap,
+    generated: crate::skill_grow::ToolFileLines,
     mut snapshot: PageRuleSnapshot,
     from_tool: Option<String>,
 ) -> Result<Option<String>, ServerError> {
@@ -1323,12 +1347,12 @@ pub(crate) async fn preference_change(
     for rule in &mut snapshot.rules {
         rule.proposer.clone_from(&proposer);
     }
-    change_shared_lines(headers, Vec::new(), snapshot, BTreeSet::new(), proposer).await
+    change_shared_lines(headers, generated, snapshot, BTreeSet::new(), proposer).await
 }
 
 async fn change_shared_lines(
     headers: &HeaderMap,
-    generated: Vec<String>,
+    generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
     proposer: Option<String>,
@@ -1368,7 +1392,7 @@ pub(super) struct PageChange {
 impl Setup {
     fn change_page_rules(
         &self,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         change: PageChange,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<Option<String>> {
@@ -1387,8 +1411,9 @@ impl Setup {
         }
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
         if confirmed {
-            let held = find_plan(self, &plan.id, true)?;
-            self.commit_rule_plan(&held, generated, render)
+            let held = find_plan(self, &plan.id, false)?;
+            let result = self.commit_rule_plan(&held, generated, render);
+            self.settle_plan(&plan.id, false, result)
                 .context("The page was saved, but shared rules did not change")?;
             Ok(None)
         } else {
@@ -1580,7 +1605,7 @@ fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {
 fn build_plan(
     setup: &Setup,
     edits: Vec<PersonalRuleEdit>,
-    generated: &[String],
+    generated: &crate::skill_grow::ToolFileLines,
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
 ) -> Result<PersonalRulePlan> {
@@ -2392,7 +2417,7 @@ impl Setup {
     fn apply_rule_plan(
         &self,
         id: &str,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         self.apply_plan(id, None, generated, None, render)
@@ -2402,13 +2427,13 @@ impl Setup {
         &self,
         id: &str,
         expected: Option<&PersonalRulePlan>,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         current_merge: Option<PageRuleSnapshot>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let _lock = self.lock()?;
-        // A plan is consumed even when it is stale or a write is refused.
-        let mut held = find_plan(self, id, true)?;
+        // A plan leaves only once it is applied: a refusal keeps the card.
+        let mut held = find_plan(self, id, false)?;
         // Bind the yes to the plan the person was shown, not to whatever the
         // plan file holds under that id now.
         ensure!(
@@ -2420,13 +2445,34 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
-        self.commit_rule_plan(&held, generated, render)
+        let result = self.commit_rule_plan(&held, generated, render);
+        self.settle_plan(id, true, result)
+    }
+
+    /// How every plan ends: it leaves once applied, or with a refusal that
+    /// means it can never apply as shown (`PlanOutOfDate`). A waiting card
+    /// held back by a tool or a write stays for another try; a plan that was
+    /// never a waiting card (a change the person already confirmed) leaves on
+    /// any failure.
+    fn settle_plan<T>(&self, id: &str, waiting: bool, result: Result<T>) -> Result<T> {
+        match result {
+            Ok(value) => {
+                find_plan(self, id, true)?;
+                Ok(value)
+            }
+            Err(error) => {
+                if !waiting || error.downcast_ref::<PlanOutOfDate>().is_some() {
+                    find_plan(self, id, true)?;
+                }
+                Err(error)
+            }
+        }
     }
 
     fn commit_rule_plan(
         &self,
         held: &HeldPlan,
-        generated: &[String],
+        generated: &crate::skill_grow::ToolFileLines,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let root = self.home_files()?;
@@ -2450,18 +2496,23 @@ impl Setup {
             held.response.proposer.clone(),
             render,
         )?;
-        ensure!(
-            prepared.signature == held.signature,
-            "The rules or tool files changed after the preview. Propose the change again."
-        );
-        ensure!(
-            prepared.plan.changes == held.response.changes
-                && prepared.plan.proposer == held.response.proposer
-                && prepared.plan.blocked_tools == held.response.blocked_tools
-                && prepared.plan.unmanaged_tools == held.response.unmanaged_tools
-                && prepared.plan.page_merge == held.response.page_merge,
-            "The plan changed after it was shown. Propose the change again."
-        );
+        if prepared.signature != held.signature {
+            return Err(PlanOutOfDate(
+                "The rules or tool files changed after the preview. Propose the change again.",
+            )
+            .into());
+        }
+        if prepared.plan.changes != held.response.changes
+            || prepared.plan.proposer != held.response.proposer
+            || prepared.plan.blocked_tools != held.response.blocked_tools
+            || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
+            || prepared.plan.page_merge != held.response.page_merge
+        {
+            return Err(PlanOutOfDate(
+                "The plan changed after it was shown. Propose the change again.",
+            )
+            .into());
+        }
         ensure!(
             prepared.plan.blocked_tools.is_empty(),
             "A tool needs review before these rules can be changed. Propose the change again after resolving it."

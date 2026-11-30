@@ -274,7 +274,7 @@ mod tests {
                 setup.watch_delivery(
                     root,
                     manifest,
-                    &[],
+                    &crate::skill_grow::tfl(&[]),
                     fixture_rule_renderer,
                     fixture_skill_renderer,
                 )
@@ -543,6 +543,107 @@ mod tests {
         assert_eq!(card.files, [CODEX]);
         assert!(card.diff.contains("+Edited in Codex."));
         assert_eq!(files(&f.setup.home), before);
+    }
+
+    /// UX-SKILL-38: the rules watch and a person's Sync after it keep the
+    /// part of rules for one project in the home file, once.
+    #[test]
+    fn ux_skill_38_watch_round_and_sync_keep_the_space_part() {
+        const RULE: &str = "Run the release checklist before tagging a version.";
+        let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
+            "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
+        ))];
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.sync_generated(&generated);
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        let mut watch = RulesWatch::default();
+        for _ in 0..2 {
+            watch
+                .round(
+                    true,
+                    &f.setup.data,
+                    || Ok(f.setup.home.clone()),
+                    |setup, root, manifest| {
+                        setup.watch_delivery(
+                            root,
+                            manifest,
+                            &crate::skill_grow::tfl(&generated),
+                            fixture_rule_renderer,
+                            fixture_skill_renderer,
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        }
+        assert!(f.sync_generated(&generated).blocked.is_empty());
+        let text = f.text(CODEX);
+        assert_eq!(text.matches(RULE).count(), 1, "{text}");
+        assert_eq!(
+            text.matches("## Rules for one project").count(),
+            1,
+            "{text}"
+        );
+    }
+
+    /// UX-SKILL-38, second review: Adopt syncs in the same request, so a
+    /// tool file it writes already carries the part of rules for one project.
+    #[test]
+    fn ux_skill_38_adopt_leaves_the_space_rule_in_the_file() {
+        const RULE: &str = "Run the release checklist before tagging a version.";
+        let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
+            "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
+        ))];
+        let f = Fixture::new();
+        let report = f
+            .setup
+            .adopt_then_sync(
+                true,
+                || Ok(f.adopt_from_plan()),
+                || Ok(f.sync_generated(&generated)),
+            )
+            .unwrap();
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        assert_eq!(
+            report
+                .written
+                .iter()
+                .filter(|path| path.ends_with("AGENTS.md"))
+                .count(),
+            report
+                .written
+                .iter()
+                .filter(|path| path.ends_with("AGENTS.md"))
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            "a file written twice is listed once: {report:?}"
+        );
+    }
+
+    /// Bring in that committed reports success even when the sync after it
+    /// fails; the sync problem is a note the person sees.
+    #[test]
+    fn adopt_reports_success_when_the_sync_after_it_fails() {
+        let f = Fixture::new();
+        let report = f
+            .setup
+            .adopt_then_sync(
+                true,
+                || Ok(f.adopt_from_plan()),
+                || Err(anyhow::anyhow!("the tool folder is busy")),
+            )
+            .expect("Bring in committed");
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+        assert_eq!(
+            report.blocked_codes,
+            vec![wenlan_types::rulesync::RulesSetupNotice::from(
+                wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending
+            )],
+            "{report:?}"
+        );
+        assert!(report.blocked[0].contains("brought in"), "{report:?}");
     }
 
     #[test]

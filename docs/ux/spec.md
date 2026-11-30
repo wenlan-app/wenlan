@@ -617,14 +617,20 @@ and wait for evidence that people need them.
 
 - **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
   no Space, its receipt says in one line that the preference reaches other AI
-  tools only after the person says yes, and names the step: in a terminal
-  `wenlan memories confirm <id>`, then `wenlan rules review` and
-  `wenlan rules shared apply <plan id>`; the Wenlan app is named only as
-  another way, never as required. The refusal an AI tool gets from
-  `confirm_memory` and the hint under `wenlan memories pending` say the same.
-  Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how` and
-  `confirm_memory_of_a_preference_names_the_terminal_step`.
-  原文：UX 稽核 2026-11（judge-top10 第 1 項）。
+  tools only after the person says yes, and names where they say it: on the
+  preference's card in the Wenlan app, which always works. Once their rules
+  live in Wenlan a terminal also works (`wenlan memories confirm <id>` shows a
+  rule plan, then `wenlan rules shared apply <plan id>`), and the receipt says
+  so with that condition; it never offers a command that would be refused. An
+  AI tool can never confirm for the person: the refusal it gets from
+  `confirm_memory` reaches the tool and the terminal in plain words and names
+  the app card. A preference saved with no Space counts as the person's
+  whether it is stored with no Space or in the unfiled one.
+  Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
+  `confirm_memory_of_a_preference_names_the_terminal_step`,
+  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason` and
+  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`.
+  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。
 
 - **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
   search asks whether other Spaces hold something. If so, the reply says only
@@ -651,10 +657,15 @@ and wait for evidence that people need them.
   reads them once (one try each, a few seconds at most) and lists them first in its
   instructions, as of that start, with each rule and the whole list capped;
   the instructions also say to call read_space_rules before the first task
-  for the current list. Each rule stays on one line. Team and read-only
-  connections get none. Test
-  `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`.
+  for the current list. Each rule stays on one line and is shown whole or
+  left out and counted, never cut. Team and read-only
+  connections get none. A running daemon with a large library still gets
+  its rules in. Tests
+  `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`,
+  `startup_rules_wait_for_a_slow_daemon`,
+  `ux_chat_11_first_line_never_shows_part_of_a_rule`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
+  2026-11-29 實機：真實資料副本上規則讀取要半秒多，原本一秒上限約每八次漏掉一次，放寬到五秒。
 - **UX-CHAT-12** `shipped` Every MCP connection advertises resources and the MCP
   Apps UI extension (`io.modelcontextprotocol/ui` with mime type
   `text/html;profile=mcp-app`) in its server capabilities. Test
@@ -2437,6 +2448,39 @@ and wait for evidence that people need them.
   `ux_skill_36_web_suggestion_without_a_verified_app_sends_nothing`, and the
   relay tests for a whole-library write grant.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：Qi-Xuan 對「完整的 Muse 同步迴圈」回答「yes」：Wenlan → Muse 讀取 → Muse 修改 → Wenlan app 出現建議卡 → 本人核准 → 每個工具都拿到 → Muse 再讀取；建議等待時不覆寫任何東西。設計審查（2026-11-29）加上：建議不過期；只有本人明確拒絕同一份內容時 Muse 才覆寫；卡片名稱來自連線身分；完整差異與會送到幾個工具；只收 SKILL.md；每日排程只讀取，說「sync Wenlan now」才送建議。
+- **UX-SKILL-38** `shipped` A Space's own rules (rules only) reach a tool that
+  never asks Wenlan. The first line of Wenlan's connection instructions names
+  the rules, this project's own first, because some tools keep only that line.
+  They also reach each AI tool's own always-read file of UX-SKILL-8, in
+  Wenlan's part under "Rules for one project". The part says to follow at most
+  one project's rules, picked the way Wenlan picks a Space for a working
+  folder: the longest folder the person mapped to a Space wins, and only with
+  no mapped folder around it does the Git repository's folder name pick the
+  project. It names folders, never ids. Rules of a Space shared with other
+  people never go there (they reach a checkout only as UX-SKILL-9 says).
+  Saving, removing or stopping a rule changes the part at the next sync, and
+  every writer of a tool's file (the background check, Sync, Review, Share)
+  writes the same part, so none of them strips it. A rule is written whole or
+  not at all: past 30 rules for one project or 60 in all, the part says how
+  many more there are and that read_space_rules has them; the first line of
+  the instructions likewise leaves out a rule that does not fit and counts it.
+  When a tool's limit is too small, this part is left out first. Wenlan's
+  delivery list counts the rules actually written (`space_rule_count`).
+  Tests `ux_skill_38_first_line_of_the_instructions_carries_the_project_rules`,
+  `ux_skill_38_a_space_rule_reaches_codex_home_file_scoped_to_its_repository`,
+  `ux_skill_38_a_home_with_no_tool_folder_gets_nothing`,
+  `ux_skill_38_a_team_shared_space_stays_out_of_home_files`,
+  `ux_skill_38_mapped_folders_pick_the_project_like_wenlan_does`,
+  `ux_skill_38_the_folder_condition_follows_wenlans_own_pick`,
+  `ux_skill_38_rules_over_the_caps_are_counted_not_dropped`,
+  `ux_skill_38_every_tool_file_writer_gets_the_space_part`,
+  `ux_skill_38_watch_round_and_sync_keep_the_space_part`,
+  `ux_skill_38_a_tool_limit_drops_the_space_part_before_every_space_rules`,
+  `ux_skill_38_removing_the_rule_takes_it_out_of_the_file`,
+  `ux_skill_38_delivery_counts_space_rules`,
+  `ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move`,
+  `ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost`, and
+  `ux_skill_38_space_part_is_plain_text`.
 
 ## From the terminal
 

@@ -115,7 +115,7 @@ fn preview_page_move(
         .prepare_page_plan(
             &manifest,
             &pages,
-            generated,
+            &crate::skill_grow::ToolFileLines::from_lines(generated.to_vec()),
             Some(PAGES_PROPOSER.into()),
             &fixture_rule_renderer,
         )
@@ -175,7 +175,7 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
         .apply_plan(
             &plan.id,
             None,
-            &generated,
+            &crate::skill_grow::tfl(&generated),
             Some(snapshot),
             &fixture_rule_renderer,
         )
@@ -270,7 +270,11 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
     };
     let pending = fixture
         .setup
-        .change_page_rules(&[], change(false), &fixture_rule_renderer)
+        .change_page_rules(
+            &crate::skill_grow::tfl(&[]),
+            change(false),
+            &fixture_rule_renderer,
+        )
         .unwrap();
     assert!(pending.is_some());
     assert!(!fixture
@@ -283,7 +287,11 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
         .contains(later));
     assert!(fixture
         .setup
-        .change_page_rules(&[], change(true), &fixture_rule_renderer)
+        .change_page_rules(
+            &crate::skill_grow::tfl(&[]),
+            change(true),
+            &fixture_rule_renderer
+        )
         .unwrap()
         .is_none());
     each_once(&[
@@ -334,10 +342,13 @@ fn personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery() {
     let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
     let mut changed = snapshot.clone();
     changed.revisions.insert("page".into(), 2);
-    let result =
-        fixture
-            .setup
-            .apply_plan(&plan.id, None, &[], Some(changed), &fixture_rule_renderer);
+    let result = fixture.setup.apply_plan(
+        &plan.id,
+        None,
+        &crate::skill_grow::tfl(&[]),
+        Some(changed),
+        &fixture_rule_renderer,
+    );
     assert!(result
         .unwrap_err()
         .to_string()
@@ -370,7 +381,13 @@ fn personal_rules_page_merge_recovers_only_the_uncommitted_archive() {
     let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
     let version = fixture
         .setup
-        .apply_plan(&plan.id, None, &[], Some(snapshot), &fixture_rule_renderer)
+        .apply_plan(
+            &plan.id,
+            None,
+            &crate::skill_grow::tfl(&[]),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
         .unwrap();
     let committed = fixture.setup.load().unwrap().unwrap();
     let files = committed
@@ -429,7 +446,7 @@ fn confirmed_preference_from_a_tool_keeps_rules_readable() {
     fixture
         .setup
         .change_page_rules(
-            &[],
+            &crate::skill_grow::tfl(&[]),
             PageChange {
                 snapshot: PageRuleSnapshot {
                     rules: vec![preference],
@@ -487,7 +504,7 @@ fn personal_rules_empty_page_migration_works_with_one_or_no_tool() {
         fixture
             .setup
             .change_page_rules(
-                &[],
+                &crate::skill_grow::tfl(&[]),
                 PageChange {
                     snapshot,
                     remove: BTreeSet::new(),
@@ -672,7 +689,7 @@ fn a_rule_change_touching_the_line_an_open_card_edited_names_the_card() {
                     .replace("One rule.", "A different rule."),
                 remove: false,
             }],
-            &[],
+            &crate::skill_grow::tfl(&[]),
             None,
             &fixture_rule_renderer,
         )
@@ -746,7 +763,7 @@ fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
                     .replace("One rule.", "A different rule."),
                 remove: false,
             }],
-            &[],
+            &crate::skill_grow::tfl(&[]),
             None,
             &fixture_rule_renderer,
         )
@@ -770,7 +787,7 @@ fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
                 text: "A Codex-only rule.\n".into(),
                 remove: false,
             }],
-            &[],
+            &crate::skill_grow::tfl(&[]),
             None,
             &fixture_rule_renderer,
         )
@@ -932,7 +949,13 @@ fn personal_rule_plan_refuses_an_ambiguous_duplicate_donor_deletion() {
     }];
     let error = fixture
         .setup
-        .prepare_rule_plan(&before, &edits, &[], None, &fixture_rule_renderer)
+        .prepare_rule_plan(
+            &before,
+            &edits,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .err()
         .expect("a duplicate donor cannot be identified safely");
     assert!(error.to_string().contains("unclear origin"), "{error:#}");
@@ -980,7 +1003,7 @@ fn personal_rule_plan_removes_a_previously_shared_donor_addition() {
             &preview.token,
             super::super::share::KeyAnswer::No,
             Some(&[]),
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             (fixture_rule_renderer, fixture_skill_renderer),
         )
@@ -1012,7 +1035,7 @@ fn share_fixture_rules(fixture: &Fixture) {
             &preview.token,
             super::super::share::KeyAnswer::No,
             Some(&[]),
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             (fixture_rule_renderer, fixture_skill_renderer),
         )
@@ -1108,7 +1131,13 @@ fn personal_rule_plan_refuses_an_ambiguous_move_to_another_tool() {
     ];
     let error = fixture
         .setup
-        .prepare_rule_plan(&before, &edits, &[], None, &fixture_rule_renderer)
+        .prepare_rule_plan(
+            &before,
+            &edits,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .err()
         .expect("a cross-tool donor move needs an unambiguous origin");
     assert!(error.to_string().contains("origin"), "{error:#}");
@@ -1145,7 +1174,13 @@ fn shared_donor_removal_refuses_an_indistinguishable_existing_overlay_copy() {
     }];
     let error = fixture
         .setup
-        .prepare_rule_plan(&before, &edit, &[], None, &fixture_rule_renderer)
+        .prepare_rule_plan(
+            &before,
+            &edit,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .err()
         .expect("the surviving duplicate has an ambiguous origin");
     assert!(error.to_string().contains("origin"), "{error:#}");
@@ -1205,7 +1240,13 @@ fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
             let before = fixture.text(CODEX);
             let error = fixture
                 .setup
-                .prepare_rule_plan(&manifest, &edit, &[], None, &fixture_rule_renderer)
+                .prepare_rule_plan(
+                    &manifest,
+                    &edit,
+                    &crate::skill_grow::tfl(&[]),
+                    None,
+                    &fixture_rule_renderer,
+                )
                 .err()
                 .expect("an unverified legacy donor must be refused");
             assert!(error.to_string().contains("older saved rule"), "{error:#}");
@@ -1261,7 +1302,13 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
     }];
     let error = fixture
         .setup
-        .prepare_rule_plan(&stale, &edit, &[], None, &fixture_rule_renderer)
+        .prepare_rule_plan(
+            &stale,
+            &edit,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .err()
         .expect("a stale donor cannot be safely restored");
     assert!(error.to_string().contains("origin"), "{error:#}");
@@ -1350,6 +1397,22 @@ fn propose_with_origin(
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
 ) -> PersonalRulePlan {
+    propose_with_lines(
+        fixture,
+        edits,
+        &crate::skill_grow::tfl(&[]),
+        proposer,
+        restore,
+    )
+}
+
+fn propose_with_lines(
+    fixture: &Fixture,
+    edits: Vec<PersonalRuleEdit>,
+    generated: &crate::skill_grow::ToolFileLines,
+    proposer: Option<String>,
+    restore: Option<PersonalRuleVersion>,
+) -> PersonalRulePlan {
     let _lock = fixture.setup.lock().unwrap();
     let manifest = fixture
         .setup
@@ -1359,15 +1422,23 @@ fn propose_with_origin(
     let edits = canonical_edits(edits).unwrap();
     let prepared = fixture
         .setup
-        .prepare_rule_plan(&manifest, &edits, &[], proposer, &fixture_rule_renderer)
+        .prepare_rule_plan(
+            &manifest,
+            &edits,
+            generated,
+            proposer,
+            &fixture_rule_renderer,
+        )
         .unwrap();
     remember_plan(&fixture.setup, prepared, edits, restore, None, false).unwrap()
 }
 
 fn apply(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
-    fixture
-        .setup
-        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+    fixture.setup.apply_rule_plan(
+        &plan.id,
+        &crate::skill_grow::tfl(&[]),
+        &fixture_rule_renderer,
+    )
 }
 
 #[test]
@@ -1379,7 +1450,13 @@ fn apply_refuses_a_plan_other_than_the_one_the_person_saw() {
     shown.changes.truncate(1);
     let error = fixture
         .setup
-        .apply_plan(&plan.id, Some(&shown), &[], None, &fixture_rule_renderer)
+        .apply_plan(
+            &plan.id,
+            Some(&shown),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .unwrap_err();
     assert!(
         error.to_string().contains("not the one you reviewed"),
@@ -1387,11 +1464,19 @@ fn apply_refuses_a_plan_other_than_the_one_the_person_saw() {
     );
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert_eq!(manifest.master.shared, shared_before);
+    // Nothing was applied, so the card stays waiting.
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
 
     let plan = propose(&fixture, shared_and_claude_edits(&fixture).0);
     fixture
         .setup
-        .apply_plan(&plan.id, Some(&plan), &[], None, &fixture_rule_renderer)
+        .apply_plan(
+            &plan.id,
+            Some(&plan),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .unwrap();
 }
 
@@ -1410,7 +1495,7 @@ fn a_full_proposal_queue_does_not_stop_the_persons_own_edit() {
         .apply_plan(
             &moved.id,
             None,
-            &generated,
+            &crate::skill_grow::tfl(&generated),
             Some(snapshot),
             &fixture_rule_renderer,
         )
@@ -1420,7 +1505,7 @@ fn a_full_proposal_queue_does_not_stop_the_persons_own_edit() {
     }
     let text = "Keep the person's confirmed edit.";
     let confirmed = fixture.setup.change_page_rules(
-        &generated,
+        &crate::skill_grow::tfl(&generated),
         PageChange {
             snapshot: PageRuleSnapshot {
                 rules: vec![preference_rule(text, "mem_full", 1)],
@@ -1571,7 +1656,7 @@ fn person_confirmed_rule_share_records_one_change_with_person_confirmer() {
             &plan.token,
             super::super::share::KeyAnswer::No,
             Some(&[]),
-            &[],
+            &crate::skill_grow::tfl(&[]),
             true,
             (fixture_rule_renderer, fixture_skill_renderer),
         )
@@ -1622,7 +1707,7 @@ fn personal_rule_plan_credential_refusal_does_not_echo_the_secret() {
         fixture.setup.prepare_rule_plan(
             &manifest,
             &edits,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             Some("claude-code".into()),
             &fixture_rule_renderer,
         )
@@ -1696,7 +1781,11 @@ fn personal_plan_survives_reload_and_appears_in_review() {
         wenlan_types::rulesync::RulesReviewContent::PersonalPlan { plan: shown }
         if shown.id == plan.id && shown.proposer.as_deref() == Some("claude-code"))));
     fresh
-        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+        .apply_rule_plan(
+            &plan.id,
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+        )
         .unwrap();
 }
 
@@ -1730,6 +1819,42 @@ fn personal_plan_refuses_a_forged_displayed_diff_without_writing_rules() {
 }
 
 #[test]
+fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
+    let fixture = adopted_fixture();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let shared_after = format!("{}Added shared rule.\n", manifest.master.shared);
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: shared_after,
+            remove: false,
+        }],
+    );
+    // A Space rule or folder mapping changes only the lines Wenlan writes, and
+    // the background sync rewrites the tool files before the person answers.
+    let generated = ["Space rule added after the preview.".to_string()];
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            Some(&plan),
+            &crate::skill_grow::tfl(&generated),
+            None,
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    for file in [super::super::tests::CLAUDE, super::super::tests::CODEX] {
+        let text = fixture.text(file);
+        assert!(text.contains("Added shared rule."), "{file}: {text}");
+        assert!(text.contains(&generated[0]), "{file}: {text}");
+    }
+    assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
+}
+
+#[test]
 fn reloaded_plan_refuses_changed_shared_text() {
     let fixture = adopted_fixture();
     let (edits, _, _) = shared_and_claude_edits(&fixture);
@@ -1742,7 +1867,11 @@ fn reloaded_plan_refuses_changed_shared_text() {
     fixture.setup.save(&manifest).unwrap();
     let fresh = Setup::new(fixture.setup.home.clone(), fixture.setup.data.clone());
     let error = fresh
-        .apply_rule_plan(&plan.id, &[], &fixture_rule_renderer)
+        .apply_rule_plan(
+            &plan.id,
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+        )
         .unwrap_err()
         .to_string();
     assert!(error.contains("changed after the preview"), "{error}");
@@ -2849,7 +2978,7 @@ fn read_when_needed_failed_body_write_leaves_no_pointer_to_it() {
         .sync_locked(
             &root,
             &mut manifest,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             fixture_rule_renderer,
             fixture_skill_renderer,
         )
@@ -3004,7 +3133,7 @@ fn how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once()
         .apply_plan(
             &plan.id,
             None,
-            &generated,
+            &crate::skill_grow::tfl(&generated),
             Some(snapshot),
             &fixture_rule_renderer,
         )
@@ -3182,7 +3311,7 @@ fn heading_drop_plan(fixture: &Fixture) -> PersonalRulePlan {
         .prepare_page_plan(
             &manifest,
             &pages,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             Some(PAGES_PROPOSER.into()),
             &fixture_rule_renderer,
         )
@@ -3217,7 +3346,13 @@ fn how_i_work_old_heading_in_shared_rules_goes_only_after_its_card() {
     );
     fixture
         .setup
-        .apply_plan(&plan.id, None, &[], None, &fixture_rule_renderer)
+        .apply_plan(
+            &plan.id,
+            None,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &fixture_rule_renderer,
+        )
         .unwrap();
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert!(!manifest.master.shared.contains("How I work"));
@@ -3282,7 +3417,7 @@ fn how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line() {
                 .apply_plan(
                     &plan.id,
                     None,
-                    &generated,
+                    &crate::skill_grow::tfl(&generated),
                     Some(snapshot.clone()),
                     &fixture_rule_renderer,
                 )
@@ -3327,6 +3462,263 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
     );
 }
 
+/// UX-SKILL-38: the part of rules for one project, as the generated entry
+/// the page sync hands the writer.
+fn space_part_for_tests() -> String {
+    wenlan_core::skill_grow::space_part_entry(
+        "## Rules for one project\n\nFollow at most one group below.\n\n\
+         Project Origin:\n- Run the release checklist before tagging a version.\n",
+    )
+}
+
+#[test]
+fn ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = ["Read the decision log.".to_owned(), space_part_for_tests()];
+    fixture.sync_generated(&generated);
+    let before = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert!(before.contains("- Read the decision log.\n"), "{before}");
+    assert!(before.contains("## Rules for one project"), "{before}");
+    assert!(!before.contains("wenlan-space-part"), "{before}");
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "page", 2)],
+        ..Default::default()
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &generated);
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &crate::skill_grow::tfl(&generated),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(fixture.sync_generated(&generated).blocked.is_empty());
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    let after = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert_eq!(
+        after.matches("Read the decision log.").count(),
+        1,
+        "{after}"
+    );
+    assert_eq!(
+        after.matches("## Rules for one project").count(),
+        1,
+        "{after}"
+    );
+    assert!(after.contains("tagging a version."), "{after}");
+    assert!(!manifest.master.shared.contains("tagging a version."));
+}
+
+#[test]
+fn ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost() {
+    use super::super::tests::CODEX;
+    let fixture = adopted_fixture();
+    let generated = [space_part_for_tests()];
+    fixture.sync_generated(&generated);
+    let path = fixture.setup.home.join(CODEX);
+    let edited = std::fs::read_to_string(&path).unwrap().replace(
+        "before tagging a version.",
+        "before tagging a version, twice.",
+    );
+    std::fs::write(&path, &edited).unwrap();
+    let report = fixture.sync_generated(&generated);
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        kept.contains("tagging a version, twice."),
+        "{kept}\n{report:?}"
+    );
+    assert!(!report.proposals.is_empty(), "{report:?}");
+}
+
+/// UX-SKILL-38, second review: after the move, with a Space rule present, a
+/// tool's plan is signed over the same lines the apply reads, so the person
+/// can apply it, and both a plan and the person's own confirm leave the part
+/// of rules for one project in the tool's file. Real review finding: tool
+/// plans were built with no lines and every one was refused as changed.
+#[test]
+fn ux_skill_38_after_the_move_plans_and_confirms_keep_the_space_part() {
+    use super::super::tests::CODEX;
+    const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
+    let fixture = adopted_fixture();
+    let own = "One rule.".to_string();
+    let part = wenlan_core::skill_grow::space_part_entry(&format!(
+        "## Rules for one project\n\nProject Origin:\n- {SPACE_RULE}\n"
+    ));
+    let before = [own.clone(), part.clone()];
+    fixture.sync_generated(&before);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&own, "rule-page", 4)],
+        ..Default::default()
+    };
+    let moved = preview_page_move(&fixture, snapshot.clone(), &before);
+    fixture
+        .setup
+        .apply_plan(
+            &moved.id,
+            None,
+            &crate::skill_grow::tfl(&before),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.page_rules, PageRulesState::Merged);
+    let codex = || std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap();
+    assert_eq!(codex().matches(SPACE_RULE).count(), 1, "{}", codex());
+
+    // What the routes read after the move: only the part.
+    let after = crate::skill_grow::tfl(&[part]);
+    // The second review's failure was a plan made with other generated lines
+    // refused when applied with the part. A plan is about the person's text,
+    // so it now applies and the tool file keeps the part.
+    let earlier = propose_with_lines(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: pages::with_shared_line(&manifest.master.shared, "Write the test first."),
+            remove: false,
+        }],
+        &crate::skill_grow::ToolFileLines::nothing_generated(),
+        Some("claude-code".into()),
+        None,
+    );
+    fixture
+        .setup
+        .apply_rule_plan(&earlier.id, &after, &fixture_rule_renderer)
+        .expect("a plan made before the generated lines changed");
+    let text = codex();
+    assert!(text.contains("Write the test first."), "{text}");
+    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let text = pages::with_shared_line(&manifest.master.shared, "Use pnpm, not npm.");
+    let plan = propose_with_lines(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text,
+            remove: false,
+        }],
+        &after,
+        Some("claude-code".into()),
+        None,
+    );
+    fixture
+        .setup
+        .apply_rule_plan(&plan.id, &after, &fixture_rule_renderer)
+        .expect("a tool's plan made and applied after the move");
+    let text = codex();
+    assert!(text.contains("Use pnpm, not npm."), "{text}");
+    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
+
+    let confirmed = fixture.setup.change_page_rules(
+        &after,
+        PageChange {
+            snapshot: PageRuleSnapshot {
+                rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                ..Default::default()
+            },
+            remove: BTreeSet::new(),
+            confirmed: true,
+            proposer: None,
+        },
+        &fixture_rule_renderer,
+    );
+    assert!(confirmed.unwrap().is_none());
+    let text = codex();
+    assert!(text.contains("Keep commits small."), "{text}");
+    assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
+}
+
+/// A fixture whose page rules were already moved into Space pages.
+fn page_rules_moved_fixture() -> Fixture {
+    let fixture = adopted_fixture();
+    let generated = ["One rule.".to_string()];
+    fixture.sync_generated(&generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "rule-page", 4)],
+        ..Default::default()
+    };
+    let moved = preview_page_move(&fixture, snapshot.clone(), &generated);
+    fixture
+        .setup
+        .apply_plan(
+            &moved.id,
+            None,
+            &crate::skill_grow::tfl(&generated),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    fixture
+}
+
+#[test]
+fn a_confirmed_page_change_that_fails_leaves_no_plan_behind() {
+    use super::super::tests::CODEX;
+    let fixture = page_rules_moved_fixture();
+    fixture.write(
+        CODEX,
+        &fixture.text(CODEX).replace("One rule.", "A hand edit."),
+    );
+    for _ in 0..3 {
+        let confirmed = fixture.setup.change_page_rules(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: true,
+                proposer: None,
+            },
+            &fixture_rule_renderer,
+        );
+        let error = confirmed.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("shared rules did not change"),
+            "{error:#}"
+        );
+        let (plans, _) = load_plans(&fixture.setup).unwrap();
+        assert!(plans.is_empty(), "{:?}", plans.keys());
+    }
+}
+
+#[test]
+fn a_waiting_page_change_whose_page_changed_leaves_with_its_refusal() {
+    let fixture = page_rules_moved_fixture();
+    let id = fixture
+        .setup
+        .change_page_rules(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: false,
+                proposer: None,
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap()
+        .expect("a waiting card");
+    assert_eq!(pending_page_plans(&fixture.setup).unwrap().len(), 1);
+    let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
+    let error = fixture
+        .setup
+        .settle_plan::<()>(&id, true, Err(changed.into()))
+        .unwrap_err();
+    assert_eq!(error.to_string(), PAGE_CHANGED_AFTER_PREVIEW);
+    assert!(pending_page_plans(&fixture.setup).unwrap().is_empty());
+}
+
 fn plan_with_new_shared_rule(fixture: &Fixture) -> Result<()> {
     let manifest = fixture.setup.load().unwrap().unwrap();
     let text = format!("{}New shared.\n", manifest.master.shared);
@@ -3339,7 +3731,7 @@ fn plan_with_new_shared_rule(fixture: &Fixture) -> Result<()> {
                 text,
                 remove: false,
             }],
-            &[],
+            &crate::skill_grow::tfl(&[]),
             None,
             &fixture_rule_renderer,
         )
