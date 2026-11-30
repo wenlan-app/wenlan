@@ -89,7 +89,7 @@ mod follow;
 pub mod library;
 mod member_import;
 mod memories;
-mod merge;
+pub mod merge;
 pub mod remote;
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =

@@ -74,6 +74,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Post,"/api/rules/setup/shared-edits/decide","personal_tool_setup",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/rules/personal/show","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/rules/personal/propose","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/rules/web/suggest","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/rules/personal/overview","personal_rules",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/rules/personal/skills","held_skills",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/rules/personal/skills/read","held_skills",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),

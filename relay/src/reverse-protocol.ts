@@ -15,7 +15,10 @@ const REQUEST_HEADER_NAMES = new Set([
   'authorization',
   // Set by the relay for a write grant only; the desktop picks its MCP process by it.
   'x-wenlan-access',
+  // Set by the relay for a whole-library write grant only: the verified app name.
+  'x-wenlan-app',
 ]);
+const APP_VALUE_RE = /^[\x20-\x7e]{1,64}$/;
 const RESPONSE_HEADER_NAMES = new Set(['content-type', 'mcp-session-id', 'mcp-protocol-version']);
 
 export const limits = Object.freeze({
@@ -131,6 +134,7 @@ function validateHeaders(value: unknown, allowedNames: ReadonlySet<string>, auth
     const headerValue = exactString(input[name]);
     if (headerValue.length > limits.maxHeaderValueBytes || !HEADER_VALUE_RE.test(headerValue)) invalid();
     if (authorization && name === 'authorization' && !AUTHORIZATION_RE.test(headerValue)) invalid();
+    if (name === 'x-wenlan-app' && !APP_VALUE_RE.test(headerValue)) invalid();
     headers[name] = headerValue;
   }
   return headers;

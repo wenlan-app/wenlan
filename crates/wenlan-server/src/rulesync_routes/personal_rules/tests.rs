@@ -2166,6 +2166,64 @@ fn an_ai_proposed_rule_change_waits_in_the_app_and_keep_as_is_drops_it() {
 }
 
 #[test]
+fn ux_skill_36_a_local_ai_plan_keeps_its_day_and_is_no_web_suggestion() {
+    let fixture = adopted_fixture();
+    let shared = PersonalRuleLayer::Shared;
+    let current = show_for_setup(&fixture.setup, &shared).unwrap();
+    assert_eq!(current.last_suggestion, None);
+    let expected = format!("{:x}", Sha256::digest(current.text.as_bytes()));
+    assert_eq!(current.version, expected[..16]);
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: shared.clone(),
+            text: format!("{}Reply in the language I write in.\n", current.text),
+            remove: false,
+        }],
+    );
+    let left = plan.expires_at - chrono::Utc::now().timestamp();
+    assert!(left > 23 * 60 * 60 && left <= 24 * 60 * 60, "{left}");
+    let waiting = show_for_setup(&fixture.setup, &shared).unwrap();
+    assert_eq!(waiting.last_suggestion, None);
+    assert_eq!(waiting.version, current.version);
+    decline_and_settle(&fixture.setup, &plan.id).unwrap();
+    assert!(pending_page_plans(&fixture.setup).unwrap().is_empty());
+    assert_eq!(
+        show_for_setup(&fixture.setup, &shared)
+            .unwrap()
+            .last_suggestion,
+        None
+    );
+}
+
+#[test]
+fn ux_skill_36_propose_apply_and_version_work_with_only_codex() {
+    use super::super::tests::CODEX;
+
+    let fixture = Fixture::plain();
+    std::fs::create_dir(fixture.setup.home.join(".codex")).unwrap();
+    fixture.write(CODEX, "Check the original receipt.\n");
+    fixture.adopt_from_plan();
+    let shared = PersonalRuleLayer::Shared;
+    let before = show_for_setup(&fixture.setup, &shared).unwrap();
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: shared.clone(),
+            text: format!("{}Read the source first.\n", before.text),
+            remove: false,
+        }],
+    );
+    apply(&fixture, &plan).unwrap();
+    let after = show_for_setup(&fixture.setup, &shared).unwrap();
+    assert_eq!(after.last_suggestion, None);
+    assert_ne!(after.version, before.version);
+    assert!(after.text.contains("Read the source first."));
+    assert!(fixture.text(CODEX).contains("Read the source first."));
+    assert!(!fixture.setup.home.join(".claude").exists());
+}
+
+#[test]
 fn rules_overview_lists_shared_rules_and_each_tools_own_lines() {
     let fixture = adopted_fixture();
     let mut manifest = fixture.setup.load().unwrap().unwrap();

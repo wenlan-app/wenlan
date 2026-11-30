@@ -25,12 +25,14 @@ use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
     PersonalRuleShow, PersonalRuleShowRequest, PersonalRuleToolText, PersonalRuleVersion,
-    PersonalRuleVersionSummary, PersonalRulesOverview,
+    PersonalRuleVersionSummary, PersonalRulesOverview, WebSuggestionStatus,
 };
 
 use super::*;
 
 const PLAN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+/// A web app's suggestion waits for the person however long it takes.
+pub(super) const NEVER_EXPIRES: i64 = wenlan_types::personal_rules::PLAN_NEVER_EXPIRES;
 const MAX_PLANS: usize = 32;
 const HISTORY_DIRECTORY: &str = "rule-history";
 const TEAM_RULES_MOVED_CAUSE: &str = "team-rules-moved";
@@ -247,9 +249,11 @@ fn show_layer_text(
     }
     Ok(PersonalRuleShow {
         layer: layer.clone(),
+        version: sync_version(Sha256::new_with_prefix(text.as_bytes())),
         text,
         origins,
         affected_tools: tools.into_iter().collect(),
+        last_suggestion: None,
     })
 }
 
@@ -707,6 +711,8 @@ impl Setup {
                 unmanaged_tools: unmanaged,
                 page_merge: request.pages.and_then(PagePlan::preview),
                 removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
+                base_changed: false,
+                base_conflict: false,
             },
             operations,
             next_master,
@@ -730,7 +736,7 @@ fn provenance_change(
     }
 }
 
-fn rendering_setup() -> Result<Setup> {
+pub(super) fn rendering_setup() -> Result<Setup> {
     let setup = Setup::system()?;
     let has_rule_destinations = setup.load_if_present()?.is_some_and(|manifest| {
         manifest
@@ -744,7 +750,7 @@ fn rendering_setup() -> Result<Setup> {
     }
 }
 
-fn server_error(error: anyhow::Error) -> ServerError {
+pub(super) fn server_error(error: anyhow::Error) -> ServerError {
     if let Some(credential) =
         error.downcast_ref::<wenlan_core::rulesync_rule_plan::PersonalRuleCredential>()
     {
@@ -768,13 +774,116 @@ pub(super) async fn show(
     require_local_reader(&headers)?;
     tokio::task::spawn_blocking(move || {
         let setup = Setup::system()?;
-        let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
-        show_layer(&manifest, &setup.home, &canonical_layer(request.layer)?)
+        show_for_setup(&setup, &canonical_layer(request.layer)?)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(server_error)
+}
+
+pub(super) fn show_for_setup(setup: &Setup, layer: &PersonalRuleLayer) -> Result<PersonalRuleShow> {
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    let mut shown = show_layer(&manifest, &setup.home, layer)?;
+    // Web apps suggest only the shared rules; other layers carry none.
+    if matches!(layer, PersonalRuleLayer::Shared) {
+        shown.last_suggestion = super::web_suggestions::rules_state(setup)?;
+    }
+    Ok(shown)
+}
+
+/// The shared rules as a reader sees them now, and their `version`.
+pub(super) fn shared_rules_now(setup: &Setup) -> Result<(String, String)> {
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    let shown = show_layer(&manifest, &setup.home, &PersonalRuleLayer::Shared)?;
+    Ok((shown.text, shown.version))
+}
+
+/// The shared rules' text when their `version` was `version`, from rule
+/// history, newest first. `None` when history no longer holds that text.
+pub(super) fn shared_rules_at(setup: &Setup, version: &str) -> Result<Option<String>> {
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    for id in manifest.personal_rule_history.iter().rev() {
+        let kept = match read_version(setup, &manifest, id) {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(%error, "[rules] skipped an unreadable rule history version");
+                continue;
+            }
+        };
+        let shared = kept
+            .rules
+            .into_iter()
+            .find(|rule| matches!(rule.layer, PersonalRuleLayer::Shared));
+        if let Some(rule) = shared {
+            if sync_version(Sha256::new_with_prefix(rule.text.as_bytes())) == version {
+                return Ok(Some(rule.text));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Ids of every plan still waiting for the person.
+pub(super) fn waiting_plan_ids(setup: &Setup) -> Result<BTreeSet<String>> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    Ok(load_plans(setup)?.0.into_keys().collect())
+}
+
+/// Remove one waiting plan, if it is still there.
+pub(super) fn discard_plan(setup: &Setup, id: &str) -> Result<()> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    if plans.remove(id).is_some() {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(())
+}
+
+/// How a web app's rules edit relates to Wenlan's text today.
+pub(super) struct WebRuleBase<'a> {
+    /// The version of today's rules the edit was checked against.
+    pub(super) ours_version: &'a str,
+    pub(super) changed: bool,
+    pub(super) conflict: bool,
+}
+
+/// Stage a web app's replacement of the shared rules as a plan that waits
+/// for the person and never expires. `proposer` is the app's name.
+pub(super) fn web_rule_plan(
+    setup: &Setup,
+    base: WebRuleBase<'_>,
+    text: String,
+    proposer: String,
+    generated: &[String],
+    render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+) -> Result<PersonalRulePlan> {
+    let _lock = setup.lock()?;
+    // The text the suggestion was checked against must still be today's.
+    if shared_rules_now(setup)?.1 != base.ours_version {
+        return Err(super::web_suggestions::WebRefusal::CHANGED_MEANWHILE.into());
+    }
+    let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    let edits = vec![PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text,
+        remove: false,
+    }];
+    let mut prepared = setup.prepare_plan(
+        &manifest,
+        PlanEdits {
+            edits: &edits,
+            pages: None,
+            restore: None,
+        },
+        generated,
+        Some(proposer),
+        render,
+    )?;
+    prepared.plan.base_changed = base.changed;
+    prepared.plan.base_conflict = base.conflict;
+    prepared.plan.expires_at = NEVER_EXPIRES;
+    remember_plan(setup, prepared, edits, None, None, false)
 }
 
 pub(super) async fn overview(
@@ -907,7 +1016,8 @@ pub(super) async fn apply(
     tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
-        setup.apply_plan(
+        apply_and_settle(
+            &setup,
             &request.plan_id,
             request.expected_plan.as_ref(),
             &generated,
@@ -919,6 +1029,29 @@ pub(super) async fn apply(
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(server_error)
+}
+
+/// Apply the person's plan, then record the answer for a web app's
+/// suggestion. That runs after the setup lock is released: the suggest
+/// route takes the record lock before the setup lock.
+pub(super) fn apply_and_settle(
+    setup: &Setup,
+    plan_id: &str,
+    expected: Option<&PersonalRulePlan>,
+    generated: &[String],
+    merge: Option<PageRuleSnapshot>,
+    render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+) -> Result<PersonalRuleVersion> {
+    let version = setup.apply_plan(plan_id, expected, generated, merge, render)?;
+    super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Accepted);
+    Ok(version)
+}
+
+/// The person declined a plan that does not move page rules.
+pub(super) fn decline_and_settle(setup: &Setup, plan_id: &str) -> Result<()> {
+    find_plan(setup, plan_id, true)?;
+    super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Declined);
+    Ok(())
 }
 
 fn pages_setup() -> Result<Setup> {
@@ -1035,7 +1168,11 @@ pub(super) async fn decline_merge_pages(
         .map_err(server_error);
     }
     if !held.pages.as_ref().is_some_and(PagePlan::is_merge) {
-        find_plan(&setup, &request.plan_id, true).map_err(server_error)?;
+        let plan_id = request.plan_id;
+        tokio::task::spawn_blocking(move || decline_and_settle(&setup, &plan_id))
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))?
+            .map_err(server_error)?;
         return Ok(Json(()));
     }
     let snapshot = crate::skill_grow::page_rules::merge_snapshot(&state).await?;
@@ -1377,7 +1514,9 @@ fn remember_plan(
 ) -> Result<PersonalRulePlan> {
     let id = Uuid::new_v4();
     prepared.plan.id = id.simple().to_string();
-    prepared.plan.expires_at = chrono::Utc::now().timestamp() + PLAN_LIFETIME.as_secs() as i64;
+    if prepared.plan.expires_at != NEVER_EXPIRES {
+        prepared.plan.expires_at = chrono::Utc::now().timestamp() + PLAN_LIFETIME.as_secs() as i64;
+    }
     let response = prepared.plan;
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;

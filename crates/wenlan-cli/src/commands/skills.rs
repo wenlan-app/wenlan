@@ -1454,12 +1454,14 @@ mod tests {
                 text: Some("Show decisions.\u{1b}[2J".into()),
                 cut: false,
                 marked: 0,
+                diff: None,
             },
             SkillPreviewFile {
                 path: "images/example.png".into(),
                 text: None,
                 cut: false,
                 marked: 0,
+                diff: None,
             },
         ];
         let mut preview = String::new();
@@ -1486,6 +1488,9 @@ mod tests {
                 tool: SavedSkillTool::Cursor,
             },
             files: Vec::new(),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],
                 permissions: Vec::new(),
@@ -1703,18 +1708,21 @@ mod tests {
                     text: Some(skill_md.into()),
                     cut: false,
                     marked: 0,
+                    diff: None,
                 },
                 SkillPreviewFile {
                     path: "logo.png".into(),
                     text: None,
                     cut: false,
                     marked: 0,
+                    diff: None,
                 },
                 SkillPreviewFile {
                     path: "scripts/run.sh".into(),
                     text: Some("#!/bin/sh\necho hi".into()),
                     cut: false,
                     marked: 0,
+                    diff: None,
                 },
             ],
             runnable: vec!["scripts/run.sh".into()],

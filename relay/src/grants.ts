@@ -4,6 +4,7 @@ import { WRITE_SCOPE, type QueryGrant } from './proxy.ts';
 import type { SessionIdentity } from './sessions.ts';
 import { hashSecret } from './secrets.ts';
 import { authenticatedDeviceTransaction, deviceKey, type DeviceRecord } from './devices.ts';
+import { displayName } from './client-identity.ts';
 
 export interface GrantReceipt {
   id: string; clientId: string; subject: string; connectorId: string; space: string;
@@ -204,6 +205,24 @@ export async function authorizationGrantEnd(
       || !Number.isFinite(device.expiresAt) || device.expiresAt <= Date.now()) return null;
     const consent = await consentEnd(tx, receipt.subject, receipt.clientId, receipt.authorizationId);
     return consent === null ? null : Math.min(receipt.expiresAt, consent, device.expiresAt);
+  });
+}
+
+/** The display name of an active grant's client, from the identity its
+ * consent fixed from the validated redirect URI; null for any other grant.
+ */
+export async function grantDisplayName(
+  store: PairingStore, identity: SessionIdentity,
+  grant: Pick<QueryGrant, 'subject' | 'connectorId' | 'space' | 'generation'>,
+): Promise<string | null> {
+  const bound = await binding(identity, grant);
+  return store.transaction(async tx => {
+    const receipt = await tx.get<GrantReceipt>(bound.key);
+    if (!receipt || !receipt.active || receipt.owner !== bound.owner) return null;
+    return displayName({
+      redirectHost: typeof receipt.redirectHost === 'string' ? receipt.redirectHost : null,
+      knownClient: receipt.knownClient === true,
+    });
   });
 }
 

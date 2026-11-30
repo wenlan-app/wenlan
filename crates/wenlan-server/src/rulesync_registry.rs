@@ -12,12 +12,15 @@ use wenlan_types::{rulesync::RulesSyncReport, skill_registry::LocalSkill};
 #[path = "rulesync_skill_routes.rs"]
 mod saved_skills;
 #[cfg(test)]
-pub(crate) use saved_skills::{accept_only_tool_proposal, review_only_tool_proposal};
+pub(crate) use saved_skills::{
+    accept_only_tool_proposal, keep_for_test, review_and_settle, review_only_tool_proposal,
+};
 pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals,
-    has_pending_skill_reviews, kept_skill_sources, pending_skill_reviews, register,
-    remove_saved_source, retained_new_skill_folders, saved_skill_deliveries, ApprovedSkills,
-    ManagedSkill, SavedSkillDeliveries, SkillHome, SkillModes,
+    discard_web_skill, has_pending_skill_reviews, kept_skill_sources, pending_skill_reviews,
+    propose_web_skill, register, remove_saved_source, retained_new_skill_folders,
+    saved_skill_deliveries, skill_proposal_ids, ApprovedSkills, ManagedSkill, SavedSkillDeliveries,
+    SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
 };
 
 // The registry swaps source directories in place. A snapshot taken during
