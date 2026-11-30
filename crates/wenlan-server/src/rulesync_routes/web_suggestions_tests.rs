@@ -145,6 +145,7 @@ impl Web {
             None,
             &crate::skill_grow::tfl(&[]),
             None,
+            None,
             &fixture_rule_renderer,
         )
         .unwrap();
@@ -240,6 +241,7 @@ fn ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_a
         &plan.id,
         None,
         &crate::skill_grow::tfl(&[]),
+        None,
         None,
         &fixture_rule_renderer,
     )
@@ -375,6 +377,7 @@ fn ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines()
         &plan.id,
         None,
         &crate::skill_grow::tfl(&[]),
+        None,
         None,
         &fixture_rule_renderer,
     )

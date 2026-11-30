@@ -724,7 +724,7 @@ pub(super) async fn serve_and_drain(
     // finishes its currently awaited item without starting another. A hard
     // deadline remains necessary because Tokio cannot cancel arbitrary
     // spawn_blocking work during runtime drop.
-    let server = axum::serve(listener, app.into_make_service())
+    let server = axum::serve(listener, app.into_make_service_with_peer())
         .with_graceful_shutdown(lifecycle::wait_for_shutdown(shutdown.subscribe()))
         .into_future();
     tokio::pin!(server);

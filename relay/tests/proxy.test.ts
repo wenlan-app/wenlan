@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { APP_HEADER, forwardQuery, grantAppName, isWriteGrant, isWriteToolCall, OWNER_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
+import { APP_HEADER, forwardQuery, grantAppName, isWriteGrant, isWriteToolCall, OWNER_ANSWER_TOOLS, OWNER_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
 
 const QUERY = ['brief', 'recall', 'get_page_sources', 'read_space_rules'];
 const publicOrigin = 'https://relay.example';
@@ -403,8 +403,45 @@ test('relay tool lists match the MCP server profiles', () => {
     return [...body.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).sort();
   };
   assert.deepEqual([...QUERY_TOOLS].sort(), list('QUERY_ONLY_TOOL_NAMES'));
-  assert.deepEqual([...QUERY_TOOLS, ...WEB_WRITE_TOOLS, ...OWNER_TOOLS].sort(), list('WEB_WRITE_TOOL_NAMES'));
-  assert.deepEqual([...OWNER_TOOLS].sort(), list('OWNER_ONLY_WEB_TOOL_NAMES'));
+  assert.deepEqual([...QUERY_TOOLS, ...WEB_WRITE_TOOLS, ...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('WEB_WRITE_TOOL_NAMES'));
+  assert.deepEqual([...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('OWNER_ONLY_WEB_TOOL_NAMES'));
+});
+
+// UX-CHAT-10: the person answers a waiting rule change in ChatGPT. The relay
+// lets exactly the two answer tools through, for the owner's whole-library
+// write grant, and passes the card button's tag on unchanged; the MCP server
+// decides whether the yes counts.
+test('the rule answer tools pass only for a whole-library write grant, with the button tag intact', async () => {
+  assert.deepEqual([...OWNER_ANSWER_TOOLS].sort(), ['answer_rule_plan', 'ask_to_sync_rules']);
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  const tagged = (name: string, meta?: object) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer PRIVATE_OAUTH',
+      'mcp-session-id': 'session-1', 'mcp-protocol-version': '2025-03-26' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: name === 'answer_rule_plan' ? { plan_id: 'p', fingerprint: 'f' } : {}, ...(meta ? { _meta: meta } : {}) } }),
+  });
+  const statusOf = async (as: QueryGrant, selected: ConnectorRoute, name: string, meta?: object) => {
+    const state = setup(selected);
+    const response = await forwardQuery(tagged(name, meta), as, state.options);
+    return { status: response.status, forwarded: state.calls.length, calls: state.calls };
+  };
+  for (const name of OWNER_ANSWER_TOOLS) {
+    const allowed = await statusOf(wholeWrite, wholeRoute, name, { 'openai/action_name': name });
+    assert.deepEqual([allowed.status, allowed.forwarded], [200, 1], name);
+    // The button's tag reaches the MCP server exactly as the host sent it.
+    const sent = JSON.parse(new TextDecoder().decode(allowed.calls[0].init.body as Uint8Array));
+    assert.deepEqual(sent.params._meta, { 'openai/action_name': name });
+    // A query-only grant, or a grant limited to one Space, never answers.
+    assert.deepEqual((({ status, forwarded }) => ({ status, forwarded }))(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name)), { status: 403, forwarded: 0 });
+    assert.deepEqual((({ status, forwarded }) => ({ status, forwarded }))(await statusOf({ ...grant, scopes: ['wenlan:query', 'wenlan:write'] }, route, name)), { status: 403, forwarded: 0 });
+  }
+  // Only these two: applying a plan stays on the person's computer.
+  for (const name of ['apply_rule_plan', 'answer_rule_plans']) {
+    const denied = await statusOf(wholeWrite, wholeRoute, name, { 'openai/action_name': name });
+    assert.deepEqual([denied.status, denied.forwarded], [403, 0], name);
+  }
+  assert.equal(isWriteToolCall(new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'answer_rule_plan', arguments: {} } }))), true);
 });
 
 test('personal rules are read and suggested only through a whole-library write grant', async () => {

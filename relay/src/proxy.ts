@@ -83,6 +83,13 @@ export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read
 export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
 /** Read and suggest changes to the owner's own rules and skills, only for a whole-library write grant. */
 export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill']);
+/** The owner's answer to a waiting rule change, only for a whole-library write
+ * grant. `ask_to_sync_rules` puts the question in front of the person;
+ * `answer_rule_plan` is the card's button. The MCP server counts a yes only
+ * from the host's own prompt or the button's tagged call, so the relay passes
+ * the call through unchanged.
+ */
+export const OWNER_ANSWER_TOOLS = new Set(['ask_to_sync_rules', 'answer_rule_plan']);
 const REQUEST_HEADERS = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const MAX_BODY_BYTES = 64 * 1024;
@@ -410,7 +417,7 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
     // holds no library data, and the result data comes with the tool call.
     if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
-    const owner = write && space === WHOLE_LIBRARY_SPACE && OWNER_TOOLS.has(name);
+    const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
     if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
     const args = rpc.params.arguments ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args)) return false;

@@ -21,7 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 async-trait = { workspace = true }
-rmcp = { version = "~2.1", features = ["server", "transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "~2.1", features = ["server", "transport-io", "transport-streamable-http-server", "elicitation"] }
 # rmcp permits newer compatible rmcp-macros releases, so an unlocked `cargo install`
 # resolves the newest macros crate, whose `#[tool]` expansion calls helpers the
 # pinned rmcp does not have (`schema_for_input`, first-run gauntlet finding F3).

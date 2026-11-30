@@ -377,16 +377,19 @@ fn manifest_counts_match_the_spec() {
     // Listing and reading the person's held skills brings it to 445.
     // A web app's rule and skill suggestions bring it to 446.
     // Where the owner sent a personal page on its team brings it to 447.
+    // The AI tool's list of waiting page-move offers and its relayed answer
+    // (UX-CHAT-17) bring it to 449.
     assert_eq!(
         HTTP_READERS.len(),
-        447,
+        449,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
     // with `add_rule` and `remove_rule`, 64 with `save_skill`, and 65 with
     // the canonical `handoff` Brief writer, 67 with personal rule read and propose,
-    // and 68 with `read_skill`.
-    assert_eq!(MCP_READERS.len(), 68, "#[tool( declarations");
+    // and 68 with `read_skill`; 70 with `ask_to_sync_rules` and the card's
+    // `answer_rule_plan`.
+    assert_eq!(MCP_READERS.len(), 70, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.
@@ -394,7 +397,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        459, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent
+        461, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: AI-tool waiting offers and answer
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -402,7 +405,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        442, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent
+        444, // +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: AI-tool waiting offers and answer
         "main builder entries"
     );
     assert_eq!(
@@ -614,7 +617,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        437 // The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent.
+        439 // The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 AI-tool waiting offers and answer.
     );
 }
 

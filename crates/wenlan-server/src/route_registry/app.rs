@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use axum::body::Body;
+use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use axum::http::Request;
 use axum::response::Response;
 use axum::routing::IntoMakeService;
@@ -67,6 +68,15 @@ impl AppRouter {
 
     pub fn into_make_service(self) -> IntoMakeService<Router> {
         self.inner.into_make_service()
+    }
+
+    /// The daemon's service, with each connection's peer address available
+    /// to the routes that must know it came from this computer.
+    pub fn into_make_service_with_peer(
+        self,
+    ) -> IntoMakeServiceWithConnectInfo<Router, std::net::SocketAddr> {
+        self.inner
+            .into_make_service_with_connect_info::<std::net::SocketAddr>()
     }
 }
 
