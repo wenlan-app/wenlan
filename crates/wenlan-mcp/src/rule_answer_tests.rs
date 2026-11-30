@@ -261,6 +261,77 @@ async fn ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer()
     daemon.verify().await;
 }
 
+/// The owner's whole-library web connection, as Wenlan starts it for the
+/// relay (`--tool-profile web-write`).
+fn web_owner(uri: String) -> crate::tools::WenlanMcpServer {
+    crate::updated_tool_tests::disable_autostart();
+    crate::tools::WenlanMcpServer::new(
+        crate::client::WenlanClient::new(uri),
+        crate::tools::TransportMode::Http,
+        "web-ai".into(),
+        None,
+    )
+    .with_tool_profile(crate::tools::ToolProfile::WebWrite)
+}
+
+/// Over the web the host's prompt is never sent, even when the host offers
+/// one: the relay forwards no answer to it. The person gets the card and the
+/// words to answer in Wenlan, as with a host that has no prompt. A tool on
+/// this computer with the same prompt still gets it.
+#[tokio::test]
+async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_sent() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let daemon = daemon_with_waiting_plan().await;
+    expect_answer(&daemon, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        web_owner(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut asked = Vec::new();
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |request| {
+                asked.push(request["method"].clone());
+                Some(json!({"action": "accept"}))
+            },
+        )
+        .await;
+    assert!(asked.is_empty(), "no request may reach the host: {asked:?}");
+    assert!(!is_error(&reply), "{reply}");
+    assert_eq!(
+        text_of(&reply),
+        "Send your 3 rules to Claude Code and Codex and keep them in sync? \
+         Only you can answer this. Please answer it in Wenlan."
+    );
+    let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
+    assert_eq!(
+        card["question"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?"
+    );
+    assert_eq!(card["answer_tool"], CARD_ANSWER_TOOL_NAME);
+    assert_eq!(card["plan_id"], PLAN_ID);
+    assert_eq!(card["fingerprint"], FINGERPRINT);
+    daemon.verify().await;
+
+    // The same host on this computer is asked through its own prompt.
+    let local = daemon_with_waiting_plan().await;
+    expect_answer(&local, 1).await;
+    let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
+    assert_eq!(
+        text_of(&reply),
+        "Turned on. Your rules now go to your tools and stay in sync."
+    );
+    assert_eq!(
+        shown["message"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+    );
+    local.verify().await;
+}
+
 #[tokio::test]
 async fn ux_chat_17_nothing_waiting_says_so() {
     let daemon = MockServer::start().await;

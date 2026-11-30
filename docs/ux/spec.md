@@ -712,26 +712,37 @@ and wait for evidence that people need them.
   person's pages to their AI tools and keep them in sync, and the offer waits
   for their yes, they can answer inside the AI tool. The AI tool asks "Send
   your N rules to Claude Code and Codex and keep them in sync?" with "Only
-  you can answer this." in the AI tool's own question box when it has one,
-  and on the Wenlan card with "Turn on" and "Not now" in ChatGPT. Only a yes
-  in that box or a press of "Turn on" counts; the model asking on its own is
-  refused, and "Not now", a closed box or no answer leaves the offer waiting
-  and says so. Elsewhere the AI tool tells the person to answer in Wenlan.
+  you can answer this." In an AI tool on this computer that has its own
+  question box, the question comes up there. Over the web, it comes up on
+  the Wenlan card with "Turn on" and "Not now" in ChatGPT, and any other AI
+  tool on the web tells the person to answer in Wenlan, even when it has a
+  question box. Only a yes in that box or a press of "Turn on" counts; the
+  model asking on its own is refused, and "Not now", a closed box or no
+  answer leaves the offer waiting and says so. Elsewhere the AI tool tells
+  the person to answer in Wenlan.
   A yes given this way shows in history as "answered in the AI tool". This
   is safe because the answer is only relayed by Wenlan's own connection on
   this computer, for that one offer as it was shown, once, and the offer can
-  only send the person's own rules from their own pages. Tests
+  only send the person's own rules from their own pages. From the web, a
+  press of "Turn on" counts only through a connection made from ChatGPT:
+  anyone could label a call as that button, but only ChatGPT holds the
+  access of a connection made from ChatGPT, so every other connection is
+  refused it. One risk stays: a program on this computer running as the
+  same person can still say yes for them. Tests
   `ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused`,
   `ux_chat_17_a_card_call_naming_another_action_is_refused`,
   `ux_chat_17_the_card_button_call_turns_it_on`,
   `ux_chat_17_the_host_prompt_accept_turns_it_on`,
   `ux_chat_17_declining_or_cancelling_the_host_prompt_leaves_it_waiting`,
   `ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer`,
+  `ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_sent`,
   `ux_chat_17_copy_has_no_ids_paths_json_or_host_talk`,
   `ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card`,
   the daemon's `ux_chat_17_*` route tests and the relay's
   `relay/tests/proxy.test.ts` ("the rule answer tools pass only for a
-  whole-library write grant").
+  whole-library write grant", "ux_chat_17 the card button call passes only
+  for a ChatGPT connection"), `relay/tests/grants.test.ts` and
+  `relay/tests/client-identity.test.ts` (`ux_chat_17_*`).
   原文：Qi-Xuan 2026-11-29（card B: answer in the AI tool）。
 
 ## The big map

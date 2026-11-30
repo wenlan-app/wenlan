@@ -7,6 +7,14 @@
 //! [`plan_answer_source`] is the one place that decides it; both tools that
 //! relay a yes (`ask_to_sync_rules` and the card-only `answer_rule_plan`)
 //! call it before they reach the daemon.
+//!
+//! Any caller can write the button's tag, so it proves the button only when
+//! the caller is a host that sets it itself. From the web that is ChatGPT
+//! alone: the relay forwards `answer_rule_plan` only for a connection
+//! recorded as ChatGPT and refuses it for every other client
+//! (`relay/src/proxy.ts`, `CARD_BUTTON_TOOL`). A program on this computer
+//! running as the same person can still write the tag; that is the stated
+//! residual risk.
 
 use rmcp::model::Meta;
 

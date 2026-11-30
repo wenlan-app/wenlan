@@ -49,6 +49,17 @@ export function clientIdentity(redirectUri: unknown, clientName: unknown): Clien
     knownClient: knownClientName(redirectUri) !== null };
 }
 
+/** Whether a recorded client is ChatGPT: it was marked known at consent and
+ * its redirect host is exactly one of ChatGPT's. An authorization code for
+ * such a client is only ever delivered to that host, so only OpenAI's servers
+ * hold its token. A record without these fields (written before they
+ * existed), any other known client, a subdomain or a look-alike host is not.
+ */
+export function chatGptClient(record: { redirectHost?: unknown; knownClient?: unknown } | null | undefined): boolean {
+  if (!record || record.knownClient !== true || typeof record.redirectHost !== 'string') return false;
+  return KNOWN_CLIENTS.get(record.redirectHost) === 'ChatGPT';
+}
+
 /** The name shown to people: the allowlisted product name, otherwise the
  * redirect host. Never the self-declared DCR name.
  */

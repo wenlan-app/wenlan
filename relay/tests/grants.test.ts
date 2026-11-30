@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { authorizationGrantActive, authorizationGrantEnd, claimAuthorizationGrant, clientKey, grantDisplayName, listDeviceGrants, revokeDeviceGrant, replaceClientAuthorization, type ClientAuthorization } from '../src/grants.ts';
+import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, clientKey, grantDisplayName, listDeviceGrants, revokeDeviceGrant, replaceClientAuthorization, type ClientAuthorization } from '../src/grants.ts';
 import { enrollDevice, rotateDeviceCredential, authenticateDevice, deviceKey, type DeviceRecord } from '../src/devices.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
+import { clientIdentity } from '../src/client-identity.ts';
 
 const identity = { grantId: 'grant-a', clientId: 'client-a' };
 const grant = { subject: 'device', connectorId: 'device', space: 'review', generation: 1 };
@@ -255,4 +256,43 @@ test('ux_skill_36 a grant names its app from the consent-time redirect host, nev
     { clientName: 'ChatGPT', redirectHost: 'apps.example.net', knownClient: false });
   assert.equal(await claimAuthorizationGrant(store, other, grant, otherAuthorization), true);
   assert.equal(await grantDisplayName(store, other, grant), 'apps.example.net');
+});
+
+test('ux_chat_17 a grant is a ChatGPT connection only by its own receipt and current consent', async () => {
+  const claimed = async (redirectUri?: string) => {
+    const store = new MemoryStore();
+    await replaceClientAuthorization(store, grant.subject, identity.clientId, authorizationId,
+      redirectUri === undefined ? undefined : clientIdentity(redirectUri, 'ChatGPT'));
+    assert.equal(await claimAuthorizationGrant(store, identity, grant, authorizationId), true);
+    return store;
+  };
+  assert.equal(await chatGptGrant(await claimed('https://chatgpt.com/connector_platform_oauth_redirect'), identity, grant), true);
+  assert.equal(await chatGptGrant(await claimed('https://chat.openai.com/aip/callback'), identity, grant), true);
+  for (const uri of ['https://claude.ai/api/mcp/auth_callback', 'https://agent.meta.ai/callback', 'https://client.example/callback',
+    'https://evil.chatgpt.com/callback', 'https://chatgpt.com.evil.example/callback', undefined]) {
+    assert.equal(await chatGptGrant(await claimed(uri), identity, grant), false, String(uri));
+  }
+  // Another grant, or the same grant bound differently, never borrows the record.
+  const store = await claimed('https://chatgpt.com/connector_platform_oauth_redirect');
+  assert.equal(await chatGptGrant(store, { ...identity, grantId: 'grant-b' }, grant), false);
+  assert.equal(await chatGptGrant(store, identity, { ...grant, generation: 2 }), false);
+  // A receipt written before the fields existed reads as not ChatGPT.
+  const old = await claimed('https://chatgpt.com/connector_platform_oauth_redirect');
+  await old.transaction(async tx => {
+    const [[key, receipt]] = [...(await tx.list<Record<string, unknown>>({ prefix: 'oauth-grant:', limit: 10 })).entries()];
+    const { redirectHost: _host, knownClient: _known, ...rest } = receipt;
+    await tx.put(key, rest);
+  });
+  assert.equal(await chatGptGrant(old, identity, grant), false);
+  // A consent replaced by a later authorization, or a revoked receipt, is not ChatGPT any more.
+  const replaced = await claimed('https://chatgpt.com/connector_platform_oauth_redirect');
+  await replaceClientAuthorization(replaced, grant.subject, identity.clientId, 'd'.repeat(64),
+    clientIdentity('https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'));
+  assert.equal(await chatGptGrant(replaced, identity, grant), false);
+  const revoked = await claimed('https://chatgpt.com/connector_platform_oauth_redirect');
+  await revoked.transaction(async tx => {
+    const [[key, receipt]] = [...(await tx.list<Record<string, unknown>>({ prefix: 'oauth-grant:', limit: 10 })).entries()];
+    await tx.put(key, { ...receipt, active: false });
+  });
+  assert.equal(await chatGptGrant(revoked, identity, grant), false);
 });
