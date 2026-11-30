@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::client::WenlanClient;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn server(uri: String, transport: TransportMode) -> WenlanMcpServer {
@@ -40,15 +40,17 @@ fn found() -> serde_json::Value {
 fn skill_to_save() -> SaveSkillParams {
     SaveSkillParams {
         name: "meeting-notes".into(),
-        description: "Turn transcripts into decisions.".into(),
-        body: "Record each decision and its owner.".into(),
+        description: Some("Turn transcripts into decisions.".into()),
+        body: Some("Record each decision and its owner.".into()),
         files: vec![SaveSkillFileParam {
             path: "examples/notes.md".into(),
             text: "Decisions and owners".into(),
         }],
-        scope: SaveSkillScopeParam::Tool {
+        scope: Some(SaveSkillScopeParam::Tool {
             tool: SaveSkillToolParam::Codex,
-        },
+        }),
+        skill_md: None,
+        base_version: None,
     }
 }
 
@@ -231,7 +233,8 @@ async fn ux_skill_16_save_skill_only_proposes() {
                      "origin": {"kind": "agent", "agent": "agent"},
                      "scope": {"kind": "tool", "tool": "codex"},
                      "files": [{"path": "SKILL.md", "text": "Record each decision and its owner.",
-                                "cut": false, "marked": 0}]}
+                                "cut": false, "marked": 0}],
+                     "base_changed": false}
     });
     Mock::given(method("POST"))
         .and(path("/api/skills/registry/save"))
@@ -340,7 +343,8 @@ async fn skill_tools_are_local_stdio_only() {
     assert!(sent(&mock).await.is_empty());
 
     // The owner's whole-library web connection reads skills (UX-SKILL-35)
-    // and nothing else about them; the lock is process-wide.
+    // and suggests changes to them (UX-SKILL-36), nothing else; the lock is
+    // process-wide.
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     for profile in [
         ToolProfile::Standard,
@@ -355,7 +359,7 @@ async fn skill_tools_are_local_stdio_only() {
             .filter(|name| name.contains("skill"))
             .collect();
         let expected: &[&str] = if profile == ToolProfile::WebWrite {
-            &["read_skill"]
+            &["read_skill", "save_skill"]
         } else {
             &[]
         };
@@ -408,6 +412,271 @@ fn held_read() -> serde_json::Value {
 
 fn web_owner(uri: String) -> WenlanMcpServer {
     server(uri, TransportMode::Http).with_tool_profile(ToolProfile::WebWrite)
+}
+
+/// The HTTP request parts of one call from the relay, naming `app`.
+fn from_app(app: &str) -> rmcp::model::Extensions {
+    let mut extensions = rmcp::model::Extensions::new();
+    extensions.insert(
+        http::Request::builder()
+            .header("x-wenlan-app", app)
+            .body(())
+            .unwrap()
+            .into_parts()
+            .0,
+    );
+    extensions
+}
+
+/// The owner's whole-library web connection, named implicitly as the hosted
+/// server names it.
+fn implicit_web_owner(uri: String) -> WenlanMcpServer {
+    WenlanMcpServer::new_with_identity(
+        WenlanClient::new(uri),
+        TransportMode::Http,
+        crate::client::AgentIdentity::new("remote-mcp".into(), false),
+        None,
+    )
+    .with_tool_profile(ToolProfile::WebWrite)
+}
+
+const SKILL_MD: &str =
+    "---\nname: meeting-notes\ndescription: Turn transcripts into decisions.\n---\nRecord each decision.\n";
+
+fn web_skill(name: &str, base_version: Option<&str>) -> SaveSkillParams {
+    SaveSkillParams {
+        name: name.into(),
+        description: None,
+        body: None,
+        files: vec![],
+        scope: None,
+        skill_md: Some(SKILL_MD.into()),
+        base_version: base_version.map(Into::into),
+    }
+}
+
+#[tokio::test]
+async fn ux_skill_36_the_owners_web_app_can_suggest_a_new_or_saved_skill() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let web = implicit_web_owner(mock.uri());
+    assert!(web
+        .visible_tools()
+        .iter()
+        .any(|tool| tool.name == "save_skill"));
+    assert!(web.local_only_refusal("save_skill").is_none());
+    assert!(web.web_write_refusal("save_skill").is_none());
+    // A saved skill sends the version it read; a new one sends none. The
+    // daemon, not this server, decides where the skill is kept.
+    for (name, base) in [("meeting-notes", Some("v7")), ("release-notes", None)] {
+        let reply = serde_json::json!({
+            "content_hash": "0123456789abcdef", "status": "pending",
+            "card_id": format!("card-{name}"), "base_changed": false, "duplicate": false
+        });
+        Mock::given(method("POST"))
+            .and(path("/api/rules/web/suggest"))
+            .and(header("x-wenlan-web-app", "Muse"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "kind": "skill", "name": name, "skill_md": SKILL_MD,
+                "base_version": base.unwrap_or_default()
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&reply))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let result = web
+            .save_skill_from(web_skill(name, base), &from_app("Muse"))
+            .await
+            .unwrap();
+        assert_eq!(result.structured_content, Some(reply));
+    }
+    assert_eq!(
+        sent(&mock).await,
+        vec![
+            ("POST".to_string(), "/api/rules/web/suggest".to_string()),
+            ("POST".to_string(), "/api/rules/web/suggest".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn ux_skill_36_skill_suggestions_refuse_other_connections_and_read_only_stores() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let web = implicit_web_owner(mock.uri());
+    let member = WenlanMcpServer::new_with_identity(
+        WenlanClient::new(mock.uri()),
+        TransportMode::Http,
+        crate::client::AgentIdentity::new("remote-mcp".into(), false)
+            .for_team_member("member".into()),
+        None,
+    )
+    .with_tool_profile(ToolProfile::WebWrite);
+    let pinned = implicit_web_owner(mock.uri()).with_space_pin("Design".into());
+    let standard = server(mock.uri(), TransportMode::Http);
+    let query = server(mock.uri(), TransportMode::Http).with_tool_profile(ToolProfile::QueryOnly);
+    for remote in [&member, &pinned, &standard, &query] {
+        assert!(!remote
+            .visible_tools()
+            .iter()
+            .any(|tool| tool.name == "save_skill"));
+        assert!(remote.local_only_refusal("save_skill").is_some());
+        assert_eq!(
+            remote
+                .save_skill_from(web_skill("meeting-notes", Some("v1")), &from_app("Muse"))
+                .await
+                .unwrap()
+                .is_error,
+            Some(true)
+        );
+    }
+    crate::lock_state::with_session_pin(Some("Design".into()), async {
+        assert!(!web
+            .visible_tools()
+            .iter()
+            .any(|tool| tool.name == "save_skill"));
+        assert_eq!(
+            web.save_skill_from(web_skill("meeting-notes", Some("v1")), &from_app("Muse"))
+                .await
+                .unwrap()
+                .is_error,
+            Some(true)
+        );
+    })
+    .await;
+    // The builtin skill, the stdio fields, a missing skill_md and a call with
+    // no verified app are all refused before any request.
+    let refused = web
+        .save_skill_from(web_skill("wenlan-sync", None), &from_app("Muse"))
+        .await
+        .unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    let mut stdio_shaped = skill_to_save();
+    stdio_shaped.skill_md = Some(SKILL_MD.into());
+    assert!(web
+        .save_skill_from(stdio_shaped, &from_app("Muse"))
+        .await
+        .is_err());
+    let mut no_text = web_skill("meeting-notes", None);
+    no_text.skill_md = None;
+    assert!(web
+        .save_skill_from(no_text, &from_app("Muse"))
+        .await
+        .is_err());
+    let unnamed = web
+        .save_skill_from(
+            web_skill("meeting-notes", None),
+            &rmcp::model::Extensions::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        text_of(&unnamed),
+        "This connection has no verified app name."
+    );
+    assert!(sent(&mock).await.is_empty());
+
+    // The daemon refuses a skill kept elsewhere; its sentence is relayed.
+    Mock::given(method("POST"))
+        .and(path("/api/rules/web/suggest"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "error": "web_suggestion_refused: This skill is kept by the Wenlan app's own setup or the skill registry. Change it in the Wenlan app."
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let refused = web
+        .save_skill_from(web_skill("release-notes", None), &from_app("Muse"))
+        .await
+        .unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    assert_eq!(
+        text_of(&refused),
+        "This skill is kept by the Wenlan app's own setup or the skill registry. Change it in the Wenlan app. Nothing was sent to the person."
+    );
+    assert_eq!(sent(&mock).await.len(), 1);
+}
+
+#[tokio::test]
+async fn ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let mut web_shaped = skill_to_save();
+    web_shaped.skill_md = Some(SKILL_MD.into());
+    assert!(local.save_skill_impl(web_shaped).await.is_err());
+    let mut missing = skill_to_save();
+    missing.scope = None;
+    assert!(local.save_skill_impl(missing).await.is_err());
+    assert!(sent(&mock).await.is_empty());
+}
+
+#[tokio::test]
+async fn ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill() {
+    use wenlan_types::held_skills::{
+        HeldSkillRead, HeldSkillScope, HeldSkillStore, HeldSkillsList,
+    };
+
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(held_skill_tool::HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_json(held_list()))
+        .expect(2)
+        .mount(&mock)
+        .await;
+    let web = web_owner(mock.uri());
+    let list = web
+        .read_skill_impl(ReadSkillParams::default())
+        .await
+        .unwrap();
+    let list: HeldSkillsList = serde_json::from_value(list.structured_content.unwrap()).unwrap();
+    let builtin = list
+        .skills
+        .iter()
+        .find(|skill| skill.name == "wenlan-sync")
+        .unwrap();
+    assert_eq!(builtin.store, HeldSkillStore::Builtin);
+    assert_eq!(builtin.scope, HeldSkillScope::Every);
+    assert!(builtin
+        .description
+        .as_deref()
+        .unwrap()
+        .starts_with("Keep this app's copy"));
+    assert_eq!(builtin.last_suggestion, None);
+    assert_eq!(builtin.files.len(), 1);
+    assert_eq!(builtin.files[0].path, "SKILL.md");
+    assert!(builtin.files[0].readable);
+
+    let read = web
+        .read_skill_impl(ReadSkillParams {
+            name: Some("wenlan-sync".into()),
+            file: Some("SKILL.md".into()),
+        })
+        .await
+        .unwrap();
+    let read: HeldSkillRead = serde_json::from_value(read.structured_content.unwrap()).unwrap();
+    assert_eq!(read.text, include_str!("../skills/wenlan-sync/SKILL.md"));
+    assert_eq!(read.version.len(), 16);
+    assert_eq!(read.version, builtin.version);
+    assert_eq!(read.files, builtin.files);
+    let refused = web
+        .read_skill_impl(ReadSkillParams {
+            name: Some("wenlan-sync".into()),
+            file: Some("missing.md".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    assert!(text_of(&refused).contains("No such file"));
+    assert_eq!(sent(&mock).await.len(), 1);
+
+    let local = server(mock.uri(), TransportMode::Stdio).with_tool_profile(ToolProfile::WebWrite);
+    let list = local
+        .read_skill_impl(ReadSkillParams::default())
+        .await
+        .unwrap();
+    let list: HeldSkillsList = serde_json::from_value(list.structured_content.unwrap()).unwrap();
+    assert!(!list.skills.iter().any(|skill| skill.name == "wenlan-sync"));
 }
 
 /// UX-SKILL-35: the owner's whole-library web AI app lists the skills the

@@ -646,12 +646,17 @@ fn local_time(unix: i64) -> String {
     )
 }
 
+/// A web app's plan waits for the person and never expires.
+fn plan_expiry(unix: i64) -> String {
+    if unix == wenlan_types::personal_rules::PLAN_NEVER_EXPIRES {
+        "does not expire".to_string()
+    } else {
+        format!("expires {}", local_time(unix))
+    }
+}
+
 fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
-    let mut output = format!(
-        "Plan {} (expires {})\n",
-        plan.id,
-        local_time(plan.expires_at)
-    );
+    let mut output = format!("Plan {} ({})\n", plan.id, plan_expiry(plan.expires_at));
     output.push_str(&format!(
         "Proposed by: {}\n",
         printable(plan.proposer.as_deref().unwrap_or("person or unknown")),
@@ -2497,9 +2502,9 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
     for plan in &status.waiting_plans {
         writeln!(
             out,
-            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{TO_REVIEW_COMMAND} {}`.",
+            "Waiting for your yes: plan {} ({}). Confirm it in the Wenlan app's Rules screen, or with `{TO_REVIEW_COMMAND} {}`.",
             one_line(&plan.id),
-            local_time(plan.expires_at),
+            plan_expiry(plan.expires_at),
             one_line(&plan.id)
         )
         .unwrap();
@@ -2790,6 +2795,22 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_36_a_web_plan_says_it_does_not_expire() {
+        let plan: wenlan_types::personal_rules::PersonalRulePlan =
+            serde_json::from_value(serde_json::json!({
+                "id": "plan", "expires_at": wenlan_types::personal_rules::PLAN_NEVER_EXPIRES, "proposer": "Muse",
+                "changes": [], "blocked_tools": []
+            }))
+            .unwrap();
+        let first = personal_rule_plan(&plan)
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        assert_eq!(first, "Plan plan (does not expire)");
+    }
+
+    #[test]
     fn rules_status_lists_a_plan_that_waits_for_the_person() {
         use wenlan_types::rulesync::WaitingRulePlan;
         let status = RulesSetupStatus {
@@ -2980,6 +3001,8 @@ mod tests {
             kept_tools: vec!["claudecode".into()],
             page_merge: None,
             removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -3015,6 +3038,8 @@ mod tests {
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: true,
+            base_changed: false,
+            base_conflict: false,
         };
         assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
         let listed = review_for_a_person(&RulesReviewList {
@@ -3598,6 +3623,8 @@ mod tests {
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
         };
         let item = || RulesReviewItem {
             id: "p1".into(),

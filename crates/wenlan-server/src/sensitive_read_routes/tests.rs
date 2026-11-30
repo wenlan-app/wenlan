@@ -119,6 +119,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/rules/setup/sync"),
         (Method::Post, "/api/rules/personal/show"),
         (Method::Post, "/api/rules/personal/propose"),
+        (Method::Post, "/api/rules/web/suggest"),
         (Method::Get, "/api/rules/personal/overview"),
         (Method::Get, "/api/rules/personal/skills"),
         (Method::Post, "/api/rules/personal/skills/read"),

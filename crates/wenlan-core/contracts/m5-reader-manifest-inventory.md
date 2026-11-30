@@ -934,6 +934,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/setup/sync` | main | no | not_applicable | `none` | — | local tool setup receipt with local file diffs |
 | `POST` | `/api/rules/personal/show` | main | no | not_applicable | `none` | — | local personal master text and line origins; no Page records |
 | `POST` | `/api/rules/personal/propose` | main | no | not_applicable | `none` | — | local personal master and submitted rule edit preview; no Page records |
+| `POST` | `/api/rules/web/suggest` | main | no | not_applicable | `none` | — | receipt for a web app's rule or skill suggestion card; no Page records |
 | `GET` | `/api/rules/personal/overview` | main | no | not_applicable | `none` | — | local shared rules and each tool's own lines, read-only; no Page records |
 | `GET` | `/api/rules/personal/skills` | main | no | not_applicable | `none` | — | held skill names, descriptions, scope and file lists, read-only; no Page records |
 | `POST` | `/api/rules/personal/skills/read` | main | no | not_applicable | `none` | — | one held skill's SKILL.md or text file, read-only; no Page records |

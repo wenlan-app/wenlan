@@ -461,6 +461,26 @@ impl WenlanClient {
         Self::parse_response(&bytes)
     }
 
+    /// [`Self::post`] with one extra request header, for a value that belongs
+    /// to this one call (the verified web app name of a suggestion).
+    pub async fn post_with_header<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        name: &'static str,
+        value: &str,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.post(&url).json(body);
+                self.attach_common_headers(req).header(name, value)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
     /// [`Self::post`] for a save, with [`SAVE_DEADLINE`]: an AI tool gives
     /// up on a call after a few minutes with a bare error, so the save says
     /// first that Wenlan is still busy and the save may still land.
@@ -735,6 +755,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_needs_global_scope"
             | "look_refused"
             | "rule_save_refused"
+            | "web_suggestion_refused"
     );
     if !safe {
         return None;
@@ -794,6 +815,9 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         // Saving or removing a rule: a fixed sentence from the daemon that
         // holds no page text, and tells the agent what to ask the person.
         || code == "rule_save_refused"
+        // A web app's rule or skill suggestion: a fixed sentence from the
+        // daemon saying why it was not filed for the person.
+        || code == "web_suggestion_refused"
     {
         if let Some((_, detail)) = reason.split_once(':') {
             let detail: String = detail

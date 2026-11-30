@@ -186,7 +186,7 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
   await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
   const card = await screen.findByRole("article", { name: "Review this change to your rules" });
   expect(card).toHaveTextContent("Reply in my language.");
-  expect(card).toHaveTextContent("Apply updates your rules in every AI tool. No leaves them as they are.");
+  expect(card).toHaveTextContent("Apply changes your rules in every AI tool. No keeps them as they are.");
   expect(card).toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(card).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
@@ -389,6 +389,87 @@ it.each([
   expect(await screen.findByText(banner)).toBeInTheDocument();
   // One row per tool counted, so the number matches what the person sees.
   expect(document.querySelectorAll(".rules-setup-problems > li")).toHaveLength(3);
+});
+
+it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change", async () => {
+  const lines = Array.from({ length: 40 }, (_, index) => `Rule line ${index + 1}.`);
+  const rules = {
+    id: "web-plan", kind: "personal_plan", answers: [], plan: {
+      id: "web-plan", proposer: "Muse", base_changed: true, blocked_tools: [],
+      changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode", "codexcli", "cursor"], diff: `--- shared\n+++ shared\n@@ -1,1 +1,${lines.length} @@\n-Before\n${lines.map((line) => `+${line}`).join("\n")}\n` }],
+    },
+  };
+  const skill = {
+    id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" },
+      base_changed: true, reaches_tools: ["claude-code", "codex"],
+      files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,2 @@\n-Link each change.\n+Link each change to its pull request.\n+Run ./scripts/release before you start.\n" }],
+    },
+  };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [rules, skill], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const banner = await screen.findByRole("region", { name: "To review" });
+  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
+  expect(card).toHaveTextContent("Proposed by Muse");
+  expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
+  expect(card).toHaveTextContent("Will reach 3 AI tools");
+  // The whole change shows, never a shortened one.
+  expect(card).toHaveTextContent("Rule line 1.");
+  expect(card).toHaveTextContent("Rule line 40.");
+  const proposal = await screen.findByRole("article", { name: "Skill proposal for release-notes" });
+  expect(proposal).toHaveTextContent("Proposed by Muse");
+  expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
+  expect(proposal).toHaveTextContent("Will reach 2 AI tools");
+  expect(proposal).toHaveTextContent("Link each change.");
+  expect(proposal).toHaveTextContent("Link each change to its pull request.");
+  // A path an AI wrote shows as written, so the person sees what they approve.
+  expect(proposal).toHaveTextContent("Run ./scripts/release before you start.");
+  // Nothing on the screen approves every suggestion at once.
+  expect(screen.queryByRole("button", { name: /accept all|approve all/i })).toBeNull();
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+});
+
+it("ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them", async () => {
+  const conflict = { base_changed: true, base_conflict: true };
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "web-plan", kind: "personal_plan", answers: [], plan: {
+      id: "web-plan", proposer: "Muse", ...conflict, blocked_tools: [],
+      changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: "--- shared\n+++ shared\n@@ -1,1 +1,1 @@\n-Newer.\n+Older, edited.\n" }],
+    } },
+    { id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" }, ...conflict,
+      files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,1 @@\n-Newer.\n+Older, edited.\n" }],
+    } },
+  ] }} />);
+  for (const card of screen.getAllByRole("article")) {
+    expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
+    expect(card).toHaveTextContent("Both changed the same lines, so Apply would replace Wenlan's newer lines.");
+  }
+});
+
+it("ux_skill_36_a_skill_confirm_names_each_kind_of_change_once", async () => {
+  const same = { permissions: "0644" };
+  mock.mockImplementation(async (command) => command === "rules_setup_skill_review" ? {
+    status: "review_preview", proposal: {}, delivery: { token: "t", blocked: [], files: [
+      { path: ".claude/skills/release-notes/SKILL.md", before: same, after: same },
+      { path: ".codex/skills/release-notes/SKILL.md", before: same, after: same },
+      { path: ".cursor/skills/release-notes/SKILL.md", after: same },
+    ] },
+  } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: {}, items: [
+    { id: "web-skill", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+      id: "web-skill", name: "release-notes", origin: { kind: "agent", agent: "Muse" }, scope: { kind: "shared" },
+      files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,1 @@\n-Old.\n+New.\n" }],
+    } },
+  ] }} />);
+  await userEvent.click(within(screen.getByRole("article")).getAllByRole("button")[0]);
+  expect(await screen.findAllByText("Update the copy.")).toHaveLength(1);
+  expect(screen.getAllByText("Create a copy. · 0644")).toHaveLength(1);
 });
 
 const readWhenNeededChange = (before: string, after: string, affected: string[]) => ({

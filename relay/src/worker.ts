@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { boundedRequest, deviceCredential, failure, handlePublicRequest, HttpFailure, pairingCSS, pairingJS, type PublicEnv } from './http.ts';
 import { createOAuthProvider, forwardOAuthQuery, LIMIT_HEADER } from './oauth.ts';
 import { connectorKey } from './pairing.ts';
-import { ACCESS_HEADER, type ConnectorRoute, type ReverseQueryRequest } from './proxy.ts';
+import { ACCESS_HEADER, APP_HEADER, type ConnectorRoute, type ReverseQueryRequest } from './proxy.ts';
 import { hashSecret, validSecret } from './secrets.ts';
 import { maintainAuthority } from './cleanup.ts';
 import { boundedStore } from './bounded-store.ts';
@@ -207,8 +207,8 @@ export class RelayAuthority extends DurableObject<Env> {
     if (path === '/mcp' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
       const buffered = await boundedRequest(request, 64 * 1024);
       const headers = new Headers();
-      // x-wenlan-access is set only by forwardQuery from a verified write grant.
-      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER]) {
+      // x-wenlan-access and x-wenlan-app are set only by forwardQuery from a verified grant.
+      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER, APP_HEADER]) {
         const value = request.headers.get(name);
         if (value !== null) headers.set(name, value);
       }

@@ -53,13 +53,14 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
         if (action !== "dismiss") {
           const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
           if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
-          const changed = result.delivery.files;
+          // One entry per destination folder: the same line for each tool reads as a repeat.
+          const lines = [...new Set(result.delivery.files.map(({ before, after }) => {
+            const message = rulesSetupMessage(t, !before ? "create_copy" : !after ? "remove_copy" : "replace_copy");
+            return before?.permissions !== after?.permissions
+              ? `${message} · ${[before?.permissions, after?.permissions].filter(Boolean).join(" → ")}` : message;
+          }))];
           details = <ul className="rules-setup-files">
-            {changed.map(({ before, after }, index) => (
-              <li key={index}>{rulesSetupMessage(t, !before ? "create_copy" : !after ? "remove_copy" : "replace_copy")}
-                {before?.permissions !== after?.permissions && <> · {[before?.permissions, after?.permissions].filter(Boolean).join(" → ")}</>}
-              </li>
-            ))}
+            {lines.map((line) => <li key={line}>{line}</li>)}
             {result.delivery.cleared_overrides?.map((tool) => <li key={tool}>{rulesSetupName(tool)}</li>)}
           </ul>;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
@@ -188,6 +189,8 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const onlyReadWhenNeeded = plan.changes.length > 0 && plan.changes.every(({ layer }) => layer?.kind === "read_when_needed");
   const single = onlyReadWhenNeeded && plan.changes.length === 1 ? readWhenNeededKind(plan.changes[0]) : undefined;
   const singleWhen = single ? readWhenNeededWhen(single === "remove" ? plan.changes[0].before : plan.changes[0].after) : "";
+  // How many AI tools the change reaches: the union of what each change says it affects.
+  const reach = new Set(plan.changes.flatMap((change) => change.affected_tools ?? [])).size;
 
   async function answer(apply: boolean) {
     setBusy(true);
@@ -208,10 +211,13 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
       : plan.removes_heading ? t("rulesSetup.removeHeadingTitle")
       : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
+    {plan.base_changed && <p>{t("rulesSetup.baseChanged", { agent: toolDisplayName(plan.proposer ?? "") })}</p>}
+    {plan.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
+    {!move && reach > 0 && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: reach })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
     {/* The heading card says first that every rule stays, then shows only the heading going. */}
     {plan.removes_heading && !move && <p>{t("rulesSetup.removeHeadingEffect")}</p>}
-    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} hideMoved={plan.removes_heading} />)}
+    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} />)}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
       <ul className="rules-setup-files">{move.excluded.map(({ page_id, line }) => (
@@ -254,9 +260,9 @@ export function readWhenNeededScope(t: TFunction, language: string | undefined, 
     : t("rulesSetup.readWhenNeededAllTools");
 }
 
-function PersonalRuleChange({ change, titled, hideMoved = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly hideMoved?: boolean }) {
+function PersonalRuleChange({ change, titled, exact, hideMoved = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly exact: boolean; readonly hideMoved?: boolean }) {
   const { t, i18n } = useTranslation();
-  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} hideMoved={hideMoved} skipBlank={hideMoved} /> : null;
+  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} exact={exact} hideMoved={hideMoved} skipBlank={hideMoved} /> : null;
   const kind = readWhenNeededKind(change);
   const text = kind === "remove" ? change.before : change.after;
   const when = readWhenNeededWhen(text);
@@ -264,7 +270,7 @@ function PersonalRuleChange({ change, titled, hideMoved = false }: { readonly ch
   return <section>
     {titled && <h3>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
     <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, readWhenNeededOnly(text))}</p>
-    {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} />}
+    {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
   </section>;
 }
 
@@ -372,9 +378,12 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice }: {
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <><p>{item.update.status.revision}</p><p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
-      {proposal?.files.map((file) => file.text !== null && (
-        <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} />
-      ))}
+      {proposal?.origin.kind === "agent" && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
+      {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
+      {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
+      {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}
+      {proposal?.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
+        : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}
       {proposal?.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
       {!!proposal?.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
       <div className="rules-setup-actions">
