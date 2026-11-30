@@ -4276,9 +4276,8 @@ impl Setup {
                 })
                 .unwrap_or_else(|| bytes.clone());
             if let (Ok(Ok(Some(loaded))), Ok(rendered)) = (
-                text(&actual).map(|current| {
-                    claude_loaded_text(&self.home, &path, &delivery.kind, current)
-                }),
+                text(&actual)
+                    .map(|current| claude_loaded_text(&self.home, &path, &delivery.kind, current)),
                 std::str::from_utf8(&rendered),
             ) {
                 if loaded.replace("\r\n", "\n") == rendered.replace("\r\n", "\n") {
@@ -6427,7 +6426,9 @@ impl Draft {
     fn baseline_text(&self, delivery: &Delivery) -> Result<String> {
         match &self.loaded.baseline {
             Some(loaded) => Ok(loaded.clone()),
-            None => text(delivery.observed.as_ref().unwrap_or(&delivery.delivered)).map(str::to_owned),
+            None => {
+                text(delivery.observed.as_ref().unwrap_or(&delivery.delivered)).map(str::to_owned)
+            }
         }
     }
 }
@@ -6558,7 +6559,9 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         } else if let Kind::Rule { target, .. } = &delivery.kind {
             let lines = snapshot_credential_lines(&current);
             if lines.is_empty() {
-                if let Some(draft) = inspect_rule(data, home, path, delivery, current, &mut blocked)? {
+                if let Some(draft) =
+                    inspect_rule(data, home, path, delivery, current, &mut blocked)?
+                {
                     drafts.push(draft);
                 }
             } else {
@@ -6700,9 +6703,9 @@ fn promote_keeping_rules(
 /// Whether rule text holds a rule: a line that is not blank, a heading or a
 /// bare `@` import standing for a file.
 fn holds_rules(text: &str) -> bool {
-    text.lines().map(str::trim).any(|line| {
-        !line.is_empty() && !line.starts_with('#') && !line.starts_with('@')
-    })
+    text.lines()
+        .map(str::trim)
+        .any(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('@'))
 }
 
 fn claude_loaded_text(
@@ -6722,6 +6725,18 @@ fn claude_loaded_text(
             "This file loads another file with @ that Wenlan can't read ({error:#}), so Wenlan left it alone. Fix or remove that @ line and sync again."
         )
     })
+}
+
+/// A Claude rule file that loads exactly the delivered rules through `@` is
+/// that delivery, not a hand edit (the next sync records it as delivered).
+fn loads_delivered_rules(home: &Path, path: &Path, delivery: &Delivery, live: &Snapshot) -> bool {
+    let (Ok(current), Ok(delivered)) = (text(live), text(&delivery.delivered)) else {
+        return false;
+    };
+    matches!(
+        claude_loaded_text(home, path, &delivery.kind, current),
+        Ok(Some(loaded)) if loaded.replace("\r\n", "\n") == delivered.replace("\r\n", "\n")
+    )
 }
 
 fn inspect_rule(
@@ -6758,7 +6773,9 @@ fn inspect_rule(
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
         return Ok(None);
     };
-    let loaded_before = claude_loaded_text(home, path, &delivery.kind, before).ok().flatten();
+    let loaded_before = claude_loaded_text(home, path, &delivery.kind, before)
+        .ok()
+        .flatten();
     let before = loaded_before.as_deref().unwrap_or(before);
     let loaded_after = match claude_loaded_text(home, path, &delivery.kind, after) {
         Ok(loaded) => loaded,
@@ -7066,9 +7083,11 @@ fn materialize_confirmed_tool_overrides(manifest: &Manifest, home: &Path) -> Per
 
 fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     let authored = match manifest.delivered.get(&draft.path).map(|entry| &entry.kind) {
-        Some(Kind::Rule { .. }) => {
-            restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.rule_snapshot())?
-        }
+        Some(Kind::Rule { .. }) => restore_rules::AuthoredRules::for_tool_edit(
+            manifest,
+            &draft.path,
+            &draft.rule_snapshot(),
+        )?,
         _ => None,
     };
     let delivery = manifest

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   adoptRulesSetup, previewRulesAdoption, restoreRulesSetup, syncRulesSetup, getRulesDelivery,
-  type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
+  type RulesAdoptionPlan, type RulesReviewItem, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { PersonalRuleReview, RulesSetupReviews, SettingsChanges } from "./RulesSetupReviews";
+import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff } from "./RulesSetupDiff";
@@ -26,6 +26,9 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [showReview, setShowReview] = useState(false);
+  // The tool whose first waiting card the list should bring into view once it shows.
+  const [focusTool, setFocusTool] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const [showTools, setShowTools] = useState(false);
   const review = useRulesSetupReview(true);
   const [dialog, setDialog] = useState<RulesAdoptionPlan | "restore" | null>(null);
@@ -67,7 +70,10 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
     dialog.files.some((file) => !dialog.skipped_files?.includes(file.path)) ||
     !!dialog.settings?.files.length || !!dialog.settings?.notice
   );
-  const count = review.data?.items.length ?? null;
+  // A move of page rules always shows above the banner, so the list and its count leave it out.
+  const reviewItems = review.data?.items.filter((item) => !isPageMove(item)) ?? [];
+  const count = review.data ? reviewItems.length : null;
+  const listedTools = new Set(review.data ? reviewItems.flatMap((item) => reviewItemTools(item, review.data)) : []);
   const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, staleTime: 30_000, retry: false });
   const connected = new Set((delivery.data ?? []).filter((tool) => tool.connected).map((tool) => tool.id));
   const tools = delivery.isSuccess
@@ -94,8 +100,18 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
       ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
   ];
   const reviewOpen = showReview && !!count;
+  const openReview = (toolId?: string) => { setShowReview(true); setFocusTool(toolId ?? null); };
+  useEffect(() => {
+    if (!reviewOpen || !focusTool) return;
+    const card = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-review-tools]") ?? [])
+      .find((element) => element.dataset.reviewTools?.split(" ").includes(focusTool));
+    if (!card) return;
+    card.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    card.focus({ preventScroll: true });
+    setFocusTool(null);
+  }, [reviewOpen, focusTool, review.data]);
   return (
-    <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
+    <section ref={sectionRef} className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
       {/* Before the first Bring in it is the only way to start, so it is a button. */}
       {!status.adopted && status.can_adopt && <div className="rules-setup-start">
         <p><strong>{t("rulesSetup.adoptTitle")}</strong><span>{t("rulesSetup.adoptHint")}</span></p>
@@ -118,7 +134,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
         <OverflowMenu className="rules-setup-more" label={t(onSkills ? "rulesSetup.moreSkillsActions" : "rulesSetup.moreActions")} disabled={busy} items={menu} />
       </div>
       {showTools && <div className="rules-setup-tools-detail">
-        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={count} onReview={() => setShowReview(true)} />
+        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={count} onReview={openReview} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
           dateStyle: "medium", timeStyle: "short",
         }).format(lastCheck) })}</p>}
@@ -140,8 +156,11 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
             // file's reason lives on its review card, which this row's Review button opens.
             const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
             if (reason) return <span>{label}{reason}</span>;
-            // The row offers its own next step instead of pointing elsewhere.
-            if (state === "needs_review" && count) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => setShowReview(true)}>{t("rulesSetup.banner.review")}</button></span>;
+            // The row offers its own next step instead of pointing elsewhere: Review opens
+            // the waiting list at this tool's first card. Before the list loads, the status
+            // already names the tools with a card waiting.
+            const hasCard = listedTools.has(tool.id) || (count === null && waiting.has(tool.id));
+            if (state === "needs_review" && hasCard) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></span>;
             if (state === "not_managed" && status.can_adopt) return <span>{label} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</button></span>;
             return <span>{label}{reason} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
           })()}
@@ -158,7 +177,8 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
         <Button type="button" size="sm" variant={reviewOpen ? "secondary" : "primary"} aria-expanded={reviewOpen}
           onClick={() => setShowReview(!reviewOpen)}>{t(reviewOpen ? "rulesSetup.banner.hide" : "rulesSetup.banner.review")}</Button>
       </div>}
-      {reviewOpen && review.data && <RulesSetupReviews review={review.data} />}
+      {/* Stays mounted after the last answer so its confirmation can still show. */}
+      {showReview && review.data && <RulesSetupReviews review={{ ...review.data, items: reviewItems }} />}
         {feedback && (
           <div className="rules-setup-feedback" role={feedback.failed ? "alert" : "status"} aria-label={feedback.message}>
             <p>{feedback.message}</p>
@@ -190,6 +210,10 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
       ), document.body)}
     </section>
   );
+}
+
+function isPageMove(item: RulesReviewItem): boolean {
+  return item.kind === "personal_plan" && !!item.plan.page_merge;
 }
 
 function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {

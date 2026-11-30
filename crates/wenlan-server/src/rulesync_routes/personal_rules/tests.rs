@@ -783,8 +783,7 @@ fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
             tool: "codexcli".into(),
         },
     )
-    .err()
-    .expect("its own layer can't be shown apart");
+    .expect_err("its own layer can't be shown apart");
     assert!(
         wenlan_types::personal_rules::refusal::is_fixed(&error.to_string()),
         "{error:#}"
@@ -3302,7 +3301,11 @@ fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
         let plan = add_shared_line(&fixture, line);
         assert!(plan.blocked_tools.is_empty(), "{plan:?}");
         apply(&fixture, &plan).unwrap();
-        assert!(claude_loads(&fixture).contains(line), "{}", claude_loads(&fixture));
+        assert!(
+            claude_loads(&fixture).contains(line),
+            "{}",
+            claude_loads(&fixture)
+        );
     }
     // A line added in the middle of the shared rules.
     let master = fixture.setup.load().unwrap().unwrap().master;
@@ -3310,7 +3313,9 @@ fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
         &fixture,
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
-            text: master.shared.replace("One rule.\n", "One rule.\nA middle rule.\n"),
+            text: master
+                .shared
+                .replace("One rule.\n", "One rule.\nA middle rule.\n"),
             remove: false,
         }],
     );
@@ -3349,6 +3354,32 @@ fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
 }
 
 #[test]
+fn a_plan_made_before_sync_sees_an_import_of_the_delivered_rules_as_no_edit() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    // The import form, written before any sync has looked at it.
+    let delivered = fixture.text(CLAUDE);
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let own = delivered
+        .strip_prefix(shared.as_str())
+        .expect("shared rules lead");
+    fixture.write(CLAUDE, &format!("@~/.agents/AGENTS.md\n{own}"));
+    assert_eq!(claude_loads(&fixture), delivered);
+
+    let plan = add_shared_line(&fixture, "Run the tests first.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    assert!(claude_loads(&fixture).contains("Run the tests first."));
+
+    // An import that loads anything else is still the person's edit.
+    let now = fixture.text(CLAUDE);
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nA hand-added line.\n");
+    assert_ne!(claude_loads(&fixture), now);
+    let plan = add_shared_line(&fixture, "Keep commits small.");
+    assert!(!plan.blocked_tools.is_empty(), "{plan:?}");
+}
+
+#[test]
 fn a_claude_import_wenlan_cannot_read_is_named_on_the_row_with_no_card() {
     use super::super::tests::CLAUDE;
     let fixture = adopted_fixture();
@@ -3360,7 +3391,8 @@ fn a_claude_import_wenlan_cannot_read_is_named_on_the_row_with_no_card() {
         report
             .blocked_codes
             .iter()
-            .any(|notice| notice.code == wenlan_types::rulesync::RulesSetupCode::RuleImportUnreadable),
+            .any(|notice| notice.code
+                == wenlan_types::rulesync::RulesSetupCode::RuleImportUnreadable),
         "{report:?}"
     );
     assert_eq!(fixture.text(CLAUDE), text);
@@ -3391,14 +3423,22 @@ fn keeping_an_imported_claude_file_keeps_the_lines_it_loads_not_the_at_line() {
     let manifest = fixture.setup.load().unwrap().unwrap();
     let kept = &manifest.master.overrides[CLAUDE_RULES];
     assert!(!kept.edited.contains("@~/"), "{}", kept.edited);
-    assert!(kept.edited.contains("One rule, newer wording."), "{}", kept.edited);
+    assert!(
+        kept.edited.contains("One rule, newer wording."),
+        "{}",
+        kept.edited
+    );
 
     // A later shared rule still reaches Claude, next to the kept line.
     let plan = add_shared_line(&fixture, "Reply in English by default.");
     assert!(plan.blocked_tools.is_empty(), "{plan:?}");
     apply(&fixture, &plan).unwrap();
     let loads = claude_loads(&fixture);
-    for line in ["One rule, newer wording.", "Reply in English by default.", "Claude only."] {
+    for line in [
+        "One rule, newer wording.",
+        "Reply in English by default.",
+        "Claude only.",
+    ] {
         assert!(loads.contains(line), "{line}: {loads}");
     }
 }
@@ -3424,7 +3464,9 @@ fn a_kept_bare_at_line_from_an_older_version_is_healed_to_what_it_loads() {
         },
     );
     let healed = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
-    let text = healed.rule_text(CLAUDE_RULES, &[], &fixture.setup.home).unwrap();
+    let text = healed
+        .rule_text(CLAUDE_RULES, &[], &fixture.setup.home)
+        .unwrap();
     assert!(!text.contains("@~/"), "{text}");
     assert!(text.contains("One rule, newer wording."), "{text}");
     assert!(text.contains("Claude only."), "{text}");
@@ -3463,8 +3505,16 @@ fn a_kept_version_that_only_leaves_rules_out_never_advises_use_in_all_tools() {
         tool: "codexcli".into(),
     };
     let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
-    assert_eq!(shown.to_string(), refusal::tool_layer_left_out_unreadable("Codex"));
-    let overlay = manifest.master.overlays.get("codexcli").cloned().unwrap_or_default();
+    assert_eq!(
+        shown.to_string(),
+        refusal::tool_layer_left_out_unreadable("Codex")
+    );
+    let overlay = manifest
+        .master
+        .overlays
+        .get("codexcli")
+        .cloned()
+        .unwrap_or_default();
     let refused = |edit: PersonalRuleEdit| {
         fixture
             .setup
@@ -3484,7 +3534,10 @@ fn a_kept_version_that_only_leaves_rules_out_never_advises_use_in_all_tools() {
     assert_eq!(
         refused(PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
-            text: manifest.master.shared.replace("One rule.", "A different rule."),
+            text: manifest
+                .master
+                .shared
+                .replace("One rule.", "A different rule."),
             remove: false,
         }),
         refusal::conflicts_with_left_out_line("Codex")
