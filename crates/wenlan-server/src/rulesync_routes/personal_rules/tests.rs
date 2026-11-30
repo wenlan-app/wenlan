@@ -570,7 +570,7 @@ fn personal_rule_show_keeps_legacy_tool_only_overrides_visible_or_refuses_ambigu
     manifest.master.overrides.get_mut(tool).unwrap().edited =
         base.replace("One rule.", "A tool-specific replacement.");
     let refused = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
-    assert!(refused.to_string().contains("kept unchanged"));
+    assert!(refused.to_string().contains("can't be shown apart"));
     assert!(
         materialize_tool_overrides(&manifest.master, &fixture.setup.home)
             .overrides
@@ -696,6 +696,113 @@ fn after_sharing_an_open_card_the_next_rule_change_needs_no_card() {
     let codex = fixture.text(CODEX);
     assert!(
         codex.contains("Second new rule.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+}
+
+#[test]
+fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
+    use super::super::tests::{review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    let fixture = adopted_fixture();
+    let card = open_codex_scope_card(&fixture);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_none());
+
+    let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        codex.contains("Reply in English by default.") && codex.contains("Pending shared edit."),
+        "{codex}"
+    );
+    let claude = fixture.text(CLAUDE);
+    assert!(
+        claude.contains("Reply in English by default.") && !claude.contains("Pending shared edit."),
+        "{claude}"
+    );
+
+    // Editing the very line Codex keeps its own version of says what to do.
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: manifest
+                    .master
+                    .shared
+                    .replace("One rule.", "A different rule."),
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("a change to the line Codex keeps must be refused");
+    assert!(
+        error
+            .to_string()
+            .contains("Codex: this change touches a line Codex keeps"),
+        "{error:#}"
+    );
+    // Its own layer can't be edited while that version stands apart.
+    let error = fixture
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &[PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: "codexcli".into(),
+                },
+                text: "A Codex-only rule.\n".into(),
+                remove: false,
+            }],
+            &[],
+            None,
+            &fixture_rule_renderer,
+        )
+        .err()
+        .expect("its own layer stays closed");
+    assert!(
+        error
+            .to_string()
+            .contains("Change the shared rules instead"),
+        "{error:#}"
+    );
+    // Reading that layer says the same, in words an AI may be told.
+    let error = show_layer(
+        &manifest,
+        &fixture.setup.home,
+        &PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+    )
+    .err()
+    .expect("its own layer can't be shown apart");
+    assert!(
+        wenlan_types::personal_rules::refusal::is_fixed(&error.to_string()),
+        "{error:#}"
+    );
+    // Restoring the version before the new line repeats Codex's layer
+    // unchanged, so it passes and Codex keeps its own line.
+    let history = &manifest.personal_rule_history;
+    let before = read_version(&fixture.setup, &manifest, &history[history.len() - 2]).unwrap();
+    let restore = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &before).unwrap(),
+        None,
+        Some(before),
+    );
+    apply(&fixture, &restore).unwrap();
+    let codex = fixture.text(CODEX);
+    assert!(
+        !codex.contains("Reply in English by default.") && codex.contains("Pending shared edit."),
         "{codex}"
     );
 }

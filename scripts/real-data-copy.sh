@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+# Make a private, throwaway copy of this person's real Wenlan setup for
+# everyday-use checks. Reads the real folders; never writes to them.
+#
+#   scripts/real-data-copy.sh [--dest DIR] [--with-tool-logins]
+#
+# Layout of <dest>/<stamp>/:
+#   ai-tools/home/   fake HOME (also linked as home/). The daemon treats
+#                    <stamp> as WENLAN_DEV_STATE_DIR, whose AI-tool home is
+#                    <stamp>/ai-tools/home, so rule and skill delivery lands here.
+#   ai-tools/config/ fake config dir for the same delivery code
+#   data/            WENLAN_DATA_DIR (library db, rules and skills store, config)
+#   data/pages/      the pages folder (copied from ~/.wenlan/pages)
+#   copy-summary.txt what was copied, sizes, links rewritten, what was skipped
+#
+# Skipped on purpose: model caches are cloned, not copied, where APFS allows
+# it; backups, logs, chat histories and sessions are left out; the team,
+# shared-space, person key and publisher files are left out so the copy can
+# never act as the person on a real team. Tool logins (Codex auth.json, Muse
+# auth.json, and a link to the macOS keychain for Claude Code) come only with
+# --with-tool-logins.
+#
+# Next: scripts/real-data-daemon.sh <dest>/<stamp>
+set -euo pipefail
+
+REAL_HOME="${HOME:?HOME is not set}"
+DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/Repos/wenlan-e2e-state/real-copy}"
+WITH_LOGINS=0
+while (($#)); do
+  case "$1" in
+    --dest) DEST_ROOT="$2"; shift 2 ;;
+    --with-tool-logins) WITH_LOGINS=1; shift ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$(uname -s)" in
+  Darwin) REAL_DATA="$REAL_HOME/Library/Application Support/wenlan" ;;
+  *) REAL_DATA="${XDG_DATA_HOME:-$REAL_HOME/.local/share}/wenlan" ;;
+esac
+[[ -d "$REAL_DATA" ]] || { echo "no Wenlan data folder at $REAL_DATA" >&2; exit 1; }
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+COPY="$DEST_ROOT/$STAMP"
+[[ ! -e "$COPY" ]] || { echo "refusing: $COPY already exists" >&2; exit 1; }
+case "$COPY/" in
+  "$REAL_DATA/"*|"$REAL_HOME/.wenlan/"*) echo "refusing: destination is inside real data" >&2; exit 1 ;;
+esac
+
+FAKE_HOME="$COPY/ai-tools/home"
+DATA="$COPY/data"
+mkdir -p "$FAKE_HOME" "$COPY/ai-tools/config" "$DATA"
+ln -s ai-tools/home "$COPY/home"
+SUMMARY="$COPY/copy-summary.txt"
+: >"$SUMMARY"
+note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
+
+# Wenlan treats any parent folder holding .git (even an empty stub) as a Git
+# checkout and blocks Sync into it ("A new Git destination needs approval").
+# The real home rarely has one; a copy under a repo folder does.
+d="$COPY"
+while [[ "$d" != / ]]; do
+  d="$(dirname "$d")"
+  if [[ -e "$d/.git" ]]; then
+    note "WARNING: $d/.git exists above the copy; Sync will block tool files as inside a Git checkout. Use --dest outside it for Sync checks."
+    break
+  fi
+done
+
+# rsync one real path into the copy. Missing sources are noted, not fatal.
+copy_tree() {
+  local src="$1" dst="$2"; shift 2
+  if [[ ! -e "$src" && ! -L "$src" ]]; then note "skip (absent): ${src/#$REAL_HOME/~}"; return 0; fi
+  mkdir -p "$(dirname "$dst")"
+  if [[ -d "$src" && ! -L "$src" ]]; then
+    rsync -a "$@" "$src/" "$dst/"
+  else
+    rsync -a "$@" "$src" "$dst"
+  fi
+}
+
+# APFS clone (no extra disk) when possible, else a plain copy.
+clone_file() {
+  local src="$1" dst="$2"
+  [[ -e "$src" ]] || return 0
+  mkdir -p "$(dirname "$dst")"
+  cp -c -p "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
+}
+clone_tree() {
+  local src="$1" dst="$2"
+  [[ -d "$src" ]] || return 0
+  mkdir -p "$(dirname "$dst")"
+  cp -c -R -p "$src" "$dst" 2>/dev/null || rsync -a "$src/" "$dst/"
+}
+
+note "real-data copy $STAMP"
+note "copy:      $COPY"
+note "fake HOME: $FAKE_HOME"
+note "data dir:  $DATA"
+note ""
+
+# --- Wenlan data root -------------------------------------------------------
+copy_tree "$REAL_DATA" "$DATA" \
+  --exclude 'memorydb/' --exclude 'memorydb-backups/' --exclude 'logs/' \
+  --exclude 'outbox/' --exclude 'team.json' --exclude 'team.lock' \
+  --exclude 'shared-spaces.json' --exclude 'shared-spaces.lock' \
+  --exclude 'person.key' --exclude 'presence_secret*' --exclude 'repo-wiki*' \
+  --exclude '*.bak*' --exclude 'models/' --exclude 'fastembed_cache/'
+# The library database: the live db and its write-ahead log, no backups.
+mkdir -p "$DATA/memorydb"
+for f in "$REAL_DATA/memorydb"/*; do
+  name="$(basename "$f")"
+  case "$name" in
+    *backup*|pre_migration_*|fastembed_cache) continue ;;
+  esac
+  if [[ -d "$f" ]]; then clone_tree "$f" "$DATA/memorydb/$name"; else clone_file "$f" "$DATA/memorydb/$name"; fi
+done
+# The embedding model, cloned so the copy needs no download.
+clone_tree "$REAL_DATA/memorydb/fastembed_cache" "$DATA/memorydb/fastembed_cache"
+note "skipped from data root: backups, logs, outbox, team/shared-space files, person key, publisher, models"
+
+# --- ~/.wenlan --------------------------------------------------------------
+copy_tree "$REAL_HOME/.wenlan" "$FAKE_HOME/.wenlan" \
+  --exclude '/bin/' --exclude '/backups/' --exclude '/pages/' --exclude '/pages-backup-*' \
+  --exclude '/orphan-quarantine-*' --exclude '/logs/' --exclude '/stash-archive/' \
+  --exclude '*.log' --exclude '*.err' --exclude '/.git/' --exclude '/db'
+copy_tree "$REAL_HOME/.wenlan/pages" "$DATA/pages"
+note "skipped from ~/.wenlan: bin, backups, page backups, quarantine, logs, git history"
+
+# --- AI tool rule, skill and settings files ---------------------------------
+for item in CLAUDE.md settings.json keybindings.json skills agents commands hooks rules output-styles workflows loop-engineering.md statusline.sh; do
+  copy_tree "$REAL_HOME/.claude/$item" "$FAKE_HOME/.claude/$item"
+done
+for item in AGENTS.md AGENTS.codex.md RTK.md config.toml hooks.json skills prompts agents rules; do
+  copy_tree "$REAL_HOME/.codex/$item" "$FAKE_HOME/.codex/$item"
+done
+copy_tree "$REAL_HOME/.agents" "$FAKE_HOME/.agents" --exclude '.codegraph' --exclude '.git/'
+copy_tree "$REAL_HOME/.config/muse" "$FAKE_HOME/.config/muse" --exclude 'auth.json' --exclude '*.lock'
+for item in copilot-instructions.md config.json hooks skills agents; do
+  copy_tree "$REAL_HOME/.copilot/$item" "$FAKE_HOME/.copilot/$item"
+done
+for item in GEMINI.md settings.json skills commands config; do
+  copy_tree "$REAL_HOME/.gemini/$item" "$FAKE_HOME/.gemini/$item"
+done
+for item in AGENTS.md rules skills skills-cursor mcp.json hooks.json; do
+  copy_tree "$REAL_HOME/.cursor/$item" "$FAKE_HOME/.cursor/$item"
+done
+# Any other file Wenlan already manages for a tool (its rules-sync state names
+# them), so the copy does not read as "removed outside Wenlan".
+if [[ -f "$DATA/rulesync/personal.json" ]]; then
+  python3 - "$DATA/rulesync/personal.json" "$REAL_HOME" "$FAKE_HOME" <<'PY' | while IFS= read -r rel; do
+import json, os, re, sys
+state, real, fake = sys.argv[1:]
+roots = (".claude/", ".codex/", ".agents/", ".config/", ".copilot/", ".cursor/", ".gemini/")
+for rel in sorted(set(re.findall(r'"(\.[A-Za-z][\w.-]*/[^"\\]+)"', open(state).read()))):
+    if rel.startswith(roots) and ".." not in rel.split("/") and not os.path.lexists(os.path.join(fake, rel)) \
+            and os.path.isfile(os.path.join(real, rel)) and not rel.endswith("auth.json"):
+        print(rel)
+PY
+    mkdir -p "$(dirname "$FAKE_HOME/$rel")"
+    cp -p "$REAL_HOME/$rel" "$FAKE_HOME/$rel"
+    note "managed file copied: ~/$rel"
+  done
+fi
+note "skipped from tools: chat history, projects, sessions, logs, caches, plugins, extensions; tool logins only with --with-tool-logins"
+
+if ((WITH_LOGINS)); then
+  for f in .codex/auth.json .config/muse/auth.json; do
+    if [[ -f "$REAL_HOME/$f" ]]; then
+      install -m 600 "$REAL_HOME/$f" "$FAKE_HOME/$f"
+      note "tool login copied (private): ~/$f"
+    fi
+  done
+  # Claude Code keeps its login in the macOS keychain, which it finds through
+  # HOME. A link lets a run in the fake home use it; nothing is copied.
+  if [[ "$(uname)" == Darwin && -d "$REAL_HOME/Library/Keychains" ]]; then
+    mkdir -p "$FAKE_HOME/Library"
+    ln -s "$REAL_HOME/Library/Keychains" "$FAKE_HOME/Library/Keychains"
+    note "Claude Code login: fake home links to the real keychain folder (read for login)"
+  fi
+fi
+
+# --- Rewrite links and paths that point into the real home ------------------
+# Only paths into folders this copy holds are moved; anything else (repos,
+# installed tools) stays as it was and is listed.
+python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" <<'PY'
+import json, os, re, sys
+real_home, fake_home, data, real_data, summary = sys.argv[1:]
+copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor"]
+out = open(summary, "a")
+def note(s):
+    print(s); out.write(s + "\n")
+
+def map_path(p):
+    """Real path -> copy path, or None when the copy does not hold it."""
+    if p == real_data or p.startswith(real_data + "/"):
+        return data + p[len(real_data):]
+    pages = os.path.join(real_home, ".wenlan/pages")
+    if p == pages or p.startswith(pages + "/"):
+        return os.path.join(data, "pages") + p[len(pages):]
+    for c in copied:
+        root = os.path.join(real_home, c)
+        if p == root or p.startswith(root + "/"):
+            return os.path.join(fake_home, c) + p[len(root):]
+    return None
+
+links_moved, links_outside = 0, []
+for dirpath, dirnames, filenames in os.walk(fake_home):
+    for name in dirnames + filenames:
+        full = os.path.join(dirpath, name)
+        if not os.path.islink(full):
+            continue
+        target = os.readlink(full)
+        if not os.path.isabs(target):
+            continue
+        new = map_path(target)
+        if new:
+            os.remove(full); os.symlink(new, full); links_moved += 1
+        elif target.startswith(real_home + "/"):
+            links_outside.append((full[len(fake_home) + 1:], target.replace(real_home, "~")))
+note("")
+note(f"links rewritten into the copy: {links_moved}")
+for link, target in links_outside:
+    note(f"  link left pointing outside the copy: {link} -> {target}")
+
+# Text configs: rewrite real paths into copied folders.
+pat = re.compile(re.escape(real_home) + r"(/[^\s\"'`,;)\]}]*)?")
+files_changed = []
+text_names = {"config.toml", "settings.json", "hooks.json", "mcp.json", "config.json", "spaces.toml"}
+for dirpath, dirnames, filenames in os.walk(fake_home):
+    for name in filenames:
+        if name not in text_names:
+            continue
+        full = os.path.join(dirpath, name)
+        if os.path.islink(full):
+            continue
+        try:
+            text = open(full, encoding="utf-8").read()
+        except (UnicodeDecodeError, OSError):
+            continue
+        def sub(m):
+            new = map_path(m.group(0))
+            return new if new else m.group(0)
+        new_text = pat.sub(sub, text)
+        if new_text != text:
+            open(full, "w", encoding="utf-8").write(new_text)
+            files_changed.append(full[len(fake_home) + 1:])
+note(f"tool config files with paths rewritten: {len(files_changed)}")
+for f in files_changed:
+    note(f"  {f}")
+
+# Wenlan config: pages folder and data paths into the copy.
+cfg_path = os.path.join(data, "config.json")
+if os.path.exists(cfg_path):
+    cfg = json.load(open(cfg_path))
+    cfg["knowledge_path"] = os.path.join(data, "pages")
+    cfg.pop("pending_knowledge_path", None)
+    moved = 0
+    for src in cfg.get("sources", []) or []:
+        p = src.get("path")
+        if isinstance(p, str) and os.path.isabs(p):
+            new = map_path(p)
+            if new:
+                src["path"] = new; moved += 1
+            elif p.startswith(real_home):
+                note(f"  source left pointing outside the copy: {p.replace(real_home, '~')}")
+    for key in ("watch_paths",):
+        cfg[key] = [map_path(p) or p for p in cfg.get(key, []) or []]
+    json.dump(cfg, open(cfg_path, "w"), indent=2)
+    os.chmod(cfg_path, 0o600)
+    note(f"wenlan config: pages folder -> {cfg['knowledge_path']}; sources moved: {moved}")
+
+# Anything left that still names the real Wenlan data or pages.
+left = []
+for root in (fake_home, data):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in ("memorydb", "pages", "files-mirror", "repairs", "skills-blobs", "personal-blobs")]
+        for name in filenames:
+            if not name.endswith((".json", ".toml", ".yaml", ".yml")) or "/specs" in dirpath:
+                continue
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full):
+                continue
+            try:
+                text = open(full, encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            if real_data in text or os.path.join(real_home, ".wenlan") in text:
+                left.append(full.replace(fake_home, "<home>").replace(data, "<data>"))
+note(f"config files still naming the real Wenlan folders (not rewritten): {len(left)}")
+for f in left[:15]:
+    note(f"  {f}")
+PY
+
+# --- Summary ------------------------------------------------------------------
+note ""
+note "sizes:"
+for p in "$DATA/memorydb" "$DATA/pages" "$DATA/rulesync" "$FAKE_HOME/.wenlan" \
+         "$FAKE_HOME/.claude" "$FAKE_HOME/.codex" "$FAKE_HOME/.agents" "$FAKE_HOME/.config/muse" \
+         "$FAKE_HOME/.copilot" "$FAKE_HOME/.gemini" "$FAKE_HOME/.cursor"; do
+  [[ -e "$p" ]] && note "  $(du -sh "$p" 2>/dev/null | awk '{print $1}')  ${p#$COPY/}"
+done
+note "  (memorydb files are APFS clones where possible: they use no extra disk until changed)"
+note ""
+note "next: scripts/real-data-daemon.sh $COPY"
+echo "$COPY"

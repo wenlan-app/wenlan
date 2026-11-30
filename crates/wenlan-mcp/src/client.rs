@@ -681,6 +681,10 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Fixed personal-rule waits hold no submitted text or paths.
+    if wenlan_types::personal_rules::refusal::is_fixed(&reason) {
+        return Some(reason);
+    }
     let code = reason
         .split_once(':')
         .map_or(reason.as_str(), |(code, _)| code);
