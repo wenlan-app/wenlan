@@ -1598,8 +1598,8 @@ fn rules_named_agent_refuses_person_changes() {
 #[test]
 fn ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again() {
     for args in [
-        &["rules", "use-shared-again", "claude-code"][..],
-        &["rules", "use-shared-again", "claude-code", "--dry-run"][..],
+        &["rules", "use-shared-again", "codex"][..],
+        &["rules", "use-shared-again", "codexcli", "--dry-run"][..],
     ] {
         for (name, value) in [
             ("WENLAN_SESSION", "codex:fixture"),
@@ -1613,6 +1613,10 @@ fn ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again() {
                 .failure()
                 .stderr(predicate::str::contains(
                     "Only you can use the shared rules again in a tool that keeps its own version.",
+                ))
+                // Patch 6 (i): the command to type names the tool, not `<tool>`.
+                .stderr(predicate::str::contains(
+                    "Run `wenlan rules use-shared-again codex` from your own terminal",
                 ));
         }
     }

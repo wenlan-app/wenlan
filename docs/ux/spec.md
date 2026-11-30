@@ -2480,8 +2480,31 @@ and wait for evidence that people need them.
   spacing edit is dropped. A version that also adds or changes a rule line is
   never dropped that way. Put the shared rules back previews every edit it undoes. Using the
   shared rules again where Wenlan can't write the file (it became a link) is
-  refused and changes nothing, and the app shows that reason.
+  refused and changes nothing, and the app shows that reason. While that
+  preview is being prepared the app says so. The preview for one tool is the
+  file as it stands after the next background round, Wenlan's own part
+  included, and the first write already holds it. An `@` line in that file
+  that reads in a file holding most of the shared rules is dropped there, so
+  the tool doesn't read them twice. A rule change that hits lines a tool's own
+  kept edit changed is refused with a fixed reason that names that tool and
+  the step: answer in that tool first. An AI's reply to a rule change names the
+  kept tools in its text. Restore undoes Wenlan: every rule file, kept ones
+  included, goes back to its original plus the lines the person wrote there,
+  and the tool no longer keeps its own version. On a setup that never recorded
+  which tool file a later shared rule came from, restore still puts the files
+  back, and that rule stays in the shared rules, as restore says. A 0.22.10
+  "Kept for this tool. Share across tools?" card still waiting does not hold a
+  kept tool back from being released.
   Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
+  `ux_skill_37_using_the_shared_rules_again_previews_the_file_the_next_round_leaves`,
+  `ux_skill_37_using_the_shared_rules_again_drops_the_import_an_older_setup_did_not_record`,
+  `ux_skill_37_restore_puts_a_kept_rule_file_back_and_forgets_the_keep`,
+  `ux_skill_37_restore_puts_a_kept_file_back_and_completes`,
+  `ux_skill_37_restore_of_an_older_setup_puts_rule_files_back_after_a_later_shared_rule`,
+  `rulesync_restore_of_an_old_share_without_donor_information_puts_files_back`,
+  `ux_skill_37_a_0_22_10_keep_with_its_card_still_waiting_carries_over`,
+  `ux_skill_37_a_shared_change_over_a_tool_edit_names_the_tool`,
+  `ux_skill_37_a_rule_plan_names_the_tools_it_leaves_alone`,
   `ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change`,
   `ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped`,
   `every_personal_target_agent_id_matches_its_tool`,

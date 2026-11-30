@@ -299,6 +299,14 @@ pub mod refusal {
         )
     }
 
+    /// The change edits lines the tool's own kept edit changed too. It names
+    /// the tool in the way and the step that clears it.
+    pub fn same_lines_as_tool_edit(tool: &str) -> String {
+        format!(
+            "{tool}'s own edit changed the same lines, so this change can't reach {tool}. Answer in {tool} first: put the shared rules back in its rule file, or keep {tool}'s own version. Then propose the change again."
+        )
+    }
+
     /// Using a tool's rule file in all tools would empty the shared rules.
     pub fn all_tools_would_empty(tool: &str) -> String {
         format!(
@@ -312,6 +320,7 @@ pub mod refusal {
             || TOOLS.iter().any(|tool| {
                 let name = tool.display_name();
                 reason == conflicts_with_open_card(name)
+                    || reason == same_lines_as_tool_edit(name)
                     || reason == tool_keeps_own_version(name, Some(tool.agent_id()))
                     || reason == all_tools_would_empty(name)
             })
@@ -341,6 +350,7 @@ pub mod refusal {
                 assert_eq!(position(*tool), index);
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
+                assert!(is_fixed(&same_lines_as_tool_edit(name)));
                 let kept = tool_keeps_own_version(name, Some(tool.agent_id()));
                 assert!(is_fixed(&kept));
                 // It reaches AI tools: it must not tell them to do what only

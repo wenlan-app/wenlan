@@ -310,8 +310,9 @@ fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Name the open card when a plan's edit clashes with it. Any other failure
-/// keeps its own reason.
+/// Name the tool when a plan's edit clashes with its own edit: the open card
+/// to answer, or the kept edit in the way. Any other failure keeps its own
+/// reason.
 fn open_card_conflict(
     waiting_cards: &BTreeSet<&'static str>,
     target: &str,
@@ -319,9 +320,11 @@ fn open_card_conflict(
 ) -> Option<anyhow::Error> {
     error.downcast_ref::<wenlan_core::rulesync_personal::RuleTextConflict>()?;
     let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
-    waiting_cards
-        .contains(target)
-        .then(|| anyhow::anyhow!(refusal::conflicts_with_open_card(tool)))
+    Some(anyhow::anyhow!(if waiting_cards.contains(target) {
+        refusal::conflicts_with_open_card(tool)
+    } else {
+        refusal::same_lines_as_tool_edit(tool)
+    }))
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {

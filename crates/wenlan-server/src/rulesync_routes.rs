@@ -258,6 +258,7 @@ async fn adopt_preview(
 /// Only a person, never an AI tool, puts the shared rules back into a tool
 /// that keeps its own version.
 async fn use_shared_again_preview(
+    State(state): State<SharedState>,
     headers: HeaderMap,
     Json(request): Json<wenlan_types::rulesync::UseSharedAgainPreviewRequest>,
 ) -> Result<Json<AdoptionPlan>, ServerError> {
@@ -267,8 +268,11 @@ async fn use_shared_again_preview(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
+    // The preview shows the file as the next sync leaves it, with the
+    // generated part (UX-SKILL-37).
+    let (generated, _) = one_tool_generated(&state).await?;
     tokio::task::spawn_blocking(move || {
-        Setup::system_ready()?.preview_use_shared_again(&request.home, &request.tool)
+        Setup::system_ready()?.preview_use_shared_again(&request.home, &request.tool, &generated)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -277,6 +281,7 @@ async fn use_shared_again_preview(
 }
 
 async fn use_shared_again(
+    State(state): State<SharedState>,
     headers: HeaderMap,
     Json(request): Json<wenlan_types::rulesync::UseSharedAgainRequest>,
 ) -> Result<Json<RulesSyncReport>, ServerError> {
@@ -287,11 +292,35 @@ async fn use_shared_again(
         ));
     }
     let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
-    tokio::task::spawn_blocking(move || Setup::system_ready()?.use_shared_again(&request))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    let (generated, has_db) = one_tool_generated(&state).await?;
+    // Sync in the same request, as Bring in does, so the file gets its
+    // generated part now and the preview was the whole change.
+    tokio::task::spawn_blocking(move || {
+        let setup = Setup::system_ready()?;
+        setup.adopt_then_sync(
+            has_db,
+            || setup.use_shared_again(&request),
+            || setup.sync_for_caller(&generated, SyncCaller::Person),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+/// The lines Wenlan generates into a tool file now, and whether there is a
+/// library to take them from.
+async fn one_tool_generated(
+    state: &SharedState,
+) -> Result<(crate::skill_grow::ToolFileLines, bool), ServerError> {
+    let has_db = state.read().await.db.is_some();
+    let generated = if has_db {
+        crate::skill_grow::general_tool_rules(state).await?
+    } else {
+        crate::skill_grow::ToolFileLines::nothing_generated()
+    };
+    Ok((generated, has_db))
 }
 
 fn validate_confirmed_adoption(request: &AdoptRequest, plan: &AdoptionPlan) -> Result<()> {
@@ -2007,6 +2036,11 @@ struct ScopeReview {
     before: String,
     after: String,
     card: PullbackCard,
+    /// Set by this build: the card asks whether the tool keeps its version.
+    /// A card saved by 0.22.10 has none; that build had already kept the
+    /// edit for the tool and only offered to share it.
+    #[serde(default)]
+    asks_to_keep: bool,
 }
 
 impl ScopeReview {
@@ -2256,13 +2290,18 @@ impl Setup {
         )
     }
 
-    fn preview_use_shared_again(&self, expected_home: &Path, agent: &str) -> Result<AdoptionPlan> {
+    fn preview_use_shared_again(
+        &self,
+        expected_home: &Path,
+        agent: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> Result<AdoptionPlan> {
         self.check_adoption_home(expected_home)?;
         let tool = kept_tool_id(agent)?;
         let _lock = self.lock()?;
         let session = RenderSession::new(&self.binary);
         self.preview_adoption_of(
-            Some(tool),
+            Some((tool, generated)),
             |target, source| self.render_rule(&session, target, source),
             |renderer, skills| self.render_skills(&session, renderer, skills),
         )
@@ -2332,18 +2371,43 @@ impl Setup {
         self.preview_adoption_of(None, render_rule, render_skills)
     }
 
+    /// With `only_tool`, also the lines Wenlan generates into that tool's
+    /// rule file: the preview adds them, as the sync after the apply does.
     fn preview_adoption_of(
         &self,
-        only_tool: Option<&str>,
+        only_tool: Option<(&str, &crate::skill_grow::ToolFileLines)>,
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<AdoptionPlan> {
         let manifest = self.adoptable_manifest()?;
-        let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
+        let mut adoption =
+            self.discover_adoption_of(manifest.as_ref(), only_tool.map(|(tool, _)| tool))?;
         self.stage_adoption(&mut adoption, render_rule, render_skills)?;
         let mut plan = adoption_plan(&adoption)?;
-        if let Some(tool) = only_tool {
-            plan.token = one_tool_token(&plan.token, tool)?;
+        if let Some((tool, generated)) = only_tool {
+            // The approval binds the files as written; the plan shows them
+            // as the sync in the same request leaves them.
+            let token = one_tool_token(&plan.token, tool)?;
+            let master = &manifest
+                .as_ref()
+                .context("Bring in your setup before using the shared rules again in one tool.")?
+                .master;
+            let path = Path::new(
+                personal_target(tool)
+                    .context("unknown tool")?
+                    .rules
+                    .destination,
+            );
+            if let Some(AdoptionEntry::File(after)) =
+                adoption.files.get_mut(path).map(|file| &mut file.after)
+            {
+                let written = std::str::from_utf8(after)?;
+                *after = master
+                    .with_generated(tool, written, generated, &self.home)
+                    .into_bytes();
+                plan = adoption_plan(&adoption)?;
+            }
+            plan.token = token;
             plan.plan_id = wenlan_core::rulesync_personal::adoption_plan_id(&plan.token);
             return Ok(plan);
         }
@@ -3378,6 +3442,10 @@ impl Setup {
             manifest.current_scope_reviews().next().is_none(),
             "A tool rule edit is waiting for review. Resolve it before restoring the local setup."
         );
+        // A setup brought in before Wenlan recorded where each shared rule
+        // came from: restore still puts every file back, and those rules
+        // stay in the saved shared rules.
+        let unknown_origins = restore_rules::unknown_shared_origins(&manifest);
         manifest.adopted = false;
         manifest.settings_batch = None;
         let mut result = report("Restored the managed files from the local setup backup");
@@ -3396,17 +3464,9 @@ impl Setup {
             result.blocked_codes.extend(checkouts.blocked_codes);
         }
         self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
-        // A file a tool keeps as its own version is the person's, not
-        // Wenlan's to restore: it stays as it is, and restore says so.
         let mut kept = kept;
-        for tool in &manifest.master.kept_own_rule_files {
-            if let Some(target) = personal_target(tool) {
-                kept.push(format!(
-                    "{}: {} keeps its own version, so restore left it as it is.",
-                    target.rules.destination,
-                    target.tool.display_name()
-                ));
-            }
+        if unknown_origins {
+            kept.push(UNKNOWN_ORIGINS_NOTE.into());
         }
         for (path, original) in &manifest.backup {
             let original = manifest.restored_rules.get(path).unwrap_or(original);
@@ -3532,8 +3592,6 @@ impl Setup {
         extension_only: bool,
         in_place: &BTreeSet<PathBuf>,
     ) -> Result<()> {
-        let unknown_rule_origins =
-            !extension_only && restore_rules::unknown_shared_origins(manifest);
         let selected = |manifest: &Manifest, path: &Path| {
             (!extension_only || manifest.extension_paths.contains(path)) && !in_place.contains(path)
         };
@@ -3593,24 +3651,43 @@ impl Setup {
             if manifest.recovery_issues.contains_key(&path) {
                 continue;
             }
+            // A tool that keeps its own version has no delivery, but its
+            // rule file goes back too: restore undoes Wenlan.
+            if !extension_only && kept_own_rule_file(manifest, &path) {
+                let original = manifest.backup[&path].clone();
+                let restored = root
+                    .read(&path, true)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|seen| {
+                        let desired = restore_rules::restored_kept_rule(manifest, &path, &seen)?;
+                        Ok((seen, desired))
+                    });
+                match restored {
+                    Ok((seen, desired)) if seen == desired && desired == original => {
+                        forget_kept_rule_file(manifest, &path);
+                    }
+                    Ok((seen, desired)) => operations.push(Pending {
+                        path,
+                        seen,
+                        desired,
+                        kind: None,
+                        allow_link: true,
+                    }),
+                    Err(error) => block_path(
+                        result,
+                        &path,
+                        Code::RestoreBlocked,
+                        format!("{} could not be restored. {error:#}", path.display()),
+                    ),
+                }
+                continue;
+            }
             // A journaled write that did not land, or a path already restored
             // during recovery, has no active delivery to undo.
             let Some(delivered) = manifest.delivered.get(&path) else {
                 continue;
             };
             let restore_rule = !extension_only && matches!(delivered.kind, Kind::Rule { .. });
-            if unknown_rule_origins && restore_rule {
-                block_path(
-                    result,
-                    &path,
-                    Code::RestoreBlocked,
-                    format!(
-                        "{}: The backup does not say which tool added the shared rules. The current file has been left in place.",
-                        path.display()
-                    ),
-                );
-                continue;
-            }
             let original = manifest.backup[&path].clone();
             if matches!(delivered.kind, Kind::PersonalSettings { .. }) {
                 match personal_settings::restore_operation(
@@ -6559,6 +6636,18 @@ fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
         })
 }
 
+/// The tool whose rule file is at `path` no longer keeps its own version:
+/// restore put the file back, so the tool is as before Wenlan.
+fn forget_kept_rule_file(manifest: &mut Manifest, path: &Path) {
+    manifest.master.kept_own_rule_files.retain(|tool| {
+        personal_target(tool).is_none_or(|target| Path::new(target.rules.destination) != path)
+    });
+}
+
+/// Restore of a setup brought in before Wenlan recorded where shared rules
+/// came from.
+const UNKNOWN_ORIGINS_NOTE: &str = "Rules you shared after Bring in stay in your shared rules: this setup doesn't record which tool file each came from, so restore put the files back as they were before Wenlan.";
+
 fn unclaimed_original(manifest: &Manifest, path: &Path) -> bool {
     !manifest.delivered.contains_key(path) && manifest.backup.get(path) == Some(&Snapshot::Absent)
 }
@@ -6698,15 +6787,20 @@ fn settle(manifest: &mut Manifest, operation: Pending) -> Result<()> {
     {
         personal_settings::forget_restore(manifest, &operation.path);
     } else {
-        if manifest
-            .delivered
-            .get(&operation.path)
-            .is_some_and(|receipt| matches!(receipt.kind, Kind::Rule { .. }))
+        let kept = kept_own_rule_file(manifest, &operation.path);
+        if (kept
+            || manifest
+                .delivered
+                .get(&operation.path)
+                .is_some_and(|receipt| matches!(receipt.kind, Kind::Rule { .. })))
             && manifest.backup.get(&operation.path) != Some(&operation.desired)
         {
             manifest
                 .restored_rules
                 .insert(operation.path.clone(), operation.desired);
+        }
+        if kept {
+            forget_kept_rule_file(manifest, &operation.path);
         }
         manifest.delivered.remove(&operation.path);
     }
@@ -7261,6 +7355,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
             path: draft.path.clone(),
             before,
             after,
+            asks_to_keep: true,
             card: PullbackCard {
                 id,
                 files: vec![draft.path.display().to_string()],
@@ -7515,13 +7610,16 @@ fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> Pullbac
 /// stops writing it, shared changes still reach every other tool, and a card
 /// open on the file goes with it. Using the shared rules again in that tool
 /// takes the file back; a full Bring in skips it. A version
-/// whose scope card is still waiting stays until that card is answered.
+/// whose scope card is still waiting stays until that card is answered. A
+/// card saved by 0.22.10 doesn't hold it: that build had already kept the
+/// edit for the tool, so the tool keeps its own rule file and the card goes.
 fn release_kept_versions(manifest: &mut Manifest) {
     if !manifest.adopted {
         return;
     }
     let waiting: BTreeSet<PathBuf> = manifest
         .current_scope_reviews()
+        .filter(|review| review.asks_to_keep)
         .map(|review| review.path.clone())
         .collect();
     // A version that differs only in spacing or headings stays the tool's

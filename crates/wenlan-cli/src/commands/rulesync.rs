@@ -897,7 +897,8 @@ async fn run_inner(
     if let RulesSetupCmd::UseSharedAgain { tool, dry_run } = command {
         ensure!(
             agent_name.is_none() && session.session.is_none(),
-            "{USE_SHARED_AGAIN_PERSON_ONLY}"
+            "{}",
+            use_shared_again_person_only(tool)
         );
         ensure!(
             *dry_run || (io::stdin().is_terminal() && io::stdout().is_terminal()),
@@ -1143,7 +1144,13 @@ async fn run_inner(
     Ok(())
 }
 
-const USE_SHARED_AGAIN_PERSON_ONLY: &str = "Only you can use the shared rules again in a tool that keeps its own version. Run `wenlan rules use-shared-again <tool>` from your own terminal outside an AI session.";
+/// The refusal names the command to type, with the tool's own id.
+fn use_shared_again_person_only(tool: &str) -> String {
+    let tool = named_target(tool).map_or(tool, |target| target.agent);
+    format!(
+        "Only you can use the shared rules again in a tool that keeps its own version. Run `wenlan rules use-shared-again {tool}` from your own terminal outside an AI session."
+    )
+}
 
 /// The tool a person named by its agent id (`claude-code`) or tool id.
 fn named_target(tool: &str) -> Option<&'static rulesync_personal::PersonalTarget> {

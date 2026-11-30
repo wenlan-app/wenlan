@@ -312,6 +312,62 @@ it.each([
   expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt", expect.anything());
 });
 
+it("UX-SKILL-37: preparing one tool's preview shows a loading line until it opens", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  let release: (value: unknown) => void = () => {};
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    if (command === "rules_setup_use_shared_again_preview") return new Promise((resolve) => { release = resolve; });
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  const preparing = i18n.t("rulesSetup.useSharedAgainPreparing", { tool: "Claude Code" });
+  expect(screen.queryByText(preparing)).toBeNull();
+  await userEvent.click(await screen.findByRole("button", { name: "Use the shared rules again" }));
+  expect(await screen.findByText(preparing)).toBeVisible();
+  await act(async () => { release(plan); });
+  expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  expect(screen.queryByText(preparing)).toBeNull();
+});
+
+it("UX-SKILL-37: a tool that keeps its own version but has another change waiting offers Review in its row", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
+  const command = ".claude/commands/retro.md";
+  const claude = { id: "claude-code", name: "Claude Code" };
+  const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
+  mock.mockImplementation(async (name) => {
+    if (name === "rules_setup_status") return { ...status, adopted: true, in_sync: true, proposals: [card], review_tools: { [command]: claude }, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    if (name === "get_rules_delivery") return { tools: [
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (name === "rules_setup_review_list") return { items: [{ id: "c1", kind: "tool_edit", card, answers: ["tool_only", "revert"] }], review_tools: { [command]: claude } };
+    if (name === "rules_setup_review_preview") return { diff: card.diff, plan: "" };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  // Counted as needing attention, so its row says where to look.
+  expect(await screen.findByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeInTheDocument();
+  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again · Review";
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
+  await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+  expect(await screen.findByRole("article")).toBeInTheDocument();
+});
+
 it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };

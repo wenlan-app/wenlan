@@ -1981,7 +1981,7 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_restore_blocks_an_old_share_without_donor_information() {
+    fn rulesync_restore_of_an_old_share_without_donor_information_puts_files_back() {
         let f = Fixture::new();
         rule_fixture(&f);
         adopt(&f);
@@ -1991,18 +1991,22 @@ mod tests {
         legacy.rule_origins_tracked = false;
         legacy.authored_rules.clear();
         f.setup.save(&legacy).unwrap();
-        let before = tree(&f.setup.home);
 
+        // Patch 6 (f): restore undoes Wenlan even when it can't tell which
+        // tool file a shared rule came from. The rule stays in the saved
+        // shared rules, and restore says so.
         let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
         assert!(
-            restored
-                .blocked
-                .iter()
-                .any(|reason| reason.contains("does not say which tool")),
+            restored.message.contains("stay in your shared rules"),
             "{restored:?}"
         );
-        assert_eq!(tree(&f.setup.home), before);
-        assert!(f.setup.load().unwrap().is_some());
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(!manifest.adopted);
+        assert!(manifest
+            .master
+            .shared
+            .contains("An addition with no old receipt for its donor."));
     }
 
     #[test]

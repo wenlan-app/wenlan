@@ -379,7 +379,8 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
                     "affected_tools": ["codex"]
                 }
             ],
-            "blocked_tools": []
+            "blocked_tools": [],
+            "kept_tools": ["claudecode"]
         })))
         .mount(&mock)
         .await;
@@ -510,6 +511,16 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
         .items
         .iter()
         .all(|item| item.waiting && item.sent_to.is_empty()));
+    // UX-SKILL-37: the AI reads the text, so the text says which tool the
+    // plan leaves alone.
+    assert!(
+        proposed["result"]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|block| block["text"] == "Claude Code keeps its own version and was not changed."),
+        "{proposed}"
+    );
 
     // 5. write_page produces a Page item with empty sent_to.
     let page = client

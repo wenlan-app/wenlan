@@ -357,6 +357,103 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
     Ok(restored)
 }
 
+/// A rule file a tool kept as its own version goes back to its original,
+/// like every other file Wenlan wrote: restore undoes Wenlan. The lines the
+/// person added there stay, after the original; Wenlan's lines (the shared
+/// rules and the parts it generates) leave with the rest of Wenlan.
+pub(super) fn restored_kept_rule(
+    manifest: &Manifest,
+    path: &Path,
+    seen: &Snapshot,
+) -> Result<Snapshot> {
+    let original = &manifest.backup[path];
+    if seen == original {
+        return Ok(original.clone());
+    }
+    let current = text(seen)?;
+    let original_text = match original {
+        Snapshot::Symlink { .. } => "",
+        snapshot => text(snapshot)?,
+    };
+    let wenlan: BTreeSet<&str> = manifest
+        .master
+        .shared
+        .lines()
+        .chain(original_text.lines())
+        .map(str::trim)
+        .collect();
+    let own: Vec<&str> = without_generated_sections(current)
+        .into_iter()
+        .filter(|line| !line.trim().is_empty() && !wenlan.contains(line.trim()))
+        .collect();
+    if own.is_empty() {
+        return Ok(original.clone());
+    }
+    ensure!(
+        !matches!(original, Snapshot::Symlink { .. }),
+        "Restoring the original link would remove rules added to this file."
+    );
+    let mut restored = original_text.to_owned();
+    if !restored.is_empty() && !restored.ends_with('\n') {
+        restored.push('\n');
+    }
+    for line in own {
+        restored.push_str(line);
+        restored.push('\n');
+    }
+    let mode_from = if *original == Snapshot::Absent {
+        seen
+    } else {
+        original
+    };
+    let restored = with_bytes(mode_from, restored.into_bytes());
+    ensure!(
+        !snapshot_has_credentials(&restored),
+        "{CREDENTIAL_FILE_REASON}"
+    );
+    Ok(restored)
+}
+
+/// The lines of `text` outside the parts Wenlan generates: its marked block,
+/// and the sections under the headings it writes.
+fn without_generated_sections(text: &str) -> Vec<&str> {
+    use wenlan_core::skill_grow::{
+        HOW_I_WORK_HEADING, TOOL_RULES_END, TOOL_RULES_HEADING, TOOL_RULES_START,
+    };
+    let generated_heading = |title: &str| {
+        title == TOOL_RULES_HEADING
+            || title == "Read when needed"
+            || title == HOW_I_WORK_HEADING
+            || title.starts_with(&format!("{HOW_I_WORK_HEADING} —"))
+    };
+    let mut kept = Vec::new();
+    let (mut in_block, mut in_section) = (false, false);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == TOOL_RULES_START {
+            in_block = true;
+            continue;
+        }
+        if trimmed == TOOL_RULES_END {
+            in_block = false;
+            continue;
+        }
+        if in_block {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            in_section = generated_heading(trimmed.trim_start_matches('#').trim());
+            if in_section {
+                continue;
+            }
+        }
+        if !in_section {
+            kept.push(line);
+        }
+    }
+    kept
+}
+
 fn line_key(raw: &str) -> &str {
     raw.strip_suffix("\r\n")
         .or_else(|| raw.strip_suffix('\n'))

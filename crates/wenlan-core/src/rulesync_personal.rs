@@ -1919,8 +1919,21 @@ impl PersonalMaster {
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
     /// only ever read, never written).
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        self.with_generated(target, &self.authored_rule_text(target), generated, home)
+    }
+
+    /// `authored` followed by the generated sections this tool gets, as
+    /// [`Self::base_rule_text`] adds them. A preview of one tool's rule file
+    /// shows it this way, so it equals the file after the next sync.
+    pub fn with_generated(
+        &self,
+        target: &str,
+        authored: &str,
+        generated: &[String],
+        home: &Path,
+    ) -> String {
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
-        let mut base = self.authored_rule_text(target);
+        let mut base = authored.to_owned();
         let pointers = self.read_when_needed_pointers(target, home);
         if !pointers.is_empty() {
             let mut addition = String::from("\n## Read when needed\n\n");

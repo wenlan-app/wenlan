@@ -35,11 +35,14 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   // Set while the dialog shows the plan for one tool that keeps its own version.
   const [sharedAgain, setSharedAgain] = useState<{ tool: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The tool whose one-tool preview is being prepared; it can take a while.
+  const [preparing, setPreparing] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[] } | null>(null);
 
   async function preview(oneTool?: { tool: string; name: string }) {
     setBusy(true);
     setFeedback(null);
+    setPreparing(oneTool?.name ?? null);
     try {
       const plan = oneTool ? await previewUseSharedAgain(oneTool.tool) : await previewRulesAdoption();
       setSharedAgain(oneTool ?? null);
@@ -52,6 +55,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
       setFeedback({ failed: true, message: reason ? t("rulesSetup.previewRefused", { message: reason }) : t("rulesSetup.previewFailed") });
     } finally {
       setBusy(false);
+      setPreparing(null);
     }
   }
 
@@ -181,9 +185,12 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
           {(() => {
             const state = shownState(tool);
+            const hasCard = listedTools.has(tool.id) || (count === null && waiting.has(tool.id));
             // A tool that keeps its own version: Wenlan doesn't update its file, and the
             // row offers the way back for that tool alone, after showing what changes (UX-SKILL-37).
-            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview({ tool: tool.id, name: rulesSetupName(tool.name) || t("rulesSetup.thisTool") })}>{t("rulesSetup.useSharedAgain")}</button></span>;
+            // Another of its files can still have a change waiting (a command, say): the
+            // row is counted as needing attention, so it also offers Review.
+            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview({ tool: tool.id, name: rulesSetupName(tool.name) || t("rulesSetup.thisTool") })}>{t("rulesSetup.useSharedAgain")}</button>{state === "needs_review" && hasCard && <> · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></>}</span>;
             // A linked file has nothing to review: say Wenlan isn't updating it, and why.
             const leftAlone = tool.reason_code === "rule_file_linked";
             const label = leftAlone ? t("rulesSetup.statusLinked")
@@ -195,13 +202,13 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
             // The row offers its own next step instead of pointing elsewhere: Review opens
             // the waiting list at this tool's first card. Before the list loads, the status
             // already names the tools with a card waiting.
-            const hasCard = listedTools.has(tool.id) || (count === null && waiting.has(tool.id));
             if (state === "needs_review" && hasCard) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></span>;
             if (state === "not_managed" && status.can_adopt) return <span>{label} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</button></span>;
             return <span>{label}{reason} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
           })()}
         </li>;
       })}</ul>}
+      {preparing && <p className="rules-setup-status" role="status">{t("rulesSetup.useSharedAgainPreparing", { tool: preparing })}</p>}
       {status.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
       {!!skillUpdates && <p className="rules-setup-status" role="status">{t("rulesSetup.skillUpdateCount", { count: skillUpdates })}</p>}
       {review.data?.items.map((item) => item.kind === "personal_plan" && item.plan.page_merge

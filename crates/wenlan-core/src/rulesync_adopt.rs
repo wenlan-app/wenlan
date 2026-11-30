@@ -1272,8 +1272,8 @@ fn discover_rules(
                 None if claude => {
                     imports.expand(&file.node.path, &file.text, &mut input.sources, false)?
                 }
-                Some((_, imported)) if claude => {
-                    without_saved_imports(home, &file.node.path, &file.text, imported)?
+                Some((saved, imported)) if claude => {
+                    without_saved_imports(home, &file.node.path, &file.text, saved, imported)?
                 }
                 _ => file.text.clone(),
             };
@@ -1606,12 +1606,15 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
 
 /// On a setup adopted earlier, an `@` line that loads a file the first
 /// adoption read the shared rules from stands for those rules, as it did
-/// then. Drop it, so the shared rules are written once and not also loaded
-/// again through the import. Other `@` lines stay as the tool's own lines.
+/// then. So does one that loads a file holding most of the saved shared
+/// rules: a setup adopted before 0.22.8 recorded no such file. Drop it, so
+/// the shared rules are written once and not also loaded again through the
+/// import. Other `@` lines stay as the tool's own lines.
 fn without_saved_imports(
     home: &Home,
     path: &Path,
     text: &str,
+    shared: &str,
     imported: &BTreeSet<PathBuf>,
 ) -> Result<String> {
     let mut body = text.to_owned();
@@ -1625,7 +1628,15 @@ fn without_saved_imports(
             .ok()
             .flatten()
             .map(|node| node.path);
-        if imported.contains(relative) || resolved.is_some_and(|path| imported.contains(&path)) {
+        let recorded =
+            imported.contains(relative) || resolved.is_some_and(|path| imported.contains(&path));
+        let holds_shared = || {
+            load_text(home, &file, &mut BTreeSet::new(), false)
+                .ok()
+                .flatten()
+                .is_some_and(|loaded| holds_most_shared_lines(&loaded.text, shared))
+        };
+        if recorded || holds_shared() {
             let rest = &text[range.end..];
             let ending = if rest.starts_with("\r\n") {
                 2
@@ -1636,6 +1647,20 @@ fn without_saved_imports(
         }
     }
     Ok(body)
+}
+
+/// Whether a file holds at least half of the shared rules' lines.
+fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
+    let lines = |text: &str| -> BTreeSet<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    };
+    let shared = lines(shared);
+    let held = lines(text);
+    !shared.is_empty() && shared.intersection(&held).count() * 2 >= shared.len()
 }
 
 fn looks_like_import_path(import: &str) -> bool {
