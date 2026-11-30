@@ -18,22 +18,31 @@ use crate::updated::{
 
 static NO_AUTOSTART: Once = Once::new();
 
-fn disable_autostart() {
+pub(crate) fn disable_autostart() {
     NO_AUTOSTART.call_once(|| {
         std::env::set_var("WENLAN_NO_AUTOSTART", "1");
     });
 }
 
-struct McpTestClient {
+pub(crate) struct McpTestClient {
     reader: BufReader<ReadHalf<DuplexStream>>,
     writer: WriteHalf<DuplexStream>,
     next_id: u64,
 }
 
 impl McpTestClient {
-    async fn connect(
+    pub(crate) async fn connect(
         server: WenlanMcpServer,
         client_info: Value,
+    ) -> (Self, Value, tokio::task::JoinHandle<()>) {
+        Self::connect_with(server, client_info, json!({})).await
+    }
+
+    /// Connect as a client that advertises `capabilities`.
+    pub(crate) async fn connect_with(
+        server: WenlanMcpServer,
+        client_info: Value,
+        capabilities: Value,
     ) -> (Self, Value, tokio::task::JoinHandle<()>) {
         let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
         let (c_read, c_write) = tokio::io::split(client_io);
@@ -55,7 +64,7 @@ impl McpTestClient {
                 "initialize",
                 json!({
                     "protocolVersion": "2025-11-25",
-                    "capabilities": {},
+                    "capabilities": capabilities,
                     "clientInfo": client_info,
                 }),
             )
@@ -78,7 +87,19 @@ impl McpTestClient {
         .await;
     }
 
-    async fn request(&mut self, method_name: &str, params: Value) -> Value {
+    pub(crate) async fn request(&mut self, method_name: &str, params: Value) -> Value {
+        self.request_answering(method_name, params, |_| None).await
+    }
+
+    /// Send a request, answering any request the server sends back first
+    /// (an `elicitation/create`, say) with `answer`'s result. A server
+    /// request `answer` returns `None` for is left unanswered.
+    pub(crate) async fn request_answering(
+        &mut self,
+        method_name: &str,
+        params: Value,
+        mut answer: impl FnMut(&Value) -> Option<Value>,
+    ) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({
@@ -97,6 +118,13 @@ impl McpTestClient {
                     "server closed before replying to {method_name}"
                 );
                 let msg: Value = serde_json::from_str(&line).unwrap();
+                if msg.get("method").is_some() {
+                    if let (Some(server_id), Some(result)) = (msg.get("id"), answer(&msg)) {
+                        self.send(json!({"jsonrpc": "2.0", "id": server_id, "result": result}))
+                            .await;
+                    }
+                    continue;
+                }
                 if msg.get("id") == Some(&json!(id)) {
                     return msg;
                 }
@@ -106,7 +134,7 @@ impl McpTestClient {
         .expect("bounded MCP response wait")
     }
 
-    async fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
+    pub(crate) async fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
         self.request(
             "tools/call",
             json!({
@@ -118,7 +146,7 @@ impl McpTestClient {
     }
 }
 
-fn server(uri: String) -> WenlanMcpServer {
+pub(crate) fn server(uri: String) -> WenlanMcpServer {
     disable_autostart();
     WenlanMcpServer::new(
         WenlanClient::new(uri),

@@ -207,15 +207,20 @@ pub(crate) async fn gate(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// Take the key off `headers`, and the person marker too unless the key is
-/// `key`. What [`gate`] does, for any key.
+/// Take the key off `headers`. Retain the person marker only with the right
+/// key, and retain the separate MCP marker only for non-forwarded requests.
 pub(crate) fn sift(key: Option<&PersonKey>, headers: &mut HeaderMap) {
     let given = headers.remove(PERSON_KEY_HEADER);
     // A member's call through the team gate is never the person's.
     let forwarded = headers.contains_key(crate::team_actor::SECRET_HEADER);
     let believed = !forwarded
         && matches!((key, &given), (Some(key), Some(given)) if key.believes(given.as_bytes()));
-    if !believed {
+    let mcp_caller = !forwarded
+        && headers.get_all(CALLER_HEADER).iter().count() == 1
+        && headers.get(CALLER_HEADER).is_some_and(|value| {
+            value.as_bytes() == wenlan_types::requests::MCP_CALLER_VALUE.as_bytes()
+        });
+    if !believed && !mcp_caller {
         headers.remove(CALLER_HEADER);
     }
 }

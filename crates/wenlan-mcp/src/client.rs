@@ -466,8 +466,28 @@ impl WenlanClient {
         Self::parse_response(&bytes)
     }
 
+    /// [`Self::get`] with one extra request header, for a value that belongs
+    /// to this one call (the AI-tool caller marker).
+    pub async fn get_with_header<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        name: &'static str,
+        value: &str,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.get(&url);
+                self.attach_common_headers(req).header(name, value)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
     /// [`Self::post`] with one extra request header, for a value that belongs
-    /// to this one call (the verified web app name of a suggestion).
+    /// to this one call (the verified web app name of a suggestion, or the
+    /// AI-tool caller marker).
     pub async fn post_with_header<B: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
@@ -486,9 +506,6 @@ impl WenlanClient {
         Self::parse_response(&bytes)
     }
 
-    /// [`Self::post`] for a save, with [`SAVE_DEADLINE`]: an AI tool gives
-    /// up on a call after a few minutes with a bare error, so the save says
-    /// first that Wenlan is still busy and the save may still land.
     pub async fn post_save<B: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,

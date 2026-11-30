@@ -25,7 +25,12 @@ pub const UPDATED_CARD_TOOL_NAMES: &[&str] = &[
     "save_skill",
     "propose_personal_rules",
     "capture",
+    crate::plan_answer::ASK_TOOL_NAME,
 ];
+
+/// Tools only the card calls, never the model: the card's own button.
+/// Listed with `ui.visibility: ["app"]` and no card of their own.
+pub const APP_ONLY_TOOL_NAMES: &[&str] = &[crate::plan_answer::CARD_ANSWER_TOOL_NAME];
 
 const MEMORY_TITLE_MAX_CHARS: usize = 80;
 
@@ -85,6 +90,20 @@ pub struct UpdatedItem {
 pub struct UpdatedCard {
     pub count: usize,
     pub items: Vec<UpdatedItem>,
+    /// A rule change waiting for the person's answer, which the card asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_plan: Option<WaitingPlanQuestion>,
+}
+
+/// What the card needs to ask about a waiting rule change. Only `question`
+/// is shown; the id and fingerprint go back unchanged with the button's call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPlanQuestion {
+    pub question: String,
+    pub plan_id: String,
+    pub fingerprint: String,
+    /// The card-only tool the "Turn on" button calls.
+    pub answer_tool: String,
 }
 
 impl UpdatedItem {
@@ -107,6 +126,7 @@ impl UpdatedCard {
         Self {
             count: items.len(),
             items,
+            waiting_plan: None,
         }
     }
 }
@@ -176,6 +196,16 @@ pub fn updated_card_resource() -> Resource {
 }
 
 pub fn attach_card_meta(mut tool: Tool) -> Tool {
+    if APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()) {
+        let meta = tool.meta.get_or_insert_with(Meta::new);
+        meta.0.insert(
+            "ui".to_string(),
+            serde_json::json!({ "visibility": ["app"] }),
+        );
+        meta.0
+            .insert("openai/widgetAccessible".to_string(), Value::Bool(true));
+        return tool;
+    }
     if !UPDATED_CARD_TOOL_NAMES.contains(&tool.name.as_ref()) {
         return tool;
     }
@@ -335,6 +365,29 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
         lines.push(format!("  from: {}", item.from));
     }
     lines.join("\n")
+}
+
+/// Put a waiting rule change on the card, for the card to ask about. The
+/// caller writes the result's text.
+pub fn attach_waiting_plan(
+    result: &mut CallToolResult,
+    question: WaitingPlanQuestion,
+) -> Result<(), McpError> {
+    let card = UpdatedCard {
+        count: 0,
+        items: Vec::new(),
+        waiting_plan: Some(question),
+    };
+    let value = serde_json::to_value(&card)
+        .map_err(|err| McpError::internal_error(err.to_string(), None))?;
+    if let Some(Value::Object(map)) = &mut result.structured_content {
+        map.insert("updated".to_string(), value.clone());
+    }
+    result
+        .meta
+        .get_or_insert_with(Default::default)
+        .insert(UPDATED_RESULT_META_KEY.to_string(), value);
+    Ok(())
 }
 
 pub fn attach_updated(result: &mut CallToolResult, card: &UpdatedCard) -> Result<(), McpError> {

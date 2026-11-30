@@ -125,6 +125,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         )
         .route("/api/rules/personal/plan/{id}", get(personal_rules::plan))
         .route("/api/rules/personal/apply", post(personal_rules::apply))
+        .route(
+            "/api/rules/personal/ai-tool/waiting",
+            get(personal_rules::ai_tool::waiting),
+        )
+        .route(
+            "/api/rules/personal/ai-tool/answer",
+            post(personal_rules::ai_tool::answer),
+        )
         .route("/api/rules/personal/history", get(personal_rules::history))
         .route(
             "/api/rules/personal/history/{id}",

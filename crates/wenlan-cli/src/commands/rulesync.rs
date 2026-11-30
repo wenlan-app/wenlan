@@ -290,11 +290,13 @@ async fn run_personal_history(
             } else {
                 for item in history {
                     println!(
-                        "{}  {}  {}  layers: {}",
+                        "{}  {}  {}{}  layers: {}",
                         item.id,
                         item.time
                             .map_or_else(|| "time unknown".into(), |t| format!("{t}")),
                         personal_history_cause(&item.cause),
+                        item.answered_via
+                            .map_or_else(String::new, |via| format!(" ({})", via.label())),
                         item.layers
                             .iter()
                             .map(personal_layer_label)
