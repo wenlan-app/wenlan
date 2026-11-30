@@ -1434,6 +1434,7 @@ impl Setup {
                             .entry(destination.path.clone())
                             .or_default();
                         let key = destination.wanted.key.clone();
+                        entries.retain(|entry| entry.key != key || !wenlan_owned(entry));
                         if let Some(current) = entries.iter_mut().find(|entry| entry.key == key) {
                             current.before = destination.before;
                             current.wanted = Some(destination.wanted);
