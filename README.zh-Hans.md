@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=43eaf7c44b92f36a89062bcad8a9087c0205dd7c2b37aaac4ca850711e9ac0b7 -->
+<!-- README_SYNC: source=README.md sha256=85e5f331256b587d97b6d690d587343f2a0311cc77088af6105ab543c5125ab5 -->
 
 <p align="center">
   <picture>
@@ -30,9 +30,7 @@
   <a href="#license"><img alt="许可证：Apache-2.0 与 AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/vM2GXS6UjyA"><img src="./docs/assets/readme-video-cover-zh-Hans.png" alt="观看 Wenlan 介绍视频（1:44，英文）" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 <a id="why-wenlan"></a>
 
@@ -111,6 +109,8 @@
 - 成员打开邀请链接，用自己的 AI 工具加入。
 - 在 App 里把页面或空间分享给团队，成员在自己的 App 就看得到。
 
+https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
+
 支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。
 
 <a id="what-can-i-bring-in"></a>
@@ -188,6 +188,10 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 - **技能：** 把你已有的技能收进来，或找新的来装。文澜会建议怎么改，你点了才改。
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
 - **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。
+
+https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+
+https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
 
 已经用 Claude Code 或 Codex 管一个笔记文件夹？继续用就好。文澜补上引用检查和每一页的修改控制。
 

@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=43eaf7c44b92f36a89062bcad8a9087c0205dd7c2b37aaac4ca850711e9ac0b7 -->
+<!-- README_SYNC: source=README.md sha256=85e5f331256b587d97b6d690d587343f2a0311cc77088af6105ab543c5125ab5 -->
 
 <p align="center">
   <picture>
@@ -30,9 +30,7 @@
   <a href="#license"><img alt="Licencia: Apache-2.0 y AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/vM2GXS6UjyA"><img src="./docs/assets/readme-video-cover-en.png" alt="Ver el vídeo de presentación de Wenlan (1:44, en inglés)" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 <a id="why-wenlan"></a>
 
@@ -111,6 +109,8 @@ Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/l
 - Los miembros entran con un enlace de invitación y su propia IA.
 - Comparte una página o Space desde la app; los miembros la ven en su propia app.
 
+https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
+
 Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md).
 
 <a id="what-can-i-bring-in"></a>
@@ -187,6 +187,10 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 - **Skills:** Trae las que ya tienes o busca nuevas. Wenlan sugiere cambios; tú decides.
 - **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
 - **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA.
+
+https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+
+https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
 
 ¿Ya usas Claude Code con una carpeta de notas? Sigue. Wenlan añade comprobación de citas.
 

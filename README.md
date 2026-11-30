@@ -28,9 +28,7 @@
   <a href="#license"><img alt="License: Apache-2.0 and AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/vM2GXS6UjyA"><img src="./docs/assets/readme-video-cover-en.png" alt="Watch the Wenlan launch film (1:44)" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 <a id="why-wenlan"></a>
 
@@ -109,6 +107,8 @@ Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest
 - Members join from an invite link with their own AI tool.
 - Share a page or Space from the app; members see it in their own app.
 
+https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
+
 Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md).
 
 <a id="what-can-i-bring-in"></a>
@@ -174,6 +174,10 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 - **Skills:** Take in the skills you already have, or find new ones. Wenlan suggests edits; you decide.
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
 - **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI.
+
+https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+
+https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
 
 Already run Claude Code on a notes folder? Keep it. Wenlan adds citation checks and per-page control.
 
