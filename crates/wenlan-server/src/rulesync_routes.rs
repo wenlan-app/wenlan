@@ -633,6 +633,8 @@ async fn review_preview(
         .map_err(|error| ServerError::Conflict(format!("{error:#}")))
 }
 
+const HOOK_REVIEW_PERSON_ONLY: &str = "Only the person can review a hook change, by running `wenlan rules review` in their own terminal.";
+
 enum Operation {
     Adopt(AdoptRequest),
     Share(ShareRequest),
@@ -751,7 +753,12 @@ async fn execute(
                 }
                 Ok(report)
             }
-            Operation::Review(request) => setup.review(&request, &generated),
+            Operation::Review(request) => {
+                if ai_caller && setup.hook_review(&request.id)? {
+                    anyhow::bail!(HOOK_REVIEW_PERSON_ONLY);
+                }
+                setup.review(&request, &generated)
+            }
         }
     })
     .await
@@ -5025,6 +5032,17 @@ impl Setup {
         })
     }
 
+    fn hook_review(&self, id: &str) -> Result<bool> {
+        if !personal_settings::is_proposal(id) {
+            return Ok(false);
+        }
+        let root = self.home_files()?;
+        let Some(manifest) = self.load_if_present()? else {
+            return Ok(false);
+        };
+        self.is_hook_proposal(&root, &manifest, id)
+    }
+
     fn preview_review(&self, request: &PullbackDecision) -> Result<PullbackPreview> {
         let root = self.home_files()?;
         let manifest = self
@@ -8844,6 +8862,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {path} {name}: {result:?}"));
             assert!(
                 !proposal.diff.contains("All-tools delivery"),
+                "{proposal:?}"
+            );
+            // Only hook cards are kept from an AI caller's review.
+            assert_eq!(
+                f.setup.hook_review(&proposal.id).unwrap(),
+                path == ".claude/settings.json",
                 "{proposal:?}"
             );
             f.setup

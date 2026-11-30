@@ -446,13 +446,45 @@ impl Entry {
         Ok(preview)
     }
 
+    /// A hook in plain words: its event and the commands it runs,
+    /// e.g. `Stop: ~/hooks/notify.sh`. None for anything but a hook.
+    pub fn hook_summary(&self) -> Option<String> {
+        if self.key.feature != Hook {
+            return None;
+        }
+        let event = self.container.last()?;
+        let mut commands = Vec::new();
+        let handlers = self
+            .value
+            .get("hooks")
+            .and_then(Value::as_array)
+            .map_or_else(|| vec![&self.value], |items| items.iter().collect());
+        for handler in handlers {
+            if let Some(command) = ["command", "bash"]
+                .into_iter()
+                .find_map(|field| handler.get(field).and_then(Value::as_str))
+            {
+                commands.push(command);
+            }
+        }
+        // Shown whole: the person approves exactly what will run.
+        Some(printable(&format!("{event}: {}", commands.join("; "))))
+    }
+
+    /// A hook `wenlan codex hooks` installed. Wenlan installs those per
+    /// tool itself, so they are never shared or listed.
+    pub fn wenlan_own_hook(&self) -> bool {
+        self.key.feature == Hook && self.value.to_string().contains("WENLAN_HOOK_HOST")
+    }
+
     pub fn can_reapply(&self) -> bool {
         match self.key.feature {
             Mcp => true,
             Permission => false,
             Hook => matches!(
                 self.container.as_slice(),
-                [hooks, event] if hooks == "hooks" && matches!(event.as_str(), "SessionStart" | "sessionStart")
+                [hooks, event] if hooks == "hooks"
+                    && (event == "sessionStart" || PORTABLE_HOOK_EVENTS.contains(&event.as_str()))
             ),
         }
     }
@@ -1162,12 +1194,22 @@ fn hook_identity(value: &Value, siblings: &[Value]) -> String {
         return String::new();
     }
     // Flat formats have no required ID. With several unnamed commands their
-    // native command is the only identity that survives a reorder.
-    ["command", "bash", "powershell", "prompt"]
-        .into_iter()
-        .find_map(|field| value.get(field).and_then(Value::as_str))
+    // native command is the only identity that survives a reorder. A
+    // matcher-less group (Claude Code, Codex) is known by its handlers'
+    // commands the same way.
+    let command = |item: &Value| {
+        ["command", "bash", "powershell", "prompt"]
+            .into_iter()
+            .find_map(|field| item.get(field).and_then(Value::as_str))
+            .map(str::to_owned)
+    };
+    command(value)
+        .or_else(|| {
+            let handlers = value.get("hooks")?.as_array()?;
+            let commands = handlers.iter().map(command).collect::<Option<Vec<_>>>()?;
+            (!commands.is_empty()).then(|| commands.join("\n"))
+        })
         .unwrap_or_default()
-        .to_owned()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -2744,6 +2786,12 @@ fn native_mcp(tool: &str, portable: &PortableMcp) -> Option<Value> {
     Some(value)
 }
 
+/// Hook events Claude Code and Codex both run under the same name and read
+/// the same way: session start, and the end of a turn, whose `block`
+/// answer means "keep going" in both (Wenlan's own Codex hooks use both).
+/// Hooks on tool use, prompts or permission requests stay in their own tool.
+pub const PORTABLE_HOOK_EVENTS: &[&str] = &["SessionStart", "Stop"];
+
 /// Translate only the common server fields, or a hook with the same event and
 /// native schema. Tool-specific keys, substitutions and policies remain local.
 pub fn project(from: &Location, to: &Location, entry: &Entry, current: &Document) -> Option<Entry> {
@@ -2773,9 +2821,9 @@ pub fn project(from: &Location, to: &Location, entry: &Entry, current: &Document
                 return None;
             }
             let event = entry.container.last()?;
-            // The two tools can interpret a blocking hook's output
-            // differently, including Claude's PreToolUse ask decision.
-            if event != "SessionStart" {
+            // Tool and permission hooks can approve or refuse an action, and
+            // the two tools read those answers differently.
+            if !PORTABLE_HOOK_EVENTS.contains(&event.as_str()) {
                 return None;
             }
             let group = entry.value.as_object()?;
@@ -2789,13 +2837,45 @@ pub fn project(from: &Location, to: &Location, entry: &Entry, current: &Document
                             .get("command")
                             .and_then(Value::as_str)
                             .is_some_and(|command| {
-                                reference_free(command) && !command.starts_with('.')
+                                // Wenlan installs its own hooks per tool.
+                                reference_free(command)
+                                    && !command.starts_with('.')
+                                    && !command.contains("WENLAN_HOOK_HOST")
                             })
                 })
             {
                 return None;
             }
-            entry.clone()
+            // The copy is known by its place among the destination's groups
+            // for this event. Adding it must not rename a hook already there:
+            // a lone unnamed group is known by its place, and a second one
+            // would make both known by their commands instead.
+            let existing = lookup(&current.raw, entry.container.iter().map(String::as_str))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let unnamed = |item: &Value| {
+                ["id", "name", "matcher"]
+                    .iter()
+                    .all(|field| item.get(*field).is_none())
+            };
+            let lone = existing
+                .iter()
+                .filter(|item| unnamed(item))
+                .collect::<Vec<_>>();
+            if let [only] = lone.as_slice() {
+                let own = only.to_string().contains("WENLAN_HOOK_HOST");
+                if !own && *only != &entry.value {
+                    return None;
+                }
+            }
+            let mut siblings = existing;
+            if !siblings.contains(&entry.value) {
+                siblings.push(entry.value.clone());
+            }
+            let mut next = entry.clone();
+            next.key.member = Some(hook_identity(&entry.value, &siblings));
+            next
         }
         _ => return None,
     };

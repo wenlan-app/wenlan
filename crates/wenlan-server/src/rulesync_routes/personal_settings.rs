@@ -639,7 +639,7 @@ pub(super) fn managed_mcp_counts(
     Ok(counts)
 }
 
-/// An MCP server another enrolled tool can receive unchanged.
+/// An MCP server or hook another enrolled tool can receive unchanged.
 #[derive(Clone, Serialize)]
 pub(super) struct SettingAddition {
     pub(super) from_tool: &'static str,
@@ -650,6 +650,12 @@ pub(super) struct SettingAddition {
     source: (PathBuf, Entry),
     /// A safe source to adopt before projecting it, if not yet managed.
     unmanaged: bool,
+}
+
+impl SettingAddition {
+    pub(super) fn is_hook(&self) -> bool {
+        self.destination.wanted.key.feature == Feature::Hook
+    }
 }
 
 #[derive(Default)]
@@ -774,9 +780,28 @@ pub(super) fn recheck_share_sources(
     Ok(())
 }
 
-/// Find only unique, reviewable MCP entries in enrolled tools. Reuse the
-/// adoption safety check, which also excludes Wenlan's own server.
-fn unmanaged_mcp_sources(view: &View, manifest: &Manifest) -> Adoption {
+/// Whether `wenlan rules share` offers this kind of setting to other tools.
+/// Permissions never travel.
+fn shareable(entry: &Entry) -> bool {
+    match entry.key.feature {
+        Feature::Mcp => true,
+        Feature::Hook => entry.can_reapply() && !entry.wenlan_own_hook(),
+        Feature::Permission => false,
+    }
+}
+
+/// The name a shared setting has in the plan: a server's own name, or a
+/// hook's event and command.
+fn share_name(state: &Managed, entry: &Entry) -> Option<String> {
+    match state.key.feature {
+        Feature::Hook => entry.hook_summary(),
+        _ => state.key.name.last().cloned(),
+    }
+}
+
+/// Find only unique, reviewable MCP servers and hooks in enrolled tools.
+/// Reuse the adoption safety check, which also excludes Wenlan's own server.
+fn unmanaged_share_sources(view: &View, manifest: &Manifest) -> Adoption {
     let mut sources = Adoption::default();
     for (location, file) in &view.files {
         if !view.enrolled.contains(&location.path) || reserved(manifest, &location.path) {
@@ -787,8 +812,7 @@ fn unmanaged_mcp_sources(view: &View, manifest: &Manifest) -> Adoption {
             .doc
             .reviewable_entries(location.tool)
             .filter(|entry| {
-                entry.key.feature == Feature::Mcp
-                    && managed_entry(manifest, &location.path, &entry.key).is_none()
+                shareable(entry) && managed_entry(manifest, &location.path, &entry.key).is_none()
             })
             .cloned()
             .collect();
@@ -800,7 +824,7 @@ fn unmanaged_mcp_sources(view: &View, manifest: &Manifest) -> Adoption {
 }
 
 impl Setup {
-    /// In-sync managed and safe unmanaged MCP servers offered through the
+    /// In-sync managed and safe unmanaged MCP servers and hooks offered through the
     /// same projection an all-tools review uses.
     pub(super) fn plan_setting_shares(
         &self,
@@ -810,7 +834,7 @@ impl Setup {
         let view = View::read(&self.home, root, manifest)?;
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut shares = SettingShares {
-            unmanaged: unmanaged_mcp_sources(&view, manifest),
+            unmanaged: unmanaged_share_sources(&view, manifest),
             ..Default::default()
         };
         let mut wanted = BTreeMap::<(PathBuf, Key), Vec<SettingAddition>>::new();
@@ -846,6 +870,24 @@ impl Setup {
                 let item = view.mcp_label(location, name);
                 shares.stays.push((location.tool, item, reason.into()));
             }
+            if enrolled {
+                // Hooks on tool use, prompts or permissions can approve or
+                // refuse an action, and other tools run hooks differently,
+                // so these stay where the person put them.
+                for hook in file.doc.reviewable_entries(location.tool).filter(|entry| {
+                    entry.key.feature == Feature::Hook
+                        && !entry.wenlan_own_hook()
+                        && !shareable(entry)
+                }) {
+                    if let Some(name) = hook.hook_summary() {
+                        shares.stays.push((
+                            location.tool,
+                            format!("hook {name}"),
+                            "only session-start and turn-end hooks with one plain command move between Claude Code and Codex".into(),
+                        ));
+                    }
+                }
+            }
             if reserved(manifest, &location.path) {
                 continue;
             }
@@ -860,7 +902,8 @@ impl Setup {
                 .collect();
             let managed = manifest.personal_settings.get(&location.path);
             for state in managed.into_iter().flatten().chain(&unmanaged) {
-                if state.key.feature != Feature::Mcp || state.before != state.wanted {
+                let feature = state.key.feature;
+                if feature == Feature::Permission || state.before != state.wanted {
                     continue;
                 }
                 let Some(current) = file
@@ -870,14 +913,18 @@ impl Setup {
                 else {
                     continue;
                 };
-                if !reviewable(location.tool, current) {
+                if !reviewable(location.tool, current) || !shareable(current) {
                     continue;
                 }
                 // The server's own name, without the format's table prefix.
-                let Some(name) = state.key.name.last().cloned() else {
+                let Some(name) = share_name(state, current) else {
                     continue;
                 };
-                let item = view.mcp_label(location, Some(&name));
+                let item = if feature == Feature::Hook {
+                    format!("hook {name}")
+                } else {
+                    view.mcp_label(location, Some(&name))
+                };
                 let mut unrepresentable = BTreeSet::new();
                 for (to, other) in &view.files {
                     if to.tool == location.tool || !view.enrolled.contains(&to.path) {
@@ -888,7 +935,7 @@ impl Setup {
                     let Ok(other) = other else {
                         continue;
                     };
-                    if !other.doc.holds(Feature::Mcp) {
+                    if !other.doc.holds(feature) {
                         continue;
                     }
                     match project(location, to, current, &other.doc) {
@@ -905,6 +952,11 @@ impl Setup {
                             unrepresentable.insert(tool_name(to.tool));
                         }
                     }
+                }
+                // Hooks move only between Claude Code and Codex; the spec
+                // says so once rather than once per other tool.
+                if feature == Feature::Hook {
+                    unrepresentable.clear();
                 }
                 if !unrepresentable.is_empty() {
                     shares.stays.push((
@@ -965,10 +1017,17 @@ impl Setup {
                 shares.stays.push((
                     addition.from_tool,
                     addition.item,
-                    format!(
-                        "another tool has a different MCP server with this name for {}",
-                        tool_name(addition.to_tool)
-                    ),
+                    if addition.destination.wanted.key.feature == Feature::Hook {
+                        format!(
+                            "another tool has a different hook in this place for {}",
+                            tool_name(addition.to_tool)
+                        )
+                    } else {
+                        format!(
+                            "another tool has a different MCP server with this name for {}",
+                            tool_name(addition.to_tool)
+                        )
+                    },
                 ));
             }
         }
@@ -1004,6 +1063,42 @@ impl Setup {
             }
         }
         Ok(cards)
+    }
+
+    /// Whether a settings card is about a hook. Only the person reviews
+    /// those, because keeping, reverting or sharing one runs new code.
+    pub(super) fn is_hook_proposal(
+        &self,
+        root: &FileRoot,
+        manifest: &Manifest,
+        id: &str,
+    ) -> Result<bool> {
+        if !is_proposal(id) {
+            return Ok(false);
+        }
+        let view = View::read(&self.home, root, manifest)?;
+        let mut worktrees = DeliveryWorktrees::new(&self.home)?;
+        for (location, file) in &view.files {
+            let path = &location.path;
+            let (Ok(file), Some(managed)) = (file, manifest.personal_settings.get(path)) else {
+                continue;
+            };
+            for state in managed
+                .iter()
+                .filter(|state| state.key.feature == Feature::Hook)
+            {
+                let current = file.doc.entry(&state.key);
+                if awaits_review(location, file, state, current)
+                    && proposal(&view, manifest, &mut worktrees, location, state, current)?
+                        .card
+                        .id
+                        == id
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn sync_personal_settings(
@@ -1283,6 +1378,13 @@ impl Setup {
                     request.action,
                     PullbackAction::Dismiss | PullbackAction::Revert
                 ) && state.wanted.as_ref().is_some_and(Entry::can_reapply);
+                // Putting the old setting back needs the exact fragment Wenlan
+                // recorded; without one, sync could never finish the revert.
+                ensure!(
+                    !(dismiss_write && state.before.is_some() && state.receipt.is_none()),
+                    "Wenlan has no exact copy of the earlier {} to put back. Keep the change, or change it back in the tool.",
+                    label(state)
+                );
                 let wanted = if dismiss_write {
                     state.wanted.clone()
                 } else {
