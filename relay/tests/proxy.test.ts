@@ -407,7 +407,7 @@ test('relay tool lists match the MCP server profiles', () => {
   assert.deepEqual([...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('OWNER_ONLY_WEB_TOOL_NAMES'));
 });
 
-// UX-CHAT-10: the person answers a waiting rule change in ChatGPT. The relay
+// UX-CHAT-17: the person answers a waiting rule change in ChatGPT. The relay
 // lets exactly the two answer tools through, for the owner's whole-library
 // write grant, and passes the card button's tag on unchanged; the MCP server
 // decides whether the yes counts.

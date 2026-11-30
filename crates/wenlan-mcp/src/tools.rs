@@ -10786,7 +10786,7 @@ mod tests {
                 "web-write local-only gate for {name}"
             );
         }
-        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 9);
+        assert_eq!(WEB_WRITE_LIFTED_TOOL_NAMES.len(), 11);
 
         // Every other profile keeps refusing all of them over HTTP.
         for profile in [ToolProfile::Standard, ToolProfile::QueryOnly] {
