@@ -698,6 +698,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_status: () => get("/api/team"),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
+  team_library_sent: (a) => teamRequest(
+    "sent",
+    get(`/api/team/library/sent?kind=${enc(String(a.kind))}&id=${enc(String(a.id))}`, AS_PERSON),
+  ),
   team_library_draft: (a) => teamRequest(
     "draft",
     get(`/api/team/library/draft?kind=${enc(String(a.kind))}&id=${enc(String(a.id))}`, AS_PERSON),
@@ -1491,6 +1495,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_skill_updates: () => post("/api/rules/setup/skill-updates", {}, AS_PERSON),
   rules_setup_review_list: () => get("/api/rules/setup/review", AS_PERSON),
   rules_setup_personal_overview: () => get("/api/rules/personal/overview", AS_PERSON),
+  rules_setup_held_skills: () => get("/api/rules/personal/skills", AS_PERSON),
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
@@ -2061,6 +2066,8 @@ function unsupportedWebCommand(command: string): Error {
  */
 const TEAM_LOCAL_ANSWERS: Record<string, () => unknown> = {
   list_shares: () => [],
+  // Only the team's own computer knows what it sent.
+  team_library_sent: () => ({ places: [] }),
   // A page's links can name pages in Spaces the member cannot open, so the
   // gate has no row for them; the page shows none instead of an error.
   get_page_links: () => ({ outbound: [], inbound: [] }),

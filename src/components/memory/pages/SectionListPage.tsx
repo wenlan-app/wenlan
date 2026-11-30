@@ -4,8 +4,9 @@ import { createPortal } from "react-dom";
 import { CaretLeft } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { toast } from "sonner";
-import { knowledgeFolderCreate, listInstalledSkills, listSpaceRulesSuggestions, scanLocalSkills, skillsFromLibraryEnabled, type Page } from "../../../lib/tauri";
+import { knowledgeFolderCreate, listHeldSkills, listSpaceRulesSuggestions, scanLocalSkills, type HeldSkill, skillsFromLibraryEnabled, type Page } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -14,7 +15,8 @@ import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { HOW_I_WORK_QUERY_KEYS, howIWorkPageTitle } from "../skills/howIWorkModel";
 import { SpaceRulesAsk } from "../skills/SpaceRulesAsk";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
-import { INSTALLED_SKILLS_KEY, InstalledPane, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
+import { targetDisplayName } from "../skills/RulesToolsHeader";
+import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
 import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
 import { useScope } from "../team/scope";
@@ -289,9 +291,14 @@ export function SectionListPage({
   // The person's own skills live in Wenlan's skill store, not in pages: list
   // them here too, so the Skills page never reads empty while they exist.
   const ownSkills = section === "skills" && folder === null && !member && !exampleWiki;
-  const installedSkills = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: ownSkills, retry: false });
+  const heldSkills = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: ownSkills, retry: false });
   const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: ownSkills, retry: false });
-  const empty = (installedSkills.data?.length ?? 0) === 0 && (localSkills.data?.length ?? 0) === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
+  const heldNames = new Set((heldSkills.data ?? []).map((skill) => skill.name));
+  // One list: a held skill with a page or a new-version row is not listed twice.
+  const shownNames = new Set([...pageBackedUpdates, ...localUpdates]);
+  const heldRows = (heldSkills.data ?? []).filter((skill) => !shownNames.has(skill.name));
+  const localLeft = (localSkills.data ?? []).filter((skill) => !heldNames.has(skill.name));
+  const empty = heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -376,8 +383,7 @@ export function SectionListPage({
       ) : (
         <>
           {showStore && <RulesStoreList />}
-          {ownSkills && <LocalPane />}
-          {ownSkills && <InstalledPane compact />}
+          {ownSkills && heldSkills.isSuccess && <LocalPane hide={heldNames} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>
@@ -393,7 +399,7 @@ export function SectionListPage({
               </ul>
             </>
           )}
-          {(rows.length > 0 || localUpdates.length > 0) && (
+          {(rows.length > 0 || localUpdates.length > 0 || heldRows.length > 0) && (
             <>
               {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
               {storeHasRules && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules")}</h2>}
@@ -430,6 +436,12 @@ export function SectionListPage({
                   <li key={name} className="section-list-page rules-setup-skill-row">
                     <span className="section-list-page-title">{name}</span>
                     <span className="rules-setup-skill-update">{t("rulesSetup.newVersion")}</span>
+                  </li>
+                ))}
+                {heldRows.map((skill) => (
+                  <li key={`held:${skill.name}`} className="section-list-page rules-setup-skill-row" title={skill.description ?? undefined}>
+                    <span className="section-list-page-title">{skill.name}</span>
+                    <span className="find-skills-muted">{heldScopeLabel(skill, t)}</span>
                   </li>
                 ))}
               </ul>
@@ -474,4 +486,11 @@ export function SectionListPage({
       )}
     </section>
   );
+}
+
+/** Where a held skill is used, in a few words. */
+function heldScopeLabel(skill: HeldSkill, t: TFunction): string {
+  if (skill.scope.kind === "every") return t("findSkills.heldEvery");
+  if (skill.scope.kind === "space") return t("findSkills.forSpace", { space: skill.scope.name });
+  return t("findSkills.heldTools", { tools: skill.scope.tools.map(targetDisplayName).join(", ") });
 }

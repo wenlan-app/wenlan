@@ -75,6 +75,23 @@ pub struct TeamPublicationPreview {
     pub unchanged: bool,
 }
 
+/// One live team copy of a personal page or memory this computer sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSentPlace {
+    pub item_id: String,
+    pub team: TeamInfo,
+    /// `None` for the whole team.
+    pub space: Option<TeamGroup>,
+    /// When the copy the team has now was sent.
+    pub published_at: Option<String>,
+}
+
+/// Where a personal item was sent, newest first. Empty when never sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSent {
+    pub places: Vec<TeamSentPlace>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TeamPublicationConfirm {

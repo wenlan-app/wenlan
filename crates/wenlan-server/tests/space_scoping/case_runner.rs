@@ -439,7 +439,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // the read-only personal rules overview for the Rules page adds one more;
     // listing and reading the person's held skills add two more Global routes;
     // a web app's rule and skill suggestions add one more.
-    assert_eq!(rows.len(), 198);
+    // where the owner sent a personal page on its team adds one more.
+    assert_eq!(rows.len(), 199);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)

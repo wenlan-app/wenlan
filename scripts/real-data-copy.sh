@@ -48,6 +48,14 @@ case "$COPY/" in
   "$REAL_DATA/"*|"$REAL_HOME/.wenlan/"*) echo "refusing: destination is inside real data" >&2; exit 1 ;;
 esac
 
+# A copy takes a few GB where APFS cannot clone. A full disk also breaks the
+# person's real Wenlan, so refuse rather than fill it.
+MIN_FREE_KB=$(( ${WENLAN_REAL_COPY_MIN_FREE_GB:-8} * 1024 * 1024 ))
+mkdir -p "$DEST_ROOT"
+free_kb="$(df -Pk "$DEST_ROOT" | awk 'NR==2 {print $4}')"
+[[ "$free_kb" =~ ^[0-9]+$ ]] || { echo "refusing: could not measure free space at $DEST_ROOT" >&2; exit 1; }
+((free_kb >= MIN_FREE_KB)) || { echo "refusing: only $((free_kb / 1024)) MB free at $DEST_ROOT; delete old copies there first (each is a few GB)" >&2; exit 1; }
+
 FAKE_HOME="$COPY/ai-tools/home"
 DATA="$COPY/data"
 mkdir -p "$FAKE_HOME" "$COPY/ai-tools/config" "$DATA"

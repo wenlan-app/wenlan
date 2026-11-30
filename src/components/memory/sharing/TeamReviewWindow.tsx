@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import ContentRenderer from "../ContentRenderer";
+import { TEAM_SENT_QUERY_KEY } from "../page/TeamSentLine";
 import { withoutLeadingTitleH1 } from "../editor/pageEditorPresentation";
 import {
   listPages,
@@ -134,6 +135,7 @@ export function TeamReviewWindow({ pageId, team, spaces = [], initialSpaceId = n
       if (reply.result !== "published") throw new Error(t("team.sharePublishUnavailable"));
       toast.success(t("team.sharePublished", { team: teamLabel(t, resolvedTeam) }));
       void queryClient.invalidateQueries({ queryKey: TEAM_LIBRARY_SPACES_KEY });
+      void queryClient.invalidateQueries({ queryKey: TEAM_SENT_QUERY_KEY });
       if (onPublished) onPublished();
       else onClose();
     } catch (caught) {

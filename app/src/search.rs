@@ -4001,6 +4001,20 @@ pub async fn team_library_draft(
         .await
 }
 
+/// Where the person sent one personal page or memory on the team this
+/// computer hosts. Person-only like the other team-library reads.
+#[tauri::command]
+pub async fn team_library_sent(
+    state: tauri::State<'_, State>,
+    kind: wenlan_types::team_library::TeamItemKind,
+    id: String,
+) -> Result<wenlan_types::team_library::TeamSent, String> {
+    daemon_client(&state)
+        .await
+        .team_library_sent(kind, &id)
+        .await
+}
+
 /// Lists the team-library Spaces available to the person choosing a publish
 /// destination. This is a read, but it remains person-only because the local
 /// daemon must not expose the host library to an AI caller.
@@ -4379,6 +4393,18 @@ pub async fn rules_setup_personal_overview(
     daemon_client(&state)
         .await
         .get_json_as_person("/api/rules/personal/overview")
+        .await
+}
+
+/// Every skill the person holds (adopted from their tools, saved, or
+/// installed), merged by name; the Skills page lists and counts these.
+#[tauri::command]
+pub async fn rules_setup_held_skills(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::held_skills::HeldSkillsList, String> {
+    daemon_client(&state)
+        .await
+        .get_json_as_person("/api/rules/personal/skills")
         .await
 }
 

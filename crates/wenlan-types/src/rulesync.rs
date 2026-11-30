@@ -389,6 +389,10 @@ pub struct SharingTool {
     pub subagents: Vec<String>,
     #[serde(default)]
     pub mcp_servers: Vec<String>,
+    /// Hooks, each as its event and command. Only the person's own yes in
+    /// their terminal copies them; an AI caller's confirmation leaves them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

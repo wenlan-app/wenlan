@@ -23,8 +23,8 @@ use wenlan_types::team::{TeamAccess, TeamPerson, TeamRole};
 use wenlan_types::team_library::{
     TeamAuthorship, TeamDraft, TeamDraftOriginal, TeamGroup, TeamGroupCreate, TeamItem,
     TeamItemKind, TeamLibraryGrant, TeamOriginal, TeamPublication, TeamPublicationConfirm,
-    TeamPublicationPreview, TeamPublicationReceipt, TeamTerminalAction, TeamTerminalReply,
-    TeamText, TeamToolKeyCreate, TeamToolKeyReceipt, TeamToolScope,
+    TeamPublicationPreview, TeamPublicationReceipt, TeamSent, TeamSentPlace, TeamTerminalAction,
+    TeamTerminalReply, TeamText, TeamToolKeyCreate, TeamToolKeyReceipt, TeamToolScope,
 };
 
 use super::TeamState;
@@ -959,19 +959,104 @@ pub(super) async fn spaces(
     State(shared): State<crate::state::SharedState>,
     headers: HeaderMap,
 ) -> Response {
+    person_read(
+        &shared,
+        &headers,
+        "Use the team host's own terminal to read its Spaces.",
+        |_, _, reader| Ok(Json(reader.info().spaces).into_response()),
+    )
+    .await
+}
+
+/// Where this computer's owner has sent one personal page or memory: each
+/// live team copy with its destination and the time that version was sent.
+pub(super) async fn sent(
+    State(shared): State<crate::state::SharedState>,
+    headers: HeaderMap,
+    Query(query): Query<DraftQuery>,
+) -> Response {
+    if person_allowed(&headers) && !team::team_path().exists() {
+        let mut response = Json(TeamSent::default()).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return response;
+    }
+    person_read(
+        &shared,
+        &headers,
+        "Use the team host's own computer to see what it sent.",
+        move |host, state, reader| {
+            let places = sent_places(host, &state.team_path, reader, query.kind, &query.id)?;
+            Ok(Json(TeamSent { places }).into_response())
+        },
+    )
+    .await
+}
+
+/// The live team copies of one personal original, newest send first.
+pub(super) fn sent_places(
+    host: &Host,
+    team_path: &Path,
+    reader: &Reader,
+    kind: TeamItemKind,
+    id: &str,
+) -> Result<Vec<TeamSentPlace>, LibraryError> {
+    let info = reader.info();
+    let mut places: Vec<TeamSentPlace> = Vec::new();
+    for (originals, receipt) in local_receipts(team_path)? {
+        let same = originals
+            .first()
+            .is_some_and(|first| first.kind == kind && first.id == id);
+        if !same || places.iter().any(|place| place.item_id == receipt.item_id) {
+            continue;
+        }
+        let Some(item) = host.library.current(&receipt.item_id)? else {
+            continue;
+        };
+        if item.team_id != info.team.id {
+            continue;
+        }
+        // A copy in a Space this reader no longer sees is left out rather
+        // than shown as sent to the whole team.
+        let space = match item.space_id.as_ref() {
+            None => None,
+            Some(id) => match info.spaces.iter().find(|space| &space.id == id) {
+                Some(space) => Some(space.clone()),
+                None => continue,
+            },
+        };
+        places.push(TeamSentPlace {
+            item_id: item.item_id,
+            team: info.team.clone(),
+            space,
+            published_at: item.published_at,
+        });
+    }
+    places.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    Ok(places)
+}
+
+fn person_allowed(headers: &HeaderMap) -> bool {
+    matches!(
+        crate::security::bind_scope_from_env(),
+        crate::security::BindScope::Unset | crate::security::BindScope::Loopback
+    ) && crate::memory_routes::caller_is_person(headers)
+}
+
+/// Runs a read for the person at this computer, as the team owner, on the
+/// team this computer hosts.
+async fn person_read(
+    shared: &crate::state::SharedState,
+    headers: &HeaderMap,
+    refusal: &'static str,
+    read: impl FnOnce(&Host, &TeamState, &Reader) -> Result<Response, LibraryError>,
+) -> Response {
     use std::sync::OnceLock;
     static HOST: OnceLock<Host> = OnceLock::new();
 
-    let allowed = matches!(
-        crate::security::bind_scope_from_env(),
-        crate::security::BindScope::Unset | crate::security::BindScope::Loopback
-    ) && crate::memory_routes::caller_is_person(&headers);
-    let mut response = if !allowed {
-        MemberResponse::problem(
-            StatusCode::FORBIDDEN,
-            "Use the team host's own terminal to read its Spaces.",
-        )
-        .into_response()
+    let mut response = if !person_allowed(headers) {
+        MemberResponse::problem(StatusCode::FORBIDDEN, refusal).into_response()
     } else {
         let db = shared.read().await.db.clone();
         match db {
@@ -1002,11 +1087,12 @@ pub(super) async fn spaces(
                         .iter()
                         .find(|member| member.id == owner)
                         .ok_or(LibraryError::Denied)?;
-                    Ok::<_, LibraryError>(host.reader(&state, member).await?.info().spaces)
+                    let reader = host.reader(&state, member).await?;
+                    read(host, &state, &reader)
                 }
                 .await
                 {
-                    Ok(spaces) => Json(spaces).into_response(),
+                    Ok(response) => response,
                     Err(error) => failure(error).into_response(),
                 }
             }
@@ -1268,27 +1354,8 @@ fn earlier_publication(
     original: &TeamOriginal,
     draft: &TeamPublication,
 ) -> Result<Option<TeamItem>, LibraryError> {
-    let Some(root) = team_path
-        .parent()
-        .map(|dir| dir.join("personal-publications"))
-    else {
-        return Ok(None);
-    };
-    let entries = match std::fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
     let mut found: Option<TeamItem> = None;
-    for entry in entries.flatten() {
-        let Ok(bytes) = std::fs::read(entry.path()) else {
-            continue;
-        };
-        let Ok((originals, receipt)) =
-            serde_json::from_slice::<(Vec<TeamOriginal>, TeamPublicationReceipt)>(&bytes)
-        else {
-            continue;
-        };
+    for (originals, receipt) in local_receipts(team_path)? {
         let same_original = originals
             .first()
             .is_some_and(|first| first.kind == original.kind && first.id == original.id);
@@ -1317,6 +1384,29 @@ fn earlier_publication(
         }
     }
     Ok(found)
+}
+
+/// The personal links `save_local_receipt` keeps: which personal originals
+/// each publication was made from. Unreadable files are skipped.
+fn local_receipts(
+    team_path: &Path,
+) -> Result<Vec<(Vec<TeamOriginal>, TeamPublicationReceipt)>, LibraryError> {
+    let Some(root) = team_path
+        .parent()
+        .map(|dir| dir.join("personal-publications"))
+    else {
+        return Ok(Vec::new());
+    };
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(entries
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path()).ok())
+        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .collect())
 }
 
 fn save_local_receipt(

@@ -34,6 +34,8 @@ import "./findSkills.css";
 
 export const INSTALLED_SKILLS_KEY = ["installed-skills"] as const;
 export const LOCAL_SKILLS_KEY = ["local-skills"] as const;
+/** Every skill the person holds, from all three stores (the Skills page and its count). */
+export const HELD_SKILLS_KEY = ["held-skills"] as const;
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -181,6 +183,7 @@ function DetailPane({ row, onBack }: { readonly row: SkillSearchRow; readonly on
     onSuccess: (result) => {
       setDone(installedLine(result, t));
       void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
   });
   const data = preview.data;
@@ -290,13 +293,14 @@ function InstalledRow({ skill, compact = false }: { readonly skill: InstalledSki
   const [saved, setSaved] = useState(false);
   const save = useMutation({
     mutationFn: () => setSkillAdditions(skill.name, text),
-    onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); },
+    onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); },
   });
   const remove = useMutation({
     mutationFn: () => removeSkill(skill.name),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
       void queryClient.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
+      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
   });
   const local = skill.source === LOCAL_SKILL_SOURCE;
@@ -345,7 +349,8 @@ function isTooLarge(reason: string | undefined): boolean {
   return /(is too large to take in|is too long to show in full)/.test(reason ?? "");
 }
 
-export function LocalPane() {
+/** `hide` leaves out skills Wenlan already holds under another store. */
+export function LocalPane({ hide }: { readonly hide?: ReadonlySet<string> } = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
@@ -356,9 +361,10 @@ export function LocalPane() {
       setResult({ imported: outcome.imported.length, failed: outcome.failed.map(([name, reason]) => ({ name, tooLarge: isTooLarge(reason) })) });
       void queryClient.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
       void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
   });
-  const found = local.data ?? [];
+  const found = (local.data ?? []).filter((skill) => !hide?.has(skill.name));
   // Skills refused for size never go in, so no button offers them again.
   const tooLarge = new Set(result?.failed.filter((failure) => failure.tooLarge).map((failure) => failure.name) ?? []);
   const takeable = found.filter((skill) => !tooLarge.has(skill.name));
@@ -394,7 +400,7 @@ export function InstalledPane({ compact = false }: { readonly compact?: boolean 
     queryKey: ["installed-skills-refresh"],
     queryFn: async () => {
       const outcomes = await refreshInstalledSkills();
-      if (outcomes.some((o) => o.outcome === "updated")) void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      if (outcomes.some((o) => o.outcome === "updated")) { void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); }
       return outcomes;
     },
     // Author updates are fetched in Find skills only, never by the plain list.

@@ -889,6 +889,29 @@ async fn resending_the_same_original_revises_the_team_copy_and_unchanged_sends_n
         listed[0].body,
         "Tag, wait for CI, then run the release workflow."
     );
+    // The owner's page Info names the one place it was sent, with the new time.
+    let reader = host.library.reader(&owner.id, None).unwrap();
+    let places = library::sent_places(
+        host,
+        &f.state.team_path,
+        &reader,
+        TeamItemKind::Memory,
+        &original.id,
+    )
+    .unwrap();
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert_eq!(places[0].item_id, receipt.item_id);
+    assert_eq!(places[0].space, None);
+    assert_eq!(places[0].published_at, listed[0].published_at);
+    assert!(library::sent_places(
+        host,
+        &f.state.team_path,
+        &reader,
+        TeamItemKind::Page,
+        &original.id
+    )
+    .unwrap()
+    .is_empty());
     assert!(
         listed[0].published_at > first_time,
         "{listed:?} vs {first_time:?}"
