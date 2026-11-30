@@ -3601,6 +3601,167 @@ fn ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back() {
     assert!(card.leaves_shared.is_empty(), "{card:?}");
 }
 
+/// A kept file is the person's: restore leaves it as it is, says so, and
+/// completes, whether or not its bytes match the saved original.
+#[test]
+fn ux_skill_37_restore_leaves_a_kept_file_as_it_is_and_completes() {
+    use super::super::tests::CLAUDE;
+    use wenlan_types::rulesync::RulesSetupCode;
+    for text in ["My own Claude rules.\n", IMPORT_FILE] {
+        let fixture = adopted_fixture();
+        let bytes = keep_claude_version(&fixture, text);
+        let report = fixture.setup.restore().unwrap();
+        assert!(report.blocked.is_empty(), "{text:?}: {report:?}");
+        assert!(
+            report.message.contains(&format!(
+                "{CLAUDE}: Claude Code keeps its own version, so restore left it as it is."
+            )),
+            "{report:?}"
+        );
+        assert_eq!(claude_bytes(&fixture), bytes, "{text:?}");
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        assert!(!manifest.adopted);
+        assert!(manifest.backup.is_empty(), "{text:?}");
+        assert!(manifest.master.kept_own_rule_files.is_empty(), "{text:?}");
+        assert_ne!(
+            claude_row(&fixture).reason_code,
+            Some(RulesSetupCode::RuleFileOwnVersion)
+        );
+        // Bring in works again and its preview matches what it writes.
+        let preview = fixture
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        fixture
+            .setup
+            .adopt_using(
+                &preview.token,
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        assert!(fixture.setup.load().unwrap().unwrap().adopted, "{text:?}");
+    }
+}
+
+/// A Claude file that holds the shared rules and a line of its own.
+fn claude_with_own_line() -> (Fixture, String) {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    let delivered = fixture.text(CLAUDE);
+    keep_claude_version(&fixture, &format!("{delivered}A Claude-only rule.\n"));
+    fixture.sync_with("");
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.overlays[CLAUDE_RULES].contains("A Claude-only rule."));
+    (fixture, delivered)
+}
+
+/// Whatever happened to a tool's own lines, a save that drops or changes a
+/// shared rule gets the card to keep the tool's own version or put the
+/// shared rules back, and the other tools' shared plans still go ahead.
+#[test]
+fn ux_skill_37_a_tool_with_its_own_lines_gets_the_card_when_shared_rules_go() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+    let edits: [(&str, Edit); 4] = [
+        ("an import line", |_| "@~/.agents/AGENTS.md\n".into()),
+        ("an empty file", |_| String::new()),
+        ("only its own words", |_| "My own Claude rules.\n".into()),
+        ("a reworded shared line, own line dropped", |text| {
+            let first = text
+                .lines()
+                .find(|line| super::super::rule_line_layers::rule_line(line).is_some())
+                .unwrap()
+                .to_owned();
+            text.replace(&first, &format!("{first} Always."))
+                .replace("A Claude-only rule.\n", "")
+        }),
+    ];
+    for (name, edit) in edits {
+        let (fixture, _) = claude_with_own_line();
+        let current = fixture.text(CLAUDE);
+        let saved = edit(&current);
+        fixture.write(CLAUDE, &saved);
+        let report = fixture.sync_with("");
+        assert!(
+            report
+                .blocked_codes
+                .iter()
+                .all(|notice| notice.code == wenlan_types::rulesync::RulesSetupCode::ReviewNeeded),
+            "{name}: {report:?}"
+        );
+        let card = pullback_file(&report, CLAUDE);
+        assert_eq!(card.leaves_shared, [CLAUDE], "{name}: {card:?}");
+        let queue = super::super::review_list::local_queue(&fixture.setup).unwrap();
+        let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+        assert!(item.answers.contains(&PullbackAction::ToolOnly), "{name}");
+        assert!(item.answers.contains(&PullbackAction::Revert), "{name}");
+
+        // Keeping it releases the file, and shared plans reach Codex.
+        review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+        assert_eq!(fixture.text(CLAUDE), saved, "{name}");
+        let plan = add_shared_line(&fixture, "Run the tests first.");
+        assert!(plan.blocked_tools.is_empty(), "{name}: {plan:?}");
+        apply(&fixture, &plan).unwrap();
+        assert!(
+            fixture.text(CODEX).contains("Run the tests first."),
+            "{name}"
+        );
+        assert_eq!(fixture.text(CLAUDE), saved, "{name}");
+    }
+
+    // Putting the shared rules back writes them and the own line again.
+    let (fixture, _) = claude_with_own_line();
+    let current = fixture.text(CLAUDE);
+    fixture.write(CLAUDE, "My own Claude rules.\n");
+    let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+    review_file(&fixture, &card, PullbackAction::Revert, None).unwrap();
+    assert_eq!(fixture.text(CLAUDE), current);
+}
+
+/// Spacing, indenting and a dropped heading leave every shared rule there.
+#[test]
+fn ux_skill_37_spacing_and_headings_do_not_leave_the_shared_rules() {
+    use super::super::tests::{pullback_file, CLAUDE};
+    let edits: [(&str, Edit); 3] = [
+        ("trailing spaces", |text| {
+            let first = text
+                .lines()
+                .find(|line| super::super::rule_line_layers::rule_line(line).is_some())
+                .unwrap()
+                .to_owned();
+            text.replacen(&first, &format!("{first}   "), 1)
+        }),
+        ("an indent", |text| {
+            let first = text
+                .lines()
+                .find(|line| super::super::rule_line_layers::rule_line(line).is_some())
+                .unwrap()
+                .to_owned();
+            text.replacen(&first, &format!("  {first}"), 1)
+        }),
+        ("a dropped heading", |text| {
+            text.lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| format!("{line}\n"))
+                .collect()
+        }),
+    ];
+    for (name, edit) in edits {
+        let fixture = adopted_fixture();
+        let delivered = fixture.text(CLAUDE);
+        let saved = edit(&delivered);
+        assert_ne!(saved, delivered, "{name}: the edit changed nothing");
+        fixture.write(CLAUDE, &saved);
+        let report = fixture.sync_with("");
+        if report.proposals.is_empty() {
+            continue;
+        }
+        let card = pullback_file(&report, CLAUDE);
+        assert!(card.leaves_shared.is_empty(), "{name}: {card:?}");
+    }
+}
+
 fn plan_with_new_shared_rule(fixture: &Fixture) -> Result<()> {
     let manifest = fixture.setup.load().unwrap().unwrap();
     let text = format!("{}New shared.\n", manifest.master.shared);

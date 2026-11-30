@@ -89,6 +89,54 @@ fn tags(
     Some(delivered_tags)
 }
 
+/// A line that carries a rule: not blank and not a bare heading. Spacing
+/// around it does not change the rule.
+pub(super) fn rule_line(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let rest = line.trim_start_matches('#');
+    let heading =
+        rest.len() < line.len() && (rest.is_empty() || rest.starts_with(char::is_whitespace));
+    (!line.is_empty() && !heading).then_some(line)
+}
+
+/// Whether `after` no longer holds every shared rule line `before` held.
+/// Spacing and headings alone do not count.
+pub(super) fn drops_shared_line(delivery: &Delivery, before: &str, after: &str) -> bool {
+    let Kind::Rule { line_layers, .. } = &delivery.kind else {
+        return false;
+    };
+    let kept: BTreeSet<&str> = after.lines().filter_map(rule_line).collect();
+    before
+        .lines()
+        .zip(line_layers)
+        .filter(|(_, tag)| matches!(tag, Layer::Shared))
+        .filter_map(|(line, _)| rule_line(line))
+        .any(|line| !kept.contains(line))
+}
+
+/// Whether a tool's save at `current` changes a shared rule and the tool's own
+/// lines at once.
+pub(super) fn mixed_edit(delivery: &Delivery, current: &Snapshot) -> bool {
+    let read = |snapshot: &Snapshot| {
+        text(snapshot)
+            .ok()
+            .and_then(|text| rulesync_layers::only_personal(text).ok())
+    };
+    let (Some(before), Some(after)) = (
+        read(delivery.observed.as_ref().unwrap_or(&delivery.delivered)),
+        read(current),
+    ) else {
+        return false;
+    };
+    let Ok(changes) = line_changes(&before, &after) else {
+        return false;
+    };
+    matches!(
+        overlay_edit(delivery, &before, &after, &changes),
+        Some(OverlayEdit::Mixed)
+    ) && drops_shared_line(delivery, &before, &after)
+}
+
 pub(super) enum OverlayEdit {
     ToolOnly(String),
     Mixed,

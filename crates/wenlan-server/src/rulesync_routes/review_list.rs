@@ -137,13 +137,15 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved) {
                 // Keep it removed for this tool; `revert` below puts it back.
                 vec![PullbackAction::ToolOnly]
-            } else if !card.files.is_empty()
-                && card
-                    .files
-                    .iter()
-                    .all(|file| card.empties_shared.contains(file))
+            } else if !card.changes_own_lines.is_empty()
+                || !card.files.is_empty()
+                    && card
+                        .files
+                        .iter()
+                        .all(|file| card.empties_shared.contains(file))
             {
-                // Using it in all tools would remove every shared rule.
+                // Using it in all tools would share a tool's own lines or
+                // remove every shared rule.
                 vec![PullbackAction::ToolOnly]
             } else {
                 vec![PullbackAction::ToolOnly, PullbackAction::AllTools]

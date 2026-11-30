@@ -580,6 +580,7 @@ fn proposal(
             kind: PullbackKind::Conflict,
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
+            changes_own_lines: Vec::new(),
         },
         observed: observed.cloned(),
         destinations,

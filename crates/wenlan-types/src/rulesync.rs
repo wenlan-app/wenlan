@@ -480,6 +480,11 @@ pub struct PullbackCard {
     /// Files whose edit, used in all tools, would remove every shared rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub empties_shared: Vec<String>,
+    /// Files whose edit changes a shared rule and the tool's own lines in one
+    /// save. Using it in all tools would share the tool's own lines, so the
+    /// card offers only keeping it in the tool or putting the shared rules back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes_own_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

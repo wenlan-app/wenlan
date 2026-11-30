@@ -2614,6 +2614,7 @@ mod tests {
                     kind: PullbackKind::Conflict,
                     leaves_shared: Vec::new(),
                     empties_shared: Vec::new(),
+                    changes_own_lines: Vec::new(),
                 },
             },
         };
@@ -2649,6 +2650,7 @@ mod tests {
             kind: PullbackKind::Scope,
             leaves_shared: vec![".claude/CLAUDE.md".into()],
             empties_shared: Vec::new(),
+            changes_own_lines: Vec::new(),
         };
         let item = RulesReviewItem {
             id: "c2".into(),

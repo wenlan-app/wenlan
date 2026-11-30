@@ -1230,6 +1230,9 @@ export interface PullbackCard {
   leaves_shared?: string[];
   /** Files whose change, used in all tools, would remove every shared rule. */
   empties_shared?: string[];
+  /** Files whose change edits a shared rule and the tool's own lines at once;
+   *  their card offers no "Use in all tools". */
+  changes_own_lines?: string[];
 }
 
 export interface PullbackDecision {

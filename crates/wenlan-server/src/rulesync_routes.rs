@@ -3161,8 +3161,23 @@ impl Setup {
             result.blocked_codes.extend(checkouts.blocked_codes);
         }
         self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
+        // A file a tool keeps as its own version is the person's, not
+        // Wenlan's to restore: it stays as it is, and restore says so.
+        let mut kept = kept;
+        for tool in &manifest.master.kept_own_rule_files {
+            if let Some(target) = personal_target(tool) {
+                kept.push(format!(
+                    "{}: {} keeps its own version, so restore left it as it is.",
+                    target.rules.destination,
+                    target.tool.display_name()
+                ));
+            }
+        }
         for (path, original) in &manifest.backup {
             let original = manifest.restored_rules.get(path).unwrap_or(original);
+            if kept_own_rule_file(&manifest, path) {
+                continue;
+            }
             if *original == Snapshot::Absent
                 || manifest.delivered.contains_key(path)
                 || manifest.pending.iter().any(|op| op.path == *path)
@@ -3256,6 +3271,7 @@ impl Setup {
             manifest.rule_share = None;
             manifest.extension_paths.clear();
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+            manifest.master.kept_own_rule_files.clear();
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -5353,6 +5369,11 @@ impl Setup {
                 }
                 PullbackAction::AllTools if selected => {
                     let delivery = &manifest.delivered[&draft.path];
+                    ensure!(
+                        !rule_line_layers::mixed_edit(delivery, &draft.current),
+                        "This save changes a shared rule and {}'s own lines, so using it in all tools would share its own lines. Keep its own version, or put the shared rules back.",
+                        tool_for_path(&draft.path).map_or("the tool", |target| target.tool.display_name())
+                    );
                     match &delivery.kind {
                         Kind::Rule { target, .. } => {
                             let before = rulesync_layers::only_personal(text(
@@ -6720,6 +6741,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 kind: PullbackKind::Conflict,
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
+                changes_own_lines: Vec::new(),
             },
             paths,
             share_plans,
@@ -6732,6 +6754,11 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 };
                 if let Some((leaves, empties)) = draft_outcome(manifest, home, draft) {
                     let file = draft.path.display().to_string();
+                    if manifest.delivered.get(&draft.path).is_some_and(|delivery| {
+                        rule_line_layers::mixed_edit(delivery, &draft.current)
+                    }) {
+                        card.wire.changes_own_lines.push(file.clone());
+                    }
                     if leaves {
                         card.wire.leaves_shared.push(file.clone());
                     }
@@ -6834,16 +6861,27 @@ fn inspect_rule(
             return Ok(None);
         }
     }
+    let mut mixed = false;
     let scope = match rule_line_layers::overlay_edit(delivery, &before, &after, &changes) {
         Some(rule_line_layers::OverlayEdit::ToolOnly(overlay)) => DraftScope::Overlay(overlay),
+        // A file that drops or changes a shared rule gets the card to keep
+        // the tool's own version or put the shared rules back, whatever
+        // happened to the tool's own lines.
+        Some(rule_line_layers::OverlayEdit::Mixed)
+            if rule_line_layers::drops_shared_line(delivery, &before, &after) =>
+        {
+            mixed = true;
+            DraftScope::Rule(changes)
+        }
         Some(rule_line_layers::OverlayEdit::Mixed) => {
             blocked.insert(path.to_owned(), (Code::MixedRuleLayers, "This save changes both tool-only and other rules. Your edits are still in the file. Sync each layer separately to keep tool-only rules private.".into()));
             return Ok(None);
         }
         None => DraftScope::Rule(changes),
     };
-    let needs_review = matches!(&scope, DraftScope::Rule(changes)
-        if delivery.reviewed || changes.iter().any(|change| change.removed.is_empty()));
+    let needs_review = mixed
+        || matches!(&scope, DraftScope::Rule(changes)
+            if delivery.reviewed || changes.iter().any(|change| change.removed.is_empty()));
     let (_, _, diff) = describe_change(&path.display().to_string(), &before, &after);
     Ok(Some(Draft {
         path: path.to_owned(),
@@ -6969,6 +7007,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 diff_codes: Vec::new(),
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
+                changes_own_lines: Vec::new(),
             },
         });
     Ok(())
@@ -7048,10 +7087,12 @@ fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> boo
 /// after the shared ones. An override that changes or drops a shared line
 /// cannot be a layer and stays intact.
 fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
+    // Spacing and bare headings do not change a rule, so an override that
+    // differs only there still folds into a layer.
     fn sorted_lines(text: &str) -> Vec<&str> {
         let mut lines: Vec<_> = text
             .lines()
-            .filter(|line| !line.trim().is_empty())
+            .filter_map(rule_line_layers::rule_line)
             .collect();
         lines.sort_unstable();
         lines
@@ -7061,6 +7102,16 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         let Ok(effective) = normalized.rule_text(tool, &[], home) else {
             continue;
         };
+        let mut unchanged = normalized.clone();
+        unchanged.overrides.remove(tool);
+        if unchanged
+            .rule_text(tool, &[], home)
+            .is_ok_and(|text| sorted_lines(&text) == sorted_lines(&effective))
+        {
+            // Only spacing or headings differ: the layers already hold it.
+            normalized = unchanged;
+            continue;
+        }
         let overlay = normalized.authored_overlay(tool, &local.base, &effective);
         let mut candidate = normalized.clone();
         candidate.overlays.insert(tool.clone(), overlay);
@@ -9961,8 +10012,10 @@ mod tests {
         assert!(!f.text(CLAUDE).contains("Legacy local change."));
     }
 
+    /// A save that changes a shared rule and the tool's own line waits on a
+    /// card that never shares the tool's own line with the other tools.
     #[test]
-    fn rulesync_leaves_a_mixed_overlay_and_shared_save_in_place() {
+    fn rulesync_a_mixed_overlay_and_shared_save_waits_and_keeps_its_own_line_private() {
         let f = Fixture::new();
         f.adopt_from_plan();
         let state = f.setup.load().unwrap().unwrap();
@@ -9973,19 +10026,31 @@ mod tests {
         f.write(CODEX, &edited);
 
         let result = f.sync_with("");
-        assert!(result.proposals.is_empty(), "{result:?}");
-        assert_eq!(result.blocked_codes.len(), 1);
-        assert_eq!(result.blocked_codes[0].code, Code::MixedRuleLayers);
-        assert!(result
-            .blocked
-            .iter()
-            .any(|text| text.contains("Sync each layer separately")));
+        let card = pullback_file(&result, CODEX);
+        assert_eq!(card.leaves_shared, [CODEX], "{card:?}");
         assert_eq!(f.text(CODEX), edited);
         assert!(!f.text(CLAUDE).contains("Private Codex advice."));
         let after = f.setup.load().unwrap().unwrap();
         assert_eq!(after.master.shared, state.master.shared);
         assert_eq!(after.master.overlays, state.master.overlays);
         assert_eq!(after.personal_rule_history, state.personal_rule_history);
+
+        assert_eq!(card.changes_own_lines, [CODEX], "{card:?}");
+        let queue = review_list::local_queue(&f.setup).unwrap();
+        let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
+        assert_eq!(
+            item.answers,
+            [PullbackAction::ToolOnly, PullbackAction::Revert]
+        );
+        let refused = review_file(&f, &card, PullbackAction::AllTools, None).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("would share its own lines"),
+            "{refused:#}"
+        );
+        let after = f.setup.load().unwrap().unwrap();
+        assert!(!after.master.shared.contains("Private Codex advice."));
+        assert!(!f.text(CLAUDE).contains("Private Codex advice."));
+        assert_eq!(f.text(CODEX), edited);
     }
 
     #[test]
