@@ -587,6 +587,16 @@ fn proposal(
     })
 }
 
+/// A record of one of Wenlan's own installed hooks, from before adoption
+/// skipped them. Wenlan manages those itself, never through a card.
+fn wenlan_owned(state: &Managed) -> bool {
+    state
+        .before
+        .iter()
+        .chain(state.wanted.iter())
+        .any(Entry::wenlan_own_hook)
+}
+
 /// Whether a managed entry was edited by hand and waits for a review card,
 /// the same test sync uses before it offers a settings proposal.
 fn awaits_review(
@@ -595,7 +605,8 @@ fn awaits_review(
     state: &Managed,
     current: Option<&Entry>,
 ) -> bool {
-    !(current == state.before.as_ref()
+    !(wenlan_owned(state)
+        || current == state.before.as_ref()
         || current == state.wanted.as_ref()
         || (current.is_none() && file.doc.has(&state.key))
         || state.waiting_for_absent_entry()
@@ -1163,7 +1174,7 @@ impl Setup {
             let mut next = None;
             let mut updates = Vec::new();
             for state in managed {
-                if keys.is_some_and(|keys| !keys.contains(&state.key)) {
+                if keys.is_some_and(|keys| !keys.contains(&state.key)) || wenlan_owned(state) {
                     continue;
                 }
                 let current = file.doc.entry(&state.key);

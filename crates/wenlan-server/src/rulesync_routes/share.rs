@@ -2058,6 +2058,8 @@ mod tests {
         const CODEX_HOOKS: &str = r#"{"hooks":{"SessionStart":[
             {"hooks":[{"type":"command","command":"WENLAN_HOOK_HOST=codex bash '/fixture/wenlan-hooks/brief.sh'","timeout":5}]},
             {"hooks":[{"type":"command","command":"~/bin/codex-start.sh"}]}
+        ],"Stop":[
+            {"hooks":[{"type":"command","command":"WENLAN_HOOK_HOST=codex bash '/fixture/wenlan-hooks/handoff.sh'","timeout":5}]}
         ]}}
 "#;
         let f = unmanaged_fixture();
@@ -2121,10 +2123,9 @@ mod tests {
             .unwrap();
         assert!(report.blocked.is_empty(), "{report:?}");
         let codex: serde_json::Value = serde_json::from_str(&f.text(".codex/hooks.json")).unwrap();
-        assert_eq!(
-            codex["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "~/bin/turn-done.sh"
-        );
+        let stops = codex["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stops.len(), 2, "{codex}");
+        assert_eq!(stops[1]["hooks"][0]["command"], "~/bin/turn-done.sh");
         assert!(codex["hooks"].get("PreToolUse").is_none(), "{codex}");
         assert_eq!(codex["hooks"]["SessionStart"].as_array().unwrap().len(), 2);
         let claude: serde_json::Value =
@@ -2143,7 +2144,9 @@ mod tests {
         );
 
         // A later change to the shared hook replaces its copy, not adds one.
-        let changed = CLAUDE_SETTINGS.replace("turn-done.sh", "turn-finished.sh");
+        let changed = f
+            .text(".claude/settings.json")
+            .replace("turn-done.sh", "turn-finished.sh");
         f.write(".claude/settings.json", &changed);
         let sync = f.sync_with("");
         let card = sync
@@ -2165,8 +2168,20 @@ mod tests {
             .unwrap();
         let codex: serde_json::Value = serde_json::from_str(&f.text(".codex/hooks.json")).unwrap();
         let stops = codex["hooks"]["Stop"].as_array().unwrap();
-        assert_eq!(stops.len(), 1, "{codex}");
-        assert_eq!(stops[0]["hooks"][0]["command"], "~/bin/turn-finished.sh");
+        assert_eq!(stops.len(), 2, "{codex}");
+        assert!(stops[0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("handoff.sh"));
+        assert_eq!(stops[1]["hooks"][0]["command"], "~/bin/turn-finished.sh");
+        // Nothing waits for review afterwards, Wenlan's own hooks included.
+        let settled = f.sync_with("");
+        assert!(settled.proposals.is_empty(), "{settled:?}");
+        let again = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert!(
+            again.tools.iter().all(|tool| tool.hooks.is_empty()),
+            "{again:?}"
+        );
     }
 
     #[test]

@@ -1185,12 +1185,14 @@ fn hook_identity(value: &Value, siblings: &[Value]) -> String {
     if let Some(id) = identity(value) {
         return id;
     }
-    if siblings
+    // Wenlan's own installed hooks are known by their commands and never
+    // change the identity of the person's hooks beside them.
+    let own = |item: &Value| item.to_string().contains("WENLAN_HOOK_HOST");
+    let unnamed = siblings
         .iter()
-        .filter(|item| identity(item).is_none())
-        .count()
-        == 1
-    {
+        .filter(|item| identity(item).is_none() && !own(item))
+        .count();
+    if !own(value) && unnamed == 1 {
         return String::new();
     }
     // Flat formats have no required ID. With several unnamed commands their
@@ -1203,13 +1205,18 @@ fn hook_identity(value: &Value, siblings: &[Value]) -> String {
             .find_map(|field| item.get(field).and_then(Value::as_str))
             .map(str::to_owned)
     };
-    command(value)
+    let text = command(value)
         .or_else(|| {
             let handlers = value.get("hooks")?.as_array()?;
             let commands = handlers.iter().map(command).collect::<Option<Vec<_>>>()?;
             (!commands.is_empty()).then(|| commands.join("\n"))
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if own(value) {
+        format!("wenlan {text}")
+    } else {
+        text
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -2860,49 +2867,31 @@ pub fn project_update(
             {
                 return None;
             }
-            // The copy is known by its place among the destination's groups
-            // for this event. Adding it must not rename a hook already there:
-            // a lone unnamed group is known by its place, and a second one
-            // would make both known by their commands instead.
             let mut existing = lookup(&current.raw, entry.container.iter().map(String::as_str))
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            // A change replaces the copy of the earlier value.
             if let Some(old) =
                 previous.filter(|old| old.container == entry.container && old.value != entry.value)
             {
-                if let Some(at) = existing.iter().position(|item| *item == old.value) {
-                    let unnamed_now = existing
-                        .iter()
-                        .filter(|item| {
-                            ["id", "name", "matcher"]
-                                .iter()
-                                .all(|field| item.get(*field).is_none())
-                        })
-                        .count();
-                    // Among several unnamed groups a copy is known by its
-                    // commands, so a changed command would add a second
-                    // copy beside the old one. Keep the old copy instead.
-                    if unnamed_now > 1 {
-                        return None;
-                    }
-                    existing.remove(at);
-                }
+                existing.retain(|item| *item != old.value);
             }
-            let unnamed = |item: &Value| {
-                ["id", "name", "matcher"]
-                    .iter()
-                    .all(|field| item.get(*field).is_none())
-            };
-            let lone = existing
+            // The copy is known by its place: it must be the only one of the
+            // person's unnamed hooks for this event in the destination, so
+            // it never renames another hook and a later change replaces it.
+            // Wenlan's own installed hooks do not count.
+            let theirs = existing
                 .iter()
-                .filter(|item| unnamed(item))
+                .filter(|item| {
+                    ["id", "name", "matcher"]
+                        .iter()
+                        .all(|field| item.get(*field).is_none())
+                        && !item.to_string().contains("WENLAN_HOOK_HOST")
+                })
                 .collect::<Vec<_>>();
-            if let [only] = lone.as_slice() {
-                let own = only.to_string().contains("WENLAN_HOOK_HOST");
-                if !own && *only != &entry.value {
-                    return None;
-                }
+            if theirs.iter().any(|item| **item != entry.value) {
+                return None;
             }
             let mut siblings = existing;
             if !siblings.contains(&entry.value) {
