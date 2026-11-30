@@ -646,14 +646,6 @@ fn local_time(unix: i64) -> String {
     )
 }
 
-fn personal_plan_command(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
-    if plan.page_merge.is_some() && !plan.removes_heading {
-        "wenlan rules merge-pages".into()
-    } else {
-        format!("wenlan rules shared apply {}", plan.id)
-    }
-}
-
 fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
     let mut output = format!(
         "Plan {} (expires {})\n",
@@ -1014,19 +1006,21 @@ async fn run_inner(
                 eprint!("{}", report_for_a_person(&report, false, shown_notes));
             }
             let status = status?;
-            // Best effort: the delivery list only adds the tools that ask.
-            let on_request = client.rules_delivery().await.map_or_else(
-                |_| Vec::new(),
-                |delivery| {
-                    delivery
-                        .tools
-                        .into_iter()
-                        .filter(|tool| {
-                            tool.connected && tool.state == RulesDeliveryState::OnRequest
-                        })
-                        .collect()
-                },
-            );
+            // Best effort: the delivery list only adds the tools that ask. It
+            // answers only the person, so an AI session does not ask.
+            let ai_identity = agent_name.is_some() || session.session.is_some();
+            let delivery = if ai_identity {
+                None
+            } else {
+                client.rules_delivery().await.ok()
+            };
+            let on_request = delivery.map_or_else(Vec::new, |delivery| {
+                delivery
+                    .tools
+                    .into_iter()
+                    .filter(|tool| tool.connected && tool.state == RulesDeliveryState::OnRequest)
+                    .collect()
+            });
             return show(format, quiet, &status, |status| {
                 status_for_a_person(status, &on_request)
             });
@@ -1069,32 +1063,15 @@ async fn run_inner(
             };
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
-            if let RulesReviewContent::PersonalPlan { plan } = &item.content {
-                ensure!(
-                    answer.is_none() && file.is_none(),
-                    "Run `{TO_REVIEW_COMMAND} {}` and type yes or no when asked.",
-                    one_line(&item.id)
-                );
-                print!("{}", personal_rule_plan(plan));
-                return confirm_and_apply_personal_plan(&client, plan).await;
-            }
-            let Some(answer) = answer else {
-                bail!(
-                    "Answer it with `{TO_REVIEW_COMMAND} {} <answer>`: {}.",
-                    one_line(&item.id),
-                    item_answers(&item)
-                );
+            return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
+                ReviewStep::Plan(plan) => {
+                    print!("{}", personal_rule_plan(&plan));
+                    confirm_and_apply_personal_plan(&client, &plan).await
+                }
+                ReviewStep::Answer(item, action) => {
+                    answer_item(&client, format, quiet, item, &tools, action, file.clone()).await
+                }
             };
-            return answer_item(
-                &client,
-                format,
-                quiet,
-                item,
-                &tools,
-                (*answer).into(),
-                file.clone(),
-            )
-            .await;
         }
     };
     let show_kept_in_place = matches!(
@@ -1154,6 +1131,54 @@ fn review_item(mut items: Vec<RulesReviewItem>, id: &str) -> Result<RulesReviewI
     }
 }
 
+/// What `wenlan rules review <id> [answer]` does with the item it found.
+#[derive(Debug)]
+enum ReviewStep {
+    /// A waiting plan: show it and ask yes or no.
+    Plan(wenlan_types::personal_rules::PersonalRulePlan),
+    /// Any other item, answered with the person's answer.
+    Answer(RulesReviewItem, PullbackAction),
+}
+
+fn review_step(
+    item: RulesReviewItem,
+    answer: Option<PullbackAction>,
+    file: Option<&str>,
+) -> Result<ReviewStep> {
+    if let RulesReviewContent::PersonalPlan { plan } = item.content {
+        ensure!(
+            answer.is_none() && file.is_none(),
+            "Run `{TO_REVIEW_COMMAND} {}` and type yes or no when asked.",
+            one_line(&item.id)
+        );
+        return Ok(ReviewStep::Plan(plan));
+    }
+    let answers = item_answers(&item);
+    if answers.is_empty() {
+        let mut message = format!("Nothing can be answered for {} yet.", one_line(&item.id));
+        if let Some(notice) = item_notice(&item) {
+            message.push(' ');
+            message.push_str(&one_line(notice));
+        }
+        bail!(message);
+    }
+    let Some(answer) = answer else {
+        bail!(
+            "Answer it with `{TO_REVIEW_COMMAND} {} <answer>`: {answers}.",
+            one_line(&item.id)
+        );
+    };
+    Ok(ReviewStep::Answer(item, answer))
+}
+
+/// The note an item carries when it cannot be answered yet.
+fn item_notice(item: &RulesReviewItem) -> Option<&str> {
+    match &item.content {
+        RulesReviewContent::Settings { plan } => plan.notice.as_deref(),
+        _ => None,
+    }
+}
+
 /// The answers a person can type for `item`, as the review list shows them.
 fn item_answers(item: &RulesReviewItem) -> String {
     let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
@@ -1188,12 +1213,6 @@ async fn answer_item(
         }
         (_, action) => action,
     };
-    if let RulesReviewContent::PersonalPlan { plan } = &item.content {
-        bail!(
-            "Answer this in Wenlan, or run `{}` in your own terminal.",
-            personal_plan_command(plan)
-        );
-    }
     if !item.answers.contains(&action) {
         bail!("Available answers: {}", item_answers(&item));
     }
@@ -1267,7 +1286,7 @@ async fn answer_item(
                 })
                 .await?
         }
-        RulesReviewContent::PersonalPlan { .. } => unreachable!("answered above"),
+        RulesReviewContent::PersonalPlan { .. } => unreachable!("review_step shows plans"),
     };
     show(format, quiet, &report, |report| {
         report_for_a_person(report, false, &[])
@@ -1320,6 +1339,7 @@ fn review_target(
         .iter()
         .filter_map(|file| tools.get(*file).map(|tool| tool.name.as_str()))
         .collect();
+    names.sort_unstable();
     names.dedup();
     ReviewTarget {
         file: files
@@ -2329,16 +2349,12 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
         writeln!(out, "{}", one_line(note)).unwrap();
     }
     for plan in &status.waiting_plans {
-        let confirm = if plan.page_merge {
-            "wenlan rules merge-pages".to_string()
-        } else {
-            format!("wenlan rules shared apply {}", one_line(&plan.id))
-        };
         writeln!(
             out,
-            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{confirm}`.",
+            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{TO_REVIEW_COMMAND} {}`.",
             one_line(&plan.id),
-            local_time(plan.expires_at)
+            local_time(plan.expires_at),
+            one_line(&plan.id)
         )
         .unwrap();
     }
@@ -2361,7 +2377,11 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
         )
         .unwrap();
     }
-    for tool in on_request {
+    // A tool with its own row above is not listed twice.
+    for tool in on_request
+        .iter()
+        .filter(|tool| !status.tools.iter().any(|row| row.tool.id == tool.id))
+    {
         writeln!(
             out,
             "{} — on request — no file is written; it gets your rules when it asks Wenlan",
@@ -2624,7 +2644,7 @@ mod tests {
         };
         let text = status_for_a_person(&status, &[]);
         assert!(text.contains("Waiting for your yes: plan ca16"), "{text}");
-        assert!(text.contains("`wenlan rules shared apply ca16`"), "{text}");
+        assert!(text.contains("`wenlan rules review ca16`"), "{text}");
         assert!(!text.contains("1795728968"), "{text}");
         let quiet = status_for_a_person(
             &RulesSetupStatus {
@@ -3256,6 +3276,145 @@ mod tests {
             text.contains("Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn ux_cli_11_status_lists_a_tool_with_its_own_row_once() {
+        let status = RulesSetupStatus {
+            enabled: true,
+            tools: vec![wenlan_types::rulesync::RulesToolStatus {
+                tool: RulesSetupTool {
+                    id: "cursor".into(),
+                    name: "Cursor".into(),
+                },
+                state: RulesToolState::UpToDate,
+                counts: Default::default(),
+                reason_code: None,
+            }],
+            ..Default::default()
+        };
+        let cursor = ToolRulesDelivery {
+            id: "cursor".into(),
+            display_name: "Cursor".into(),
+            connected: true,
+            method: wenlan_types::skills::RulesDeliveryMethod::Mcp,
+            path: None,
+            state: RulesDeliveryState::OnRequest,
+            blocked_reason: None,
+            delivered_at: None,
+            rule_count: 0,
+        };
+        let text = status_for_a_person(&status, &[cursor]);
+        assert_eq!(text.matches("Cursor —").count(), 1, "{text}");
+        assert!(text.contains("Cursor — up to date"), "{text}");
+    }
+
+    #[test]
+    fn ux_cli_11_review_shows_a_waiting_plan_instead_of_answering_it() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+        };
+        let item = || RulesReviewItem {
+            id: "p1".into(),
+            answers: Vec::new(),
+            content: RulesReviewContent::PersonalPlan { plan: plan.clone() },
+        };
+        assert!(matches!(
+            review_step(item(), None, None).unwrap(),
+            ReviewStep::Plan(shown) if shown == plan
+        ));
+        assert_eq!(
+            review_step(item(), Some(PullbackAction::AllTools), None)
+                .unwrap_err()
+                .to_string(),
+            format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_review_without_an_answer_lists_the_answers() {
+        let item = RulesReviewItem {
+            answers: vec![PullbackAction::ToolOnly, PullbackAction::AllTools],
+            ..waiting("c1")
+        };
+        let answers = item_answers(&item);
+        assert!(!answers.is_empty());
+        assert_eq!(
+            review_step(item.clone(), None, None)
+                .unwrap_err()
+                .to_string(),
+            format!("Answer it with `{TO_REVIEW_COMMAND} c1 <answer>`: {answers}.")
+        );
+        assert!(matches!(
+            review_step(item, Some(PullbackAction::ToolOnly), None).unwrap(),
+            ReviewStep::Answer(found, PullbackAction::ToolOnly) if found.id == "c1"
+        ));
+    }
+
+    #[test]
+    fn ux_cli_11_review_says_when_nothing_can_be_answered() {
+        let blocked = RulesReviewItem {
+            id: "settings:blocked".into(),
+            answers: Vec::new(),
+            content: RulesReviewContent::Settings {
+                plan: wenlan_types::rulesync_settings::SettingsPlan {
+                    token: String::new(),
+                    files: Vec::new(),
+                    notice: Some("The settings file could not be read.".into()),
+                },
+            },
+        };
+        assert_eq!(
+            review_step(blocked, Some(PullbackAction::AllTools), None)
+                .unwrap_err()
+                .to_string(),
+            "Nothing can be answered for settings:blocked yet. The settings file could not be read."
+        );
+        assert_eq!(
+            review_step(waiting("c2"), None, None)
+                .unwrap_err()
+                .to_string(),
+            "Nothing can be answered for c2 yet."
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_review_names_each_tool_once() {
+        let mut tools = BTreeMap::new();
+        for (file, id, name) in [
+            (".claude/CLAUDE.md", "claude-code", "Claude Code"),
+            (".codex/AGENTS.md", "codex", "Codex"),
+            (".claude/rules/extra.md", "claude-code", "Claude Code"),
+        ] {
+            tools.insert(
+                file.to_string(),
+                RulesSetupTool {
+                    id: id.into(),
+                    name: name.into(),
+                },
+            );
+        }
+        let card = PullbackCard {
+            files: vec![
+                ".claude/CLAUDE.md".into(),
+                ".codex/AGENTS.md".into(),
+                ".claude/rules/extra.md".into(),
+            ],
+            ..match waiting("c3").content {
+                RulesReviewContent::ToolEdit { card } => card,
+                _ => unreachable!(),
+            }
+        };
+        let target = review_target(&card, None, &tools);
+        assert_eq!(target.tool.matches("Claude Code").count(), 1, "{target:?}");
+        assert!(target.tool.contains("Codex"), "{target:?}");
     }
 
     #[test]
