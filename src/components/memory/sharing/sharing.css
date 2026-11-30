@@ -93,6 +93,6 @@
 .team-review-body > :first-child { margin-top:0; }
 .team-review-sources { display:flex;flex-direction:column;gap:8px;border:0;padding:0;margin:0;min-width:0; }
 .team-review-sources legend { color:var(--mem-text-secondary);font-size:13px;padding:0; }
-.team-review-source-list { display:flex;flex-direction:column;gap:8px;max-height:150px;overflow:auto; }
+.team-review-source-list { display:flex;flex-direction:column;gap:8px; }
 .team-review-source { display:flex;gap:8px;align-items:baseline;min-width:0; }
 .team-review-source span { overflow-wrap:anywhere; }

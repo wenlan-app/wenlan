@@ -768,7 +768,7 @@ Options:
 
 #### `wenlan rules share`
 
-Share your rule lines, skills, commands, subagents and MCP servers with every managed tool that supports them.
+Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
 
 ```text
 wenlan rules share [OPTIONS]
@@ -798,7 +798,7 @@ Options:
 
 To review: list changes, or answer one item.
 
-Skill proposals and updates also accept `dismiss`.
+Skill proposals and updates also accept `dismiss`. A plan that waits for your yes (such as taking out the heading) takes just its ID; you type yes or no when asked. The start of an ID is enough when no other item starts the same way.
 
 ```text
 wenlan rules review [OPTIONS] [ID] [ANSWER]
@@ -806,7 +806,7 @@ wenlan rules review [OPTIONS] [ID] [ANSWER]
 
 Arguments:
 
-- `[ID]`: The ID shown by `wenlan rules review`.
+- `[ID]`: The ID shown by `wenlan rules review`, or its start.
 - `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file, `keep-own-version` for a file that no longer holds the shared rules)), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version (`put-back` for a removed file, or to put the shared rules back in a file)).
 
 Options:

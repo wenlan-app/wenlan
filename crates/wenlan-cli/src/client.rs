@@ -1005,6 +1005,13 @@ impl WenlanClient {
         self.rules_request("/api/rules/setup/review", false).await
     }
 
+    /// Which AI tools get the rules and how (`GET /api/skills/delivery`).
+    pub(crate) async fn rules_delivery(
+        &self,
+    ) -> Result<wenlan_types::skills::RulesDeliveryResponse> {
+        self.rules_request("/api/skills/delivery", false).await
+    }
+
     pub(crate) async fn show_personal_rule(
         &self,
         request: &wenlan_types::personal_rules::PersonalRuleShowRequest,

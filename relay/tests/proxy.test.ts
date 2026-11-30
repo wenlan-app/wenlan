@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { forwardQuery, isWriteGrant, isWriteToolCall, OWNER_READ_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
+import { forwardQuery, isWriteGrant, isWriteToolCall, OWNER_READ_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
 
 const QUERY = ['brief', 'recall', 'get_page_sources', 'read_space_rules'];
 const publicOrigin = 'https://relay.example';
@@ -327,6 +327,23 @@ test('query grants keep exactly the query tools; write grants add the web write 
   for (const method of ['resources/read', 'prompts/get', 'tools/call/extra']) {
     const state = setup();
     assert.equal((await forwardQuery(request(method, {}, 'capture'), writeGrant, state.options)).status, 403);
+  }
+  // The card page alone can be listed and read, on either grant.
+  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  for (const g of [grant, writeGrant]) {
+    for (const body of [{ jsonrpc: '2.0', id: 1, method: 'resources/list' },
+      { jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: UPDATED_CARD_URI } }]) {
+      const state = setup();
+      assert.equal((await forwardQuery(rpcRequest(body), g, state.options)).status, 200, body.method);
+      assert.equal(state.calls.length, 1);
+    }
+    for (const uri of ['ui://wenlan/other.html', 'file:///etc/passwd', 'ui://wenlan/updated.html ', undefined, 5]) {
+      const state = setup();
+      const body = { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri } };
+      assert.equal((await forwardQuery(rpcRequest(body), g, state.options)).status, 403, String(uri));
+      assert.equal(state.calls.length, 0);
+    }
   }
 });
 

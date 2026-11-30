@@ -655,6 +655,48 @@ and wait for evidence that people need them.
   connections get none. Test
   `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
+- **UX-CHAT-12** `shipped` Every MCP connection advertises resources and the MCP
+  Apps UI extension (`io.modelcontextprotocol/ui` with mime type
+  `text/html;profile=mcp-app`) in its server capabilities. Test
+  `ux_chat_12_connection_advertises_mcp_apps_ui_extension`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-13** `shipped` The server lists and serves `ui://wenlan/updated.html`
+  ("Wenlan updated") with mime type `text/html;profile=mcp-app` as a
+  self-contained HTML card with no network calls or external assets, and returns
+  resource-not-found for any other URI. Test
+  `ux_chat_13_serves_updated_card_resource_with_no_network`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-14** `shipped` `write_page`, `add_rule`, `remove_rule`, `save_skill`,
+  `propose_personal_rules`, and `capture` carry `_meta.ui.resourceUri` and
+  `_meta["openai/outputTemplate"]` pointing to `ui://wenlan/updated.html` in
+  `tools/list` on the person's own connection; team connections list and
+  return no card yet. The web relay forwards `resources/list` and reads of
+  that one URI only. Tests `ux_chat_14_six_tools_carry_card_link_in_meta` and
+  the relay's `relay/tests/proxy.test.ts` ("The card page alone can be listed and read").
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-15** `shipped` On success, those six tools keep their own output
+  and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
+  when the tool already returns structured output. A text-only tool gains none,
+  so hosts that show the model structured output still show its text. The card
+  names the change and the client it came from. It names no AI tools that got
+  the change: the per-tool status answers the person alone, not an AI
+  connection. Errors return no card. A change that waits for the person (a
+  locked rules page, a skill or rules proposal, a memory or page edit held for
+  review) is marked waiting and is never called updated or removed; a rule
+  saved on a page marked not for AI tools says it was not sent to them; a write
+  that may have changed nothing gets no card: one that landed on a page already
+  there, a refresh whose body stayed the same (even with a new summary), or one
+  whose daemon named no outcome. Tests
+  `ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output`,
+  `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
+  `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-16** `shipped` On success, those six tools also return one plain-text
+  content block with the same lines as the card (`Wenlan · N thing(s) updated`,
+  or `… wait(s) for your OK`), describing
+  only the change and never mentioning host drawing capability. Test
+  `ux_chat_16_updated_plain_text_describes_only_the_change`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
 
 ## The big map
 
@@ -918,6 +960,10 @@ and wait for evidence that people need them.
   review says so, and members see the new send time. When the text is the
   same as what the team has, the review says there is nothing new to send and
   Publish stays off.
+- **UX-SHARE-8** `shipped` On the computer running the team, a page that was
+  sent to the team says so quietly in its Info: "Sent to Acme · 5m ago" (or
+  "Acme › Space"), with the time the team's copy was sent. A page never sent
+  shows nothing. The review lists every cited memory without a hidden scroll.
 
 - **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
   once for the whole library: the first non-private Space with grounded
@@ -2036,7 +2082,21 @@ and wait for evidence that people need them.
   own tool. Other copies go through the same backup as adoption, so
   `wenlan rules restore` removes them. A second run says
   "Nothing to share". The app has no Share action yet.
-  Tests `ux_skill_26_rulesync_share_offers_each_item_to_every_supporting_tool_and_restores`,
+  Hooks travel too, between Claude Code and Codex, when the hook runs at
+  session start or the end of a turn, as a group of plain commands with no
+  matcher, variable or relative path. A later change to a shared hook goes
+  through the usual review card and replaces its copy; when the copy cannot
+  be told apart from other unnamed hooks there, it stays as it was. Hooks around tool use, prompts or
+  permissions stay in their own tool with that reason, and Wenlan's own
+  installed hooks are neither shared nor listed. The preview names each hook
+  by its event and command. Hooks run commands, so only the person's own yes
+  in their terminal copies one (the CLI tells an AI tool apart by its session
+  or agent name): on the AI confirm route every hook copy is
+  left unmade and the result says only the person can share it. An AI caller
+  cannot review a changed hook either; `wenlan rules review` says only the
+  person can, in their own terminal.
+  Tests `ux_skill_26_rulesync_share_copies_lifecycle_hooks_only_on_the_persons_yes`,
+  `ux_skill_26_rulesync_share_offers_each_item_to_every_supporting_tool_and_restores`,
   `ux_skill_26_rulesync_share_moves_common_rules_and_preserves_tool_only_files`,
   `rulesync_share_offers_other_tools_rules_when_a_live_tool_file_holds_a_key`,
   `rulesync_adoption_does_not_duplicate_shared_rules_via_a_protected_claude_import`,
@@ -2438,6 +2498,19 @@ and wait for evidence that people need them.
   Tests `ux_cli_10_adopt_asks_when_it_only_writes_new_tool_files` and
   `ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
   hint is checked by the new-user walk.
+- **UX-CLI-11** `shipped` The terminal answers rule cards the way the app
+  does. `wenlan rules review <id>` takes the start of an ID when no other
+  item starts the same way; an ID that matches nothing, or a start more than
+  one item shares, says so and names the IDs. The confirm question names the
+  file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
+  only?"). A plan that waits for the person's yes, such as taking out the
+  older heading, is answered with just its ID: the person types yes or no in
+  their own terminal, never from an AI session or piped input. `wenlan rules
+  status` lists a tool that gets the rules when it asks as "on request".
+  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
+  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request` and
+  `heading_card_can_be_kept_from_the_terminal`.
 
 ## Adding to Wenlan
 

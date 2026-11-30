@@ -1404,6 +1404,41 @@ export interface PersonalRulesOverview {
   read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string }[];
 }
 export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
+
+/** Where a held skill is used: every tool, some tools (Wenlan's tool ids), or one Space. */
+export type HeldSkillScope = { kind: "every" } | { kind: "tools"; tools: string[] } | { kind: "space"; name: string };
+
+/** A skill the person holds: taken in from their tools, saved, or installed. */
+export interface HeldSkill {
+  name: string;
+  description: string | null;
+  store: "personal" | "saved" | "registry";
+  scope: HeldSkillScope;
+}
+
+/** Every skill the person holds, merged by name (adopted setup, saved, installed).
+ *  The daemon's held list carries only what it will send to the tools; an
+ *  installed skill whose safety check said "warn" is still the person's, so it
+ *  is listed from the installed list too. */
+export async function listHeldSkills(): Promise<HeldSkill[]> {
+  const [list, installed] = await Promise.all([
+    invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills"),
+    invoke<InstalledSkill[] | undefined>("skills_installed"),
+  ]);
+  const held = list?.skills ?? [];
+  const names = new Set(held.map((skill) => skill.name));
+  for (const skill of installed ?? []) {
+    if (names.has(skill.name)) continue;
+    names.add(skill.name);
+    held.push({
+      name: skill.name,
+      description: skill.description,
+      store: "registry",
+      scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
+    });
+  }
+  return held.sort((a, b) => a.name.localeCompare(b.name));
+}
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
   invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan });
@@ -1705,6 +1740,22 @@ export type TeamTerminalReply =
 
 export async function teamLibraryDraft(kind: TeamItemKind, id: string): Promise<TeamDraft> {
   return invoke("team_library_draft", { kind, id });
+}
+
+export interface TeamSentPlace {
+  item_id: string;
+  team: TeamInfo;
+  space: TeamGroup | null;
+  published_at: string | null;
+}
+
+export interface TeamSent {
+  places: TeamSentPlace[];
+}
+
+/** Where this computer's owner sent one personal page or memory on its team. */
+export async function teamLibrarySent(kind: TeamItemKind, id: string): Promise<TeamSent> {
+  return invoke("team_library_sent", { kind, id });
 }
 
 export async function teamLibrarySpaces(): Promise<TeamGroup[]> {

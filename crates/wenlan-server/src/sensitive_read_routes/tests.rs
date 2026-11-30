@@ -137,6 +137,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/team/joined/library"),
         (Method::Get, "/api/team/joined/{team_id}/pages/{page_id}"),
         (Method::Get, "/api/team/library/spaces"),
+        (Method::Get, "/api/team/library/sent"),
         (Method::Post, "/api/team/rules/proposals"),
         (Method::Post, "/api/team/rules/propose"),
         (Method::Post, "/api/team/rules/proposals/{id}/decision"),
