@@ -1213,6 +1213,8 @@ export interface RulesSetupNotice {
   // The daemon can add codes before the app learns their localized copy.
   code: string;
   tools?: string[];
+  /** The folder the notice is about, when the person has to find it. */
+  path?: string;
 }
 
 export interface PullbackCard {
@@ -1254,6 +1256,8 @@ export interface RulesSetupStatus {
   last_checked_at?: number;
   tools?: RulesToolStatus[];
   rule_import_finished?: boolean;
+  /** Whole-setup states, such as saved rules that can't be read. */
+  notice_codes?: RulesSetupNotice[];
 }
 
 export interface RulesToolStatus extends RulesSetupTool {

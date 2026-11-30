@@ -807,7 +807,7 @@ wenlan rules review [OPTIONS] [ID] [ANSWER]
 Arguments:
 
 - `[ID]`: The ID shown by `wenlan rules review`.
-- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version).
+- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file)), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version (`put-back` for a removed file)).
 
 Options:
 

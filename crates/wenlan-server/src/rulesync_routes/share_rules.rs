@@ -369,7 +369,13 @@ impl Setup {
         let mut operations = Vec::new();
         let mut authored = BTreeMap::new();
         if !moving.is_empty() {
-            master.shared = append_rule_lines(&master.shared, &approved);
+            let overlays: Vec<_> = plan
+                .targets
+                .iter()
+                .filter_map(|(target, _)| master.overlays.get(target.id).map(String::as_str))
+                .collect();
+            let spaced = spaced_rules(&overlays, &moving);
+            master.shared = append_rule_lines(&master.shared, &approved, spaced);
             let mut worktrees = DeliveryWorktrees::new(&self.home)?;
             for &(target, writable) in &plan.targets {
                 let overlay = master
@@ -520,7 +526,7 @@ impl Setup {
     }
 }
 
-fn append_rule_lines(original: &str, approved: &[&str]) -> String {
+fn append_rule_lines(original: &str, approved: &[&str], spaced: bool) -> String {
     let ending = if original
         .rfind('\n')
         .is_some_and(|index| original[..index].ends_with('\r'))
@@ -530,15 +536,58 @@ fn append_rule_lines(original: &str, approved: &[&str]) -> String {
         "\n"
     };
     let ends_in_newline = original.is_empty() || original.ends_with('\n');
-    let separator = if ends_in_newline { "" } else { ending };
+    let mut separator = if ends_in_newline { "" } else { ending }.to_owned();
+    if spaced && !original.trim().is_empty() {
+        separator.push_str(ending);
+    }
     let trailing = if ends_in_newline { ending } else { "" };
-    format!("{original}{separator}{}{trailing}", approved.join(ending))
+    let between = if spaced {
+        format!("{ending}{ending}")
+    } else {
+        ending.to_owned()
+    };
+    format!("{original}{separator}{}{trailing}", approved.join(&between))
 }
 
+/// Take the moved lines out, with the blank lines that only separated them,
+/// so the person's file keeps one blank line between its remaining parts.
 fn without_moves(text: &str, moving: &BTreeSet<&str>) -> String {
-    text.split_inclusive('\n')
-        .filter(|raw| !moving.contains(raw.lines().next().unwrap_or(raw)))
-        .collect()
+    let mut kept = String::new();
+    let mut after_move = false;
+    let mut blank = None;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.lines().next().unwrap_or(raw);
+        if moving.contains(line) {
+            after_move = true;
+            continue;
+        }
+        if after_move {
+            if line.trim().is_empty() {
+                blank = blank.or(Some(raw));
+                continue;
+            }
+            // One blank line still sets this part off from what came before.
+            if let Some(blank) = blank.take() {
+                if !kept.ends_with("\n\n") && !kept.ends_with("\n\r\n") {
+                    kept.push_str(blank);
+                }
+            }
+            after_move = false;
+        }
+        kept.push_str(raw);
+    }
+    kept
+}
+
+/// Whether the person wrote these rules as paragraphs, with a blank line
+/// between two of them; the shared copy then keeps that spacing.
+fn spaced_rules(overlays: &[&str], moving: &BTreeSet<&str>) -> bool {
+    overlays.iter().any(|overlay| {
+        let lines: Vec<_> = overlay.lines().collect();
+        lines.windows(3).any(|three| {
+            moving.contains(three[0]) && three[1].trim().is_empty() && moving.contains(three[2])
+        })
+    })
 }
 
 fn rebase_tool_rules(

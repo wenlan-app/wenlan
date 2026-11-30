@@ -4,6 +4,24 @@
   color: var(--mem-text-secondary);
   font: 13px/1.5 var(--mem-font-body);
 }
+.rules-setup-status > p { margin: 0 0 6px; }
+/* Rules sync stopped (saved rules can't be read): a framed notice, not a status line. */
+.rules-setup-blocked {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--mem-border);
+  border-inline-start: 3px solid var(--mem-danger);
+  border-radius: var(--mem-r-4);
+  color: var(--mem-text);
+}
+.rules-setup-blocked > p:last-child { margin-bottom: 0; }
+.rules-setup-path {
+  font-size: 12.5px;
+  padding: 1px 4px;
+  border-radius: var(--mem-r-4);
+  background: var(--mem-hover-strong);
+  overflow-wrap: anywhere;
+}
 
 .rules-setup-review {
   display: grid;
