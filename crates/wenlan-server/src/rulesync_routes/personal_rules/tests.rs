@@ -790,8 +790,7 @@ fn a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules() {
             tool: "codexcli".into(),
         },
     )
-    .err()
-    .expect("its own layer can't be shown apart");
+    .expect_err("its own layer can't be shown apart");
     assert!(
         wenlan_types::personal_rules::refusal::is_fixed(&error.to_string()),
         "{error:#}"
