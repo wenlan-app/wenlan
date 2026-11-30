@@ -12,11 +12,13 @@ use serde::Serialize;
 use wenlan_core::{rulesync_personal, skill_registry::printable};
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, PullbackAction,
-    PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem, RulesReviewList,
-    RulesSetupCode, RulesSetupStatus, RulesSyncReport, RulesToolState, SharePreviewRequest,
-    ShareRequest, SharingPlan, SkillUpdateStatus, SkillUpstream, TO_REVIEW_COMMAND,
+    PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
+    RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
+    RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
+    SkillUpstream, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
+use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
 
 use super::skills::{
     one_line, person_says_yes, review_saved_skill, skill_proposal_summary, SkillReviewChoice,
@@ -644,14 +646,6 @@ fn local_time(unix: i64) -> String {
     )
 }
 
-fn personal_plan_command(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
-    if plan.page_merge.is_some() && !plan.removes_heading {
-        "wenlan rules merge-pages".into()
-    } else {
-        format!("wenlan rules shared apply {}", plan.id)
-    }
-}
-
 fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
     let mut output = format!(
         "Plan {} (expires {})\n",
@@ -776,10 +770,12 @@ pub enum RulesSetupCmd {
     },
     /// To review: list changes, or answer one item.
     ///
-    /// Skill proposals and updates also accept `dismiss`.
+    /// Skill proposals and updates also accept `dismiss`. A plan that waits
+    /// for your yes (such as taking out the heading) takes just its ID; you
+    /// type yes or no when asked. The start of an ID is enough when no other
+    /// item starts the same way.
     Review {
-        /// The ID shown by `wenlan rules review`.
-        #[arg(requires = "answer")]
+        /// The ID shown by `wenlan rules review`, or its start.
         id: Option<String>,
         #[arg(value_enum, requires = "id")]
         answer: Option<ReviewAction>,
@@ -1009,7 +1005,25 @@ async fn run_inner(
                 let shown_notes = status.as_ref().map_or(&[][..], |status| &status.notes);
                 eprint!("{}", report_for_a_person(&report, false, shown_notes));
             }
-            return show(format, quiet, &status?, status_for_a_person);
+            let status = status?;
+            // Best effort: the delivery list only adds the tools that ask. It
+            // answers only the person, so an AI session does not ask.
+            let ai_identity = agent_name.is_some() || session.session.is_some();
+            let delivery = if ai_identity {
+                None
+            } else {
+                client.rules_delivery().await.ok()
+            };
+            let on_request = delivery.map_or_else(Vec::new, |delivery| {
+                delivery
+                    .tools
+                    .into_iter()
+                    .filter(|tool| tool.connected && tool.state == RulesDeliveryState::OnRequest)
+                    .collect()
+            });
+            return show(format, quiet, &status, |status| {
+                status_for_a_person(status, &on_request)
+            });
         }
         RulesSetupCmd::Sync => client.sync_rules_as_person().await?,
         RulesSetupCmd::SkillUpdates => {
@@ -1044,15 +1058,20 @@ async fn run_inner(
         }
         RulesSetupCmd::Review { id, answer, file } => {
             let review = client.rules_setup_review().await?;
-            let (Some(id), Some(answer)) = (id, answer) else {
+            let Some(id) = id else {
                 return show(format, quiet, &review, review_for_a_person);
             };
-            let item = review
-                .items
-                .into_iter()
-                .find(|item| &item.id == id)
-                .context("This item is no longer waiting for review. Run wenlan rules review.")?;
-            return answer_item(&client, format, quiet, item, (*answer).into(), file.clone()).await;
+            let tools = review.review_tools;
+            let item = review_item(review.items, id)?;
+            return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
+                ReviewStep::Plan(plan) => {
+                    print!("{}", personal_rule_plan(&plan));
+                    confirm_and_apply_personal_plan(&client, &plan).await
+                }
+                ReviewStep::Answer(item, action) => {
+                    answer_item(&client, format, quiet, item, &tools, action, file.clone()).await
+                }
+            };
         }
     };
     let show_kept_in_place = matches!(
@@ -1084,11 +1103,99 @@ async fn run_inner(
 const SHARE_NEXT: &str =
     "\nNext: run `wenlan rules share` to see which rules and skills can be used in all your tools.";
 
+/// The item a person named by its ID or by the start of it. An ID that
+/// matches nothing, or a start more than one item shares, says so.
+fn review_item(mut items: Vec<RulesReviewItem>, id: &str) -> Result<RulesReviewItem> {
+    if let Some(at) = items.iter().position(|item| item.id == id) {
+        return Ok(items.swap_remove(at));
+    }
+    let mut found: Vec<RulesReviewItem> = items
+        .into_iter()
+        .filter(|item| !id.is_empty() && item.id.starts_with(id))
+        .collect();
+    match found.len() {
+        0 => bail!(
+            "Nothing waiting for review has the ID {}. Run `{TO_REVIEW_COMMAND}` to see what is waiting.",
+            one_line(id)
+        ),
+        1 => Ok(found.remove(0)),
+        _ => bail!(
+            "More than one item starts with {}: {}. Type more of the ID.",
+            one_line(id),
+            found
+                .iter()
+                .map(|item| one_line(&item.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// What `wenlan rules review <id> [answer]` does with the item it found.
+#[derive(Debug)]
+enum ReviewStep {
+    /// A waiting plan: show it and ask yes or no.
+    Plan(wenlan_types::personal_rules::PersonalRulePlan),
+    /// Any other item, answered with the person's answer.
+    Answer(RulesReviewItem, PullbackAction),
+}
+
+fn review_step(
+    item: RulesReviewItem,
+    answer: Option<PullbackAction>,
+    file: Option<&str>,
+) -> Result<ReviewStep> {
+    if let RulesReviewContent::PersonalPlan { plan } = item.content {
+        ensure!(
+            answer.is_none() && file.is_none(),
+            "Run `{TO_REVIEW_COMMAND} {}` and type yes or no when asked.",
+            one_line(&item.id)
+        );
+        return Ok(ReviewStep::Plan(plan));
+    }
+    let answers = item_answers(&item);
+    if answers.is_empty() {
+        let mut message = format!("Nothing can be answered for {} yet.", one_line(&item.id));
+        if let Some(notice) = item_notice(&item) {
+            message.push(' ');
+            message.push_str(&one_line(notice));
+        }
+        bail!(message);
+    }
+    let Some(answer) = answer else {
+        bail!(
+            "Answer it with `{TO_REVIEW_COMMAND} {} <answer>`: {answers}.",
+            one_line(&item.id)
+        );
+    };
+    Ok(ReviewStep::Answer(item, answer))
+}
+
+/// The note an item carries when it cannot be answered yet.
+fn item_notice(item: &RulesReviewItem) -> Option<&str> {
+    match &item.content {
+        RulesReviewContent::Settings { plan } => plan.notice.as_deref(),
+        _ => None,
+    }
+}
+
+/// The answers a person can type for `item`, as the review list shows them.
+fn item_answers(item: &RulesReviewItem) -> String {
+    let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
+    item.answers
+        .iter()
+        .filter(|&&answer| !tool_edit || answer != PullbackAction::Dismiss)
+        .map(|&answer| answer_label(item, answer))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 async fn answer_item(
     client: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     item: RulesReviewItem,
+    tools: &BTreeMap<String, RulesSetupTool>,
     action: PullbackAction,
     file: Option<String>,
 ) -> Result<()> {
@@ -1106,30 +1213,16 @@ async fn answer_item(
         }
         (_, action) => action,
     };
-    if let RulesReviewContent::PersonalPlan { plan } = &item.content {
-        bail!(
-            "Answer this in Wenlan, or run `{}` in your own terminal.",
-            personal_plan_command(plan)
-        );
-    }
     if !item.answers.contains(&action) {
-        let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
-        bail!(
-            "Available answers: {}",
-            item.answers
-                .iter()
-                .filter(|&&answer| !tool_edit || answer != PullbackAction::Dismiss)
-                .map(|&answer| answer_label(&item, answer))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        bail!("Available answers: {}", item_answers(&item));
     }
     ensure!(
         file.is_none() || matches!(item.content, RulesReviewContent::ToolEdit { .. }),
         "--file only selects a tool edit."
     );
     let report = match item.content {
-        RulesReviewContent::ToolEdit { .. } => {
+        RulesReviewContent::ToolEdit { card } => {
+            let target = review_target(&card, file.as_deref(), tools);
             let decision = PullbackDecision {
                 id: item.id,
                 action,
@@ -1139,7 +1232,13 @@ async fn answer_item(
             let mut text = printable(&preview.plan);
             text.push('\n');
             append_diff(&mut text, &preview.diff);
-            if !review_confirmation(&mut io::stdin().lock(), &mut io::stdout(), &decision, &text)? {
+            if !review_confirmation(
+                &mut io::stdin().lock(),
+                &mut io::stdout(),
+                &decision,
+                &target,
+                &text,
+            )? {
                 println!("Cancelled.");
                 return Ok(());
             }
@@ -1187,7 +1286,7 @@ async fn answer_item(
                 })
                 .await?
         }
-        RulesReviewContent::PersonalPlan { .. } => unreachable!("answered above"),
+        RulesReviewContent::PersonalPlan { .. } => unreachable!("review_step shows plans"),
     };
     show(format, quiet, &report, |report| {
         report_for_a_person(report, false, &[])
@@ -1218,24 +1317,75 @@ fn answer_word(answer: PullbackAction) -> &'static str {
     }
 }
 
+/// The file and the tool a tool-edit answer is about, as the confirm
+/// question names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReviewTarget {
+    file: String,
+    tool: String,
+    removed: bool,
+}
+
+fn review_target(
+    card: &PullbackCard,
+    chosen: Option<&str>,
+    tools: &BTreeMap<String, RulesSetupTool>,
+) -> ReviewTarget {
+    let files: Vec<&str> = match chosen {
+        Some(file) => vec![file],
+        None => card.files.iter().map(String::as_str).collect(),
+    };
+    let mut names: Vec<&str> = files
+        .iter()
+        .filter_map(|file| tools.get(*file).map(|tool| tool.name.as_str()))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    ReviewTarget {
+        file: files
+            .iter()
+            .map(|file| file_label(file))
+            .collect::<Vec<_>>()
+            .join(", "),
+        tool: if names.is_empty() {
+            "this tool".into()
+        } else {
+            names
+                .iter()
+                .map(|name| one_line(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved),
+    }
+}
+
 fn review_confirmation(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
     decision: &PullbackDecision,
+    target: &ReviewTarget,
     preview: &str,
 ) -> Result<bool> {
     writeln!(output, "{}", preview.trim_end())?;
-    let mut proposal = one_line(&decision.id);
-    if let Some(file) = &decision.file {
-        proposal.push_str(&format!(" from {}", file_label(file)));
-    }
+    let ReviewTarget {
+        file,
+        tool,
+        removed,
+    } = target;
     let question = match decision.action {
-        PullbackAction::ToolOnly | PullbackAction::Dismiss => {
-            format!("Keep proposal {proposal} for this tool only?")
+        PullbackAction::ToolOnly | PullbackAction::Dismiss if *removed => {
+            format!("Keep {file} removed for {tool} only?")
         }
-        PullbackAction::AllTools => format!("Use proposal {proposal} in all compatible tools?"),
+        PullbackAction::ToolOnly | PullbackAction::Dismiss => {
+            format!("Keep the change in {file} for {tool} only?")
+        }
+        PullbackAction::AllTools => {
+            format!("Use the change in {file} from {tool} in all compatible tools?")
+        }
+        PullbackAction::Revert if *removed => format!("Put {file} back for {tool}?"),
         PullbackAction::Revert => {
-            format!("Put the tool back to the earlier version for proposal {proposal}?")
+            format!("Put {file} back to the earlier version for {tool}?")
         }
     };
     person_says_yes(input, output, &question)
@@ -2149,7 +2299,7 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
             RulesReviewContent::PersonalPlan { plan } => {
                 out.push('\n');
                 out.push_str(&personal_rule_plan(plan));
-                writeln!(out, "  {}", personal_plan_command(plan)).unwrap();
+                writeln!(out, "  {TO_REVIEW_COMMAND} {}", one_line(&item.id)).unwrap();
             }
         }
         if item.answers.is_empty() {
@@ -2170,7 +2320,7 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
-fn status_for_a_person(status: &RulesSetupStatus) -> String {
+fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDelivery]) -> String {
     if !status.enabled {
         return format!("{}\n", rulesync_personal::SYNC_OFF);
     }
@@ -2203,16 +2353,12 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
         writeln!(out, "{}", one_line(note)).unwrap();
     }
     for plan in &status.waiting_plans {
-        let confirm = if plan.page_merge {
-            "wenlan rules merge-pages".to_string()
-        } else {
-            format!("wenlan rules shared apply {}", one_line(&plan.id))
-        };
         writeln!(
             out,
-            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{confirm}`.",
+            "Waiting for your yes: plan {} (expires {}). Confirm it in the Wenlan app's Rules screen, or with `{TO_REVIEW_COMMAND} {}`.",
             one_line(&plan.id),
-            local_time(plan.expires_at)
+            local_time(plan.expires_at),
+            one_line(&plan.id)
         )
         .unwrap();
     }
@@ -2232,6 +2378,18 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
             plural(counts.commands, "command"),
             plural(counts.subagents, "subagent"),
             plural(counts.mcp, "MCP server")
+        )
+        .unwrap();
+    }
+    // A tool with its own row above is not listed twice.
+    for tool in on_request
+        .iter()
+        .filter(|tool| !status.tools.iter().any(|row| row.tool.id == tool.id))
+    {
+        writeln!(
+            out,
+            "{} — on request — no file is written; it gets your rules when it asks Wenlan",
+            one_line(&tool.display_name)
         )
         .unwrap();
     }
@@ -2469,7 +2627,10 @@ mod tests {
             notice_codes: vec![RulesSetupCode::SavedRulesUnreadable.into()],
             ..Default::default()
         };
-        assert_eq!(status_for_a_person(&status), format!("Status\n{note}\n"));
+        assert_eq!(
+            status_for_a_person(&status, &[]),
+            format!("Status\n{note}\n")
+        );
     }
 
     #[test]
@@ -2485,14 +2646,17 @@ mod tests {
             }],
             ..Default::default()
         };
-        let text = status_for_a_person(&status);
+        let text = status_for_a_person(&status, &[]);
         assert!(text.contains("Waiting for your yes: plan ca16"), "{text}");
-        assert!(text.contains("`wenlan rules shared apply ca16`"), "{text}");
+        assert!(text.contains("`wenlan rules review ca16`"), "{text}");
         assert!(!text.contains("1795728968"), "{text}");
-        let quiet = status_for_a_person(&RulesSetupStatus {
-            enabled: true,
-            ..Default::default()
-        });
+        let quiet = status_for_a_person(
+            &RulesSetupStatus {
+                enabled: true,
+                ..Default::default()
+            },
+            &[],
+        );
         assert!(!quiet.contains("Waiting for your yes"), "{quiet}");
     }
 
@@ -2610,7 +2774,7 @@ mod tests {
         });
         assert!(listed.contains("heading Wenlan added"), "{listed}");
         assert!(
-            listed.contains("  wenlan rules shared apply p1\n"),
+            listed.contains(&format!("  {TO_REVIEW_COMMAND} p1\n")),
             "{listed}"
         );
         assert!(
@@ -2952,7 +3116,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let output = status_for_a_person(&status);
+        let output = status_for_a_person(&status, &[]);
         assert!(
             output.contains("1 rule, 1 skill, 1 command, 1 subagent, 1 MCP server"),
             "{output}"
@@ -2984,15 +3148,277 @@ mod tests {
                 action,
                 file: Some(".claude/commands/check.md".into()),
             };
+            let target = ReviewTarget {
+                file: ".claude/commands/check.md".into(),
+                tool: "Claude Code".into(),
+                removed: false,
+            };
             let mut output = Vec::new();
-            assert!(
-                review_confirmation(&mut &b"yes\n"[..], &mut output, &decision, preview).unwrap()
-            );
+            assert!(review_confirmation(
+                &mut &b"yes\n"[..],
+                &mut output,
+                &decision,
+                &target,
+                preview
+            )
+            .unwrap());
             let output = String::from_utf8(output).unwrap();
             let (before, _) = output.split_once("Type y to go on:").unwrap();
             assert!(before.contains(preview), "{before}");
-            assert!(before.contains(".claude/commands/check.md"), "{before}");
+            let question = before.lines().last().unwrap();
+            assert!(question.contains(".claude/commands/check.md"), "{question}");
+            assert!(question.contains("Claude Code"), "{question}");
         }
+    }
+
+    #[test]
+    fn ux_cli_11_review_confirm_names_the_file_and_the_tool() {
+        let mut tools = BTreeMap::new();
+        tools.insert(
+            ".claude/CLAUDE.md".to_string(),
+            RulesSetupTool {
+                id: "claude-code".into(),
+                name: "Claude Code".into(),
+            },
+        );
+        let card = PullbackCard {
+            id: "c1".into(),
+            files: vec![".claude/CLAUDE.md".into()],
+            diff: String::new(),
+            reason: String::new(),
+            reason_code: None,
+            diff_codes: Vec::new(),
+            kind: PullbackKind::Scope,
+        };
+        let target = review_target(&card, None, &tools);
+        let ask = |action, target: &ReviewTarget| {
+            let decision = PullbackDecision {
+                id: "c1".into(),
+                action,
+                file: None,
+            };
+            let mut output = Vec::new();
+            review_confirmation(&mut &b"no\n"[..], &mut output, &decision, target, "").unwrap();
+            String::from_utf8(output).unwrap()
+        };
+        assert!(ask(PullbackAction::ToolOnly, &target)
+            .contains("Keep the change in .claude/CLAUDE.md for Claude Code only?"));
+        assert!(ask(PullbackAction::AllTools, &target).contains(
+            "Use the change in .claude/CLAUDE.md from Claude Code in all compatible tools?"
+        ));
+        let removed = review_target(
+            &PullbackCard {
+                reason_code: Some(RulesSetupCode::RuleFileRemoved),
+                kind: PullbackKind::Conflict,
+                ..card.clone()
+            },
+            None,
+            &tools,
+        );
+        assert!(ask(PullbackAction::Revert, &removed)
+            .contains("Put .claude/CLAUDE.md back for Claude Code?"));
+        assert!(ask(PullbackAction::ToolOnly, &removed)
+            .contains("Keep .claude/CLAUDE.md removed for Claude Code only?"));
+        // A file the list names no tool for still gets a question.
+        let unknown = review_target(&card, None, &BTreeMap::new());
+        assert_eq!(unknown.tool, "this tool");
+    }
+
+    fn waiting(id: &str) -> RulesReviewItem {
+        RulesReviewItem {
+            id: id.into(),
+            answers: Vec::new(),
+            content: RulesReviewContent::ToolEdit {
+                card: PullbackCard {
+                    id: id.into(),
+                    files: Vec::new(),
+                    diff: String::new(),
+                    reason: String::new(),
+                    reason_code: None,
+                    diff_codes: Vec::new(),
+                    kind: PullbackKind::Scope,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn ux_cli_11_review_takes_the_start_of_an_id() {
+        let items = || vec![waiting("a1b2c3"), waiting("a1ff00"), waiting("d4e5")];
+        assert_eq!(review_item(items(), "d4").unwrap().id, "d4e5");
+        assert_eq!(review_item(items(), "a1b2c3").unwrap().id, "a1b2c3");
+        assert_eq!(
+            review_item(items(), "a1").unwrap_err().to_string(),
+            "More than one item starts with a1: a1b2c3, a1ff00. Type more of the ID."
+        );
+        assert_eq!(
+            review_item(items(), "zz").unwrap_err().to_string(),
+            format!("Nothing waiting for review has the ID zz. Run `{TO_REVIEW_COMMAND}` to see what is waiting.")
+        );
+        assert!(review_item(items(), "").is_err());
+    }
+
+    #[test]
+    fn ux_cli_11_status_lists_the_tools_that_get_rules_on_request() {
+        let status = RulesSetupStatus {
+            enabled: true,
+            ..Default::default()
+        };
+        let cursor = ToolRulesDelivery {
+            id: "cursor".into(),
+            display_name: "Cursor".into(),
+            connected: true,
+            method: wenlan_types::skills::RulesDeliveryMethod::Mcp,
+            path: None,
+            state: RulesDeliveryState::OnRequest,
+            blocked_reason: None,
+            delivered_at: None,
+            rule_count: 0,
+        };
+        let text = status_for_a_person(&status, &[cursor]);
+        assert!(
+            text.contains("Cursor — on request — no file is written; it gets your rules when it asks Wenlan\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_status_lists_a_tool_with_its_own_row_once() {
+        let status = RulesSetupStatus {
+            enabled: true,
+            tools: vec![wenlan_types::rulesync::RulesToolStatus {
+                tool: RulesSetupTool {
+                    id: "cursor".into(),
+                    name: "Cursor".into(),
+                },
+                state: RulesToolState::UpToDate,
+                counts: Default::default(),
+                reason_code: None,
+            }],
+            ..Default::default()
+        };
+        let cursor = ToolRulesDelivery {
+            id: "cursor".into(),
+            display_name: "Cursor".into(),
+            connected: true,
+            method: wenlan_types::skills::RulesDeliveryMethod::Mcp,
+            path: None,
+            state: RulesDeliveryState::OnRequest,
+            blocked_reason: None,
+            delivered_at: None,
+            rule_count: 0,
+        };
+        let text = status_for_a_person(&status, &[cursor]);
+        assert_eq!(text.matches("Cursor —").count(), 1, "{text}");
+        assert!(text.contains("Cursor — up to date"), "{text}");
+    }
+
+    #[test]
+    fn ux_cli_11_review_shows_a_waiting_plan_instead_of_answering_it() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+        };
+        let item = || RulesReviewItem {
+            id: "p1".into(),
+            answers: Vec::new(),
+            content: RulesReviewContent::PersonalPlan { plan: plan.clone() },
+        };
+        assert!(matches!(
+            review_step(item(), None, None).unwrap(),
+            ReviewStep::Plan(shown) if shown == plan
+        ));
+        assert_eq!(
+            review_step(item(), Some(PullbackAction::AllTools), None)
+                .unwrap_err()
+                .to_string(),
+            format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_review_without_an_answer_lists_the_answers() {
+        let item = RulesReviewItem {
+            answers: vec![PullbackAction::ToolOnly, PullbackAction::AllTools],
+            ..waiting("c1")
+        };
+        let answers = item_answers(&item);
+        assert!(!answers.is_empty());
+        assert_eq!(
+            review_step(item.clone(), None, None)
+                .unwrap_err()
+                .to_string(),
+            format!("Answer it with `{TO_REVIEW_COMMAND} c1 <answer>`: {answers}.")
+        );
+        assert!(matches!(
+            review_step(item, Some(PullbackAction::ToolOnly), None).unwrap(),
+            ReviewStep::Answer(found, PullbackAction::ToolOnly) if found.id == "c1"
+        ));
+    }
+
+    #[test]
+    fn ux_cli_11_review_says_when_nothing_can_be_answered() {
+        let blocked = RulesReviewItem {
+            id: "settings:blocked".into(),
+            answers: Vec::new(),
+            content: RulesReviewContent::Settings {
+                plan: wenlan_types::rulesync_settings::SettingsPlan {
+                    token: String::new(),
+                    files: Vec::new(),
+                    notice: Some("The settings file could not be read.".into()),
+                },
+            },
+        };
+        assert_eq!(
+            review_step(blocked, Some(PullbackAction::AllTools), None)
+                .unwrap_err()
+                .to_string(),
+            "Nothing can be answered for settings:blocked yet. The settings file could not be read."
+        );
+        assert_eq!(
+            review_step(waiting("c2"), None, None)
+                .unwrap_err()
+                .to_string(),
+            "Nothing can be answered for c2 yet."
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_review_names_each_tool_once() {
+        let mut tools = BTreeMap::new();
+        for (file, id, name) in [
+            (".claude/CLAUDE.md", "claude-code", "Claude Code"),
+            (".codex/AGENTS.md", "codex", "Codex"),
+            (".claude/rules/extra.md", "claude-code", "Claude Code"),
+        ] {
+            tools.insert(
+                file.to_string(),
+                RulesSetupTool {
+                    id: id.into(),
+                    name: name.into(),
+                },
+            );
+        }
+        let card = PullbackCard {
+            files: vec![
+                ".claude/CLAUDE.md".into(),
+                ".codex/AGENTS.md".into(),
+                ".claude/rules/extra.md".into(),
+            ],
+            ..match waiting("c3").content {
+                RulesReviewContent::ToolEdit { card } => card,
+                _ => unreachable!(),
+            }
+        };
+        let target = review_target(&card, None, &tools);
+        assert_eq!(target.tool.matches("Claude Code").count(), 1, "{target:?}");
+        assert!(target.tool.contains("Codex"), "{target:?}");
     }
 
     #[test]
