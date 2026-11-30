@@ -8,12 +8,14 @@ export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
+  { id: "moves", label: "Tool-only line moves" },
   { id: "merged", label: "All review items" },
   { id: "personal", label: "AI-proposed rule change" },
   { id: "web", label: "Web app suggestions" },
   { id: "readwhenneeded", label: "Read-when-needed rule" },
   { id: "heading", label: "Old How I work heading" },
   { id: "removed", label: "Rule file removed or linked" },
+  { id: "unreadable", label: "Saved rules can't be read" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "restore", label: "Restore" },
@@ -48,6 +50,15 @@ const conflict: PullbackCard = {
   diff: "--- .cursor/commands/release.md\n+++ .cursor/commands/release.md\n@@ -1,1 +1,1 @@\n-List merged pull requests.\n+Group merged pull requests by type.\n",
   reason: "Cursor changed the release command after delivery.",
   reason_code: "personal_file_edit",
+};
+
+// A line added above the shared rules: keeping it in one tool moves it below them.
+const moves: PullbackCard = {
+  id: "moves-preview",
+  kind: "conflict",
+  files: [".cursor/AGENTS.md"],
+  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
+  reason: "Cursor changed its rules after delivery.",
 };
 
 const settings = {
@@ -96,7 +107,7 @@ export function createRulesSetupFixture() {
   let adoptionChanged: boolean | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
-      : state === "conflict" ? [conflict] : []).filter((card) => !resolved.has(card.id));
+      : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));
     const items: RulesReviewItem[] = cards.map((card) => ({
       id: card.id, kind: "tool_edit", card,
@@ -172,6 +183,9 @@ export function createRulesSetupFixture() {
     const adopted = adoptionChanged ?? (state !== "adopt" && state !== "off");
     switch (command) {
       case "rules_setup_status": {
+        if (state === "unreadable") return { enabled: true, adopted: false, can_adopt: false, can_restore: false,
+          in_sync: false, proposals: [], review_tools: {}, tools: [],
+          notice_codes: [{ code: "saved_rules_unreadable", path: "/Users/preview/Library/Application Support/wenlan/rulesync" }] } satisfies RulesSetupStatus;
         const status: RulesSetupStatus = {
           enabled: state !== null && state !== "off",
           adopted,
@@ -195,7 +209,9 @@ export function createRulesSetupFixture() {
         };
         return status;
       }
-      case "rules_setup_personal_overview": return adopted ? {
+      case "rules_setup_personal_overview":
+        if (state === "unreadable") throw new Error("saved rules can't be read");
+        return adopted ? {
         shared: "# AGENTS.md\n\n## Working together\n\n- Act on a clear request and carry it through.\n- Ask only when missing information changes a costly decision.\n\n## Evidence\n\n- Read the source before claiming how it works.\n- Verify the change where it matters.\n",
         tools: [{ tool: "claude-code", text: "\n- Keep replies short.\n" }],
         read_when_needed: [
@@ -230,7 +246,9 @@ export function createRulesSetupFixture() {
         const code = decision.action === "revert" ? "restore_review"
           : proposal.kind === "scope" ? (decision.action === "all_tools" ? "share_rule" : "keep_rule")
           : (decision.action === "tool_only" ? "personal_only" : "personal_share");
-        return { diff: proposal.diff, plan: proposal.reason, plan_codes: [{ code }] };
+        const moved = proposal.id === moves.id && decision.action === "tool_only";
+        return { diff: proposal.diff, plan: proposal.reason,
+          plan_codes: moved ? [{ code: "keep_rule" }, { code: "tool_only_moves_lines" }] : [{ code }] };
       }
       case "rules_setup_review":
         resolved.add((args?.decision as PullbackDecision).id);

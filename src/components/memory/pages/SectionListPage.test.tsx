@@ -136,7 +136,7 @@ describe("personal rules setup in the section lists", () => {
     });
     setup({ section });
     expect(await screen.findByText("Needs review · Review the changes below")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 needs attention" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 tool needs attention" })).toBeInTheDocument();
     const row = screen.getByText("Needs review · Review the changes below").closest("li")!;
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveAttribute("title", "2 rules");
@@ -609,6 +609,18 @@ describe("rules every tool gets on the Rules page", () => {
     setup({ section: "rules" });
     expect(await screen.findByText("Couldn't load the rules every tool gets.")).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-SKILL-32: unreadable saved rules show one alert, with no store list or second load error", async () => {
+    active.mockResolvedValue([]);
+    mockRules(new Error("unreadable"), [], {
+      ...synced, adopted: false, in_sync: false, tools: [],
+      notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }],
+    });
+    setup({ section: "rules" });
+    expect(await screen.findByText("/data/wenlan/rulesync")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load the rules every tool gets.")).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
   });
 
   it("does not show the store list on Skills", async () => {

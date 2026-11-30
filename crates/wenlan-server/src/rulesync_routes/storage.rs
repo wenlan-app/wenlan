@@ -43,6 +43,100 @@ impl BlobHash {
     }
 }
 
+/// What every reader tells the person when the saved rules name a stored
+/// file that is gone or no longer matches. Wenlan never repairs, deletes or
+/// rewrites the store on its own; moving the folder aside keeps it whole.
+pub(crate) const SAVED_RULES_UNREADABLE: &str = "Wenlan can't read your saved rules, so it is leaving them and your tools' files as they are. To start over, move the rulesync folder out of Wenlan's data folder, then run `wenlan rules adopt`.";
+
+/// The refusal for saved rules that can't be read. Every route that loads
+/// the store stops on it before writing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SavedRulesUnreadable {
+    /// The stored file the rules name; only compared, never shown.
+    blob: String,
+    damaged: bool,
+}
+
+impl SavedRulesUnreadable {
+    fn new(hash: &BlobHash, damaged: bool) -> Self {
+        Self {
+            blob: hash.0.clone(),
+            damaged,
+        }
+    }
+}
+
+impl std::fmt::Display for SavedRulesUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(SAVED_RULES_UNREADABLE)
+    }
+}
+
+impl std::error::Error for SavedRulesUnreadable {}
+
+pub(crate) fn saved_rules_unreadable(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SavedRulesUnreadable>().is_some()
+}
+
+/// Remembers the last condition logged so a background loop says it once:
+/// again only after it changes or clears.
+#[derive(Debug)]
+pub(crate) struct LogOnce<K>(Option<K>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LogChange {
+    Same,
+    Started,
+    Cleared,
+}
+
+impl<K: PartialEq> LogOnce<K> {
+    pub(crate) const fn new() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn observe(&mut self, now: Option<K>) -> LogChange {
+        if self.0 == now {
+            return LogChange::Same;
+        }
+        let change = if now.is_some() {
+            LogChange::Started
+        } else {
+            LogChange::Cleared
+        };
+        self.0 = now;
+        change
+    }
+}
+
+static SAVED_RULES_LOG: std::sync::Mutex<LogOnce<SavedRulesUnreadable>> =
+    std::sync::Mutex::new(LogOnce::new());
+
+/// Logs saved rules that can't be read once, until that changes or a load
+/// succeeds; callers leave this error out of their own per-round warnings.
+/// `None` is a successful load. Other errors leave the record as it is.
+pub(super) fn note_saved_rules(error: Option<&anyhow::Error>) {
+    let now = match error {
+        None => None,
+        Some(error) => match error.downcast_ref::<SavedRulesUnreadable>() {
+            Some(unreadable) => Some(unreadable.clone()),
+            None => return,
+        },
+    };
+    let damaged = now.as_ref().is_some_and(|unreadable| unreadable.damaged);
+    let mut log = SAVED_RULES_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match log.observe(now) {
+        LogChange::Same => (),
+        LogChange::Started => tracing::warn!(
+            damaged,
+            "[rules setup] saved rules can't be read; nothing is synced or changed until the person starts over"
+        ),
+        LogChange::Cleared => tracing::info!("[rules setup] saved rules can be read again"),
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredSetup {
@@ -97,9 +191,15 @@ impl Setup {
         // An unlocked status reader can race a successful restore, which
         // removes the manifest first and then retires its blob directory.
         match loaded {
-            Ok(manifest) => Ok(Some(manifest)),
+            Ok(manifest) => {
+                note_saved_rules(None);
+                Ok(Some(manifest))
+            }
             Err(_) if root.read_private(Path::new(MANIFEST), None)? == Snapshot::Absent => Ok(None),
-            Err(error) => Err(error),
+            Err(error) => {
+                note_saved_rules(Some(&error));
+                Err(error)
+            }
         }
     }
 
@@ -131,12 +231,11 @@ impl StoredSetup {
             }
             let blob = hash.path()?;
             let Snapshot::File { bytes, .. } = root.read_private(&blob, None)? else {
-                bail!("missing personal rules blob");
+                return Err(SavedRulesUnreadable::new(hash, false).into());
             };
-            ensure!(
-                BlobHash::of(&bytes).0 == hash.0,
-                "damaged personal rules blob"
-            );
+            if BlobHash::of(&bytes).0 != hash.0 {
+                return Err(SavedRulesUnreadable::new(hash, true).into());
+            }
             cache.insert(hash.0.clone(), bytes.clone());
             Ok(bytes)
         })?;

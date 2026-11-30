@@ -195,14 +195,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
 });
 
 it.each([
-  ["en", "Remove the “How I work” heading from your rules", "Remove heading", "Keep it"],
-  ["zh-Hant", "從你的規則中移除「How I work」標題", "移除標題", "保留"],
-])("UX-SKILL-31: the old heading card says what it removes and Keep it declines in %s", async (locale, title, remove, keep) => {
+  ["en", "Remove the “How I work” heading from your rules", "Remove heading", "Keep it", "Every rule under it moves, word for word"],
+  ["zh-Hant", "從你的規則中移除「How I work」標題", "移除標題", "保留", "標題下的每條規則一字不改"],
+  ["zh-Hans", "从你的规则中移除“How I work”标题", "移除标题", "保留", "标题下的每条规则一字不改"],
+])("UX-SKILL-31: the old heading card says what it removes and Keep it declines in %s", async (locale, title, remove, keep, effect) => {
   await i18n.changeLanguage(locale);
+  // The heading goes and its rule moves up, word for word, to the opening section.
+  const moved = "--- shared rules\n+++ shared rules\n@@ -1,3 +1,2 @@\n+- Check the receipt.\n+\n-## How I work\n-\n-- Check the receipt.\n";
   const heading = {
     id: "heading-drop", kind: "personal_plan" as const, answers: [], plan: {
       id: "heading-drop", proposer: null, removes_heading: true,
-      changes: [{ diff: diff("shared rules", "## How I work", "Check the receipt.") }],
+      changes: [{ diff: moved }],
       blocked_tools: [], unmanaged_tools: [],
     },
   };
@@ -213,7 +216,11 @@ it.each([
   mount(<RulesSetupReviews review={{ review_tools: {}, items: [heading] }} />);
   const card = screen.getByRole("article");
   expect(within(card).getByRole("heading", { level: 2 })).toHaveTextContent(title);
-  expect(card).toHaveTextContent("Check the receipt.");
+  // The reassurance comes before the change, and the change shows only the heading going.
+  const said = within(card).getByText(new RegExp(effect));
+  const shown = card.querySelector(".rules-setup-diff");
+  expect(said.compareDocumentPosition(shown!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect([...shown!.children].map((row) => row.textContent)).toEqual(["− ## How I work"]);
   expect(within(card).getByRole("button", { name: remove })).toBeInTheDocument();
   await userEvent.click(within(card).getByRole("button", { name: keep }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "heading-drop" });
@@ -222,7 +229,7 @@ it.each([
 
 it.each([
   ["en", "The Codex rules file was removed outside Wenlan", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
-  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」；其他工具不受影響。"],
+  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
 ])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
   await i18n.changeLanguage(locale);
   const removed = ".codex/AGENTS.md";
@@ -239,8 +246,9 @@ it.each([
 });
 
 it.each([
-  ["en", "Needs review · This file was replaced with a link, so Wenlan left it alone. Put a regular file back, or delete the link."],
-  ["zh-Hant", "待確認 · 這個檔案被換成了連結，Wenlan 沒有動它。請放回一般檔案，或刪除這個連結。"],
+  ["en", "Not updated by Wenlan · This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file back in its place."],
+  ["zh-Hant", "Wenlan 不更新 · 這個檔案現在指向電腦上別處的另一個檔案，所以 Wenlan 不會改它。想讓 Wenlan 再更新它，請在原處放回一般檔案。"],
+  ["zh-Hans", "Wenlan 不更新 · 这个文件现在指向电脑上别处的另一个文件，所以 Wenlan 不会改它。想让 Wenlan 再更新它，请在原处放回一般文件。"],
 ])("UX-SKILL-30: a tool whose rules file became a link says why in its row in %s", async (locale, row) => {
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
@@ -255,6 +263,36 @@ it.each([
   mount(<RulesSetupSettings />);
   const shown = await screen.findByText(row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
+  // Nothing waits to be reviewed, so the row promises no review.
+  expect(shown.closest("li")?.querySelector("button")).toBeNull();
+});
+
+it.each([
+  ["en", "3 tools need attention", "1 change is waiting for you"],
+  ["zh-Hant", "3 個工具要處理", "1 處改動待確認"],
+  ["zh-Hans", "3 个工具要处理", "1 处改动待确认"],
+])("UX-SKILL-30: the tools line counts tools and the banner counts changes in %s", async (locale, line, banner) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, in_sync: true, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+      { id: "opencode", name: "OpenCode", state: "not_managed", counts },
+      { id: "gemini", name: "Gemini CLI", state: "needs_review", counts, reason_code: "rule_file_linked" },
+    ] };
+    if (command === "get_rules_delivery") return { tools: ["claude-code", "codex", "opencode", "gemini"].map((id) => (
+      { id, display_name: id, connected: true, method: "file", state: "delivered", rule_count: 1 })) };
+    if (command === "rules_setup_review_list") return { review_tools: { ".codex/AGENTS.md": codex }, items: [
+      { id: "gone", kind: "tool_edit", answers: ["tool_only", "revert"], card: { id: "gone", kind: "conflict", files: [".codex/AGENTS.md"], reason: raw, reason_code: "rule_file_removed", diff: "" } },
+    ] };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  expect(await screen.findByText(new RegExp(line))).toBeInTheDocument();
+  expect(await screen.findByText(banner)).toBeInTheDocument();
+  // One row per tool counted, so the number matches what the person sees.
+  expect(document.querySelectorAll(".rules-setup-problems > li")).toHaveLength(3);
 });
 
 it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change", async () => {
@@ -561,6 +599,24 @@ describe("setup settings", () => {
     mount(<RulesSetupSettings />);
     await openToolsLine();
     expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it.each([
+    ["en", "Wenlan can’t read your saved rules, so it is leaving them and your tools’ files as they are. To start over, move the rulesync folder out of Wenlan’s data folder, then Bring in again."],
+    ["zh-Hant", "Wenlan 讀不到你存的規則，所以先不動它們，也不動各工具的檔案。要重新開始，請把 Wenlan 資料目錄裡的 rulesync 資料夾移到別處，再按「搬進來」。"],
+    ["zh-Hans", "Wenlan 读不到你保存的规则，所以先不动它们，也不动各工具的文件。要重新开始，请把 Wenlan 数据目录里的 rulesync 文件夹移到别处，再按“搬进来”。"],
+  ])("UX-SKILL-32: shows only the unreadable saved rules line in %s", async (locale, line) => {
+    await i18n.changeLanguage(locale);
+    answers({ ...status, adopted: false, can_adopt: false, can_restore: false, in_sync: false,
+      review_tools: {}, notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }] });
+    mount(<RulesSetupSettings />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(line);
+    // The folder to move comes right after the sentence.
+    expect(alert.textContent).toBe(`${line}/data/wenlan/rulesync`);
+    const section = screen.getByRole("region", { name: i18n.t("rulesSetup.settingsTitle") });
+    expect(within(section).queryAllByRole("button")).toHaveLength(0);
+    expect(document.querySelector(".rules-setup-line")).toBeNull();
   });
 
   it.each([

@@ -106,7 +106,9 @@ async fn project_rule_space(
 pub(crate) fn require_project_review(headers: &HeaderMap) -> Result<(), ServerError> {
     crate::rulesync_routes::require_local_person(headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
-        return Err(ServerError::Conflict("WENLAN_RULESYNC is off".into()));
+        return Err(ServerError::Conflict(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
     }
     Ok(())
 }

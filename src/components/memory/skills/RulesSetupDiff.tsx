@@ -4,7 +4,7 @@ import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
-export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false }: {
   readonly diff: string;
   readonly codes?: string[];
   /** Leave out added or removed lines with no text, which show as a bare + or −. */
@@ -13,6 +13,8 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
   readonly hide?: RegExp;
   /** Show paths as written. For text an AI proposed: the person approves exactly what it says. */
   readonly exact?: boolean;
+  /** Leave out a line removed in one place and added word for word in another: it moved, it did not change. */
+  readonly hideMoved?: boolean;
 }) {
   const { t } = useTranslation();
   const lines = diff.split("\n");
@@ -58,6 +60,12 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
     }
   }
 
+  if (hideMoved) {
+    const added = new Set(rows.filter((row) => row.change === "added").map((row) => row.text.trim()));
+    const removed = new Set(rows.filter((row) => row.change === "removed").map((row) => row.text.trim()));
+    const moved = rows.filter((row) => added.has(row.text.trim()) && removed.has(row.text.trim()));
+    if (moved.length) rows.splice(0, rows.length, ...rows.filter((row) => !moved.includes(row)));
+  }
   const notes = codes.filter((code) => code !== newlineCode).map((code) => rulesSetupMessage(t, code));
   if (!rows.length && !notes.length) {
     if (newlineOnly) notes.push(rulesSetupMessage(t, newlineCode));

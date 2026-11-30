@@ -173,7 +173,7 @@ fn require_local_rules_access(headers: &HeaderMap) -> Result<(), ServerError> {
         && !wenlan_core::rulesync_personal::enabled()
     {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     Ok(())
@@ -227,7 +227,7 @@ fn require_personal_rules_writer(headers: &HeaderMap) -> Result<(), ServerError>
     require_local_person(headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     Ok(())
@@ -240,7 +240,7 @@ async fn adopt_preview(
     require_local_rules_access(&headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     tokio::task::spawn_blocking(move || Setup::system_ready()?.preview_adoption(&request.home))
@@ -275,7 +275,7 @@ async fn share_preview(
     require_local_rules_access(&headers)?;
     if !wenlan_core::rulesync_personal::enabled() {
         return Err(ServerError::ValidationError(
-            "WENLAN_RULESYNC is off".into(),
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
     let key_consent = !ai_caller(&headers);
@@ -675,7 +675,7 @@ async fn execute(
         require_local_rules_access(&headers)?;
         if !wenlan_core::rulesync_personal::enabled() {
             return Err(ServerError::ValidationError(
-                "WENLAN_RULESYNC is off".into(),
+                wenlan_core::rulesync_personal::SYNC_OFF.into(),
             ));
         }
     } else {
@@ -870,6 +870,14 @@ fn path_blocked(blocked: &BTreeSet<PathBuf>, path: &Path) -> bool {
         .any(|candidate| blocked.contains(candidate))
 }
 
+pub(crate) use storage::saved_rules_unreadable;
+
+/// Whether a daemon error message is the refusal for saved rules that can't
+/// be read. The store logs that condition once itself.
+pub(crate) fn names_unreadable_saved_rules(message: &str) -> bool {
+    message.contains(storage::SAVED_RULES_UNREADABLE)
+}
+
 #[derive(Debug)]
 pub(crate) struct UnsupportedRulesyncState;
 
@@ -906,7 +914,28 @@ impl Setup {
         self.status_for_caller(true)
     }
 
+    /// Saved rules that can't be read give one plain state instead of an
+    /// error. Nothing is read further or written; the person starts over.
     fn status_for_caller(&self, person: bool) -> Result<RulesSetupStatus> {
+        match self.stored_status(person) {
+            Err(error) if storage::saved_rules_unreadable(&error) => Ok(RulesSetupStatus {
+                enabled: true,
+                notes: vec![format!(
+                    "{} The rulesync folder is {}.",
+                    storage::SAVED_RULES_UNREADABLE,
+                    self.data.display()
+                )],
+                notice_codes: vec![RulesSetupNotice {
+                    path: Some(self.data.display().to_string()),
+                    ..Code::SavedRulesUnreadable.into()
+                }],
+                ..Default::default()
+            }),
+            status => status,
+        }
+    }
+
+    fn stored_status(&self, person: bool) -> Result<RulesSetupStatus> {
         let mut status = Self::initial_status();
         if self.load_if_present()?.is_none() {
             return Ok(status);
@@ -1094,6 +1123,12 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
                 .expect("tool catalog");
             match &delivery.kind {
+                // A file the person kept removed delivers no rules.
+                Kind::Rule { .. }
+                    if matches!(
+                        delivery.observed.as_ref().unwrap_or(&delivery.delivered),
+                        Snapshot::Absent
+                    ) => {}
                 Kind::Rule { source, .. } => {
                     row.counts.rules += source
                         .lines()
@@ -2147,7 +2182,7 @@ impl Setup {
             && manifest.is_some_and(|manifest| manifest.adopted)
         {
             plan.notes
-                .push("No additional tools, commands, subagents or settings found.".into());
+                .push(wenlan_types::rulesync::NOTHING_NEW_TO_ADOPT_NOTE.into());
         }
         let root = self.home_files()?;
         if let Some(settings) = crate::rulesync_settings_routes::plan_local(self, &root)? {
@@ -4280,7 +4315,15 @@ impl Setup {
                     _ => bytes.clone(),
                 })
                 .unwrap_or_else(|| bytes.clone());
-            let desired = with_bytes(&seen, rendered);
+            // A file put back after it was removed gets the mode Wenlan
+            // delivered it with, not the private default for new files.
+            let desired = match (&seen, &delivery.delivered) {
+                (Snapshot::File { .. }, _) => with_bytes(&seen, rendered),
+                (_, Snapshot::File { mode, .. }) => {
+                    Snapshot::file_with_permissions(rendered, *mode)
+                }
+                _ => with_bytes(&seen, rendered),
+            };
             if desired == seen && delivery.observed.is_none() {
                 continue;
             }
@@ -5090,10 +5133,22 @@ impl Setup {
             let worktrees = DeliveryWorktrees::new(&self.home)?;
             card.describe_personal_review(&drafts, path, action, &worktrees)?
         } else {
+            let mut plan = card.wire.reason.clone();
+            let mut plan_codes = vec![rule_review_code(action).into()];
+            let moves = action == PullbackAction::ToolOnly
+                && drafts
+                    .iter()
+                    .filter(|draft| card.paths.contains(&draft.path))
+                    .filter(|draft| path == Some(draft.path.as_path()))
+                    .any(|draft| tool_only_moves_lines(&manifest, draft, &self.home));
+            if moves {
+                plan.push_str(TOOL_ONLY_MOVES_LINES);
+                plan_codes.push(Code::ToolOnlyMovesLines.into());
+            }
             (
                 card.wire.diff.clone(),
-                card.wire.reason.clone(),
-                vec![rule_review_code(action).into()],
+                plan,
+                plan_codes,
                 card.wire.diff_codes.clone(),
             )
         };
@@ -6760,7 +6815,7 @@ fn removed_rule_file_reason(path: &Path) -> String {
     )
 }
 
-const LINKED_RULE_FILE_REASON: &str = "This rules file was replaced with a link. Wenlan does not write through a link, so it left the link and the file it points to alone. Put a regular file back here, or delete the link, and sync again.";
+const LINKED_RULE_FILE_REASON: &str = "This rules file now points to another file elsewhere on your computer. Wenlan does not write through it, so it left both files alone. Put a regular file back here and sync again.";
 
 fn needs_conflict_card(drafts: &[Draft], group: &[usize]) -> bool {
     group.len() > 1 || drafts[group[0]].needs_review
@@ -6890,9 +6945,46 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
     )
 }
 
-/// Fold an older tool-only override into its overlay only when doing so
-/// reproduces the exact effective text. Keep every other override intact.
+const TOOL_ONLY_MOVES_LINES: &str =
+    " Your added lines move below the shared rules in this file. No line is removed.";
+
+/// Whether answering "Keep in <tool> only" for this draft rewrites the file
+/// with the added lines below the shared rules. The tool's own lines always
+/// sit after the shared ones, so lines placed above or between them move.
+fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> bool {
+    let mut trial = manifest.clone();
+    if accept_tool_edit(&mut trial, draft).is_err() {
+        return false;
+    }
+    let Some(Kind::Rule { target, .. }) = trial.delivered.get(&draft.path).map(|d| &d.kind) else {
+        return false;
+    };
+    let folded = materialize_tool_overrides(&trial.master, home);
+    if folded.overrides.contains_key(target) {
+        return false;
+    }
+    match (
+        trial.master.rule_text(target, &[], home),
+        folded.rule_text(target, &[], home),
+    ) {
+        (Ok(written), Ok(rendered)) => written != rendered,
+        _ => false,
+    }
+}
+
+/// Fold a tool-only override into its overlay when the overlay keeps every
+/// line of the effective text word for word. The tool's own lines then sit
+/// after the shared ones. An override that changes or drops a shared line
+/// cannot be a layer and stays intact.
 fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
+    fn sorted_lines(text: &str) -> Vec<&str> {
+        let mut lines: Vec<_> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
     let mut normalized = master.clone();
     for (tool, local) in &master.overrides {
         let Ok(effective) = normalized.rule_text(tool, &[], home) else {
@@ -6904,7 +6996,7 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         candidate.overrides.remove(tool);
         if candidate
             .rule_text(tool, &[], home)
-            .is_ok_and(|text| text == effective)
+            .is_ok_and(|text| sorted_lines(&text) == sorted_lines(&effective))
         {
             normalized = candidate;
         }
@@ -7193,7 +7285,7 @@ mod tests {
         );
     }
 
-    fn preview_choice(
+    pub(super) fn preview_choice(
         f: &Fixture,
         card: &PullbackCard,
         action: PullbackAction,
@@ -7288,6 +7380,27 @@ mod tests {
         assert_eq!(tool_state(&f, "codex"), (RulesToolState::UpToDate, None));
     }
 
+    /// UX-SKILL-30: Put it back gives the file the mode it had, not a private one.
+    #[cfg(unix)]
+    #[test]
+    fn a_rule_file_put_back_keeps_its_earlier_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let f = Fixture::with_tool_files(&[(CODEX, "One rule.\n")]);
+        let path = f.setup.home.join(CODEX);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        f.adopt_from_plan();
+        f.sync_with("");
+        let before = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        let card = remove_delivered_rule_file(&f, CODEX);
+        review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            before
+        );
+        assert_eq!(before, 0o644);
+    }
+
     /// UX-SKILL-30: Keep it removed leaves the file gone for that tool only.
     #[test]
     fn a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed() {
@@ -7312,6 +7425,13 @@ mod tests {
         assert!(!f.setup.home.join(MUSE).exists());
         assert_eq!(f.text(CODEX), codex);
         assert!(f.setup.status().unwrap().in_sync);
+        let status = f.setup.status().unwrap();
+        let muse = status
+            .tools
+            .iter()
+            .find(|row| row.tool.id == "muse-code")
+            .unwrap();
+        assert_eq!(muse.counts.rules, 0, "{muse:?}");
 
         // A rule later added for every tool brings the file back with only
         // that rule; the lines the person kept removed stay out.
@@ -7373,7 +7493,7 @@ mod tests {
             status
                 .notes
                 .iter()
-                .any(|note| note.contains("replaced with a link")),
+                .any(|note| note.contains("points to another file elsewhere")),
             "{status:?}"
         );
         assert_eq!(
@@ -7511,6 +7631,33 @@ mod tests {
         pub(super) fn write(&self, path: &str, text: &str) {
             fs::write(self.setup.home.join(path), text).unwrap();
         }
+    }
+
+    /// Paths with their bytes (none for a folder) and permissions.
+    pub(super) type Tree = BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>;
+
+    /// Every path under the home with its bytes and permissions.
+    pub(super) fn tree(home: &Path) -> Tree {
+        fn walk(home: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (Option<Vec<u8>>, u32)>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let metadata = fs::symlink_metadata(&path).unwrap();
+                #[cfg(unix)]
+                let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
+                #[cfg(not(unix))]
+                let mode = u32::from(metadata.permissions().readonly());
+                let relative = path.strip_prefix(home).unwrap().to_owned();
+                if metadata.is_dir() {
+                    out.insert(relative, (None, mode));
+                    walk(home, &path, out);
+                } else {
+                    out.insert(relative, (Some(fs::read(&path).unwrap()), mode));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(home, home, &mut out);
+        out
     }
 
     fn assert_restored_unadopted_store(fixture: &Fixture) {
@@ -16152,9 +16299,87 @@ mod tests {
         fs::write(f.setup.data.join("personal-blobs").join(hash), b"damaged").unwrap();
         let delivered = f.text(CLAUDE);
         let error = f.setup.restore().unwrap_err();
-        assert!(error.to_string().contains("damaged personal rules blob"));
+        assert!(storage::saved_rules_unreadable(&error), "{error:#}");
+        assert_eq!(error.to_string(), storage::SAVED_RULES_UNREADABLE);
         assert_eq!(f.text(CLAUDE), delivered);
         assert_eq!(fs::read(state).unwrap(), before);
+    }
+
+    /// UX-SKILL-32: saved rules that name a missing stored file give one plain
+    /// state, and every change is refused without touching a file.
+    #[test]
+    fn ux_skill_32_saved_rules_that_cant_be_read_show_one_state_and_refuse_changes() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join("personal.json")).unwrap()).unwrap();
+        let hash = stored["state"]["backup"][CLAUDE]["bytes"].as_str().unwrap();
+        fs::remove_file(f.setup.data.join("personal-blobs").join(hash)).unwrap();
+        let before = tree(f._temp.path());
+
+        let status = f.setup.status().unwrap();
+        assert_eq!(
+            status.notice_codes,
+            vec![RulesSetupNotice {
+                path: Some(f.setup.data.display().to_string()),
+                ..Code::SavedRulesUnreadable.into()
+            }]
+        );
+        assert_eq!(
+            status.notes,
+            vec![format!(
+                "{} The rulesync folder is {}.",
+                storage::SAVED_RULES_UNREADABLE,
+                f.setup.data.display()
+            )]
+        );
+        assert!(!status.adopted && !status.can_adopt && !status.can_restore);
+        assert!(status.tools.is_empty());
+
+        let refused = [
+            f.setup.sync_for_caller(&[], SyncCaller::Person).map(drop),
+            f.setup.restore().map(drop),
+            f.setup.adoptable_manifest().map(drop),
+        ];
+        for error in refused {
+            let error = error.unwrap_err();
+            assert!(storage::saved_rules_unreadable(&error), "{error:#}");
+            assert_eq!(error.to_string(), storage::SAVED_RULES_UNREADABLE);
+        }
+        assert_eq!(tree(f._temp.path()), before);
+
+        // The advice works: with the rulesync folder moved aside, Bring in is
+        // offered again and adopts the tools' files as they are now.
+        let aside = f._temp.path().join("rulesync-aside");
+        fs::rename(&f.setup.data, &aside).unwrap();
+        fs::create_dir(&f.setup.data).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&f.setup.data, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let status = f.setup.status().unwrap();
+        assert!(
+            status.notice_codes.is_empty() && status.can_adopt,
+            "{status:?}"
+        );
+        f.adopt_from_plan();
+        assert!(f.setup.status().unwrap().adopted);
+        assert!(aside.join("personal.json").exists());
+    }
+
+    /// UX-SKILL-32: the unreadable state is logged once until it changes or
+    /// clears.
+    #[test]
+    fn ux_skill_32_log_once_reports_only_changes() {
+        use storage::{LogChange, LogOnce};
+        let mut log = LogOnce::new();
+        assert_eq!(log.observe(None), LogChange::Same);
+        assert_eq!(log.observe(Some("a")), LogChange::Started);
+        assert_eq!(log.observe(Some("a")), LogChange::Same);
+        assert_eq!(log.observe(Some("b")), LogChange::Started);
+        assert_eq!(log.observe(None), LogChange::Cleared);
+        assert_eq!(log.observe(None), LogChange::Same);
     }
 
     #[cfg(unix)]
