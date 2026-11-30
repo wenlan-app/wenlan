@@ -7589,20 +7589,20 @@ fn drop_spacing_overrides_in_the_way(
     home: &Path,
     waiting: &BTreeSet<&str>,
 ) {
-    fn rule_lines(text: &str) -> Vec<&str> {
-        let mut lines: Vec<_> = text
-            .lines()
-            .filter_map(rule_line_layers::rule_line)
-            .collect();
-        lines.sort_unstable();
-        lines
+    // Headings and the order of lines are the person's text too, so only
+    // spacing around a line and blank lines are ignored.
+    fn lines(text: &str) -> Vec<&str> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect()
     }
     let in_the_way: Vec<String> = master
         .overrides
         .iter()
         .filter(|(tool, local)| {
             !waiting.contains(tool.as_str())
-                && rule_lines(&local.base) == rule_lines(&local.edited)
+                && lines(&local.base) == lines(&local.edited)
                 && master
                     .rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
                     .is_err()

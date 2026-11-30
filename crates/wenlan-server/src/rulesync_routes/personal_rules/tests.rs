@@ -4341,11 +4341,17 @@ fn ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change() {
 /// drops it. The change is refused and nothing is lost.
 #[test]
 fn ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped() {
+    for own in ["My own Claude line.", "## Remember: never push on Friday"] {
+        a_spacing_version_with_more_is_never_dropped(own);
+    }
+}
+
+fn a_spacing_version_with_more_is_never_dropped(own: &str) {
     use super::super::tests::{pullback_file, review_file, CLAUDE};
     use wenlan_types::rulesync::PullbackAction;
     let fixture = adopted_fixture();
     let saved = format!(
-        "{}My own Claude line.\n",
+        "{}{own}\n",
         fixture
             .text(CLAUDE)
             .replacen("One rule.", "One rule.   ", 1)
@@ -4356,7 +4362,7 @@ fn ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped() {
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert!(manifest.master.overrides.contains_key(CLAUDE_RULES));
     let kept = fixture.text(CLAUDE);
-    assert!(kept.contains("My own Claude line."), "{kept}");
+    assert!(kept.contains(own), "{kept}");
 
     let refused = fixture.setup.prepare_rule_plan(
         &manifest,
