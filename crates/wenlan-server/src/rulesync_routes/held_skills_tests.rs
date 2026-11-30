@@ -157,7 +157,7 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
         ),
     ];
 
-    let skills = held_skills(&personal, saved, registry);
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
     assert_eq!(
         names(&skills),
         [
@@ -222,7 +222,7 @@ fn held_skills_leave_out_a_registry_skill_that_has_not_passed() {
         HeldSkillScope::Every,
         files(&[("SKILL.md", &skill_md("tampered", "Copy"))]),
     )];
-    let skills = held_skills(&personal, saved, registry);
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
     assert_eq!(names(&skills), [("passed", HeldSkillStore::Registry)]);
 }
 
@@ -252,7 +252,7 @@ fn held_skills_leave_out_a_key_shaped_skill() {
         &["claudecode"],
         &skill_md("saved-key", "Clean"),
     )];
-    let skills = held_skills(&personal, saved, registry);
+    let skills = held_skills(&personal, saved, registry, &BTreeMap::new());
     assert!(skills.is_empty(), "{:?}", names(&skills));
 }
 
@@ -273,7 +273,7 @@ fn sample() -> Vec<HeldSkill> {
             (".wenlan/skill.json", "{}"),
         ]),
     )];
-    let mut skills = held_skills(&[], saved, HeldRegistrySkills::default());
+    let mut skills = held_skills(&[], saved, HeldRegistrySkills::default(), &BTreeMap::new());
     // A large text file is listed, not returned.
     let big = "x".repeat(HELD_SKILL_MAX_FILE_BYTES + 1);
     let skill = &mut skills[0];
@@ -380,7 +380,7 @@ fn held_skills_in_a_new_users_home_with_only_one_tools_skills() {
     let saved =
         crate::rulesync_registry::kept_skill_sources(&temp.path().join("data/rulesync")).unwrap();
     let registry = held_ready_skills(&temp.path().join("wenlan")).unwrap();
-    let skills = held_skills(&adoption.skills, saved, registry);
+    let skills = held_skills(&adoption.skills, saved, registry, &BTreeMap::new());
 
     assert_eq!(names(&skills), [("tidy-notes", HeldSkillStore::Personal)]);
     assert_eq!(
@@ -389,6 +389,42 @@ fn held_skills_in_a_new_users_home_with_only_one_tools_skills() {
     );
     let md = read_one(&skills, "tidy-notes", None).unwrap();
     assert!(md.text.contains("Body of tidy-notes."));
+}
+
+#[test]
+fn held_skill_ux_skill_36_versions_follow_files_and_the_state_follows_the_name() {
+    use wenlan_types::personal_rules::{WebSuggestionState, WebSuggestionStatus};
+    let list = |reference, states: BTreeMap<String, WebSuggestionState>| {
+        let saved = vec![(
+            "writer".into(),
+            HeldSkillScope::Every,
+            files(&[("reference.md", reference), ("SKILL.md", "Body.\n")]),
+        )];
+        held_skills(&[], saved, HeldRegistrySkills::default(), &states)
+    };
+    let state = WebSuggestionState {
+        content_hash: "0123456789abcdef".into(),
+        status: WebSuggestionStatus::Pending,
+    };
+    let clean = list("One.", BTreeMap::from([("other".into(), state.clone())]));
+    let pending = list("One.", BTreeMap::from([("writer".into(), state.clone())]));
+    let changed = list("Two.", BTreeMap::new());
+    let expected = format!(
+        "{:x}",
+        Sha256::digest(b"SKILL.md\x006\x00Body.\nreference.md\x004\x00One.")
+    );
+    assert_eq!(clean[0].summary.version, expected[..16]);
+    assert_eq!(
+        files_version(&files(&[("reference.md", "One."), ("SKILL.md", "Body.\n")])),
+        expected[..16]
+    );
+    assert_eq!(clean[0].summary.last_suggestion, None);
+    assert_eq!(pending[0].summary.last_suggestion, Some(state.clone()));
+    assert_eq!(clean[0].summary.version, pending[0].summary.version);
+    assert_ne!(clean[0].summary.version, changed[0].summary.version);
+    let read = read_one(&pending, "writer", Some("reference.md")).unwrap();
+    assert_eq!(read.version, pending[0].summary.version);
+    assert_eq!(read.last_suggestion, Some(state));
 }
 
 #[tokio::test]

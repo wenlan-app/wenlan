@@ -100,6 +100,7 @@ fn route_catalog_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/rules/setup/shared-edits/decide"),
         (Method::Post, "/api/rules/personal/show"),
         (Method::Post, "/api/rules/personal/propose"),
+        (Method::Post, "/api/rules/web/suggest"),
         (Method::Get, "/api/rules/personal/overview"),
         (Method::Get, "/api/rules/personal/skills"),
         (Method::Post, "/api/rules/personal/skills/read"),

@@ -2390,6 +2390,91 @@ and wait for evidence that people need them.
   `skills are read only through a whole-library write grant` (relay), and the
   daemon tests named `held_skill*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
+- **UX-SKILL-36** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, keeps its own copy of the
+  person's rules and saved skills in step and suggests changes back. Each rule
+  layer and each skill it reads carries a version, which changes when the text
+  changes, and the state of the last suggestion it sent: waiting, approved or
+  declined. A read never shows the waiting text, only Wenlan's current text.
+  The web app sends the edited rules block or the edited `SKILL.md` together
+  with the version it last read. Wenlan works out the change, names the card
+  after the app the person connected (never a name the AI writes), and shows
+  it in the Wenlan app with the whole change, written exactly as the AI wrote
+  it, and how many AI tools it will reach. When Wenlan's own text changed after that version, the card says so.
+  If the app's edit and Wenlan's newer lines touch different lines, the card
+  shows only the app's edit on top of today's text, so Wenlan's newer lines
+  stay. If they touch the same lines, the card shows the app's text and says
+  that approving it replaces Wenlan's newer lines. When Wenlan no longer has
+  the text of that version, the card shows the app's text against today's.
+  A merged text that is too long or fails a check is refused, and so is a
+  suggestion whose rules changed while Wenlan checked it; nothing is filed.
+  Nothing changes until the person approves the card there. The AI never
+  approves, and there is no approve-all. Approved, the change reaches every
+  connected AI tool and the web app's next read shows the new version.
+  Suggestions do not expire. While one waits, the web app keeps its copy and
+  the person's files stay as they are. The web app replaces its edited copy
+  only after the person declined that exact change; a missing answer, an error
+  or time passing never does. A declined change stays declined even after
+  later suggestions to the same rule or skill. The same change is sent once, a second change to
+  the same rule or skill waits until the first is answered, and one app has at
+  most five suggestions waiting. A skill suggestion is `SKILL.md` text only:
+  Wenlan refuses other files, scripts, a new command (a shell block, a pipe
+  into a shell, code run inline or a program started by its path), a new
+  reference to a program file, keys or passwords, hidden text and overlong text before any card appears.
+  Wenlan checks all of this itself, whatever the web app sends. Skills kept in
+  the person's AI tool folders or installed from a registry take no
+  suggestions, skills are never removed this way, and moving page rules stays
+  in the app. The web app reads a built-in skill, `wenlan-sync`, that tells it
+  these steps: change only the marked rules block and the skill folders it
+  made and write nothing anywhere else, stop when the layout or the markers
+  are not as expected, pull only on a daily run, suggest only when the person
+  says "sync Wenlan now", send its edit as it is without copying Wenlan's
+  newer text into it, say in one line when Wenlan also changed, and say which
+  edit was replaced after a decline. A
+  teammate's AI tool, a web connection limited to one Space and the
+  query-only connection never read or suggest.
+  Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
+  `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,
+  `ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_rules_merge_over_the_size_limit_is_refused_and_files_nothing`,
+  `ux_skill_36_a_skill_confirm_names_each_kind_of_change_once`,
+  `ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_skill_merge_that_fails_a_check_is_refused_and_files_nothing`,
+  `ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged`,
+  `ux_skill_36_a_local_ai_plan_keeps_its_day_and_is_no_web_suggestion`,
+  `ux_skill_36_a_new_skill_is_shared_and_holds_only_skill_md`,
+  `ux_skill_36_a_pending_record_whose_card_is_gone_reads_as_no_suggestion`,
+  `ux_skill_36_a_refusal_reaches_the_app_with_its_code`,
+  `ux_skill_36_a_rules_block_with_misplaced_markers_is_refused`,
+  `ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_answer`,
+  `ux_skill_36_a_skill_suggestion_shows_its_diff_and_tools_and_records_the_answers`,
+  `ux_skill_36_a_stale_base_version_marks_the_card`,
+  `ux_skill_36_a_web_plan_says_it_does_not_expire`,
+  `ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change`,
+  `ux_skill_36_app_header_is_bounded_and_request_only`,
+  `ux_skill_36_each_web_call_names_its_app_from_its_own_request`,
+  `ux_skill_36_executable_references_name_runnable_paths_only`,
+  `ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones`,
+  `ux_skill_36_new_shell_commands_count_as_runnable_code`,
+  `ux_skill_36_one_app_waits_on_at_most_five_suggestions`,
+  `ux_skill_36_only_the_owners_verified_web_connection_may_suggest`,
+  `ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill`,
+  `ux_skill_36_only_the_owners_whole_library_web_app_reaches_the_suggest_route`,
+  `ux_skill_36_propose_apply_and_version_work_with_only_codex`,
+  `ux_skill_36_skill_suggestions_refuse_other_connections_and_read_only_stores`,
+  `ux_skill_36_the_app_name_comes_only_from_the_verified_header`,
+  `ux_skill_36_the_owners_web_app_can_suggest_a_new_or_saved_skill`,
+  `ux_skill_36_the_same_rules_edit_twice_files_one_card_and_another_waits`,
+  `ux_skill_36_unsafe_or_unowned_skill_suggestions_are_refused_before_any_card`,
+  `ux_skill_36_versions_follow_files_and_the_state_follows_the_name`,
+  `ux_skill_36_web_rules_suggestion_names_the_app_from_the_request_header`,
+  `ux_skill_36_web_suggestion_refusals_and_a_down_daemon_send_nothing_else`,
+  `ux_skill_36_web_suggestion_without_a_verified_app_sends_nothing`, and the
+  relay tests for a whole-library write grant.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：Qi-Xuan 對「完整的 Muse 同步迴圈」回答「yes」：Wenlan → Muse 讀取 → Muse 修改 → Wenlan app 出現建議卡 → 本人核准 → 每個工具都拿到 → Muse 再讀取；建議等待時不覆寫任何東西。設計審查（2026-11-29）加上：建議不過期；只有本人明確拒絕同一份內容時 Muse 才覆寫；卡片名稱來自連線身分；完整差異與會送到幾個工具；只收 SKILL.md；每日排程只讀取，說「sync Wenlan now」才送建議。
 
 ## From the terminal
 

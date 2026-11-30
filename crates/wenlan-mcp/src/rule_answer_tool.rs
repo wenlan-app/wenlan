@@ -131,7 +131,7 @@ impl WenlanMcpServer {
     async fn waiting_rule_plan(&self) -> Result<Option<AiToolWaitingPlan>, WenlanError> {
         let plans: Vec<AiToolWaitingPlan> = self
             .client
-            .get_with_header(WAITING_PATH, AI_TOOL_MARKER)
+            .get_with_header(WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
             .await?;
         Ok(plans.into_iter().max_by_key(|plan| plan.expires_at))
     }
@@ -157,7 +157,8 @@ impl WenlanMcpServer {
             .post_with_header::<_, PersonalRuleVersionSummary>(
                 ANSWER_PATH,
                 &request,
-                AI_TOOL_MARKER,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
             )
             .await
         {

@@ -2,9 +2,9 @@
 import { OAuthProvider, OAuthError, authorizationErrorRedirect, type AuthRequest, type OAuthHelpers, type OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { deleteProviderGrant } from './cleanup-kv.ts';
 import { beginPairing, cancelPairingRequest, consumePairing, type PairingStore } from './pairing.ts';
-import { authorizationChallenge, isWriteGrant, isWriteToolCall, QUERY_SCOPE, readQueryBody, WRITE_SCOPE, type ConnectorRoute, type QueryGrant, type ProxyOptions } from './proxy.ts';
+import { authorizationChallenge, isWriteGrant, isWriteToolCall, QUERY_SCOPE, readQueryBody, WHOLE_LIBRARY_SPACE, WRITE_SCOPE, type ConnectorRoute, type QueryGrant, type ProxyOptions } from './proxy.ts';
 import { forwardSessionQuery } from './sessions.ts';
-import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, replaceClientAuthorization, touchGrant } from './grants.ts';
+import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, grantDisplayName, replaceClientAuthorization, touchGrant } from './grants.ts';
 import { randomSecret, validSecret } from './secrets.ts';
 
 export interface OAuthEnv {
@@ -131,6 +131,10 @@ export async function forwardOAuthQuery(
     generation: bound.generation!, scopes: token.scope, expiresAt: token.expiresAt * 1000,
   };
   const identity = { grantId: token.grantId, clientId: token.grant.clientId };
+  // Only a whole-library write grant names its app to the local side.
+  if (isWriteGrant(queryGrant) && queryGrant.space === WHOLE_LIBRARY_SPACE) {
+    queryGrant.app = await grantDisplayName(store, identity, queryGrant).catch(() => null);
+  }
   // Revocation no longer deletes access-token records (they expire on their own
   // TTL), so a revoked grant can reach the limits below. It must be told to
   // re-authorize rather than to wait.

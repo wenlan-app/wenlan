@@ -21,6 +21,8 @@ pub enum HeldSkillStore {
     Saved,
     /// Installed from skills.sh or another source, checks passed.
     Registry,
+    /// Shipped with Wenlan and listed only for the owner's web connection.
+    Builtin,
 }
 
 /// Where the skill is used.
@@ -52,6 +54,11 @@ pub struct HeldSkillSummary {
     pub store: HeldSkillStore,
     pub scope: HeldSkillScope,
     pub files: Vec<HeldSkillFileEntry>,
+    #[serde(default)]
+    pub version: String,
+    /// The last web-app suggestion for this skill and what became of it.
+    #[serde(default)]
+    pub last_suggestion: Option<crate::personal_rules::WebSuggestionState>,
 }
 
 /// `GET /api/rules/personal/skills`.
@@ -81,4 +88,9 @@ pub struct HeldSkillRead {
     pub text: String,
     /// Every file in the skill, the one read included.
     pub files: Vec<HeldSkillFileEntry>,
+    #[serde(default)]
+    pub version: String,
+    /// The last web-app suggestion for this skill and what became of it.
+    #[serde(default)]
+    pub last_suggestion: Option<crate::personal_rules::WebSuggestionState>,
 }

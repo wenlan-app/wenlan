@@ -49,7 +49,7 @@ function harness(runtime) {
     const cookie = authorization.headers.get('set-cookie').split(';')[0];
     return { cookie, verifier, pairingId: cookie.split('=')[1].split('.')[0] };
   }
-  const consent = (client, extra = {}) => ({ approved: true, clientId: client.client_id, resource, space: candidate.space, ...extra });
+  const consent = (client, extra = {}, space = candidate.space) => ({ approved: true, clientId: client.client_id, resource, space, ...extra });
   async function finish(client, pairing) {
     const complete = await post('/pairing/complete', {}, { origin, cookie: pairing.cookie });
     assert.equal(complete.status, 200);
@@ -60,11 +60,11 @@ function harness(runtime) {
     return result.json();
   }
   /** access: undefined leaves the field out, as an older desktop build does. */
-  async function connect(device, name, access) {
+  async function connect(device, name, access, space = candidate.space) {
     const client = await register(name);
     const pairing = await start(client);
     const approval = await post(`/pairings/${pairing.pairingId}/approve`,
-      consent(client, access === undefined ? {} : { access }), native(device));
+      consent(client, access === undefined ? {} : { access }, space), native(device));
     assert.equal(approval.status, 200, await approval.clone().text());
     const tokens = await finish(client, pairing);
     const headers = { authorization: `Bearer ${tokens.access_token}` };
@@ -250,7 +250,7 @@ test('actual Worker: per-app write grants over the tunnel', { timeout: 120_000 }
 });
 
 // A synthetic local MCP peer: records every request frame's headers.
-function peer(socket, seen) {
+function peer(socket, seen, space = candidate.space) {
   const send = frame => socket.send(JSON.stringify({ v: 1, ...frame }));
   const bodies = new Map();
   socket.addEventListener('message', event => {
@@ -264,7 +264,7 @@ function peer(socket, seen) {
       const rpc = frame.path === '/mcp' && frame.method === 'POST'
         ? JSON.parse(Buffer.from(frame.body, 'base64').toString()) : {};
       bodies.set(frame.id, frame.path === '/connector-info'
-        ? { contract_version: 1, server: 'wenlan-mcp', tool_profile: 'query-only', authentication: 'bearer', space: candidate.space }
+        ? { contract_version: 1, server: 'wenlan-mcp', tool_profile: 'query-only', authentication: 'bearer', space }
         : { jsonrpc: '2.0', id: rpc.id ?? 1, result: { synthetic: true } });
       send({ type: 'response', id: frame.id, status: 200, headers: {
         'content-type': 'application/json',
@@ -328,6 +328,53 @@ test('actual Worker: write grants carry x-wenlan-access over the reverse channel
       const count = seen.length;
       assert.equal((await searchOnly.call('capture', {}, { 'x-wenlan-access': 'write' })).status, 403);
       assert.equal(seen.length, count);
+    });
+  } finally { await runtime.dispose(); }
+});
+
+test('ux_skill_36 actual Worker: only a whole-library write grant names its app to the device, from the consent-time redirect host', { timeout: 120_000 }, async t => {
+  const runtime = new Miniflare({ modules: true, script: await bundle(),
+    compatibilityDate: '2026-09-08', compatibilityFlags: ['enable_request_signal'], host: '127.0.0.1', port: 0,
+    unsafeDirectSockets: [{ host: '127.0.0.1', port: 0, proxy: true }],
+    bindings: { PUBLIC_ORIGIN: origin }, kvNamespaces: ['OAUTH_KV'],
+    durableObjects: { AUTHORITY: { className: 'RelayAuthority', useSQLite: true } },
+    outboundService: () => new Response(null, { status: 502 }),
+  });
+  const h = harness(runtime);
+  const seen = [];
+  const whole = '*';
+  try {
+    const prepared = await h.post('/devices/reverse', { backendToken: candidate.backendToken, space: whole });
+    assert.equal(prepared.status, 201, await prepared.clone().text());
+    const device = await prepared.json();
+    const headers = { ...h.native(device), upgrade: 'websocket', 'sec-websocket-protocol': 'wenlan.reverse.v1' };
+    const upgraded = await h.request('/devices/reverse/connect', { headers });
+    assert.equal(upgraded.status, 101);
+    const connectionId = upgraded.headers.get('x-wenlan-connection-id');
+    peer(upgraded.webSocket, seen, whole);
+    for (const wait of [0, 10, 20, 40, 80, 160, 320, 640, 1280]) {
+      if (wait) await delay(wait);
+      const status = await h.request('/devices/reverse/status', { headers: { ...h.native(device), 'x-wenlan-connection-id': connectionId } });
+      assert.equal(status.status, 200);
+      if ((await status.json()).connected) break;
+    }
+    // The registered client_name is chosen by the client; the device must never see it.
+    const writer = await h.connect(device, 'Spoofed Muse', 'write', whole);
+    const searchOnly = await h.connect(device, 'Spoofed reader', undefined, whole);
+    const lastMcp = () => seen.filter(frame => frame.path === '/mcp' && frame.method === 'POST').at(-1);
+
+    await t.test('the write app reaches the device named by its redirect host, whatever the client sent', async () => {
+      for (const extra of [{}, { 'x-wenlan-app': 'Muse' }]) {
+        const ok = await writer.call('brief', {}, extra);
+        assert.equal(ok.status, 200); await ok.text();
+        assert.equal(lastMcp().headers['x-wenlan-access'], 'write');
+        assert.equal(lastMcp().headers['x-wenlan-app'], 'client.example');
+      }
+    });
+    await t.test('a search-only grant never names an app, even when the client sends one', async () => {
+      const ok = await searchOnly.call('brief', {}, { 'x-wenlan-app': 'Muse' });
+      assert.equal(ok.status, 200); await ok.text();
+      assert.equal(lastMcp().headers['x-wenlan-app'], undefined);
     });
   } finally { await runtime.dispose(); }
 });

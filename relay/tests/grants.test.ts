@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, clientKey, listDeviceGrants, revokeDeviceGrant, replaceClientAuthorization, type ClientAuthorization } from '../src/grants.ts';
+import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, clientKey, grantDisplayName, listDeviceGrants, revokeDeviceGrant, replaceClientAuthorization, type ClientAuthorization } from '../src/grants.ts';
 import { enrollDevice, rotateDeviceCredential, authenticateDevice, deviceKey, type DeviceRecord } from '../src/devices.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 import { clientIdentity } from '../src/client-identity.ts';
@@ -275,4 +275,24 @@ test('ux_chat_17 a grant is a ChatGPT connection only by its own receipt and cur
     await tx.put(key, { ...receipt, active: false });
   });
   assert.equal(await chatGptGrant(revoked, identity, grant), false);
+});
+
+test('ux_skill_36 a grant names its app from the consent-time redirect host, never the registered name', async () => {
+  const store = new MemoryStore();
+  await seedDevice(store);
+  assert.equal(await grantDisplayName(store, identity, grant), null, 'no grant, no name');
+  // An allowlisted host gives its product name; a self-chosen DCR name is ignored.
+  await replaceClientAuthorization(store, grant.subject, identity.clientId, authorizationId,
+    { clientName: 'Claude', redirectHost: 'agent.meta.ai', knownClient: true });
+  assert.equal(await claimAuthorizationGrant(store, identity, grant, authorizationId), true);
+  assert.equal(await grantDisplayName(store, identity, grant), 'Muse');
+  // A different binding names nothing.
+  assert.equal(await grantDisplayName(store, identity, { ...grant, space: 'other' }), null);
+  // Any other client is named by its redirect host.
+  const other = { grantId: 'grant-b', clientId: 'client-b' };
+  const otherAuthorization = 'd'.repeat(64);
+  await replaceClientAuthorization(store, grant.subject, other.clientId, otherAuthorization,
+    { clientName: 'ChatGPT', redirectHost: 'apps.example.net', knownClient: false });
+  assert.equal(await claimAuthorizationGrant(store, other, grant, otherAuthorization), true);
+  assert.equal(await grantDisplayName(store, other, grant), 'apps.example.net');
 });

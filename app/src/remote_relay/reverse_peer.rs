@@ -60,7 +60,10 @@ fn route(headers: &mut HeaderMap, query_port: u16, write_port: Option<u16>) -> u
         .is_some_and(|value| value == "write");
     match (wants_write, write_port) {
         (true, Some(port)) => port,
-        _ => query_port,
+        _ => {
+            headers.remove("x-wenlan-app");
+            query_port
+        }
     }
 }
 
@@ -937,6 +940,7 @@ mod tests {
             if let Some(value) = value {
                 headers.insert(ACCESS_HEADER.into(), value.into());
             }
+            headers.insert("x-wenlan-app".into(), "Muse".into());
             headers
         };
         for (value, write_port, expected) in [
@@ -951,6 +955,7 @@ mod tests {
             let mut map = headers(value);
             assert_eq!(route(&mut map, 18080, write_port), expected, "{value:?}");
             assert!(!map.contains_key(ACCESS_HEADER), "{value:?}");
+            assert_eq!(map.contains_key("x-wenlan-app"), expected == 18081);
             assert_eq!(
                 map.get("accept").map(String::as_str),
                 Some("application/json")

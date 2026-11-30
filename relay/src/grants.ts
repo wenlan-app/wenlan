@@ -4,7 +4,7 @@ import { WRITE_SCOPE, type QueryGrant } from './proxy.ts';
 import type { SessionIdentity } from './sessions.ts';
 import { hashSecret } from './secrets.ts';
 import { authenticatedDeviceTransaction, deviceKey, type DeviceRecord } from './devices.ts';
-import { chatGptClient } from './client-identity.ts';
+import { chatGptClient, displayName } from './client-identity.ts';
 
 export interface GrantReceipt {
   id: string; clientId: string; subject: string; connectorId: string; space: string;
@@ -224,6 +224,24 @@ export async function chatGptGrant(
     const consent = await tx.get<ClientAuthorization>(await clientKey(receipt.subject, receipt.clientId));
     if (!consent || consent.authorizationId !== receipt.authorizationId) return false;
     return chatGptClient(receipt) && chatGptClient(consent) && receipt.redirectHost === consent.redirectHost;
+  });
+}
+
+/** The display name of an active grant's client, from the identity its
+ * consent fixed from the validated redirect URI; null for any other grant.
+ */
+export async function grantDisplayName(
+  store: PairingStore, identity: SessionIdentity,
+  grant: Pick<QueryGrant, 'subject' | 'connectorId' | 'space' | 'generation'>,
+): Promise<string | null> {
+  const bound = await binding(identity, grant);
+  return store.transaction(async tx => {
+    const receipt = await tx.get<GrantReceipt>(bound.key);
+    if (!receipt || !receipt.active || receipt.owner !== bound.owner) return null;
+    return displayName({
+      redirectHost: typeof receipt.redirectHost === 'string' ? receipt.redirectHost : null,
+      knownClient: receipt.knownClient === true,
+    });
   });
 }
 

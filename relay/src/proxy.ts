@@ -14,6 +14,12 @@ export interface QueryGrant {
   generation: number;
   scopes: readonly string[];
   expiresAt: number;
+  /** The client's display name from its grant record (the allowlisted
+   * product name, else the consent-time redirect host; see
+   * client-identity.ts `displayName`). Never the self-declared DCR name or
+   * anything in the request.
+   */
+  app?: string | null;
 }
 
 /** Read fresh from the authoritative store on every request, including DELETE. */
@@ -60,12 +66,27 @@ export const WRITE_SCOPE = 'wenlan:write';
  * sets it; it is never in REQUEST_HEADERS, so a client cannot supply it.
  */
 export const ACCESS_HEADER = 'x-wenlan-access';
+/** Header naming the web app on a whole-library write grant, for the cards
+ * its rule and skill suggestions make. Only forwardQuery sets it, from the
+ * grant record; it is never in REQUEST_HEADERS, so a client cannot supply it.
+ */
+export const APP_HEADER = 'x-wenlan-app';
+/** The app name forwarded for this grant, or null. A name the local side
+ * would refuse (empty, over 64 characters, not printable ASCII) is left out,
+ * so the suggestion is refused for lack of a verified name.
+ */
+export function grantAppName(grant: QueryGrant): string | null {
+  if (!isWriteGrant(grant) || grant.space !== WHOLE_LIBRARY_SPACE) return null;
+  const app = grant.app;
+  return typeof app === 'string' && /^[\x20-\x7e]{1,64}$/.test(app) && app.trim() === app
+    ? app : null;
+}
 /** Read-only tools any grant may call. Must match the MCP server's query-only profile. */
 export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read_space_rules']);
 /** Extra tools a write grant may call, beyond QUERY_TOOLS. */
 export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
-/** The owner's own working rules and skills: read-only, and only for a whole-library write grant. */
-export const OWNER_READ_TOOLS = new Set(['read_personal_rules', 'read_skill']);
+/** Read and suggest changes to the owner's own rules and skills, only for a whole-library write grant. */
+export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill']);
 /** The owner's answer to a waiting rule change, only for a whole-library write
  * grant. `ask_to_sync_rules` puts the question in front of the person;
  * `answer_rule_plan` is the card's button. The MCP server counts a yes only
@@ -415,7 +436,7 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
     // holds no library data, and the result data comes with the tool call.
     if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
-    const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_READ_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
+    const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
     if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
     const args = rpc.params.arguments ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
@@ -504,6 +525,8 @@ export async function forwardQuery(
   headers.set('authorization', `Bearer ${route.backendToken}`);
   // Set from the verified grant only; a client-supplied value was never copied.
   if (isWriteGrant(grant)) headers.set(ACCESS_HEADER, 'write');
+  const app = grantAppName(grant);
+  if (app !== null) headers.set(APP_HEADER, app);
   const lease = responseLease(request, grant, route, options, authorizedAt);
   let upstream: Response;
   try {
