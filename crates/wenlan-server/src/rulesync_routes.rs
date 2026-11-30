@@ -2849,19 +2849,26 @@ impl Setup {
         // A kept tool takes the shared rules again: its backup becomes what
         // restore would give right now, the original with the person's edits
         // since the keep, so a later restore keeps them. When Wenlan can't
-        // tell its lines from the person's, the file as it stands. A file a
-        // restore left as it is takes the file as it stands in
-        // `record_originals`.
-        for op in &operations {
-            if kept_own_rule_file(&manifest, &op.path)
-                && manifest.backup.contains_key(&op.path)
-                && !manifest.left_as_is_backups.contains(&op.path)
-            {
-                let original = restore_rules::restored_kept_rule(&manifest, &op.path, &op.seen)?
+        // tell its lines from the person's, or can't restore the file, the
+        // file as it stands. A file a restore left as it is takes the file
+        // as it stands in `record_originals`. The new backup takes effect
+        // once the write is committed, so a crash before it keeps the true
+        // original.
+        let kept_originals: Vec<(PathBuf, Snapshot)> = operations
+            .iter()
+            .filter(|op| {
+                kept_own_rule_file(&manifest, &op.path)
+                    && manifest.backup.contains_key(&op.path)
+                    && !manifest.left_as_is_backups.contains(&op.path)
+            })
+            .map(|op| {
+                let original = restore_rules::restored_kept_rule(&manifest, &op.path, &op.seen)
+                    .ok()
+                    .flatten()
                     .unwrap_or_else(|| op.seen.clone());
-                manifest.backup.insert(op.path.clone(), original);
-            }
-        }
+                (op.path.clone(), original)
+            })
+            .collect();
         let outcomes = self
             .run_batch(root, &mut manifest, operations, mode, Some(&links))
             .with_context(|| {
@@ -2886,6 +2893,12 @@ impl Setup {
             }
             if !existing_settings.contains(&path) && !no_op_paths.contains(&path) {
                 result.written.push(path.display().to_string());
+            }
+        }
+        if !kept_originals.is_empty() {
+            manifest.backup.extend(kept_originals);
+            if !extending && setting_count == 0 {
+                self.save(&manifest)?;
             }
         }
         if setting_count != 0 {
@@ -2954,14 +2967,24 @@ impl Setup {
         let mut result =
             report("Rolled back the interrupted tool addition. Earlier tools are still managed");
         self.restore_deliveries(root, manifest, &mut result, true, &BTreeSet::new())?;
-        let pending: BTreeSet<_> = manifest.pending.iter().map(|op| &op.path).collect();
+        let pending: BTreeSet<_> = manifest.pending.iter().map(|op| op.path.clone()).collect();
+        // A tool that kept its own version still does: its backup holds its
+        // true original, from before this addition.
+        let kept: BTreeSet<_> = manifest
+            .extension_paths
+            .iter()
+            .filter(|path| kept_own_rule_file(manifest, path))
+            .cloned()
+            .collect();
         manifest.extension_paths.retain(|path| {
             if pending.contains(path) || manifest.delivered.contains_key(path) {
                 true
             } else {
-                manifest.backup.remove(path);
-                #[cfg(windows)]
-                manifest.windows_backup_owners.remove(path);
+                if !kept.contains(path) {
+                    manifest.backup.remove(path);
+                    #[cfg(windows)]
+                    manifest.windows_backup_owners.remove(path);
+                }
                 false
             }
         });
@@ -7795,6 +7818,13 @@ fn release_kept_versions(manifest: &mut Manifest) {
                 Some(text) => manifest.kept_rule_text.insert(path.clone(), text),
                 None => manifest.kept_rule_text.remove(&path),
             };
+            let authored = manifest
+                .authored_rules
+                .get(&path)
+                .is_some_and(restore_rules::AuthoredRules::shared_a_line);
+            if let Some(text) = manifest.kept_rule_text.get_mut(&path) {
+                text.authored = Some(authored);
+            }
             manifest.delivered.remove(&path);
             manifest.authored_rules.remove(&path);
             manifest.shared_rule_proposals.remove(&path);
@@ -7820,6 +7850,12 @@ struct KeptRuleText {
     /// didn't record where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own_layer: Option<String>,
+    /// Whether the person shared a line from this file with every tool,
+    /// which restore puts back on the original from `authored_rules`. That
+    /// line sits in `delivered`, so restore can't tell it from Wenlan's.
+    /// `None` when the keep didn't record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authored: Option<bool>,
 }
 
 impl KeptRuleText {
@@ -7837,6 +7873,7 @@ impl KeptRuleText {
             own_layer: authored_ends
                 .and_then(|[shared, authored]| base.get(shared..authored))
                 .map(str::to_owned),
+            authored: None,
         })
     }
 

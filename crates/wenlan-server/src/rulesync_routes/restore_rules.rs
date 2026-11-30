@@ -58,6 +58,13 @@ struct AuthoredLine {
 type PositionedLine = (usize, AuthoredLine);
 
 impl AuthoredRules {
+    /// Whether the person shared a line from this file with every tool:
+    /// restore puts it back on the original, though it sits in the shared
+    /// rules Wenlan delivered.
+    pub(super) fn shared_a_line(&self) -> bool {
+        self.lines.iter().any(|line| line.shared)
+    }
+
     pub(super) fn text(&self) -> impl Iterator<Item = &String> {
         self.lines
             .iter()
@@ -361,9 +368,11 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
 /// like every other file Wenlan wrote: restore undoes Wenlan. The person's
 /// edits since Wenlan last delivered the file are put in place on the
 /// original, byte for byte. `None` when Wenlan can't tell its lines from the
-/// person's: it has no record of what it delivered there, the tool's own
-/// layer holds a line that isn't the original's (one the person typed), or
-/// both changed the same lines. The caller then leaves the file as it is.
+/// person's: it has no record of what it delivered there, the person
+/// shared a line from this file with every tool before the keep (or the
+/// keep didn't record whether they did), the tool's own layer holds a line
+/// that isn't the original's (one the person typed), or both changed the
+/// same lines. The caller then leaves the file as it is.
 pub(super) fn restored_kept_rule(
     manifest: &Manifest,
     path: &Path,
@@ -381,9 +390,10 @@ pub(super) fn restored_kept_rule(
         Snapshot::Symlink { .. } => "",
         snapshot => text(snapshot)?,
     };
-    // A line the person typed may have been taken into the tool's own layer,
-    // which Wenlan then rendered: the merge would drop it as Wenlan's.
-    if !kept.own_layer_is_original(original_text) {
+    // A line the person typed may have been taken into the tool's own layer
+    // or the shared rules, which Wenlan then rendered: the merge would drop
+    // it as Wenlan's.
+    if kept.authored != Some(false) || !kept.own_layer_is_original(original_text) {
         return Ok(None);
     }
     let Some(restored) =

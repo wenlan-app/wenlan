@@ -2532,7 +2532,9 @@ and wait for evidence that people need them.
   edits are the changes from the text Wenlan last wrote there to the file now,
   put on the original byte for byte. When Wenlan can't tell its lines from the
   person's (no record of what it wrote, a line the person typed sits in that
-  tool's own layer, or the edits touch the same lines as the original's),
+  tool's own layer, a line they shared from that file with every tool sits
+  in the shared rules Wenlan wrote there, or the edits touch the same lines
+  as the original's),
   that one file is left exactly as it is: restore names it, says nothing in
   it was changed and that it can be edited by hand,
   its original stays in the backup and the tool keeps its own version, while
@@ -2542,9 +2544,12 @@ and wait for evidence that people need them.
   restore gives back exactly what the person had before Wenlan wrote it
   again. When any kept tool uses the shared rules again, its original
   becomes what restore would give at that moment (the original with the
-  person's edits, or the file as it is when Wenlan can't tell them apart),
-  so a line the person typed there is still in the file after a later
-  restore. Using the shared rules again forgets what
+  person's edits, or the file as it is when Wenlan can't tell them apart or
+  can't put the original back, such as a link), so a line the person typed
+  there is still in the file after a later restore. That original takes
+  effect only once the file is written: after a crash before that, the true
+  original stays and the tool still keeps its own version. Using the shared
+  rules again forgets what
   Wenlan last wrote to that tool's file. On a setup that never recorded
   which tool file a later shared rule came from, restore still puts the files
   back, and that rule stays in the shared rules, as restore says. A 0.22.10
@@ -2561,6 +2566,9 @@ and wait for evidence that people need them.
   `ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart`,
   `ux_skill_37_restore_leaves_a_kept_file_whose_own_layer_holds_the_persons_lines`,
   `ux_skill_37_restore_after_using_the_shared_rules_again_keeps_a_left_files_lines`,
+  `ux_skill_37_restore_keeps_a_line_a_kept_file_shared_with_every_tool`,
+  `ux_skill_37_using_the_shared_rules_again_after_a_linked_original_takes_the_file_as_it_stands`,
+  `ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_true_original`,
   `ux_skill_37_using_the_shared_rules_again_forgets_the_kept_text`,
   `a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules`,
   `a_big_file_sharing_three_lines_and_fences_is_not_the_shared_rules`,
