@@ -2404,7 +2404,7 @@ async fn sync_tool_rules(
     }
 }
 
-/// The part of a tool's own file for the rules of one project (UX-SKILL-36):
+/// The part of a tool's own file for the rules of one project (UX-SKILL-38):
 /// each Space's own rules, and the folder mappings that pick a Space. A Space
 /// shared with other people, or whose sharing could not be read, is left out.
 /// The count is the rule lines the part writes.

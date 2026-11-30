@@ -8051,7 +8051,7 @@ async fn ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgo
     );
 }
 
-// ── UX-SKILL-36: a Space's rules reach the tools' own rule files ───────
+// ── UX-SKILL-38: a Space's rules reach the tools' own rule files ───────
 
 const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
 const SPACE_HEADING: &str = "## Rules for one project";
@@ -8082,7 +8082,7 @@ async fn scratch_with_space_rule() -> (Scratch, PathBuf, String) {
 }
 
 #[tokio::test]
-async fn ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_repository() {
+async fn ux_skill_38_a_space_rule_reaches_codex_home_file_scoped_to_its_repository() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8099,7 +8099,7 @@ async fn ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_reposito
 }
 
 #[tokio::test]
-async fn ux_skill_36_a_home_with_no_tool_folder_gets_nothing() {
+async fn ux_skill_38_a_home_with_no_tool_folder_gets_nothing() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8111,7 +8111,7 @@ async fn ux_skill_36_a_home_with_no_tool_folder_gets_nothing() {
 }
 
 #[tokio::test]
-async fn ux_skill_36_a_team_shared_space_stays_out_of_home_files() {
+async fn ux_skill_38_a_team_shared_space_stays_out_of_home_files() {
     use wenlan_core::shared_space::{self, Scope};
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -8137,7 +8137,7 @@ async fn ux_skill_36_a_team_shared_space_stays_out_of_home_files() {
 }
 
 #[tokio::test]
-async fn ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does() {
+async fn ux_skill_38_mapped_folders_pick_the_project_like_wenlan_does() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8171,7 +8171,7 @@ async fn ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does() {
 }
 
 #[tokio::test]
-async fn ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules() {
+async fn ux_skill_38_a_tool_limit_drops_the_space_part_before_every_space_rules() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8202,7 +8202,7 @@ async fn ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules(
 }
 
 #[tokio::test]
-async fn ux_skill_36_removing_the_rule_takes_it_out_of_the_file() {
+async fn ux_skill_38_removing_the_rule_takes_it_out_of_the_file() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8221,7 +8221,7 @@ async fn ux_skill_36_removing_the_rule_takes_it_out_of_the_file() {
 }
 
 #[tokio::test]
-async fn ux_skill_36_delivery_counts_space_rules() {
+async fn ux_skill_38_delivery_counts_space_rules() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8245,13 +8245,13 @@ async fn ux_skill_36_delivery_counts_space_rules() {
     assert_eq!((codex.rule_count, codex.space_rule_count), (0, 1));
 }
 
-/// UX-SKILL-36: every writer of a tool file builds it from
+/// UX-SKILL-38: every writer of a tool file builds it from
 /// `general_tool_rules` (the page sync, the two-minute rules watch, a
 /// person's Sync, Review and Share), so each one carries the part of rules
 /// for one project, before the move and after it. Real review finding: with
 /// rules in Wenlan the watch rewrote the file without it within minutes.
 #[tokio::test]
-async fn ux_skill_36_every_tool_file_writer_gets_the_space_part() {
+async fn ux_skill_38_every_tool_file_writer_gets_the_space_part() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()

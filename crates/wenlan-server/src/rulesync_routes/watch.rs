@@ -542,10 +542,10 @@ mod tests {
         assert_eq!(files(&f.setup.home), before);
     }
 
-    /// UX-SKILL-36: the rules watch and a person's Sync after it keep the
+    /// UX-SKILL-38: the rules watch and a person's Sync after it keep the
     /// part of rules for one project in the home file, once.
     #[test]
-    fn ux_skill_36_watch_round_and_sync_keep_the_space_part() {
+    fn ux_skill_38_watch_round_and_sync_keep_the_space_part() {
         const RULE: &str = "Run the release checklist before tagging a version.";
         let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
             "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
@@ -584,10 +584,10 @@ mod tests {
         );
     }
 
-    /// UX-SKILL-36, second review: Adopt syncs in the same request, so a
+    /// UX-SKILL-38, second review: Adopt syncs in the same request, so a
     /// tool file it writes already carries the part of rules for one project.
     #[test]
-    fn ux_skill_36_adopt_leaves_the_space_rule_in_the_file() {
+    fn ux_skill_38_adopt_leaves_the_space_rule_in_the_file() {
         const RULE: &str = "Run the release checklist before tagging a version.";
         let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
             "## Rules for one project\n\nProject Origin:\n- {RULE}\n"

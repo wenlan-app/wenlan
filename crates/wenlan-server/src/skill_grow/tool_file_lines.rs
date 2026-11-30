@@ -1,6 +1,6 @@
 //! What Wenlan itself writes into a tool's own rule file, besides the rules
 //! the person keeps in shared rules: the general tool rules until the page
-//! rules move, and the part of rules for one project (UX-SKILL-36) always.
+//! rules move, and the part of rules for one project (UX-SKILL-38) always.
 //!
 //! Every writer of a tool file and every plan or signature over one takes a
 //! [`ToolFileLines`]. Its lines are private and only built here from the
@@ -113,7 +113,7 @@ impl Deref for ToolFileLines {
     }
 }
 
-/// Second review of UX-SKILL-36: every writer once took a plain list, and
+/// Second review of UX-SKILL-38: every writer once took a plain list, and
 /// three passed an empty one, which dropped the part of rules for one
 /// project. Writers now take [`ToolFileLines`]; this keeps a plain empty
 /// list from coming back at a call that builds a tool file's text.
@@ -153,7 +153,7 @@ mod drift_guard {
     }
 
     #[test]
-    fn ux_skill_36_no_writer_gets_a_plain_empty_list() {
+    fn ux_skill_38_no_writer_gets_a_plain_empty_list() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         sources(&root, &mut files);
@@ -196,7 +196,7 @@ mod drift_guard {
     /// have been checked: a preview or a comparison of the person's own text.
     /// A new use is a new write site to review, then add here.
     #[test]
-    fn ux_skill_36_empty_lines_only_at_checked_sites() {
+    fn ux_skill_38_empty_lines_only_at_checked_sites() {
         const ALLOWED: &[(&str, &str, usize)] = &[
             ("rulesync_routes.rs", "nothing_generated()", 3),
             ("rulesync_routes.rs", "AUTHORED_ONLY", 4),

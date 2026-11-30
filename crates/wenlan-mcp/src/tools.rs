@@ -9597,7 +9597,7 @@ mod tests {
     /// rules, this project's own first (real run: a Space rule placed after
     /// two general rules was followed in 2 of 4 Codex sessions).
     #[test]
-    fn ux_skill_36_first_line_of_the_instructions_carries_the_project_rules() {
+    fn ux_skill_38_first_line_of_the_instructions_carries_the_project_rules() {
         let mut general = rule_line(&"Never guess; say when you could not find data. ".repeat(4));
         general.general = true;
         let space = rule_line("Run the release checklist before tagging a version.");

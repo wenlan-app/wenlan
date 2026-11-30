@@ -3404,7 +3404,7 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
     );
 }
 
-/// UX-SKILL-36: the part of rules for one project, as the generated entry
+/// UX-SKILL-38: the part of rules for one project, as the generated entry
 /// the page sync hands the writer.
 fn space_part_for_tests() -> String {
     wenlan_core::skill_grow::space_part_entry(
@@ -3414,7 +3414,7 @@ fn space_part_for_tests() -> String {
 }
 
 #[test]
-fn ux_skill_36_rulesync_home_file_keeps_the_space_part_after_the_move() {
+fn ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move() {
     use super::super::tests::CODEX;
     let fixture = adopted_fixture();
     let generated = ["Read the decision log.".to_owned(), space_part_for_tests()];
@@ -3457,7 +3457,7 @@ fn ux_skill_36_rulesync_home_file_keeps_the_space_part_after_the_move() {
 }
 
 #[test]
-fn ux_skill_36_an_edit_inside_the_space_part_is_refused_not_lost() {
+fn ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost() {
     use super::super::tests::CODEX;
     let fixture = adopted_fixture();
     let generated = [space_part_for_tests()];
@@ -3477,13 +3477,13 @@ fn ux_skill_36_an_edit_inside_the_space_part_is_refused_not_lost() {
     assert!(!report.proposals.is_empty(), "{report:?}");
 }
 
-/// UX-SKILL-36, second review: after the move, with a Space rule present, a
+/// UX-SKILL-38, second review: after the move, with a Space rule present, a
 /// tool's plan is signed over the same lines the apply reads, so the person
 /// can apply it, and both a plan and the person's own confirm leave the part
 /// of rules for one project in the tool's file. Real review finding: tool
 /// plans were built with no lines and every one was refused as changed.
 #[test]
-fn ux_skill_36_after_the_move_plans_and_confirms_keep_the_space_part() {
+fn ux_skill_38_after_the_move_plans_and_confirms_keep_the_space_part() {
     use super::super::tests::CODEX;
     const SPACE_RULE: &str = "Run the release checklist before tagging a version.";
     let fixture = adopted_fixture();

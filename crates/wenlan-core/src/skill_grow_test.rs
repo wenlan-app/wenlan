@@ -1594,7 +1594,7 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
 }
 
 #[test]
-fn ux_skill_36_space_part_is_plain_text() {
+fn ux_skill_38_space_part_is_plain_text() {
     let spaces = [ScopedSpaceRules {
         space: "Ori@gin <!-- x -->".into(),
         rules: vec![
@@ -1649,13 +1649,13 @@ fn space_rules(space: &str, count: usize) -> ScopedSpaceRules {
     }
 }
 
-/// UX-SKILL-36: the part says how a project is picked the way Wenlan picks
+/// UX-SKILL-38: the part says how a project is picked the way Wenlan picks
 /// it: a mapped folder first (the longest one), the repository's name only
 /// when no mapped folder holds the working folder. So a folder mapped to one
 /// project inside another's, or a repository named like another project in a
 /// mapped folder, never makes two groups hold.
 #[test]
-fn ux_skill_36_the_folder_condition_follows_wenlans_own_pick() {
+fn ux_skill_38_the_folder_condition_follows_wenlans_own_pick() {
     let spaces = [space_rules("Outer", 1), space_rules("Inner", 1)];
     let mapped = [
         (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
@@ -1693,11 +1693,11 @@ fn ux_skill_36_the_folder_condition_follows_wenlans_own_pick() {
     );
 }
 
-/// UX-SKILL-36: a folder mapped to no project inside a mapped project's
+/// UX-SKILL-38: a folder mapped to no project inside a mapped project's
 /// folder is named as no project, so the tool goes on to the repository's
 /// name there, as Wenlan does, instead of following the outer project.
 #[test]
-fn ux_skill_36_a_folder_mapped_to_no_project_is_named() {
+fn ux_skill_38_a_folder_mapped_to_no_project_is_named() {
     let spaces = [space_rules("Outer", 1)];
     let mapped = [
         (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
@@ -1714,10 +1714,10 @@ fn ux_skill_36_a_folder_mapped_to_no_project_is_named() {
     );
 }
 
-/// UX-SKILL-36: rules over a cap are counted with where to find them, and
+/// UX-SKILL-38: rules over a cap are counted with where to find them, and
 /// only written rules are bullets (what the delivery row counts).
 #[test]
-fn ux_skill_36_rules_over_the_caps_are_counted_not_dropped() {
+fn ux_skill_38_rules_over_the_caps_are_counted_not_dropped() {
     let one = space_rules("Big", SPACE_RULES_MAX + 5);
     let section = space_rules_section(&[one], &[]).unwrap();
     assert_eq!(
@@ -1746,10 +1746,10 @@ fn ux_skill_36_rules_over_the_caps_are_counted_not_dropped() {
     );
 }
 
-/// UX-SKILL-36, second review: the delivery list counts the rules for one
+/// UX-SKILL-38, second review: the delivery list counts the rules for one
 /// project that a file holds as written, stopping at the next heading.
 #[test]
-fn ux_skill_36_space_rules_are_counted_from_the_file() {
+fn ux_skill_38_space_rules_are_counted_from_the_file() {
     let text = "# My rules\n\n- Own rule.\n\n## Rules for one project\n\nKept by Wenlan.\n\
                 Project Origin:\n- One.\n- Two.\nProject Docs:\n- Three.\n\n## Later\n- Not this.\n";
     assert_eq!(space_rules_written(text), 3);

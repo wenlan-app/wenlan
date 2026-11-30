@@ -2363,7 +2363,7 @@ and wait for evidence that people need them.
   `skills are read only through a whole-library write grant` (relay), and the
   daemon tests named `held_skill*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
-- **UX-SKILL-36** `shipped` A Space's own rules (rules only) reach a tool that
+- **UX-SKILL-38** `shipped` A Space's own rules (rules only) reach a tool that
   never asks Wenlan. The first line of Wenlan's connection instructions names
   the rules, this project's own first, because some tools keep only that line.
   They also reach each AI tool's own always-read file of UX-SKILL-8, in
@@ -2381,21 +2381,21 @@ and wait for evidence that people need them.
   the instructions likewise leaves out a rule that does not fit and counts it.
   When a tool's limit is too small, this part is left out first. Wenlan's
   delivery list counts the rules actually written (`space_rule_count`).
-  Tests `ux_skill_36_first_line_of_the_instructions_carries_the_project_rules`,
-  `ux_skill_36_a_space_rule_reaches_codex_home_file_scoped_to_its_repository`,
-  `ux_skill_36_a_home_with_no_tool_folder_gets_nothing`,
-  `ux_skill_36_a_team_shared_space_stays_out_of_home_files`,
-  `ux_skill_36_mapped_folders_pick_the_project_like_wenlan_does`,
-  `ux_skill_36_the_folder_condition_follows_wenlans_own_pick`,
-  `ux_skill_36_rules_over_the_caps_are_counted_not_dropped`,
-  `ux_skill_36_every_tool_file_writer_gets_the_space_part`,
-  `ux_skill_36_watch_round_and_sync_keep_the_space_part`,
-  `ux_skill_36_a_tool_limit_drops_the_space_part_before_every_space_rules`,
-  `ux_skill_36_removing_the_rule_takes_it_out_of_the_file`,
-  `ux_skill_36_delivery_counts_space_rules`,
-  `ux_skill_36_rulesync_home_file_keeps_the_space_part_after_the_move`,
-  `ux_skill_36_an_edit_inside_the_space_part_is_refused_not_lost`, and
-  `ux_skill_36_space_part_is_plain_text`.
+  Tests `ux_skill_38_first_line_of_the_instructions_carries_the_project_rules`,
+  `ux_skill_38_a_space_rule_reaches_codex_home_file_scoped_to_its_repository`,
+  `ux_skill_38_a_home_with_no_tool_folder_gets_nothing`,
+  `ux_skill_38_a_team_shared_space_stays_out_of_home_files`,
+  `ux_skill_38_mapped_folders_pick_the_project_like_wenlan_does`,
+  `ux_skill_38_the_folder_condition_follows_wenlans_own_pick`,
+  `ux_skill_38_rules_over_the_caps_are_counted_not_dropped`,
+  `ux_skill_38_every_tool_file_writer_gets_the_space_part`,
+  `ux_skill_38_watch_round_and_sync_keep_the_space_part`,
+  `ux_skill_38_a_tool_limit_drops_the_space_part_before_every_space_rules`,
+  `ux_skill_38_removing_the_rule_takes_it_out_of_the_file`,
+  `ux_skill_38_delivery_counts_space_rules`,
+  `ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move`,
+  `ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost`, and
+  `ux_skill_38_space_part_is_plain_text`.
 
 ## From the terminal
 

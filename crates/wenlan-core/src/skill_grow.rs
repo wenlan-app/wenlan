@@ -1327,7 +1327,7 @@ pub fn tool_rules(lines: &[SkillLine]) -> Vec<String> {
     rules
 }
 
-/// The heading over the rules of one Space, in a tool's own file (UX-SKILL-36).
+/// The heading over the rules of one Space, in a tool's own file (UX-SKILL-38).
 pub const SPACE_RULES_HEADING: &str = "Rules for one project";
 /// Most rules one Space adds to a tool's file, and most all Spaces add.
 const SPACE_RULES_MAX: usize = RULES_MAIN_FILE_MAX;
