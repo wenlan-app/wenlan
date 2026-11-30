@@ -76,12 +76,13 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const listedTools = new Set(review.data ? reviewItems.flatMap((item) => reviewItemTools(item, review.data)) : []);
   const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, staleTime: 30_000, retry: false });
   const connected = new Set((delivery.data ?? []).filter((tool) => tool.connected).map((tool) => tool.id));
-  const tools = delivery.isSuccess
-    ? (status.tools ?? []).filter((tool) => connected.has(tool.id))
-    : (status.tools ?? []);
   // A tool that keeps its own version of its rule file is left alone on purpose
-  // (UX-SKILL-37): its row says so, but it needs no attention and no sync.
+  // (UX-SKILL-37): its row says so, but it needs no attention and no sync. Wenlan
+  // no longer delivers to it, so it stays listed even though delivery leaves it out.
   const ownVersion = new Set((status.tools ?? []).filter((tool) => tool.reason_code === "rule_file_own_version").map((tool) => tool.id));
+  const tools = delivery.isSuccess
+    ? (status.tools ?? []).filter((tool) => connected.has(tool.id) || ownVersion.has(tool.id))
+    : (status.tools ?? []);
   const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && !ownVersion.has(tool.id) && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state)).map((tool) => tool.id));
   // A tool with a change waiting counts as needing review, as its chip shows.
   const waiting = new Set(Object.values(status.review_tools ?? {}).map((tool) => tool.id));
@@ -89,7 +90,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const needsAttention = (tool: (typeof tools)[number]) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id);
   const attention = tools.filter(needsAttention);
   const problems = tools.filter((tool) => needsAttention(tool) || ownVersion.has(tool.id));
-  const managed = tools.filter((tool) => tool.state !== "not_managed");
+  const managed = tools.filter((tool) => tool.state !== "not_managed" && !ownVersion.has(tool.id));
   const lastCheck = status.last_checked_at ? new Date(status.last_checked_at * 1000) : null;
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
   const syncNeeded = status.adopted && (!status.in_sync || problems.some((tool) => deliveryProblems.has(tool.id)));

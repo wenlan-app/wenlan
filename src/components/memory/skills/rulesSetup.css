@@ -102,6 +102,17 @@
 .rules-setup-settings button,
 .confirm-dialog:has(.confirm-dialog-details) .confirm-dialog-actions button { white-space: nowrap; }
 
+/* A long answer ("Keep Codex's own version · Wenlan stops updating this file")
+   wraps inside the card on a phone instead of pushing the page past the screen. */
+.rules-setup-actions button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  text-align: start;
+}
+
 .rules-setup-source {
   display: flex;
   flex-wrap: wrap;

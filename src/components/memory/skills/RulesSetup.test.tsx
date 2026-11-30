@@ -279,9 +279,8 @@ it.each([
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ] };
-    // Its file no longer reads as Wenlan would write it: still no problem.
+    // Wenlan no longer delivers to it, so delivery leaves it out: its row stays.
     if (command === "get_rules_delivery") return { tools: [
-      { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "out_of_date", rule_count: 1 },
       { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
     ] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
@@ -293,8 +292,8 @@ it.each([
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
-  // Left alone on purpose: nothing needs attention and no sync is due.
-  expect(screen.getByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
+  // Left alone on purpose: only Codex gets the rules, nothing needs attention, no sync is due.
+  expect(screen.getByText(i18n.t("rulesSetup.line.usedBy", { count: 1 }))).toBeInTheDocument();
   expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeNull();
   expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
   await userEvent.click(within(shown).getByRole("button", { name: again }));
