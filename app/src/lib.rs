@@ -1742,6 +1742,7 @@ pub fn run() {
             search::rules_setup_skill_updates,
             search::rules_setup_review_list,
             search::rules_setup_personal_overview,
+            search::rules_setup_held_skills,
             search::rules_setup_apply_personal_plan,
             search::rules_setup_decline_page_merge,
             search::rules_setup_skill_review,

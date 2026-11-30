@@ -3,6 +3,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
+import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
 
 const STATUS = ["rules-setup-status"] as const;
 const REVIEW = ["rules-setup-review"] as const;
@@ -55,6 +56,9 @@ export async function refreshRulesSetup(client: QueryClient, refreshSkills = fal
     client.invalidateQueries({ queryKey: REVIEW }),
     client.invalidateQueries({ queryKey: RULES_DELIVERY_QUERY_KEY }),
     client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY }),
+    // Adopting, restoring or reviewing a saved skill changes what Wenlan holds.
+    client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
+    client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
     ...(refreshSkills ? [client.invalidateQueries({ queryKey: SKILL_UPDATES })] : []),
   ]);
 }

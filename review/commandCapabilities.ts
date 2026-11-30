@@ -51,6 +51,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "skills_preview",
     "skills_install",
     "skills_installed",
+    "rules_setup_held_skills",
     "skills_refresh",
     "skills_scan_local",
     "skills_import_local",
