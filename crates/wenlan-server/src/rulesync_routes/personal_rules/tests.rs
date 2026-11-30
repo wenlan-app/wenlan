@@ -3412,6 +3412,54 @@ fn ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load() {
     assert_eq!(claude_bytes(&fixture), bytes);
 }
 
+/// The shape a real setup holds: Claude's file loads the shared rules with
+/// an `@` line and adds its own section with headings, and the shared rules
+/// changed after the 0.22.10 Keep was saved. The Keep still carries over.
+#[test]
+fn ux_skill_37_a_0_22_10_keep_of_an_import_file_with_its_own_section_carries_over() {
+    use super::super::tests::{CLAUDE, CODEX};
+    const OWN: &str = "@~/.agents/AGENTS.md\n\n# Claude notes\n\n- Prefer short replies.\n- Read the plan first.\n\n## Tools\n\n- Use the built-in search.\n";
+    let fixture = adopted_fixture();
+    fixture.write(CLAUDE, OWN);
+    let bytes = claude_bytes(&fixture);
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let base = manifest.master.authored_rule_text(CLAUDE_RULES);
+    manifest.master.overrides.insert(
+        CLAUDE_RULES.into(),
+        LocalText {
+            base,
+            edited: OWN.into(),
+        },
+    );
+    // A shared line arrived after the Keep was saved.
+    manifest.master.shared.push_str("Added after the keep.\n");
+    manifest.scope_reviews.clear();
+    manifest.scope_review_heads.clear();
+    let delivery = manifest.delivered.get_mut(Path::new(CLAUDE)).unwrap();
+    let mut seen = delivery.delivered.clone();
+    if let Snapshot::File { bytes: seen, .. } = &mut seen {
+        *seen = bytes.clone();
+    }
+    delivery.observe(seen);
+    fixture.setup.save(&manifest).unwrap();
+
+    let loaded = fixture.setup.load().unwrap().unwrap();
+    assert!(
+        loaded.master.overrides.is_empty(),
+        "{:?}",
+        loaded.master.overrides
+    );
+    assert!(loaded.master.kept_own_rule_files.contains(CLAUDE_RULES));
+    assert_eq!(
+        claude_row(&fixture).reason_code,
+        Some(wenlan_types::rulesync::RulesSetupCode::RuleFileOwnVersion)
+    );
+    let plan = add_shared_line(&fixture, "Run the tests first.");
+    apply(&fixture, &plan).unwrap();
+    assert!(fixture.text(CODEX).contains("Run the tests first."));
+    assert_eq!(claude_bytes(&fixture), bytes);
+}
+
 #[test]
 fn ux_skill_37_a_kept_override_that_folds_stays_for_its_review() {
     let fixture = adopted_fixture();
@@ -3437,18 +3485,43 @@ fn ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed() {
     keep_claude_version(&fixture, IMPORT_FILE);
     let plan = fixture
         .setup
-        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .preview_adoption_of(
+            Some(CLAUDE_RULES),
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
         .unwrap();
+    assert_eq!(plan.files.len(), 1, "only Claude's rule file: {plan:?}");
+    assert!(
+        plan.skills.is_empty() && plan.settings.is_none(),
+        "{plan:?}"
+    );
     let change = plan
         .files
         .iter()
         .find(|file| file.path.ends_with("CLAUDE.md"))
         .unwrap_or_else(|| panic!("Claude's file is in the preview: {plan:?}"));
-    fixture
+    let others = other_files(&fixture);
+    // A full Bring in's token does not apply the one-tool plan.
+    assert!(fixture
         .setup
         .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+        .is_err());
+    fixture
+        .setup
+        .adopt_of(
+            Some(CLAUDE_RULES),
+            &plan.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
         .unwrap();
+    assert_eq!(other_files(&fixture), others, "no other file changed");
     let written = fixture.text(CLAUDE);
+    // The `@` line that loaded the shared rules is not kept next to them
+    // (the same import handling as the first Bring in).
+    assert!(!written.contains("@~/.agents/AGENTS.md"), "{written}");
+    assert_eq!(written.matches("Claude only.").count(), 1, "{written}");
     let mut removed = Vec::new();
     let mut added = Vec::new();
     for line in change.diff.lines() {
@@ -3483,6 +3556,104 @@ fn ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed() {
     let next = add_shared_line(&fixture, "Run the tests first.");
     apply(&fixture, &next).unwrap();
     assert!(fixture.text(CLAUDE).contains("Run the tests first."));
+}
+
+/// Every file under the fake home except Claude's rule file, with its bytes.
+fn other_files(fixture: &Fixture) -> BTreeMap<PathBuf, Vec<u8>> {
+    use super::super::tests::CLAUDE;
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                out.insert(path.strip_prefix(root).unwrap().to_path_buf(), bytes);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(&fixture.setup.home, &fixture.setup.home, &mut out);
+    out.remove(Path::new(CLAUDE));
+    out
+}
+
+#[test]
+fn ux_skill_37_a_kept_tool_is_not_in_a_full_bring_in() {
+    let fixture = adopted_fixture();
+    keep_claude_version(&fixture, IMPORT_FILE);
+    let plan = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|file| file.path.ends_with("CLAUDE.md")),
+        "{plan:?}"
+    );
+    let report = fixture.sync_with("");
+    assert!(
+        !report.message.contains("Additional tools available"),
+        "{}",
+        report.message
+    );
+}
+
+#[test]
+fn ux_skill_37_one_tool_action_needs_a_tool_that_keeps_its_own_version() {
+    let fixture = adopted_fixture();
+    let refused = fixture
+        .setup
+        .preview_adoption_of(
+            Some(CLAUDE_RULES),
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("doesn't keep its own version"),
+        "{refused:#}"
+    );
+}
+
+#[tokio::test]
+async fn ux_skill_37_an_ai_tool_cannot_use_the_shared_rules_again() {
+    use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE};
+    use wenlan_types::rulesync::{UseSharedAgainPreviewRequest, UseSharedAgainRequest};
+    for (name, value) in [
+        (wenlan_types::SESSION_HEADER, "claude-code:synthetic"),
+        ("x-agent-name", "codex"),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(CALLER_HEADER, PERSON_CALLER_VALUE.parse().unwrap());
+        headers.insert(name, value.parse().unwrap());
+        let preview = super::super::use_shared_again_preview(
+            headers.clone(),
+            Json(UseSharedAgainPreviewRequest {
+                home: "/nonexistent".into(),
+                tool: "claude-code".into(),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(&preview, Err(crate::error::ServerError::ValidationError(m)) if m.contains("only the person")),
+            "{name}"
+        );
+        let apply = super::super::use_shared_again(
+            headers,
+            Json(UseSharedAgainRequest {
+                home: "/nonexistent".into(),
+                tool: "claude-code".into(),
+                token: "t".into(),
+            }),
+        )
+        .await;
+        assert!(
+            matches!(&apply, Err(crate::error::ServerError::ValidationError(m)) if m.contains("only the person")),
+            "{name}"
+        );
+    }
 }
 
 #[test]

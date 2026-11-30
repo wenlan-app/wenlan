@@ -319,6 +319,25 @@ pub struct AdoptPreviewRequest {
     pub home: std::path::PathBuf,
 }
 
+/// A tool that keeps its own version of its rule file takes the shared rules
+/// again. Only that tool's rule file changes. A person's action only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseSharedAgainPreviewRequest {
+    pub home: std::path::PathBuf,
+    /// The tool's agent id, for example `claude-code`.
+    pub tool: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseSharedAgainRequest {
+    pub home: std::path::PathBuf,
+    pub tool: String,
+    /// The token of the preview the person saw.
+    pub token: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]

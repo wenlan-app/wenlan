@@ -985,10 +985,39 @@ pub fn additional_targets(
     home: &Path,
     master: &PersonalMaster,
 ) -> Result<Vec<&'static PersonalTarget>> {
-    let candidates = PERSONAL_TARGETS
-        .iter()
-        .filter(|target| !master.delivers_rules(target.id));
+    let candidates = PERSONAL_TARGETS.iter().filter(|target| {
+        !master.delivers_rules(target.id) && !master.kept_own_rule_files.contains(target.id)
+    });
     Ok(installed_targets(home, candidates)?.0)
+}
+
+/// A tool that keeps its own version of its rule file takes the shared rules
+/// again: only that tool's rule file, read through the same import handling
+/// as Bring in. No skills, other tools, personal files or settings.
+pub fn discover_kept_rule_file(
+    home: &Path,
+    master: &PersonalMaster,
+    tool: &str,
+    imported_rule_paths: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    let target = personal_target(tool).context("unknown tool")?;
+    ensure!(
+        master.kept_own_rule_files.contains(target.id),
+        "{} doesn't keep its own version of its rule file.",
+        target.tool.display_name()
+    );
+    let targets = [AdoptionTarget {
+        tool: target.id.into(),
+        rules_path: Some(target.rules.destination.into()),
+        skills_path: None,
+    }];
+    let mut adoption =
+        rulesync_adopt::discover_with_shared(home, &targets, &master.shared, imported_rule_paths)?;
+    adoption.skills.clear();
+    adoption.skipped.clear();
+    check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
+    delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
+    Ok(adoption)
 }
 
 pub fn discover_additional_adoption(

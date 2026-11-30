@@ -81,6 +81,11 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/rules/setup/status", get(status))
         .route("/api/rules/setup/adopt", post(adopt))
         .route("/api/rules/setup/adopt/preview", post(adopt_preview))
+        .route(
+            "/api/rules/setup/use-shared-again/preview",
+            post(use_shared_again_preview),
+        )
+        .route("/api/rules/setup/use-shared-again", post(use_shared_again))
         .route("/api/rules/setup/share", post(share_items))
         .route("/api/rules/setup/share/preview", post(share_preview))
         .route("/api/rules/setup/restore", post(restore))
@@ -238,6 +243,45 @@ async fn adopt_preview(
         ));
     }
     tokio::task::spawn_blocking(move || Setup::system_ready()?.preview_adoption(&request.home))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json)
+        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+/// Only a person, never an AI tool, puts the shared rules back into a tool
+/// that keeps its own version.
+async fn use_shared_again_preview(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::rulesync::UseSharedAgainPreviewRequest>,
+) -> Result<Json<AdoptionPlan>, ServerError> {
+    require_local_person(&headers)?;
+    if !wenlan_core::rulesync_personal::enabled() {
+        return Err(ServerError::ValidationError(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
+    }
+    tokio::task::spawn_blocking(move || {
+        Setup::system_ready()?.preview_use_shared_again(&request.home, &request.tool)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+async fn use_shared_again(
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::rulesync::UseSharedAgainRequest>,
+) -> Result<Json<RulesSyncReport>, ServerError> {
+    require_local_person(&headers)?;
+    if !wenlan_core::rulesync_personal::enabled() {
+        return Err(ServerError::ValidationError(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
+    }
+    let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
+    tokio::task::spawn_blocking(move || Setup::system_ready()?.use_shared_again(&request))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
@@ -853,6 +897,20 @@ pub(crate) fn tool_for_path(path: &Path) -> Option<&'static PersonalTarget> {
 
 fn adoption_with_settings_token(adoption: &str, settings: &str) -> Result<String> {
     fingerprint(&(adoption, settings))
+}
+
+/// The personal tool id for an agent id (`claude-code`) or a tool id.
+fn kept_tool_id(name: &str) -> Result<&'static str> {
+    PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == name || target.id == name)
+        .map(|target| target.id)
+        .with_context(|| format!("{name} is not a tool Wenlan sets up"))
+}
+
+/// A one-tool plan's token never passes for a full Bring in, or the reverse.
+fn one_tool_token(adoption: &str, tool: &str) -> Result<String> {
+    fingerprint(&("one tool", adoption, tool))
 }
 
 fn agent_for_target(target: &str) -> &str {
@@ -2155,7 +2213,56 @@ impl Setup {
         )
     }
 
+    fn preview_use_shared_again(&self, expected_home: &Path, agent: &str) -> Result<AdoptionPlan> {
+        self.check_adoption_home(expected_home)?;
+        let tool = kept_tool_id(agent)?;
+        let _lock = self.lock()?;
+        let session = RenderSession::new(&self.binary);
+        self.preview_adoption_of(
+            Some(tool),
+            |target, source| self.render_rule(&session, target, source),
+            |renderer, skills| self.render_skills(&session, renderer, skills),
+        )
+    }
+
+    fn use_shared_again(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainRequest,
+    ) -> Result<RulesSyncReport> {
+        self.check_adoption_home(&request.home)?;
+        let tool = kept_tool_id(&request.tool)?;
+        let session = RenderSession::new(&self.binary);
+        self.adopt_of(
+            Some(tool),
+            &request.token,
+            |target, source| self.render_rule(&session, target, source),
+            |renderer, skills| self.render_skills(&session, renderer, skills),
+        )
+    }
+
+    #[cfg(test)]
     fn discover_for_adoption(&self, manifest: Option<&Manifest>) -> Result<Adoption> {
+        self.discover_adoption_of(manifest, None)
+    }
+
+    /// With `only_tool`, discover just that tool's rule file, for a tool that
+    /// keeps its own version and takes the shared rules again.
+    fn discover_adoption_of(
+        &self,
+        manifest: Option<&Manifest>,
+        only_tool: Option<&str>,
+    ) -> Result<Adoption> {
+        if let Some(tool) = only_tool {
+            let manifest = manifest
+                .filter(|manifest| manifest.adopted)
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            return wenlan_core::rulesync_personal::discover_kept_rule_file(
+                &self.home,
+                &manifest.master,
+                tool,
+                &manifest.imported_rule_paths,
+            );
+        }
         let mut adoption = if let Some(manifest) = manifest.filter(|manifest| {
             !manifest.settings_only || !manifest.personal_rule_history.is_empty()
         }) {
@@ -2179,10 +2286,24 @@ impl Setup {
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<AdoptionPlan> {
+        self.preview_adoption_of(None, render_rule, render_skills)
+    }
+
+    fn preview_adoption_of(
+        &self,
+        only_tool: Option<&str>,
+        render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<AdoptionPlan> {
         let manifest = self.adoptable_manifest()?;
-        let mut adoption = self.discover_for_adoption(manifest.as_ref())?;
+        let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
         self.stage_adoption(&mut adoption, render_rule, render_skills)?;
         let mut plan = adoption_plan(&adoption)?;
+        if let Some(tool) = only_tool {
+            plan.token = one_tool_token(&plan.token, tool)?;
+            plan.plan_id = wenlan_core::rulesync_personal::adoption_plan_id(&plan.token);
+            return Ok(plan);
+        }
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
             && manifest.is_some_and(|manifest| manifest.adopted)
@@ -2217,14 +2338,33 @@ impl Setup {
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
+        self.adopt_of(None, token, render_rule, render_skills)
+    }
+
+    fn adopt_of(
+        &self,
+        only_tool: Option<&str>,
+        token: &str,
+        render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let manifest = self.adoptable_manifest()?;
-        let mut adoption = self.discover_for_adoption(manifest.as_ref())?;
+        let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
         let sources = adoption_token(&adoption)?;
         self.stage_adoption(&mut adoption, render_rule, render_skills)?;
         let root = self.home_files()?;
-        let settings = crate::rulesync_settings_routes::plan_local(self, &root)?;
-        if let Some(settings) = &settings {
+        let settings = if only_tool.is_some() {
+            None
+        } else {
+            crate::rulesync_settings_routes::plan_local(self, &root)?
+        };
+        if let Some(tool) = only_tool {
+            ensure!(
+                one_tool_token(&adoption_token(&adoption)?, tool)? == token,
+                "The setup changed since preview. Show the preview again."
+            );
+        } else if let Some(settings) = &settings {
             ensure!(
                 adoption_with_settings_token(
                     &adoption_token(&adoption)?,
@@ -2258,8 +2398,11 @@ impl Setup {
             append_skipped_tools(&mut result, &adoption.skipped_tools);
             result
         } else {
-            verify_adoption_token(&self.discover_for_adoption(manifest.as_ref())?, &sources)
-                .context("the source changed during rendering")?;
+            verify_adoption_token(
+                &self.discover_adoption_of(manifest.as_ref(), only_tool)?,
+                &sources,
+            )
+            .context("the source changed during rendering")?;
             let master = PersonalMaster::new(&adoption);
             self.apply_adoption(&root, adoption, master)?
         };

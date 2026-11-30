@@ -1268,10 +1268,14 @@ fn discover_rules(
                 stack: BTreeSet::new(),
                 remaining: MAX_CLAUDE_IMPORTS,
             };
-            input.body = if saved_shared.is_none() && claude {
-                imports.expand(&file.node.path, &file.text, &mut input.sources, false)?
-            } else {
-                file.text.clone()
+            input.body = match saved_rules {
+                None if claude => {
+                    imports.expand(&file.node.path, &file.text, &mut input.sources, false)?
+                }
+                Some((_, imported)) if claude => {
+                    without_saved_imports(home, &file.node.path, &file.text, imported)?
+                }
+                _ => file.text.clone(),
             };
             if let Some((_, Some(source))) = header {
                 if saved_shared.is_none() {
@@ -1598,6 +1602,40 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
             .then_some((range, import))
         })
         .collect()
+}
+
+/// On a setup adopted earlier, an `@` line that loads a file the first
+/// adoption read the shared rules from stands for those rules, as it did
+/// then. Drop it, so the shared rules are written once and not also loaded
+/// again through the import. Other `@` lines stay as the tool's own lines.
+fn without_saved_imports(
+    home: &Home,
+    path: &Path,
+    text: &str,
+    imported: &BTreeSet<PathBuf>,
+) -> Result<String> {
+    let mut body = text.to_owned();
+    for (range, import) in claude_imports(text).into_iter().rev() {
+        let file = import_path(path, import);
+        let Ok(relative) = home.relative_target(&file) else {
+            continue;
+        };
+        let resolved = home
+            .resolve_checked(relative, ensure_rule_source)
+            .ok()
+            .flatten()
+            .map(|node| node.path);
+        if imported.contains(relative) || resolved.is_some_and(|path| imported.contains(&path)) {
+            let rest = &text[range.end..];
+            let ending = if rest.starts_with("\r\n") {
+                2
+            } else {
+                usize::from(rest.starts_with('\n'))
+            };
+            body.replace_range(range.start..range.end + ending, "");
+        }
+    }
+    Ok(body)
 }
 
 fn looks_like_import_path(import: &str) -> bool {
