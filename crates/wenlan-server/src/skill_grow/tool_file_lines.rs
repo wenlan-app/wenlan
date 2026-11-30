@@ -200,7 +200,7 @@ mod drift_guard {
         const ALLOWED: &[(&str, &str, usize)] = &[
             ("rulesync_routes.rs", "nothing_generated()", 4),
             ("rulesync_routes.rs", "AUTHORED_ONLY", 5),
-            ("personal_rules.rs", "AUTHORED_ONLY", 2),
+            ("personal_rules.rs", "AUTHORED_ONLY", 3),
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
             ("web_suggestions.rs", "nothing_generated()", 1),
         ];

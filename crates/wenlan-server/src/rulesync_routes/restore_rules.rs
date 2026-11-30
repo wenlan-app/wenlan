@@ -358,14 +358,20 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
 }
 
 /// A rule file a tool kept as its own version goes back to its original,
-/// like every other file Wenlan wrote: restore undoes Wenlan. The lines the
-/// person added there stay, after the original; Wenlan's lines (the shared
-/// rules and the parts it generates) leave with the rest of Wenlan.
+/// like every other file Wenlan wrote: restore undoes Wenlan. Every line the
+/// person wrote stays where it was, with its blank lines, code fences and
+/// line endings. Only text Wenlan can show it wrote leaves: its marked block
+/// and, outside code fences, lines matching what it last delivered there
+/// that are not the person's (the shared rules and the parts it generates).
+/// A heading of those stays when a line the person wrote sits under it. An
+/// original line Wenlan moved or removed goes back in its place; one the
+/// person removed or edited after Wenlan delivered it stays as they left it.
 pub(super) fn restored_kept_rule(
     manifest: &Manifest,
     path: &Path,
     seen: &Snapshot,
 ) -> Result<Snapshot> {
+    use wenlan_core::skill_grow::{TOOL_RULES_END, TOOL_RULES_START};
     let original = &manifest.backup[path];
     if seen == original {
         return Ok(original.clone());
@@ -375,32 +381,159 @@ pub(super) fn restored_kept_rule(
         Snapshot::Symlink { .. } => "",
         snapshot => text(snapshot)?,
     };
-    let wenlan: BTreeSet<&str> = manifest
-        .master
-        .shared
+    let before: Vec<&str> = original_text.split_inclusive('\n').collect();
+    let after: Vec<&str> = current.split_inclusive('\n').collect();
+    let changes = edit_ranges(original_text, current)?;
+    let blank = |line: &str| line.trim().is_empty();
+    let counts = |text: &str| {
+        let mut counts = BTreeMap::<String, usize>::new();
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            *counts.entry(line.to_owned()).or_default() += 1;
+        }
+        counts
+    };
+    let kept = manifest.kept_rule_text.get(path);
+    // Lines Wenlan wrote here, each matched at most as often as it wrote it.
+    let mut wenlan = counts(kept.map_or("", |kept| kept.wenlan.as_str()));
+    for (line, count) in counts(&manifest.master.shared) {
+        let entry = wenlan.entry(line).or_default();
+        *entry = (*entry).max(count);
+    }
+    let delivered: BTreeSet<&str> = kept
+        .map_or("", |kept| kept.delivered.as_str())
         .lines()
-        .chain(original_text.lines())
         .map(str::trim)
         .collect();
-    let own: Vec<&str> = without_generated_sections(current)
-        .into_iter()
-        .filter(|line| !line.trim().is_empty() && !wenlan.contains(line.trim()))
+    let added_lines: BTreeSet<&str> = changes
+        .iter()
+        .flat_map(|(_, new)| after[new.clone()].iter().map(|line| line.trim()))
         .collect();
-    if own.is_empty() {
+    // An original line missing from its place comes back unless the person
+    // removed it: Wenlan delivered it and it is nowhere in the file now. A
+    // copy of it elsewhere is the same line moved, so the copy goes.
+    let mut returns = vec![false; before.len()];
+    let mut moved = BTreeMap::<String, usize>::new();
+    for (removed, _) in &changes {
+        for at in removed.clone() {
+            let line = before[at].trim();
+            if blank(line) {
+                continue;
+            }
+            if added_lines.contains(line) {
+                *moved.entry(line.to_owned()).or_default() += 1;
+                returns[at] = true;
+            } else {
+                returns[at] = !delivered.contains(line);
+            }
+        }
+    }
+    let take = |counts: &mut BTreeMap<String, usize>, line: &str| {
+        counts.get_mut(line).is_some_and(|count| {
+            let found = *count > 0;
+            *count = count.saturating_sub(1);
+            found
+        })
+    };
+    let fence_marker = |line: &str| ["```", "~~~"].into_iter().find(|m| line.starts_with(m));
+    let mut added = vec![false; after.len()];
+    for (_, new) in &changes {
+        for at in new.clone() {
+            added[at] = true;
+        }
+    }
+    // Which current lines are the person's: all but Wenlan's marked block and
+    // its lines outside code fences.
+    let mut keep = vec![true; after.len()];
+    let mut heading = vec![None; after.len()];
+    let (mut fence, mut block) = (None::<&str>, false);
+    for (at, line) in after.iter().enumerate() {
+        let trimmed = line.trim();
+        if fence.is_none() && (block || trimmed == TOOL_RULES_START) {
+            keep[at] = false;
+            block = trimmed != TOOL_RULES_END;
+            continue;
+        }
+        if let Some(open) = fence {
+            if fence_marker(trimmed) == Some(open)
+                && trimmed.trim_start_matches(open).trim().is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = fence_marker(trimmed) {
+            fence = Some(open);
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            heading[at] = Some(trimmed.len() - trimmed.trim_start_matches('#').len());
+        }
+        if added[at] {
+            keep[at] = !blank(line) && !take(&mut moved, trimmed) && !take(&mut wenlan, trimmed);
+        }
+    }
+    // A Wenlan heading stays when a line the person added sits right under
+    // it, before the next heading or an unchanged line.
+    for at in 0..after.len() {
+        if heading[at].is_some() && !keep[at] {
+            keep[at] = (at + 1..after.len())
+                .take_while(|next| added[*next] && heading[*next].is_none())
+                .any(|next| keep[next] && !blank(after[next]));
+        }
+    }
+    let ends_blank = |text: &str| {
+        let body = text.strip_suffix('\n').unwrap_or(text);
+        body.rsplit('\n')
+            .next()
+            .is_none_or(|line| line.trim().is_empty())
+    };
+    let push = |restored: &mut String, line: &str| {
+        if !restored.is_empty() && !restored.ends_with('\n') {
+            if line.ends_with("\r\n") {
+                restored.push('\r');
+            }
+            restored.push('\n');
+        }
+        restored.push_str(line);
+    };
+    let mut restored = String::new();
+    let (mut old_at, mut new_at) = (0, 0);
+    for (removed, new) in &changes {
+        // Unchanged lines keep the bytes they have now.
+        for line in &after[new_at..new.start] {
+            push(&mut restored, line);
+        }
+        for at in removed.clone() {
+            if returns[at] || (blank(before[at]) && !ends_blank(&restored)) {
+                push(&mut restored, before[at]);
+            }
+        }
+        (old_at, new_at) = (removed.end, new.end);
+        let mut own = new.clone().filter(|at| keep[*at] && !blank(after[*at]));
+        let Some(first) = own.next() else {
+            continue;
+        };
+        let last = own.next_back().unwrap_or(first);
+        if first > new.start && blank(after[first - 1]) && !ends_blank(&restored) {
+            push(&mut restored, after[first - 1]);
+        }
+        for at in first..=last {
+            if keep[at] || (blank(after[at]) && !ends_blank(&restored)) {
+                push(&mut restored, after[at]);
+            }
+        }
+    }
+    debug_assert_eq!(before.len() - old_at, after.len() - new_at);
+    for line in &after[new_at..] {
+        push(&mut restored, line);
+    }
+    if lines_match(&restored, original_text) {
         return Ok(original.clone());
     }
     ensure!(
         !matches!(original, Snapshot::Symlink { .. }),
         "Restoring the original link would remove rules added to this file."
     );
-    let mut restored = original_text.to_owned();
-    if !restored.is_empty() && !restored.ends_with('\n') {
-        restored.push('\n');
-    }
-    for line in own {
-        restored.push_str(line);
-        restored.push('\n');
-    }
     let mode_from = if *original == Snapshot::Absent {
         seen
     } else {
@@ -414,44 +547,9 @@ pub(super) fn restored_kept_rule(
     Ok(restored)
 }
 
-/// The lines of `text` outside the parts Wenlan generates: its marked block,
-/// and the sections under the headings it writes.
-fn without_generated_sections(text: &str) -> Vec<&str> {
-    use wenlan_core::skill_grow::{
-        HOW_I_WORK_HEADING, TOOL_RULES_END, TOOL_RULES_HEADING, TOOL_RULES_START,
-    };
-    let generated_heading = |title: &str| {
-        title == TOOL_RULES_HEADING
-            || title == "Read when needed"
-            || title == HOW_I_WORK_HEADING
-            || title.starts_with(&format!("{HOW_I_WORK_HEADING} —"))
-    };
-    let mut kept = Vec::new();
-    let (mut in_block, mut in_section) = (false, false);
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed == TOOL_RULES_START {
-            in_block = true;
-            continue;
-        }
-        if trimmed == TOOL_RULES_END {
-            in_block = false;
-            continue;
-        }
-        if in_block {
-            continue;
-        }
-        if trimmed.starts_with('#') {
-            in_section = generated_heading(trimmed.trim_start_matches('#').trim());
-            if in_section {
-                continue;
-            }
-        }
-        if !in_section {
-            kept.push(line);
-        }
-    }
-    kept
+/// The same lines, whatever their line endings.
+fn lines_match(left: &str, right: &str) -> bool {
+    normalized(left.split_inclusive('\n')) == normalized(right.split_inclusive('\n'))
 }
 
 fn line_key(raw: &str) -> &str {

@@ -343,11 +343,32 @@ pub mod refusal {
         )
     }
 
-    /// The change edits lines the tool's own kept edit changed too. It names
-    /// the tool in the way and the step that clears it.
-    pub fn same_lines_as_tool_edit(tool: &str) -> String {
+    /// The change edits shared lines that a tool's own edit, kept in its
+    /// rule file, also changed, so Wenlan can't place the change there. It
+    /// names every such tool, in a fixed order, and the step that clears it.
+    /// This reaches AI tools as written, so it names the person as the only
+    /// one who can take that step.
+    pub fn same_lines_as_tool_edit(tools: &[&str]) -> String {
+        let mut tools = tools.to_vec();
+        tools.sort_by_key(|name| {
+            TOOLS
+                .iter()
+                .position(|tool| tool.display_name() == *name)
+                .unwrap_or(TOOLS.len())
+        });
+        tools.dedup();
+        let names = match tools.as_slice() {
+            [] => String::new(),
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let (file, them) = if tools.len() == 1 {
+            ("that tool's rule file", "it")
+        } else {
+            ("each of those rule files", "each")
+        };
         format!(
-            "{tool}'s own edit changed the same lines, so this change can't reach {tool}. Answer in {tool} first: put the shared rules back in its rule file, or keep {tool}'s own version. Then propose the change again."
+            "{names}: the person's own edit in {file} changed the same lines this change edits, so the change was not made. Only the person, not an AI tool, can clear this: in {file}, put those lines back as the shared rules have them and answer the card Wenlan shows for {them}. Then the change can be proposed again."
         )
     }
 
@@ -360,11 +381,22 @@ pub mod refusal {
 
     /// Whether `reason` is exactly one of the fixed reasons above.
     pub fn is_fixed(reason: &str) -> bool {
+        // Every set of tools, named in their fixed order.
+        let tool_sets = (1..1usize << TOOLS.len()).map(|set| {
+            TOOLS
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| set & (1 << at) != 0)
+                .map(|(_, tool)| tool.display_name())
+                .collect::<Vec<_>>()
+        });
         reason == SETUP_WRITE_PENDING
+            || tool_sets
+                .into_iter()
+                .any(|names| reason == same_lines_as_tool_edit(&names))
             || TOOLS.iter().any(|tool| {
                 let name = tool.display_name();
                 reason == conflicts_with_open_card(name)
-                    || reason == same_lines_as_tool_edit(name)
                     || reason == tool_keeps_own_version(name, Some(tool.agent_id()))
                     || reason == all_tools_would_empty(name)
             })
@@ -394,7 +426,11 @@ pub mod refusal {
                 assert_eq!(position(*tool), index);
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
-                assert!(is_fixed(&same_lines_as_tool_edit(name)));
+                let same_lines = same_lines_as_tool_edit(&[name]);
+                assert!(is_fixed(&same_lines));
+                // It reaches AI tools too: only the person takes its step.
+                assert!(same_lines.contains("Only the person, not an AI tool"));
+                assert!(same_lines.starts_with(&format!("{name}: ")));
                 let kept = tool_keeps_own_version(name, Some(tool.agent_id()));
                 assert!(is_fixed(&kept));
                 // It reaches AI tools: it must not tell them to do what only
@@ -407,6 +443,14 @@ pub mod refusal {
                 assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
+            // Several tools are all named, in the fixed order.
+            let several = same_lines_as_tool_edit(&["Cursor", "Claude Code", "Codex"]);
+            assert!(
+                several.starts_with("Claude Code, Codex and Cursor: "),
+                "{several}"
+            );
+            assert!(is_fixed(&several));
+            assert!(!is_fixed(&same_lines_as_tool_edit(&["/Users/someone"])));
             assert!(!is_fixed(&tool_keeps_own_version("/Users/someone", None)));
             assert!(tool_keeps_own_version("Codex", None)
                 .contains("`wenlan rules use-shared-again <tool>`"));

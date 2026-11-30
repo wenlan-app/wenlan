@@ -313,20 +313,48 @@ fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
 }
 
 /// Name the tool when a plan's edit clashes with its own edit: the open card
-/// to answer, or the kept edit in the way. Any other failure keeps its own
-/// reason.
+/// to answer, or the kept edit in the way. A kept edit names every tool whose
+/// kept edit clashes, so the person sees all of them at once. Any other
+/// failure keeps its own reason.
 fn open_card_conflict(
     waiting_cards: &BTreeSet<&'static str>,
     target: &str,
     error: &anyhow::Error,
+    clashes: impl Fn(&str) -> bool,
 ) -> Option<anyhow::Error> {
     error.downcast_ref::<wenlan_core::rulesync_personal::RuleTextConflict>()?;
-    let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
-    Some(anyhow::anyhow!(if waiting_cards.contains(target) {
-        refusal::conflicts_with_open_card(tool)
-    } else {
-        refusal::same_lines_as_tool_edit(tool)
-    }))
+    fn name(id: &str) -> &str {
+        personal_target(id).map_or(id, |item| item.tool.display_name())
+    }
+    if waiting_cards.contains(target) {
+        return Some(anyhow::anyhow!(refusal::conflicts_with_open_card(name(
+            target
+        ))));
+    }
+    let mut tools = vec![name(target)];
+    tools.extend(
+        PERSONAL_TARGETS
+            .iter()
+            .filter(|other| {
+                other.id != target && !waiting_cards.contains(other.id) && clashes(other.id)
+            })
+            .map(|other| other.tool.display_name()),
+    );
+    Some(anyhow::anyhow!(refusal::same_lines_as_tool_edit(&tools)))
+}
+
+/// Whether a tool's rule text can't be built from this master because its
+/// kept edit clashes with the shared change.
+fn text_clashes(master: &PersonalMaster, target: &str, generated: &[String], home: &Path) -> bool {
+    master.overrides.contains_key(target)
+        && master
+            .rule_text(target, generated, home)
+            .err()
+            .is_some_and(|error| {
+                error
+                    .downcast_ref::<wenlan_core::rulesync_personal::RuleTextConflict>()
+                    .is_some()
+            })
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {
@@ -524,7 +552,15 @@ impl Setup {
             let after = next_master
                 .rule_text(target, crate::skill_grow::AUTHORED_ONLY, &self.home)
                 .map_err(|error| {
-                    open_card_conflict(&waiting_cards, target, &error).unwrap_or(error)
+                    open_card_conflict(&waiting_cards, target, &error, |other| {
+                        text_clashes(
+                            &next_master,
+                            other,
+                            crate::skill_grow::AUTHORED_ONLY,
+                            &self.home,
+                        )
+                    })
+                    .unwrap_or(error)
                 })?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
@@ -581,7 +617,10 @@ impl Setup {
             let source_text = pointing_master
                 .rule_text(target, delivery_generated, &self.home)
                 .map_err(|error| {
-                    open_card_conflict(&waiting_cards, target, &error).unwrap_or_else(|| {
+                    open_card_conflict(&waiting_cards, target, &error, |other| {
+                        text_clashes(&pointing_master, other, delivery_generated, &self.home)
+                    })
+                    .unwrap_or_else(|| {
                         anyhow::anyhow!(
                             "{target_name}: the rule change conflicts with a local edit."
                         )

@@ -1649,7 +1649,9 @@ fn without_saved_imports(
     Ok(body)
 }
 
-/// Whether a file holds at least half of the shared rules' lines.
+/// Whether a file is mostly the shared rules: it holds at least half of the
+/// shared rules' lines, and at least half of its own rule lines are shared.
+/// A big file that happens to hold a shared line or two is the person's.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
         text.lines()
@@ -1660,7 +1662,8 @@ fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     };
     let shared = lines(shared);
     let held = lines(text);
-    !shared.is_empty() && shared.intersection(&held).count() * 2 >= shared.len()
+    let common = shared.intersection(&held).count();
+    !shared.is_empty() && common * 2 >= shared.len() && common * 2 >= held.len()
 }
 
 fn looks_like_import_path(import: &str) -> bool {
@@ -2235,6 +2238,26 @@ impl SkillTree {
 
 #[cfg(test)]
 mod tests {
+    /// Patch 7 (S2): a file counts as the shared rules only when both sides
+    /// agree. A long file of the person's own notes holding one of the shared
+    /// lines is not, so its `@` line stays.
+    #[test]
+    fn a_big_file_holding_a_shared_line_is_not_the_shared_rules() {
+        let shared = "# Shared\n\n- Use pnpm.\n- Never force-push.\n";
+        let mut style = String::from("# Style\n\n- Use pnpm.\n");
+        for at in 0..200 {
+            style.push_str(&format!("- Style note {at}.\n"));
+        }
+        assert!(!super::holds_most_shared_lines(&style, shared));
+        let one_shared = "# Shared\n\n- Use pnpm.\n";
+        assert!(!super::holds_most_shared_lines(&style, one_shared));
+        // The control: a copy of the shared rules with a line of its own.
+        assert!(super::holds_most_shared_lines(
+            &format!("{shared}- One more.\n"),
+            shared
+        ));
+    }
+
     use super::*;
     use std::fs;
 

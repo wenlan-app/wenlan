@@ -300,16 +300,11 @@ async fn use_shared_again(
         ));
     }
     let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
-    let (generated, has_db) = one_tool_generated(&state).await?;
-    // Sync in the same request, as Bring in does, so the file gets its
-    // generated part now and the preview was the whole change.
+    // The file is written once, with its generated part, as previewed. No
+    // other file is written: this is one tool's action (UX-SKILL-37).
+    let (generated, _) = one_tool_generated(&state).await?;
     tokio::task::spawn_blocking(move || {
-        let setup = Setup::system_ready()?;
-        setup.adopt_then_sync(
-            has_db,
-            || setup.use_shared_again(&request),
-            || setup.sync_for_caller(&generated, SyncCaller::Person),
-        )
+        Setup::system_ready()?.use_shared_again(&request, &generated)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -1907,6 +1902,10 @@ struct Manifest<Content = Vec<u8>> {
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
+    /// For a rule file whose tool keeps its own version: what Wenlan last
+    /// delivered there. The delivery record itself is gone once kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    kept_rule_text: BTreeMap<PathBuf, KeptRuleText>,
     /// Locations we can report without retaining the original text or its hash.
     #[serde(default, skip_serializing_if = "CredentialLocations::is_empty")]
     credentials: CredentialLocations,
@@ -1996,6 +1995,7 @@ impl Manifest {
             delivery_issues: BTreeMap::new(),
             dismissed_skill_updates: BTreeMap::new(),
             kept_share_rules: BTreeSet::new(),
+            kept_rule_text: BTreeMap::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),
         }
@@ -2318,12 +2318,13 @@ impl Setup {
     fn use_shared_again(
         &self,
         request: &wenlan_types::rulesync::UseSharedAgainRequest,
+        generated: &crate::skill_grow::ToolFileLines,
     ) -> Result<RulesSyncReport> {
         self.check_adoption_home(&request.home)?;
         let tool = kept_tool_id(&request.tool)?;
         let session = RenderSession::new(&self.binary);
         self.adopt_of(
-            Some(tool),
+            Some((tool, generated)),
             &request.token,
             |target, source| self.render_rule(&session, target, source),
             |renderer, skills| self.render_skills(&session, renderer, skills),
@@ -2390,35 +2391,21 @@ impl Setup {
         let manifest = self.adoptable_manifest()?;
         let mut adoption =
             self.discover_adoption_of(manifest.as_ref(), only_tool.map(|(tool, _)| tool))?;
-        self.stage_adoption(&mut adoption, render_rule, render_skills)?;
-        let mut plan = adoption_plan(&adoption)?;
+        self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
         if let Some((tool, generated)) = only_tool {
-            // The approval binds the files as written; the plan shows them
-            // as the sync in the same request leaves them.
-            let token = one_tool_token(&plan.token, tool)?;
-            let master = &manifest
+            // The plan shows, and its approval binds, the file exactly as the
+            // apply writes it: generated part included, rendered as a sync
+            // renders it.
+            let manifest = manifest
                 .as_ref()
-                .context("Bring in your setup before using the shared rules again in one tool.")?
-                .master;
-            let path = Path::new(
-                personal_target(tool)
-                    .context("unknown tool")?
-                    .rules
-                    .destination,
-            );
-            if let Some(AdoptionEntry::File(after)) =
-                adoption.files.get_mut(path).map(|file| &mut file.after)
-            {
-                let written = std::str::from_utf8(after)?;
-                *after = master
-                    .with_generated(tool, written, generated, &self.home)
-                    .into_bytes();
-                plan = adoption_plan(&adoption)?;
-            }
-            plan.token = token;
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            self.deliver_one_tool(manifest, &mut adoption, tool, generated, &render_rule)?;
+            let mut plan = adoption_plan(&adoption)?;
+            plan.token = one_tool_token(&plan.token, tool)?;
             plan.plan_id = wenlan_core::rulesync_personal::adoption_plan_id(&plan.token);
             return Ok(plan);
         }
+        let mut plan = adoption_plan(&adoption)?;
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
             && manifest.is_some_and(|manifest| manifest.adopted)
@@ -2458,16 +2445,28 @@ impl Setup {
 
     fn adopt_of(
         &self,
-        only_tool: Option<&str>,
+        only_tool: Option<(&str, &crate::skill_grow::ToolFileLines)>,
         token: &str,
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let manifest = self.adoptable_manifest()?;
+        let (only_tool, one_tool) = (only_tool.map(|(tool, _)| tool), only_tool);
         let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
         let sources = adoption_token(&adoption)?;
-        self.stage_adoption(&mut adoption, render_rule, render_skills)?;
+        self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
+        // The one tool's file as previewed, generated part included. The
+        // token check below refuses it if that changed since the preview.
+        let mut rule_kinds = BTreeMap::new();
+        if let Some((tool, generated)) = one_tool {
+            let manifest = manifest
+                .as_ref()
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            let (path, kind) =
+                self.deliver_one_tool(manifest, &mut adoption, tool, generated, &render_rule)?;
+            rule_kinds.insert(path, kind);
+        }
         let root = self.home_files()?;
         let settings = if only_tool.is_some() {
             None
@@ -2519,7 +2518,7 @@ impl Setup {
             )
             .context("the source changed during rendering")?;
             let master = PersonalMaster::new(&adoption);
-            self.apply_adoption(&root, adoption, master)?
+            self.apply_adoption(&root, adoption, master, rule_kinds)?
         };
         result.kept_in_place = kept_in_place;
         if let Some(settings) = settings.filter(|_| result.blocked.is_empty()) {
@@ -2584,6 +2583,47 @@ impl Setup {
         Ok(report)
     }
 
+    /// Put into the adoption the bytes a sync would write to `tool`'s rule
+    /// file once the adoption is applied: the rule text with its generated
+    /// part, rendered as the sync renders it. Returns the file and the
+    /// delivery record the sync would make, so the next round leaves it.
+    fn deliver_one_tool(
+        &self,
+        manifest: &Manifest,
+        adoption: &mut Adoption,
+        tool: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+        render_rule: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<(PathBuf, Kind)> {
+        let path = PathBuf::from(
+            personal_target(tool)
+                .context("unknown tool")?
+                .rules
+                .destination,
+        );
+        let mut master = manifest.master.clone();
+        extend_personal_master(&mut master, PersonalMaster::new(adoption));
+        let generated = manifest.page_rules.legacy_rules(&master.shared, generated);
+        let held =
+            read_when_needed::plan(&self.home_files()?, manifest, &master, None)?.refused_names();
+        let master = read_when_needed::pointing_to_bodies(&master, &held);
+        let source = master.rule_text(tool, &generated, &self.home)?;
+        let bytes = render_rule(tool, &source)?
+            .remove(&path)
+            .context("rulesync did not render this tool's rule file")?;
+        let Some(AdoptionEntry::File(after)) =
+            adoption.files.get_mut(&path).map(|file| &mut file.after)
+        else {
+            bail!(
+                "Wenlan can't write {} now. Nothing was changed.",
+                path.display()
+            );
+        };
+        *after = bytes;
+        let kind = Kind::rule(&master, tool, &generated, source, &self.home);
+        Ok((path, kind))
+    }
+
     fn stage_adoption(
         &self,
         adoption: &mut Adoption,
@@ -2623,6 +2663,7 @@ impl Setup {
         root: &FileRoot,
         adoption: Adoption,
         master: PersonalMaster,
+        mut rule_kinds: BTreeMap<PathBuf, Kind>,
     ) -> Result<RulesSyncReport> {
         let mut operations = Vec::new();
         let rules: BTreeMap<_, _> = PERSONAL_TARGETS
@@ -2686,6 +2727,10 @@ impl Setup {
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
             let kind = match rules.get(path.as_path()) {
+                // Bytes already rendered with their generated part.
+                Some(_) if rule_kinds.contains_key(&path) => {
+                    rule_kinds.remove(&path).expect("checked")
+                }
                 // The adoption writes the previewed bytes exactly; the sync
                 // that follows it in the same request adds the generated lines.
                 Some(tool) => {
@@ -3575,6 +3620,7 @@ impl Setup {
             manifest.extension_paths.clear();
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             manifest.master.kept_own_rule_files.clear();
+            manifest.kept_rule_text.clear();
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -3674,13 +3720,28 @@ impl Setup {
                     Ok((seen, desired)) if seen == desired && desired == original => {
                         forget_kept_rule_file(manifest, &path);
                     }
-                    Ok((seen, desired)) => operations.push(Pending {
-                        path,
-                        seen,
-                        desired,
-                        kind: None,
-                        allow_link: true,
-                    }),
+                    Ok((seen, desired)) => {
+                        // The same Windows owner check as every other restore.
+                        #[cfg(windows)]
+                        if let Err(reason) =
+                            check_windows_restore(manifest, &path, &seen, &original)
+                        {
+                            block_path(
+                                result,
+                                &path,
+                                Code::RestoreBlocked,
+                                format!("{} could not be restored. {reason}", path.display()),
+                            );
+                            continue;
+                        }
+                        operations.push(Pending {
+                            path,
+                            seen,
+                            desired,
+                            kind: None,
+                            allow_link: true,
+                        })
+                    }
                     Err(error) => block_path(
                         result,
                         &path,
@@ -6647,6 +6708,7 @@ fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
 /// The tool whose rule file is at `path` no longer keeps its own version:
 /// restore put the file back, so the tool is as before Wenlan.
 fn forget_kept_rule_file(manifest: &mut Manifest, path: &Path) {
+    manifest.kept_rule_text.remove(path);
     manifest.master.kept_own_rule_files.retain(|tool| {
         personal_target(tool).is_none_or(|target| Path::new(target.rules.destination) != path)
     });
@@ -7656,6 +7718,9 @@ fn release_kept_versions(manifest: &mut Manifest) {
         manifest.master.unenrolled_overlays.remove(&tool);
         manifest.master.kept_own_rule_files.insert(tool);
         for path in paths {
+            if let Some(text) = manifest.delivered.get(&path).and_then(KeptRuleText::of) {
+                manifest.kept_rule_text.insert(path.clone(), text);
+            }
             manifest.delivered.remove(&path);
             manifest.authored_rules.remove(&path);
             manifest.shared_rule_proposals.remove(&path);
@@ -7665,6 +7730,34 @@ fn release_kept_versions(manifest: &mut Manifest) {
                 .scope_reviews
                 .retain(|_, review| review.path != path);
         }
+    }
+}
+
+/// What Wenlan last delivered to a rule file before its tool kept its own
+/// version, so restore can tell Wenlan's text from the person's.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct KeptRuleText {
+    /// The shared rules before the tool's own layer and the generated text
+    /// after it: Wenlan wrote these, not the person.
+    wenlan: String,
+    /// The whole text delivered, the tool's own layer included.
+    delivered: String,
+}
+
+impl KeptRuleText {
+    fn of(delivery: &Delivery) -> Option<Self> {
+        let Kind::Rule {
+            base,
+            authored_ends: Some([shared, authored]),
+            ..
+        } = &delivery.kind
+        else {
+            return None;
+        };
+        Some(Self {
+            wenlan: format!("{}\n{}", base.get(..*shared)?, base.get(*authored..)?),
+            delivered: base.clone(),
+        })
     }
 }
 
@@ -8284,7 +8377,9 @@ mod tests {
             let adoption = self.setup.discover_for_adoption(existing.as_ref()).unwrap();
             let master = PersonalMaster::new(&adoption);
             let root = self.setup.home_files().unwrap();
-            self.setup.apply_adoption(&root, adoption, master).unwrap()
+            self.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap()
         }
 
         pub(super) fn sync_with(&self, pin_banner: &str) -> RulesSyncReport {
@@ -12781,7 +12876,9 @@ mod tests {
         let master = PersonalMaster::new(&adoption);
         {
             let _lock = f.setup.lock().unwrap();
-            f.setup.apply_adoption(&root, adoption, master).unwrap();
+            f.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap();
         }
         for (path, bytes) in files {
             assert_eq!(f.text(path), bytes);
@@ -16009,7 +16106,9 @@ mod tests {
                 let root = FileRoot::open(home).unwrap();
                 let _lock = f.setup.lock().unwrap();
                 assert!(
-                    f.setup.apply_adoption(&root, adoption, master).is_err(),
+                    f.setup
+                        .apply_adoption(&root, adoption, master, BTreeMap::new())
+                        .is_err(),
                     "adopted a stale referent: {changed}, mode only: {change_mode}"
                 );
                 assert!(fs::symlink_metadata(home.join(CODEX)).unwrap().is_symlink());
@@ -16064,7 +16163,9 @@ mod tests {
             let root = FileRoot::open_home(home).unwrap();
             let _lock = f.setup.lock().unwrap();
             // The last discovery before applying may have seen older spellings.
-            f.setup.apply_adoption(&root, adoption, master).unwrap();
+            f.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap();
         }
         assert_eq!(
             fs::read(skill.join("nested/asset.txt")).unwrap(),
@@ -16615,7 +16716,9 @@ mod tests {
         let master = PersonalMaster::new(&adoption);
         let home = FileRoot::open_home(&setup.home).unwrap();
         let _lock = setup.lock().unwrap();
-        setup.apply_adoption(&home, adoption, master).unwrap();
+        setup
+            .apply_adoption(&home, adoption, master, BTreeMap::new())
+            .unwrap();
         panic!("the injected process exit was not reached");
     }
 
