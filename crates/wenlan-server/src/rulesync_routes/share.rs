@@ -2141,6 +2141,32 @@ mod tests {
             again.tools.iter().all(|tool| tool.hooks.is_empty()),
             "{again:?}"
         );
+
+        // A later change to the shared hook replaces its copy, not adds one.
+        let changed = CLAUDE_SETTINGS.replace("turn-done.sh", "turn-finished.sh");
+        f.write(".claude/settings.json", &changed);
+        let sync = f.sync_with("");
+        let card = sync
+            .proposals
+            .iter()
+            .find(|card| card.diff.contains("turn-finished.sh"))
+            .unwrap_or_else(|| panic!("{sync:?}"));
+        assert!(card.diff.contains("All-tools delivery"), "{card:?}");
+        assert!(f.setup.hook_review(&card.id).unwrap());
+        f.setup
+            .review_using(
+                &PullbackDecision {
+                    id: card.id.clone(),
+                    action: PullbackAction::AllTools,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+            .unwrap();
+        let codex: serde_json::Value = serde_json::from_str(&f.text(".codex/hooks.json")).unwrap();
+        let stops = codex["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stops.len(), 1, "{codex}");
+        assert_eq!(stops[0]["hooks"][0]["command"], "~/bin/turn-finished.sh");
     }
 
     #[test]

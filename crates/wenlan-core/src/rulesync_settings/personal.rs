@@ -460,7 +460,7 @@ impl Entry {
             .and_then(Value::as_array)
             .map_or_else(|| vec![&self.value], |items| items.iter().collect());
         for handler in handlers {
-            if let Some(command) = ["command", "bash"]
+            if let Some(command) = ["command", "bash", "powershell"]
                 .into_iter()
                 .find_map(|field| handler.get(field).and_then(Value::as_str))
             {
@@ -1267,7 +1267,9 @@ impl Adoption {
             }
             for entries in doc.entries.into_values() {
                 for (entry, _) in &entries {
-                    if !reviewable(location.tool, entry) {
+                    // Wenlan installs its own hooks per tool; they are not
+                    // the person's settings to manage or share.
+                    if !reviewable(location.tool, entry) || entry.wenlan_own_hook() {
                         continue;
                     }
                     if entries.len() > 1 {
@@ -2795,6 +2797,18 @@ pub const PORTABLE_HOOK_EVENTS: &[&str] = &["SessionStart", "Stop"];
 /// Translate only the common server fields, or a hook with the same event and
 /// native schema. Tool-specific keys, substitutions and policies remain local.
 pub fn project(from: &Location, to: &Location, entry: &Entry, current: &Document) -> Option<Entry> {
+    project_update(from, to, entry, current, None)
+}
+
+/// [`project`] for a change to a setting whose earlier value `previous`
+/// may already have a copy in `to`. That copy is the one the change replaces.
+pub fn project_update(
+    from: &Location,
+    to: &Location,
+    entry: &Entry,
+    current: &Document,
+    previous: Option<&Entry>,
+) -> Option<Entry> {
     if from.tool == to.tool || !reviewable(from.tool, entry) {
         return None;
     }
@@ -2850,10 +2864,31 @@ pub fn project(from: &Location, to: &Location, entry: &Entry, current: &Document
             // for this event. Adding it must not rename a hook already there:
             // a lone unnamed group is known by its place, and a second one
             // would make both known by their commands instead.
-            let existing = lookup(&current.raw, entry.container.iter().map(String::as_str))
+            let mut existing = lookup(&current.raw, entry.container.iter().map(String::as_str))
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(old) =
+                previous.filter(|old| old.container == entry.container && old.value != entry.value)
+            {
+                if let Some(at) = existing.iter().position(|item| *item == old.value) {
+                    let unnamed_now = existing
+                        .iter()
+                        .filter(|item| {
+                            ["id", "name", "matcher"]
+                                .iter()
+                                .all(|field| item.get(*field).is_none())
+                        })
+                        .count();
+                    // Among several unnamed groups a copy is known by its
+                    // commands, so a changed command would add a second
+                    // copy beside the old one. Keep the old copy instead.
+                    if unnamed_now > 1 {
+                        return None;
+                    }
+                    existing.remove(at);
+                }
+            }
             let unnamed = |item: &Value| {
                 ["id", "name", "matcher"]
                     .iter()

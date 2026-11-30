@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use wenlan_core::rulesync_personal::personal_target;
 use wenlan_core::rulesync_personal::{check_delivery_paths, fingerprint, DeliveryWorktrees};
 use wenlan_core::rulesync_settings::personal::{
-    enrolled, equivalent, project, reviewable, Adoption, Catalog, Document, Entry, Feature, Key,
-    Location, ReceiptLayoutError, RecordedEntry, Refusal,
+    enrolled, equivalent, project, project_update, reviewable, Adoption, Catalog, Document, Entry,
+    Feature, Key, Location, ReceiptLayoutError, RecordedEntry, Refusal,
 };
 use wenlan_types::rulesync::{
     KeptInPlace, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
@@ -456,7 +456,9 @@ fn proposal(
                     continue;
                 }
             };
-            let Some(wanted) = project(location, to, observed, &file.doc) else {
+            let Some(wanted) =
+                project_update(location, to, observed, &file.doc, state.wanted.as_ref())
+            else {
                 continue;
             };
             candidates
