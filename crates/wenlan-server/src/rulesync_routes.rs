@@ -2283,7 +2283,7 @@ impl Setup {
                 report.block(
                     wenlan_types::rulesync::RulesSetupCode::AdoptedSyncPending,
                     format!(
-                        "Your rules were brought in, but the tool files couldn't be updated yet: {error}"
+                        "Your rules were brought in, but the tool files couldn't be updated yet: {error:#}"
                     ),
                 );
                 return Ok(report);

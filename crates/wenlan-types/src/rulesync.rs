@@ -439,6 +439,16 @@ impl RulesSyncReport {
         self.blocked_codes.push(code.into());
     }
 
+    /// The note a committed Bring in leaves when the sync that follows it
+    /// failed. It rides with the blocked items but blocks nothing.
+    pub fn adopted_sync_pending(&self) -> Option<&str> {
+        let index = self
+            .blocked_codes
+            .iter()
+            .position(|notice| notice.code == RulesSetupCode::AdoptedSyncPending)?;
+        (self.blocked.len() == self.blocked_codes.len()).then(|| self.blocked[index].as_str())
+    }
+
     pub fn extend_blocks(
         &mut self,
         code: RulesSetupCode,

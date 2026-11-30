@@ -258,6 +258,9 @@ fn show_layer_text(
 #[derive(Debug)]
 struct PlanOutOfDate(&'static str);
 
+const PAGE_CHANGED_AFTER_PREVIEW: &str =
+    "A page changed after the preview. Propose the change again.";
+
 impl std::fmt::Display for PlanOutOfDate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
@@ -914,9 +917,10 @@ pub(super) async fn apply(
         }
         Some(PagePlan::Change { snapshot, .. }) => {
             if !crate::skill_grow::page_rules::revisions_match(&state, &snapshot.revisions).await? {
-                return Err(ServerError::Conflict(
-                    "A page changed after the preview. Propose the change again.".into(),
-                ));
+                // This plan can never apply as shown, so it leaves too.
+                let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
+                let _ = setup.settle_plan::<()>(&request.plan_id, true, Err(changed.into()));
+                return Err(ServerError::Conflict(PAGE_CHANGED_AFTER_PREVIEW.into()));
             }
             None
         }
@@ -1271,9 +1275,9 @@ impl Setup {
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
         if confirmed {
             let held = find_plan(self, &plan.id, false)?;
-            self.commit_rule_plan(&held, generated, render)
+            let result = self.commit_rule_plan(&held, generated, render);
+            self.settle_plan(&plan.id, false, result)
                 .context("The page was saved, but shared rules did not change")?;
-            find_plan(self, &plan.id, true)?;
             Ok(None)
         } else {
             Ok(Some(plan.id))
@@ -2302,15 +2306,23 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
-        match self.commit_rule_plan(&held, generated, render) {
-            Ok(version) => {
+        let result = self.commit_rule_plan(&held, generated, render);
+        self.settle_plan(id, true, result)
+    }
+
+    /// How every plan ends: it leaves once applied, or with a refusal that
+    /// means it can never apply as shown (`PlanOutOfDate`). A waiting card
+    /// held back by a tool or a write stays for another try; a plan that was
+    /// never a waiting card (a change the person already confirmed) leaves on
+    /// any failure.
+    fn settle_plan<T>(&self, id: &str, waiting: bool, result: Result<T>) -> Result<T> {
+        match result {
+            Ok(value) => {
                 find_plan(self, id, true)?;
-                Ok(version)
+                Ok(value)
             }
             Err(error) => {
-                // A plan that can never apply as shown leaves with its refusal;
-                // one held back by a tool or a write stays for another try.
-                if error.downcast_ref::<PlanOutOfDate>().is_some() {
+                if !waiting || error.downcast_ref::<PlanOutOfDate>().is_some() {
                     find_plan(self, id, true)?;
                 }
                 Err(error)

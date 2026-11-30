@@ -3568,3 +3568,88 @@ fn ux_skill_36_after_the_move_plans_and_confirms_keep_the_space_part() {
     assert!(text.contains("Keep commits small."), "{text}");
     assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
 }
+
+/// A fixture whose page rules were already moved into Space pages.
+fn page_rules_moved_fixture() -> Fixture {
+    let fixture = adopted_fixture();
+    let generated = ["One rule.".to_string()];
+    fixture.sync_generated(&generated);
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule(&generated[0], "rule-page", 4)],
+        ..Default::default()
+    };
+    let moved = preview_page_move(&fixture, snapshot.clone(), &generated);
+    fixture
+        .setup
+        .apply_plan(
+            &moved.id,
+            None,
+            &crate::skill_grow::tfl(&generated),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    fixture
+}
+
+#[test]
+fn a_confirmed_page_change_that_fails_leaves_no_plan_behind() {
+    use super::super::tests::CODEX;
+    let fixture = page_rules_moved_fixture();
+    fixture.write(
+        CODEX,
+        &fixture.text(CODEX).replace("One rule.", "A hand edit."),
+    );
+    for _ in 0..3 {
+        let confirmed = fixture.setup.change_page_rules(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: true,
+                proposer: None,
+            },
+            &fixture_rule_renderer,
+        );
+        let error = confirmed.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("shared rules did not change"),
+            "{error:#}"
+        );
+        let (plans, _) = load_plans(&fixture.setup).unwrap();
+        assert!(plans.is_empty(), "{:?}", plans.keys());
+    }
+}
+
+#[test]
+fn a_waiting_page_change_whose_page_changed_leaves_with_its_refusal() {
+    let fixture = page_rules_moved_fixture();
+    let id = fixture
+        .setup
+        .change_page_rules(
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            PageChange {
+                snapshot: PageRuleSnapshot {
+                    rules: vec![preference_rule("Keep commits small.", "mem_small", 1)],
+                    ..Default::default()
+                },
+                remove: BTreeSet::new(),
+                confirmed: false,
+                proposer: None,
+            },
+            &fixture_rule_renderer,
+        )
+        .unwrap()
+        .expect("a waiting card");
+    assert_eq!(pending_page_plans(&fixture.setup).unwrap().len(), 1);
+    let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
+    let error = fixture
+        .setup
+        .settle_plan::<()>(&id, true, Err(changed.into()))
+        .unwrap_err();
+    assert_eq!(error.to_string(), PAGE_CHANGED_AFTER_PREVIEW);
+    assert!(pending_page_plans(&fixture.setup).unwrap().is_empty());
+}
