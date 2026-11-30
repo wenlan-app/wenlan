@@ -655,6 +655,48 @@ and wait for evidence that people need them.
   connections get none. Test
   `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`.
   原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
+- **UX-CHAT-12** `shipped` Every MCP connection advertises resources and the MCP
+  Apps UI extension (`io.modelcontextprotocol/ui` with mime type
+  `text/html;profile=mcp-app`) in its server capabilities. Test
+  `ux_chat_12_connection_advertises_mcp_apps_ui_extension`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-13** `shipped` The server lists and serves `ui://wenlan/updated.html`
+  ("Wenlan updated") with mime type `text/html;profile=mcp-app` as a
+  self-contained HTML card with no network calls or external assets, and returns
+  resource-not-found for any other URI. Test
+  `ux_chat_13_serves_updated_card_resource_with_no_network`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-14** `shipped` `write_page`, `add_rule`, `remove_rule`, `save_skill`,
+  `propose_personal_rules`, and `capture` carry `_meta.ui.resourceUri` and
+  `_meta["openai/outputTemplate"]` pointing to `ui://wenlan/updated.html` in
+  `tools/list` on the person's own connection; team connections list and
+  return no card yet. The web relay forwards `resources/list` and reads of
+  that one URI only. Tests `ux_chat_14_six_tools_carry_card_link_in_meta` and
+  the relay's `relay/tests/proxy.test.ts` ("The card page alone can be listed and read").
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-15** `shipped` On success, those six tools keep their own output
+  and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
+  when the tool already returns structured output. A text-only tool gains none,
+  so hosts that show the model structured output still show its text. The card
+  names the change and the client it came from. It names no AI tools that got
+  the change: the per-tool status answers the person alone, not an AI
+  connection. Errors return no card. A change that waits for the person (a
+  locked rules page, a skill or rules proposal, a memory or page edit held for
+  review) is marked waiting and is never called updated or removed; a rule
+  saved on a page marked not for AI tools says it was not sent to them; a write
+  that may have changed nothing gets no card: one that landed on a page already
+  there, a refresh whose body stayed the same (even with a new summary), or one
+  whose daemon named no outcome. Tests
+  `ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output`,
+  `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
+  `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-16** `shipped` On success, those six tools also return one plain-text
+  content block with the same lines as the card (`Wenlan · N thing(s) updated`,
+  or `… wait(s) for your OK`), describing
+  only the change and never mentioning host drawing capability. Test
+  `ux_chat_16_updated_plain_text_describes_only_the_change`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
 
 ## The big map
 

@@ -347,6 +347,9 @@ export async function readQueryBody(request: Request): Promise<Uint8Array<ArrayB
   return bytes;
 }
 
+/** The card page the MCP server serves for its write tools (MCP Apps). */
+export const UPDATED_CARD_URI = 'ui://wenlan/updated.html';
+
 export const TOOL_UNAVAILABLE_TEXT = 'Wenlan could not reach your local device. Make sure Wenlan is running and the device is online, then try again. This does not mean your authorization was revoked.';
 
 /** An already allowed request, never a notification or malformed RPC id. */
@@ -354,7 +357,7 @@ function unavailableRpc(bytes: Uint8Array): { id: string | number; tool: boolean
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return null;
-    if (!['tools/call', 'initialize', 'tools/list', 'ping'].includes(rpc.method)) return null;
+    if (!['tools/call', 'initialize', 'tools/list', 'ping', 'resources/list', 'resources/read'].includes(rpc.method)) return null;
     if (typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))) {
       return { id: rpc.id, tool: rpc.method === 'tools/call' };
     }
@@ -402,7 +405,10 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return false;
-    if (['initialize', 'notifications/initialized', 'ping', 'tools/list'].includes(rpc.method)) return true;
+    if (['initialize', 'notifications/initialized', 'ping', 'tools/list', 'resources/list'].includes(rpc.method)) return true;
+    // The one resource is the fixed "Wenlan · N things updated" card page: it
+    // holds no library data, and the result data comes with the tool call.
+    if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
     const owner = write && space === WHOLE_LIBRARY_SPACE && OWNER_TOOLS.has(name);
     if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
