@@ -80,10 +80,12 @@ not what this skill describes, stop and tell the person. Change nothing.
          `content_hash` in `suggested`. Keep this app's copy. If Wenlan refuses,
          change nothing and tell the person why.
        - Send the edited copy as it is, even when Wenlan's `version` differs
-         from the state's. Never copy Wenlan's newer text into it first: Wenlan
-         puts both changes together. When the versions differ, tell the person
-         in one line that Wenlan also changed and the card in the Wenlan app
-         shows both.
+         from the state's. Never copy Wenlan's newer text into it first. When
+         the two changes touch different lines, Wenlan puts them together; when
+         they touch the same lines, the card says Apply would replace Wenlan's
+         newer lines. When the versions differ, tell the person in one line
+         that Wenlan also changed and the card in the Wenlan app shows what
+         Apply would do.
 4. A missing or unknown `last_suggestion` is not an answer: never overwrite an
    edited copy because of it, because of an error, or because time passed.
 

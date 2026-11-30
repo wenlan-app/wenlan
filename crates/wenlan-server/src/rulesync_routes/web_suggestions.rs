@@ -89,6 +89,8 @@ impl WebRefusal {
     );
     const NEW_CODE: Self =
         Self("SKILL.md adds commands for a shell or script to run. Add those in the Wenlan app.");
+    pub(super) const CHANGED_MEANWHILE: Self =
+        Self("Wenlan changed while this was checked. Try again.");
     const SKILLS_OFF: Self = Self("Personal skills are off on this computer.");
     const INVALID: Self = Self("The skill could not be filed for the person.");
 
@@ -506,6 +508,8 @@ enum Checked {
         text: String,
         base_changed: bool,
         base_conflict: bool,
+        /// The version of today's rules this suggestion was checked against.
+        ours_version: String,
     },
     Skill {
         name: String,
@@ -560,8 +564,13 @@ fn check_rules(setup: &Setup, block: &str, base_version: &str) -> Result<(String
         Rebased::Merged(merged) if merged == current => {
             return Err(WebRefusal::ALREADY_THERE.into());
         }
-        Rebased::Merged(merged) if merged.len() <= MAX_CONTENT_BYTES => (merged, false),
-        Rebased::Merged(_) | Rebased::Overlap => (text, true),
+        // Wenlan's newer lines stay, so a merge too large to file is refused
+        // rather than replaced by the app's whole text.
+        Rebased::Merged(merged) if merged.len() > MAX_CONTENT_BYTES => {
+            return Err(WebRefusal::TOO_LARGE.into());
+        }
+        Rebased::Merged(merged) => (merged, false),
+        Rebased::Overlap => (text, true),
         Rebased::AsSent => (text, false),
     };
     Ok((
@@ -570,6 +579,7 @@ fn check_rules(setup: &Setup, block: &str, base_version: &str) -> Result<(String
             text,
             base_changed,
             base_conflict,
+            ours_version: version,
         },
     ))
 }
@@ -676,14 +686,15 @@ fn check_skill_against(
             return Err(WebRefusal::ALREADY_THERE.into());
         }
         // What the card proposes passes every check, whichever side its
-        // lines came from.
-        if check_skill_text(name, merged).is_ok() && check_skill_code(saved_md, merged).is_ok() {
-            return Ok(crate::rulesync_registry::WebSkillCheck {
-                skill_md: merged.clone().into_bytes(),
-                base_changed,
-                base_conflict: false,
-            });
-        }
+        // lines came from. A merge that fails one is refused, never replaced
+        // by the app's whole text over Wenlan's newer lines.
+        check_skill_text(name, merged)?;
+        check_skill_code(saved_md, merged)?;
+        return Ok(crate::rulesync_registry::WebSkillCheck {
+            skill_md: merged.clone().into_bytes(),
+            base_changed,
+            base_conflict: false,
+        });
     }
     check_skill_code(saved_md, skill_md)?;
     Ok(crate::rulesync_registry::WebSkillCheck {
@@ -759,13 +770,17 @@ pub(super) fn suggest_on(
                 text,
                 base_changed,
                 base_conflict,
+                ours_version,
             } => {
                 let plan = super::personal_rules::web_rule_plan(
                     setup,
+                    super::personal_rules::WebRuleBase {
+                        ours_version: &ours_version,
+                        changed: base_changed,
+                        conflict: base_conflict,
+                    },
                     text,
                     app.to_owned(),
-                    base_changed,
-                    base_conflict,
                     inputs.generated,
                     &inputs.render,
                 )?;

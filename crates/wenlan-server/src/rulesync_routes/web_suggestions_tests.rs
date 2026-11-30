@@ -874,3 +874,76 @@ fn ux_skill_36_executable_references_name_runnable_paths_only() {
         BTreeSet::from(["scripts/x.sh".to_owned(), "tool.py".to_owned()])
     );
 }
+
+fn big_lines(tag: &str) -> String {
+    (0..200)
+        .map(|n| format!("{tag} {n} {}\n", "x".repeat(90)))
+        .collect()
+}
+
+#[test]
+fn ux_skill_36_a_skill_merge_that_fails_a_check_is_refused_and_files_nothing() {
+    let web = Web::new();
+    let older = files(&[("SKILL.md", &notes("Alpha.\nOne.\nTwo.\nThree.\nBeta."))]);
+    web.keep("notes", &older);
+    let read = files_version(&older);
+    let newer = notes(&format!(
+        "Alpha.\nOne.\nTwo.\nThree.\nBeta.\n{}",
+        big_lines("W")
+    ));
+    web.keep("notes", &files(&[("SKILL.md", &newer)]));
+    // Each text fits; together they are larger than a card may hold.
+    let muse = notes(&format!(
+        "{}Alpha.\nOne.\nTwo.\nThree.\nBeta.",
+        big_lines("M")
+    ));
+    assert!(muse.len() <= MAX_CONTENT_BYTES && newer.len() <= MAX_CONTENT_BYTES);
+    assert_eq!(
+        refusal(web.skill("notes", &muse, &read)),
+        WebRefusal::TOO_LARGE
+    );
+    web.assert_nothing_filed();
+}
+
+#[test]
+fn ux_skill_36_a_rules_merge_over_the_size_limit_is_refused_and_files_nothing() {
+    let web = Web::new();
+    let older = "- Alpha.\n- One.\n- Two.\n- Three.\n- Beta.\n";
+    let read = web.set_shared(older);
+    web.set_shared(&format!("{older}{}", big_lines("W")));
+    let muse = format!("{}{older}", big_lines("M"));
+    assert!(muse.len() <= MAX_CONTENT_BYTES);
+    // Setting up the rules filed and settled the setup's own suggestions.
+    let before = load(web.setup()).unwrap().0;
+    assert_eq!(refusal(web.rules(&muse, &read)), WebRefusal::TOO_LARGE);
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+    assert_eq!(load(web.setup()).unwrap().0, before);
+}
+
+#[test]
+fn ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused() {
+    let web = Web::new();
+    let checked_against = web.shared().version;
+    web.set_shared(NEWER);
+    let before = load(web.setup()).unwrap().0;
+    let error = super::super::personal_rules::web_rule_plan(
+        web.setup(),
+        super::super::personal_rules::WebRuleBase {
+            ours_version: &checked_against,
+            changed: false,
+            conflict: false,
+        },
+        OLDER.to_owned(),
+        APP.to_owned(),
+        &[],
+        &fixture_rule_renderer,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<WebRefusal>(),
+        Some(&WebRefusal::CHANGED_MEANWHILE)
+    );
+    assert!(pending_page_plans(web.setup()).unwrap().is_empty());
+    assert_eq!(load(web.setup()).unwrap().0, before);
+    assert_eq!(web.shared().text, NEWER);
+}

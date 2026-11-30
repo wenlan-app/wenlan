@@ -806,18 +806,29 @@ pub(super) fn discard_plan(setup: &Setup, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// How a web app's rules edit relates to Wenlan's text today.
+pub(super) struct WebRuleBase<'a> {
+    /// The version of today's rules the edit was checked against.
+    pub(super) ours_version: &'a str,
+    pub(super) changed: bool,
+    pub(super) conflict: bool,
+}
+
 /// Stage a web app's replacement of the shared rules as a plan that waits
 /// for the person and never expires. `proposer` is the app's name.
 pub(super) fn web_rule_plan(
     setup: &Setup,
+    base: WebRuleBase<'_>,
     text: String,
     proposer: String,
-    base_changed: bool,
-    base_conflict: bool,
     generated: &[String],
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRulePlan> {
     let _lock = setup.lock()?;
+    // The text the suggestion was checked against must still be today's.
+    if shared_rules_now(setup)?.1 != base.ours_version {
+        return Err(super::web_suggestions::WebRefusal::CHANGED_MEANWHILE.into());
+    }
     let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
     let edits = vec![PersonalRuleEdit {
         layer: PersonalRuleLayer::Shared,
@@ -835,8 +846,8 @@ pub(super) fn web_rule_plan(
         Some(proposer),
         render,
     )?;
-    prepared.plan.base_changed = base_changed;
-    prepared.plan.base_conflict = base_conflict;
+    prepared.plan.base_changed = base.changed;
+    prepared.plan.base_conflict = base.conflict;
     prepared.plan.expires_at = NEVER_EXPIRES;
     remember_plan(setup, prepared, edits, None, None, false)
 }

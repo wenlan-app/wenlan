@@ -2259,6 +2259,8 @@ and wait for evidence that people need them.
   stay. If they touch the same lines, the card shows the app's text and says
   that approving it replaces Wenlan's newer lines. When Wenlan no longer has
   the text of that version, the card shows the app's text against today's.
+  A merged text that is too long or fails a check is refused, and so is a
+  suggestion whose rules changed while Wenlan checked it; nothing is filed.
   Nothing changes until the person approves the card there. The AI never
   approves, and there is no approve-all. Approved, the change reaches every
   connected AI tool and the web app's next read shows the new version.
@@ -2287,10 +2289,13 @@ and wait for evidence that people need them.
   Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
   `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,
   `ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_rules_merge_over_the_size_limit_is_refused_and_files_nothing`,
   `ux_skill_36_a_skill_confirm_names_each_kind_of_change_once`,
   `ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_skill_merge_that_fails_a_check_is_refused_and_files_nothing`,
   `ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged`,
   `ux_skill_36_a_local_ai_plan_keeps_its_day_and_is_no_web_suggestion`,
   `ux_skill_36_a_new_skill_is_shared_and_holds_only_skill_md`,
