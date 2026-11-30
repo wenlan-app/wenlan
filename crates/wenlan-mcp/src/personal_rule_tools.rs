@@ -631,6 +631,8 @@ mod tests {
                         text: "Unreturned submitted text".into(),
                         remove: false,
                     }],
+                    rules_block: None,
+                    base_version: None,
                 })
                 .await
                 .unwrap();
