@@ -212,6 +212,10 @@ pub struct SaveRuleResponse {
     pub revision_card_id: Option<String>,
     /// One sentence for the person: what was saved and where.
     pub message: String,
+    /// The rule was saved on a page marked `#not-for-ai-tools`, so AI tools
+    /// are not told it until the mark is taken off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_for_ai_tools: bool,
 }
 
 /// `POST /api/skills/rules/{id}/remove`.

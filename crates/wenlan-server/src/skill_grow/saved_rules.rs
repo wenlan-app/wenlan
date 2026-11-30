@@ -396,6 +396,7 @@ pub(super) async fn save_rule_in(
             page_title: page.map(|page| page.title).unwrap_or_default(),
             saved_from: saver.label,
             revision_card_id: None,
+            not_for_ai_tools: false,
             message: format!(
                 "This rule waits for the person to confirm personal-rule plan {plan}."
             ),
@@ -537,6 +538,7 @@ pub(super) async fn save_rule_in(
                 page_title: page.title,
                 saved_from: saver.label,
                 revision_card_id: Some(card),
+                not_for_ai_tools: false,
             })
         }
         Landed::Wrote(written) => {
@@ -590,6 +592,7 @@ pub(super) async fn save_rule_in(
                 saved_from: saver.label,
                 revision_card_id: None,
                 message,
+                not_for_ai_tools: pending.is_none() && silenced,
             })
         }
     }
