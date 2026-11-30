@@ -153,6 +153,35 @@ impl Setup {
         }
     }
 
+    /// The personal target ids the adopted setup delivers to now.
+    pub(crate) fn enrolled_target_ids(&self) -> Result<BTreeSet<&'static str>> {
+        Ok(self
+            .load_if_present()?
+            .map(|manifest| {
+                PERSONAL_TARGETS
+                    .iter()
+                    .filter(|target| manifest.master.enrolls_target(target.id))
+                    .map(|target| target.id)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Names of the skills in the adopted personal setup.
+    pub(crate) fn adopted_skill_names(&self) -> Result<BTreeSet<String>> {
+        Ok(self
+            .load_if_present()?
+            .map(|manifest| {
+                manifest
+                    .master
+                    .skills
+                    .iter()
+                    .map(|skill| skill.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     pub(super) fn load(&self) -> Result<Option<Manifest>> {
         let root = self.data_files()?.with_private_directories();
         let Some(stored) = StoredSetup::read(&root)? else {

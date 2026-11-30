@@ -7,7 +7,44 @@ use super::{query_success, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
-use wenlan_types::held_skills::{HeldSkillRead, HeldSkillReadRequest, HeldSkillsList};
+use sha2::{Digest, Sha256};
+use wenlan_types::held_skills::{
+    HeldSkillFileEntry, HeldSkillRead, HeldSkillReadRequest, HeldSkillScope, HeldSkillStore,
+    HeldSkillSummary, HeldSkillsList,
+};
+
+pub(super) const HELD_SKILLS_PATH: &str = "/api/rules/personal/skills";
+pub(super) const BUILTIN_SKILL_NAME: &str = "wenlan-sync";
+const BUILTIN_SKILL_TEXT: &str = include_str!("../skills/wenlan-sync/SKILL.md");
+const SKILL_FILE: &str = "SKILL.md";
+const FILE_UNKNOWN: &str =
+    "No such file in that skill. Call read_skill with the skill's name to see its files.";
+
+fn builtin_skill() -> HeldSkillSummary {
+    let description = BUILTIN_SKILL_TEXT
+        .strip_prefix("---\n")
+        .and_then(|text| text.split_once("\n---"))
+        .and_then(|(front_matter, _)| {
+            front_matter
+                .lines()
+                .find_map(|line| line.strip_prefix("description: ").map(str::to_owned))
+        });
+    let mut hash = Sha256::new();
+    hash.update(format!("{SKILL_FILE}\0{}\0", BUILTIN_SKILL_TEXT.len()).as_bytes());
+    hash.update(BUILTIN_SKILL_TEXT.as_bytes());
+    HeldSkillSummary {
+        name: BUILTIN_SKILL_NAME.into(),
+        description,
+        store: HeldSkillStore::Builtin,
+        scope: HeldSkillScope::Every,
+        files: vec![HeldSkillFileEntry {
+            path: SKILL_FILE.into(),
+            readable: true,
+        }],
+        version: format!("{:x}", hash.finalize())[..16].to_owned(),
+        last_suggestion: None,
+    }
+}
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -36,9 +73,7 @@ fn refusal_text(error: WenlanError) -> &'static str {
     };
     match code {
         "held_skill_unknown" => "No such skill. Call read_skill with no name to list the skills.",
-        "held_skill_file_unknown" => {
-            "No such file in that skill. Call read_skill with the skill's name to see its files."
-        }
+        "held_skill_file_unknown" => FILE_UNKNOWN,
         "held_skill_file_unreadable" => {
             "That file is not returned: only text files of at most 64 KiB that cannot run are read."
         }
@@ -53,7 +88,8 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         // The person's skills belong to no Space: over the web only the
         // owner's whole-library connection reads them.
-        if self.transport != super::TransportMode::Stdio && !self.owner_web_reads_personal_rules() {
+        let web = self.transport == super::TransportMode::Http;
+        if web && !self.owner_web_reads_personal_rules() {
             return Err(McpError::invalid_params(
                 "Skills are available only through local stdio MCP.",
                 None,
@@ -66,17 +102,46 @@ impl WenlanMcpServer {
                     None,
                 ));
             }
-            return match self
-                .client
-                .get::<HeldSkillsList>("/api/rules/personal/skills")
-                .await
-            {
-                Ok(list) => query_success(list),
+            return match self.client.get::<HeldSkillsList>(HELD_SKILLS_PATH).await {
+                Ok(mut list) => {
+                    if web
+                        && !list
+                            .skills
+                            .iter()
+                            .any(|skill| skill.name == BUILTIN_SKILL_NAME)
+                    {
+                        list.skills.push(builtin_skill());
+                    }
+                    query_success(list)
+                }
                 Err(error) => Ok(CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(refusal_text(error)),
                 ])),
             };
         };
+        if web && name == BUILTIN_SKILL_NAME {
+            if params
+                .file
+                .as_deref()
+                .is_some_and(|file| file != SKILL_FILE)
+            {
+                return Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(FILE_UNKNOWN),
+                ]));
+            }
+            let skill = builtin_skill();
+            return query_success(HeldSkillRead {
+                name: skill.name,
+                description: skill.description,
+                store: skill.store,
+                scope: skill.scope,
+                file: SKILL_FILE.into(),
+                text: BUILTIN_SKILL_TEXT.into(),
+                files: skill.files,
+                version: skill.version,
+                last_suggestion: skill.last_suggestion,
+            });
+        }
         let request = HeldSkillReadRequest {
             name,
             file: params.file,

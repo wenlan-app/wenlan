@@ -4,13 +4,15 @@ import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
-export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, hideMoved = false }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false }: {
   readonly diff: string;
   readonly codes?: string[];
   /** Leave out added or removed lines with no text, which show as a bare + or −. */
   readonly skipBlank?: boolean;
   /** Leave out changed lines whose text matches, such as fields the card already shows. */
   readonly hide?: RegExp;
+  /** Show paths as written. For text an AI proposed: the person approves exactly what it says. */
+  readonly exact?: boolean;
   /** Leave out a line removed in one place and added word for word in another: it moved, it did not change. */
   readonly hideMoved?: boolean;
 }) {
@@ -73,7 +75,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, hide
     <div className="rules-setup-diff" dir="auto">
       {rows.map(({ text, change }, index) => (
         <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{rulesSetupDiffText(withoutBullet(text), t("rulesSetup.hiddenPath"))}
+          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : rulesSetupDiffText(withoutBullet(text), t("rulesSetup.hiddenPath"))}
         </div>
       ))}
       {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}

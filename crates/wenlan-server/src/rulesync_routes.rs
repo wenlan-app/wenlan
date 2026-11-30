@@ -73,8 +73,13 @@ mod share;
 mod share_rules;
 mod storage;
 pub(super) mod watch;
+pub(crate) mod web_suggestions;
 
 pub(crate) use settings::SETTINGS_RESUME_NOTICE;
+
+fn sync_version(hash: Sha256) -> String {
+    hex::encode(&hash.finalize()[..8])
+}
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -102,6 +107,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/rules/setup/review/preview", post(review_preview))
         .route("/api/rules/personal/show", post(personal_rules::show))
         .route("/api/rules/personal/propose", post(personal_rules::propose))
+        .route("/api/rules/web/suggest", post(web_suggestions::suggest))
         .route(
             "/api/rules/personal/overview",
             get(personal_rules::overview),
@@ -1108,7 +1114,12 @@ impl Setup {
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
         status.proposals.extend(settings);
-        let skill_reviews = rulesync_registry::pending_skill_reviews(&self.data)?;
+        let enrolled: BTreeSet<&str> = PERSONAL_TARGETS
+            .iter()
+            .filter(|target| manifest.master.enrolls_target(target.id))
+            .map(|target| target.id)
+            .collect();
+        let skill_reviews = rulesync_registry::pending_skill_reviews(&self.data, &enrolled)?;
         for proposal in &skill_reviews {
             if let Some(tool) = review_list::proposal_tool(proposal) {
                 affected.insert(tool);
@@ -8080,9 +8091,11 @@ mod tests {
         f.write(asset, &contents);
         let report = f.sync_generated(&[]);
         assert_block(&report, CREDENTIAL_FILE_REASON, Code::SkillUnreadable);
-        assert!(rulesync_registry::pending_skill_reviews(&f.setup.data)
-            .unwrap()
-            .is_empty());
+        assert!(
+            rulesync_registry::pending_skill_reviews(&f.setup.data, &BTreeSet::new())
+                .unwrap()
+                .is_empty()
+        );
         let manifest = f.setup.load().unwrap().unwrap();
         assert_eq!(
             manifest.credentials.skills[Path::new(asset)].as_deref(),

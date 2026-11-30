@@ -370,3 +370,130 @@ fn production_connections_allow_slow_calls_up_to_an_hour() {
     );
     assert!(SESSION_IDLE_LIMIT >= Duration::from_secs(30 * 60));
 }
+
+/// UX-SKILL-36: the app name on a web suggestion is read from each HTTP
+/// request's own `x-wenlan-app` header, never from MCP initialize, and is
+/// passed to the daemon as `x-wenlan-web-app` for that call only.
+#[tokio::test]
+async fn ux_skill_36_each_web_call_names_its_app_from_its_own_request() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let daemon = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let daemon_url = format!("http://{}", daemon.local_addr().unwrap());
+    let record = seen.clone();
+    let daemon_task = tokio::spawn(async move {
+        let routes = Router::new().route(
+            "/api/rules/web/suggest",
+            axum::routing::post(move |headers: http::HeaderMap| {
+                let record = record.clone();
+                async move {
+                    record.lock().unwrap().push(
+                        headers
+                            .get("x-wenlan-web-app")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned),
+                    );
+                    axum::Json(serde_json::json!({
+                        "content_hash": "0123456789abcdef", "status": "pending",
+                        "card_id": "plan_1", "base_changed": false, "duplicate": false
+                    }))
+                }
+            }),
+        );
+        axum::serve(daemon, routes).await.unwrap()
+    });
+    let service = StreamableHttpService::new(
+        move || {
+            Ok(WenlanMcpServer::new_with_identity(
+                WenlanClient::new(daemon_url.clone()),
+                TransportMode::Http,
+                crate::client::AgentIdentity::new("remote-mcp".into(), false),
+                None,
+            )
+            .with_tool_profile(ToolProfile::WebWrite))
+        },
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, Router::new().nest_service("/mcp", service))
+            .await
+            .unwrap()
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let post = |session: Option<String>, app: Option<&str>, body: serde_json::Value| {
+        let mut request = client
+            .post(&endpoint)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Mcp-Protocol-Version", "2025-06-18")
+            .json(&body);
+        if let Some(id) = session {
+            request = request.header("Mcp-Session-Id", id);
+        }
+        if let Some(app) = app {
+            request = request.header("x-wenlan-app", app);
+        }
+        request.send()
+    };
+    let opened = post(
+        None,
+        Some("Muse"),
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "Spoofed", "version": "1" }
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    let id = opened.headers()["mcp-session-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    opened.text().await.unwrap();
+    post(
+        Some(id.clone()),
+        None,
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    .await
+    .unwrap();
+    let mut answers = Vec::new();
+    for (call, app) in [(2, Some("Muse")), (3, None), (4, Some("Other"))] {
+        let answer = post(
+            Some(id.clone()),
+            app,
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": call, "method": "tools/call",
+                "params": { "name": "propose_personal_rules", "arguments": {
+                    "rules_block": "Check the source.", "base_version": "v1"
+                }}
+            }),
+        )
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+        answers.push(answer);
+    }
+    server.abort();
+    daemon_task.abort();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![Some("Muse".to_string()), Some("Other".to_string())],
+        "answers: {answers:?}"
+    );
+    assert!(
+        answers[1].contains("This connection has no verified app name."),
+        "a call without the header: {}",
+        answers[1]
+    );
+}

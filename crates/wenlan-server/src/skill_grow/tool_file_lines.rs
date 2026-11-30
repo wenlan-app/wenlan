@@ -202,6 +202,7 @@ mod drift_guard {
             ("rulesync_routes.rs", "AUTHORED_ONLY", 4),
             ("personal_rules.rs", "AUTHORED_ONLY", 2),
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
+            ("web_suggestions.rs", "nothing_generated()", 1),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
