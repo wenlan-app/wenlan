@@ -3490,6 +3490,28 @@ fn bring_in_previews_the_import_line_going_and_writes_exactly_that() {
 }
 
 #[test]
+fn replacing_the_import_line_in_a_managed_claude_file_gets_a_review_card() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE};
+    use wenlan_types::rulesync::PullbackAction;
+    // What the row tells a person whose Claude Code is already managed.
+    let fixture = adopted_fixture();
+    import_only_claude(&fixture);
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let expanded = format!("{shared}Pasted from AGENTS.md.\nClaude only.\n");
+    fixture.write(CLAUDE, &expanded);
+    let card = pullback_file(&fixture.sync_with(""), CLAUDE);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let status = fixture.setup.status().unwrap();
+    let claude = status
+        .tools
+        .iter()
+        .find(|row| row.tool.id == "claude-code")
+        .unwrap();
+    assert_eq!(claude.reason_code, None, "{status:?}");
+    assert_eq!(fixture.text(CLAUDE), expanded);
+}
+
+#[test]
 fn an_at_mention_is_a_rule_line() {
     assert!(super::super::holds_rules("@alice reviews every PR\n"));
     assert!(super::super::holds_rules("#hashtag style\n"));
