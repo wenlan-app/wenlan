@@ -18,10 +18,12 @@ describe("real-data-copy.sh", () => {
     mkdirSync(join(home, ".local/share/wenlan"), { recursive: true });
     mkdirSync(join(home, "Library/Application Support/wenlan"), { recursive: true });
     mkdirSync(join(home, "Repos/.git"), { recursive: true });
-    const dest = join(home, "Repos/copies");
-    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+    // A relative --dest from outside any checkout: the walk must reach Repos.
+    const posixHome = home.replace(/\\/g, "/");
+    const dest = join(home, "Repos", "copies");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", "Repos/copies"], { cwd: home, env: { ...process.env, HOME: posixHome }, encoding: "utf8", timeout: 20_000 });
     expect(run.status).not.toBe(0);
-    expect(run.stderr).toContain("is inside the Git folder");
+    expect(run.stderr).toMatch(/is inside the Git folder \S*Repos;/);
     expect(existsSync(dest)).toBe(false);
   });
 });

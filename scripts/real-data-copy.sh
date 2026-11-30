@@ -52,10 +52,15 @@ esac
 # The copy's fake home must not sit inside a Git checkout: Wenlan then treats
 # every AI tool folder in it as part of that project and refuses to write it.
 # Any ancestor with a .git entry counts, even an empty one, as Wenlan reads it.
+# Walk the real, absolute path (symlinks and .. resolved) so a relative or
+# linked --dest is judged by where the copy will actually land.
+DEST_ROOT="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$DEST_ROOT")"
 dir="$DEST_ROOT"
-while [[ "$dir" != "/" && -n "$dir" ]]; do
+while :; do
   [[ -e "$dir/.git" ]] && { echo "refusing: $DEST_ROOT is inside the Git folder $dir; pick a --dest outside it" >&2; exit 1; }
-  dir="$(dirname "$dir")"
+  parent="$(dirname "$dir")"
+  [[ "$parent" != "$dir" ]] || break
+  dir="$parent"
 done
 
 # A copy takes a few GB where APFS cannot clone. A full disk also breaks the
@@ -73,18 +78,6 @@ ln -s ai-tools/home "$COPY/home"
 SUMMARY="$COPY/copy-summary.txt"
 : >"$SUMMARY"
 note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
-
-# Wenlan treats any parent folder holding .git (even an empty stub) as a Git
-# checkout and blocks Sync into it ("A new Git destination needs approval").
-# The real home rarely has one; a copy under a repo folder does.
-d="$COPY"
-while [[ "$d" != / ]]; do
-  d="$(dirname "$d")"
-  if [[ -e "$d/.git" ]]; then
-    note "WARNING: $d/.git exists above the copy; Sync will block tool files as inside a Git checkout. Use --dest outside it for Sync checks."
-    break
-  fi
-done
 
 # rsync one real path into the copy. Missing sources are noted, not fatal.
 copy_tree() {
