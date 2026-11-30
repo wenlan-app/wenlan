@@ -768,7 +768,7 @@ Options:
 
 #### `wenlan rules share`
 
-Share your rule lines, skills, commands, subagents and MCP servers with every managed tool that supports them.
+Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
 
 ```text
 wenlan rules share [OPTIONS]
