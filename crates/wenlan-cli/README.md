@@ -798,7 +798,7 @@ Options:
 
 To review: list changes, or answer one item.
 
-Skill proposals and updates also accept `dismiss`.
+Skill proposals and updates also accept `dismiss`. A plan that waits for your yes (such as taking out the heading) takes just its ID; you type yes or no when asked. The start of an ID is enough when no other item starts the same way.
 
 ```text
 wenlan rules review [OPTIONS] [ID] [ANSWER]
@@ -806,7 +806,7 @@ wenlan rules review [OPTIONS] [ID] [ANSWER]
 
 Arguments:
 
-- `[ID]`: The ID shown by `wenlan rules review`.
+- `[ID]`: The ID shown by `wenlan rules review`, or its start.
 - `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file)), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version (`put-back` for a removed file)).
 
 Options:
