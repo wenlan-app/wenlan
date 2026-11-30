@@ -7493,6 +7493,32 @@ fn leaves_shared_rules(shared: &str, local: &LocalText) -> bool {
         .any(|line| base.contains(line) && !edited.contains(line))
 }
 
+/// A tool's own version that differs from the shared rules only in spacing
+/// or headings never blocks a rule change. When a change edits or removes
+/// the line it sits on, the tool gets the new shared text instead. A tool
+/// whose card is still waiting keeps its edit; that card names the clash.
+/// `shared_before` is the shared text the overrides were saved against.
+fn drop_spacing_overrides_in_the_way(
+    master: &mut PersonalMaster,
+    shared_before: &str,
+    home: &Path,
+    waiting: &BTreeSet<&str>,
+) {
+    let in_the_way: Vec<String> = master
+        .overrides
+        .iter()
+        .filter(|(tool, local)| {
+            !waiting.contains(tool.as_str())
+                && !leaves_shared_rules(shared_before, local)
+                && master.rule_text(tool, &[], home).is_err()
+        })
+        .map(|(tool, _)| tool.clone())
+        .collect();
+    for tool in in_the_way {
+        master.overrides.remove(&tool);
+    }
+}
+
 /// An older version (0.22.10) kept a tool's own version of a shared rule as
 /// an override that blocked every later shared change. On load, such a tool
 /// keeps its own rule file as it would now. An override that still folds into

@@ -312,6 +312,46 @@ it.each([
   expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt", expect.anything());
 });
 
+it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  const reason = "~/.claude/CLAUDE.md is a link to another file, so Wenlan leaves it alone.";
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    if (command === "rules_setup_use_shared_again_preview") throw new Error(reason);
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again";
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
+  await userEvent.click(within(shown).getByRole("button", { name: "Use the shared rules again" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(`Couldn’t open the preview: ${reason}`);
+  expect(alert).not.toHaveTextContent(i18n.t("rulesSetup.previewFailed"));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it.each([
+  ["en", ["codexcli"], ["claudecode"], "Claude Code keeps its own version and is not changed.", "Apply changes your rules in your other AI tools. No keeps them as they are."],
+  ["en", [], ["claudecode", "codexcli"], "Claude Code and Codex keep their own versions and are not changed.", "Apply changes Wenlan’s shared rules only; no AI tool’s file changes. No keeps them as they are."],
+  ["zh-Hant", ["codexcli"], ["claudecode"], "Claude Code 保留自己的版本，這次不會改動。", "套用會改動你其他 AI 工具裡的規則；選「不要」就維持原樣。"],
+])("UX-SKILL-37: a rule change names the tools that keep their own version and never claims every tool (%s, %j)", async (locale, affected, kept, keptLine, effect) => {
+  await i18n.changeLanguage(locale);
+  mount(<RulesSetupReviews review={{ items: [{ id: "kept-plan", kind: "personal_plan", answers: [], plan: {
+    id: "kept-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: affected, diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], kept_tools: kept,
+  } }], review_tools: {} } as never} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent(keptLine);
+  expect(card).toHaveTextContent(effect);
+  expect(card).not.toHaveTextContent(i18n.t("rulesSetup.personalRuleEffect"));
+});
+
 it.each([
   ["en", "This file no longer holds your shared rules.", "Use in all tools", "Keep Cursor’s own version · Wenlan stops updating this file", "Put the shared rules back"],
   ["zh-Hant", "這個檔案已經不含你的共享規則。", null, "保留 Cursor 自己的版本 · Wenlan 不再更新這個檔案", "放回共享規則"],

@@ -290,10 +290,12 @@ pub mod refusal {
 
     /// The tool keeps its own version of its rule file, so Wenlan neither
     /// shows nor changes that tool's own rules. This reaches AI tools as
-    /// written, so it names the person as the only one who can undo it.
-    pub fn tool_keeps_own_version(tool: &str) -> String {
+    /// written, so it names the person as the only one who can undo it, and
+    /// the exact command with the tool's agent id (`<tool>` when unknown).
+    pub fn tool_keeps_own_version(tool: &str, agent: Option<&str>) -> String {
+        let agent = agent.unwrap_or("<tool>");
         format!(
-            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in {tool}: in the Wenlan app, or with `wenlan rules use-shared-again` in their own terminal."
+            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in {tool}: in the Wenlan app, or with `wenlan rules use-shared-again {agent}` in their own terminal."
         )
     }
 
@@ -307,10 +309,11 @@ pub mod refusal {
     /// Whether `reason` is exactly one of the fixed reasons above.
     pub fn is_fixed(reason: &str) -> bool {
         reason == SETUP_WRITE_PENDING
-            || TOOLS.iter().map(|tool| tool.display_name()).any(|tool| {
-                reason == conflicts_with_open_card(tool)
-                    || reason == tool_keeps_own_version(tool)
-                    || reason == all_tools_would_empty(tool)
+            || TOOLS.iter().any(|tool| {
+                let name = tool.display_name();
+                reason == conflicts_with_open_card(name)
+                    || reason == tool_keeps_own_version(name, Some(tool.agent_id()))
+                    || reason == all_tools_would_empty(name)
             })
     }
 
@@ -338,14 +341,21 @@ pub mod refusal {
                 assert_eq!(position(*tool), index);
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
-                assert!(is_fixed(&tool_keeps_own_version(name)));
+                let kept = tool_keeps_own_version(name, Some(tool.agent_id()));
+                assert!(is_fixed(&kept));
                 // It reaches AI tools: it must not tell them to do what only
-                // the person can.
-                assert!(tool_keeps_own_version(name).contains("Only the person, not an AI tool"));
+                // the person can, and it gives the whole command.
+                assert!(kept.contains("Only the person, not an AI tool"));
+                assert!(kept.contains(&format!(
+                    "`wenlan rules use-shared-again {}`",
+                    tool.agent_id()
+                )));
                 assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
-            assert!(!is_fixed(&tool_keeps_own_version("/Users/someone")));
+            assert!(!is_fixed(&tool_keeps_own_version("/Users/someone", None)));
+            assert!(tool_keeps_own_version("Codex", None)
+                .contains("`wenlan rules use-shared-again <tool>`"));
             assert!(!is_fixed(&format!("{SETUP_WRITE_PENDING} extra")));
         }
     }

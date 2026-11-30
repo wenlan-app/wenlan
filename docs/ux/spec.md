@@ -2456,15 +2456,22 @@ and wait for evidence that people need them.
   that shows the text exactly as it will be written. Bring in for other tools
   never sweeps a kept tool back in. A rule change that the kept tool would
   otherwise get names it as keeping its own version, not changed, for the
-  person and for the AI that proposed it. A "Keep in
+  person and for the AI that proposed it; the app's card then says the change
+  reaches the other tools, or only the shared rules when every tool keeps its
+  own, never every tool. A refusal names the command with the tool's id, such
+  as `wenlan rules use-shared-again claude-code`. A "Keep in
   <tool> only" answer saved by 0.22.10 that no longer folds into the shared
   rules is turned into this once, on load. The terminal answers are
   `keep-own-version` and `put-back`. An edit that changes only spacing or a
   heading never leaves the shared rules, and Keep in <tool> only keeps it as
-  saved. Put the shared rules back previews every edit it undoes. Using the
+  saved. Such an edit never blocks a rule change: when a change edits or
+  removes the line it sits on, that tool gets the new shared line and the
+  spacing edit is dropped. Put the shared rules back previews every edit it undoes. Using the
   shared rules again where Wenlan can't write the file (it became a link) is
-  refused and changes nothing.
+  refused and changes nothing, and the app shows that reason.
   Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
+  `ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change`,
+  `every_personal_target_agent_id_matches_its_tool`,
   `ux_skill_37_an_edit_that_keeps_every_shared_line_stays_managed`,
   `ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load`,
   `ux_skill_37_a_kept_override_that_folds_stays_for_its_review`,

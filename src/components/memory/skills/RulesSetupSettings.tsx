@@ -44,8 +44,11 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
       const plan = oneTool ? await previewUseSharedAgain(oneTool.tool) : await previewRulesAdoption();
       setSharedAgain(oneTool ?? null);
       setDialog(plan);
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.previewFailed") });
+    } catch (error) {
+      // One tool's preview is refused for a reason the person can act on
+      // (its file is a link, say), so that reason is shown as it came back.
+      const reason = oneTool ? (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim() : "";
+      setFeedback({ failed: true, message: reason ? t("rulesSetup.previewRefused", { message: reason }) : t("rulesSetup.previewFailed") });
     } finally {
       setBusy(false);
     }

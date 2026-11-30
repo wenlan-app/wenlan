@@ -3888,7 +3888,13 @@ fn ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here() {
     let shown = show_layer(&manifest, &fixture.setup.home, &layer).unwrap_err();
     assert_eq!(
         shown.to_string(),
-        refusal::tool_keeps_own_version("Claude Code")
+        refusal::tool_keeps_own_version("Claude Code", Some("claude-code"))
+    );
+    assert!(
+        shown
+            .to_string()
+            .contains("`wenlan rules use-shared-again claude-code`"),
+        "{shown}"
     );
     let refused = fixture
         .setup
@@ -3907,7 +3913,7 @@ fn ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here() {
         .expect("refused");
     assert_eq!(
         refused.to_string(),
-        refusal::tool_keeps_own_version("Claude Code")
+        refusal::tool_keeps_own_version("Claude Code", Some("claude-code"))
     );
     // A shared edit of a line that file dropped is fine.
     let plan = propose(
@@ -4135,6 +4141,63 @@ fn ux_skill_37_keep_in_that_tool_only_never_drops_a_heading_or_spacing_edit() {
             written.contains(marker),
             "{name}: lost after a shared change: {written:?}"
         );
+    }
+}
+
+/// A tool kept "One rule." with only different spacing. A later rule change
+/// that edits or removes that shared line goes through for every tool: the
+/// spacing gives way, the tool gets the new shared text, and nothing is
+/// refused.
+#[test]
+fn ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change() {
+    use super::super::tests::{pullback_file, review_file, CLAUDE, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+    let spacings: [(&str, &str); 2] = [
+        ("trailing spaces", "One rule.   "),
+        ("an indent", "    One rule."),
+    ];
+    for (file, tool) in [(CLAUDE, "claudecode"), (CODEX, "codexcli")] {
+        for (spacing, spaced) in spacings {
+            for remove in [false, true] {
+                let name = format!("{tool}, {spacing}, remove={remove}");
+                let fixture = adopted_fixture();
+                let other = if file == CLAUDE { CODEX } else { CLAUDE };
+                fixture.write(file, &fixture.text(file).replacen("One rule.", spaced, 1));
+                let card = pullback_file(&fixture.sync_with(""), file);
+                review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+                let manifest = fixture.setup.load().unwrap().unwrap();
+                assert!(manifest.master.overrides.contains_key(tool), "{name}");
+                assert!(manifest.master.kept_own_rule_files.is_empty(), "{name}");
+
+                let shared = if remove {
+                    manifest.master.shared.replacen("One rule.\n", "", 1)
+                } else {
+                    manifest
+                        .master
+                        .shared
+                        .replacen("One rule.", "First rule.", 1)
+                };
+                assert_ne!(shared, manifest.master.shared, "{name}");
+                let plan = propose(
+                    &fixture,
+                    vec![PersonalRuleEdit {
+                        layer: PersonalRuleLayer::Shared,
+                        text: shared,
+                        remove: false,
+                    }],
+                );
+                assert!(plan.blocked_tools.is_empty(), "{name}: {plan:?}");
+                apply(&fixture, &plan).unwrap();
+                for path in [file, other] {
+                    let written = fixture.text(path);
+                    assert!(!written.contains("One rule."), "{name}: {path}: {written}");
+                    assert_eq!(written.contains("First rule."), !remove, "{name}: {path}");
+                }
+                let manifest = fixture.setup.load().unwrap().unwrap();
+                assert!(!manifest.master.overrides.contains_key(tool), "{name}");
+                assert!(manifest.delivered.contains_key(Path::new(file)), "{name}");
+            }
+        }
     }
 }
 

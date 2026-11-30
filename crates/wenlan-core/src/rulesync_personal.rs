@@ -2295,6 +2295,15 @@ pub mod sharing;
 mod tests {
     use super::*;
 
+    /// Refusals name a tool by its agent id from wenlan-types; it must be
+    /// the id `wenlan rules use-shared-again` accepts.
+    #[test]
+    fn every_personal_target_agent_id_matches_its_tool() {
+        for target in PERSONAL_TARGETS {
+            assert_eq!(target.tool.agent_id(), target.agent, "{}", target.id);
+        }
+    }
+
     #[test]
     fn rulesync_read_when_needed_defaults_and_round_trips() {
         let old =

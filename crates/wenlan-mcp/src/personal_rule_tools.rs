@@ -594,7 +594,7 @@ mod tests {
     async fn a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not() {
         for (reason, shown) in [
             (
-                "Codex keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in Codex: in the Wenlan app, or with `wenlan rules use-shared-again` in their own terminal.",
+                "Codex keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in Codex: in the Wenlan app, or with `wenlan rules use-shared-again codex` in their own terminal.",
                 true,
             ),
             (

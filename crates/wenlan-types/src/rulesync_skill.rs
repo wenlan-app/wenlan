@@ -66,6 +66,21 @@ impl SavedSkillTool {
             Self::MuseCode => "Muse Code",
         }
     }
+
+    /// The agent id a person types in the terminal, as in
+    /// `wenlan rules use-shared-again claude-code`.
+    pub fn agent_id(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::GeminiCli => "gemini-cli",
+            Self::Antigravity => "antigravity",
+            Self::CopilotCli => "copilot-cli",
+            Self::Cursor => "cursor",
+            Self::OpenCode => "opencode",
+            Self::MuseCode => "muse-code",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

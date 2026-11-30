@@ -180,7 +180,7 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
 }
 
 export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const heading = useId();
   const [busy, setBusy] = useState(false);
@@ -191,6 +191,12 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const singleWhen = single ? readWhenNeededWhen(single === "remove" ? plan.changes[0].before : plan.changes[0].after) : "";
   // How many AI tools the change reaches: the union of what each change says it affects.
   const reach = new Set(plan.changes.flatMap((change) => change.affected_tools ?? [])).size;
+  // Tools that keep their own version get no shared change; the card names them
+  // and never claims every tool (UX-SKILL-37).
+  const kept = plan.kept_tools ?? [];
+  const effect = onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect"
+    : !kept.length ? "rulesSetup.personalRuleEffect"
+    : reach > 0 ? "rulesSetup.personalRuleEffectOthers" : "rulesSetup.personalRuleEffectNone";
 
   async function answer(apply: boolean) {
     setBusy(true);
@@ -224,7 +230,8 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!move && !plan.removes_heading && <p>{t(onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
+    {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
+    {!move && !plan.removes_heading && <p>{t(effect)}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>

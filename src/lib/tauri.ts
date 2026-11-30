@@ -1358,6 +1358,8 @@ export interface PersonalRulePlan {
     affected_tools?: string[];
   }[];
   blocked_tools: string[];
+  /** Tools that keep their own version of their rule file: the plan doesn't change them (UX-SKILL-37). */
+  kept_tools?: string[];
   page_merge?: {
     rule_count: number;
     excludes_space_only: boolean;

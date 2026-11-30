@@ -217,7 +217,10 @@ fn show_layer_text(
             if !for_history && master.kept_own_rule_files.contains(tool) {
                 let name =
                     personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-                bail!(refusal::tool_keeps_own_version(name));
+                bail!(refusal::tool_keeps_own_version(
+                    name,
+                    personal_target(tool).map(|item| item.agent)
+                ));
             }
             master.overlays.get(tool).cloned().unwrap_or_default()
         }
@@ -368,7 +371,10 @@ impl Setup {
             _ => None,
         }) {
             let name = personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-            bail!(refusal::tool_keeps_own_version(name));
+            bail!(refusal::tool_keeps_own_version(
+                name,
+                personal_target(tool).map(|item| item.agent)
+            ));
         }
         let page_edit;
         let mut page_origins = None;
@@ -440,6 +446,12 @@ impl Setup {
                 }
             }
         }
+        super::drop_spacing_overrides_in_the_way(
+            &mut next_master,
+            &current_master.shared,
+            &self.home,
+            &waiting_cards,
+        );
 
         // A merge moves the page lines into shared now; the lines still
         // generated after it (conversation preferences) keep being delivered.
