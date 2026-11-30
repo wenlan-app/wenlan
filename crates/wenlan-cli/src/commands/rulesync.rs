@@ -2040,17 +2040,19 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
             include_keys: false,
         })
         .await?;
-    ensure!(
-        report.blocked.is_empty(),
-        "{} need your review",
-        plural(report.blocked.len(), "item")
-    );
-    let synced = client.sync_rules_as_person().await?;
-    ensure!(
-        synced.blocked.is_empty(),
-        "{} could not be synced",
-        plural(synced.blocked.len(), "item")
-    );
+    // A committed Bring in whose follow-up sync failed is a success with a
+    // note: the background check updates the tool files later.
+    let pending = report.adopted_sync_pending().map(str::to_owned);
+    let review = report.blocked.len() - usize::from(pending.is_some());
+    ensure!(review == 0, "{} need your review", plural(review, "item"));
+    if pending.is_none() {
+        let synced = client.sync_rules_as_person().await?;
+        ensure!(
+            synced.blocked.is_empty(),
+            "{} could not be synced",
+            plural(synced.blocked.len(), "item")
+        );
+    }
     // Name only the tools that ended up managed, not everything the plan listed.
     let managed = client.rules_setup_status().await.ok().map(|status| {
         status
@@ -2095,6 +2097,9 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
             print!("{}", wrap_setup_text(&printable(&setup_sync_line(&sync)))?);
             println!("To undo: wenlan rules restore");
         }
+    }
+    if let Some(note) = pending {
+        eprint!("{}", adopt_note_text(&note));
     }
     Ok(true)
 }
@@ -2437,6 +2442,22 @@ fn render_plan(
     out
 }
 
+/// The note, wrapped for the terminal when it can be. A word too long to
+/// wrap is printed as it is: the Bring in already succeeded, so the note
+/// must never turn into a setup failure.
+fn adopt_note_text(note: &str) -> String {
+    let line = adopt_note_line(note);
+    wrap_setup_text(&line).unwrap_or(line)
+}
+
+/// The note a committed Bring in leaves when its follow-up sync failed.
+fn adopt_note_line(note: &str) -> String {
+    format!(
+        "{}. The next background check tries again; `wenlan rules sync` tries now.\n",
+        one_line(&printable(note)).trim_end().trim_end_matches('.')
+    )
+}
+
 fn report_for_a_person(
     report: &RulesSyncReport,
     show_kept_in_place: bool,
@@ -2446,12 +2467,17 @@ fn report_for_a_person(
     for path in &report.written {
         out.push_str(&format!("Wrote {}\n", file_label(path)));
     }
+    let pending = report.adopted_sync_pending();
     for path in report
         .blocked
         .iter()
         .filter(|note| !shown_notes.contains(note))
     {
-        out.push_str(&format!("Blocked {}\n", file_label(path)));
+        if Some(path.as_str()) == pending {
+            out.push_str(&adopt_note_line(path));
+        } else {
+            out.push_str(&format!("Blocked {}\n", file_label(path)));
+        }
     }
     for card in &report.proposals {
         out.push_str(&format!(
@@ -3197,6 +3223,40 @@ mod tests {
     }
 
     #[test]
+    fn a_committed_bring_in_with_a_failed_sync_reads_as_a_note_not_a_block() {
+        let mut report = RulesSyncReport {
+            written: Vec::new(),
+            blocked: Vec::new(),
+            blocked_codes: Vec::new(),
+            notice_codes: Vec::new(),
+            kept_in_place: Vec::new(),
+            proposals: Vec::new(),
+            message: "Brought in your rules".into(),
+        };
+        report.block(
+            RulesSetupCode::AdoptedSyncPending,
+            "Your rules were brought in, but the tool files couldn't be updated yet.",
+        );
+        assert!(report.adopted_sync_pending().is_some());
+        let text = report_for_a_person(&report, false, &[]);
+        assert!(!text.contains("Blocked"), "{text}");
+        assert!(
+            text.contains(
+                "Your rules were brought in, but the tool files couldn't be updated yet. The next background check tries again"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_bring_in_note_with_a_word_too_long_to_wrap_still_prints() {
+        let path = format!("/Users/someone/{}/AGENTS.md", "deep".repeat(30));
+        let text = adopt_note_text(&format!("The tool files couldn't be updated: {path}"));
+        assert!(text.contains(&path), "{text}");
+        assert!(text.contains("`wenlan rules sync` tries now"), "{text}");
+    }
+
+    #[test]
     fn ux_cli_11_review_confirm_names_the_file_and_the_tool() {
         let mut tools = BTreeMap::new();
         tools.insert(
@@ -3299,6 +3359,7 @@ mod tests {
             blocked_reason: None,
             delivered_at: None,
             rule_count: 0,
+            space_rule_count: 0,
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert!(
@@ -3332,6 +3393,7 @@ mod tests {
             blocked_reason: None,
             delivered_at: None,
             rule_count: 0,
+            space_rule_count: 0,
         };
         let text = status_for_a_person(&status, &[cursor]);
         assert_eq!(text.matches("Cursor —").count(), 1, "{text}");

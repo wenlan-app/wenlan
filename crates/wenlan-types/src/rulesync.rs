@@ -139,6 +139,9 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// Bring in succeeded, but the sync that follows it in the same request
+    /// failed; the next background check tries again.
+    AdoptedSyncPending,
     /// The saved rules name a stored file that is missing or damaged.
     SavedRulesUnreadable,
     #[serde(other)]
@@ -448,6 +451,16 @@ impl RulesSyncReport {
     pub fn block(&mut self, code: impl Into<RulesSetupNotice>, message: impl Into<String>) {
         self.blocked.push(message.into());
         self.blocked_codes.push(code.into());
+    }
+
+    /// The note a committed Bring in leaves when the sync that follows it
+    /// failed. It rides with the blocked items but blocks nothing.
+    pub fn adopted_sync_pending(&self) -> Option<&str> {
+        let index = self
+            .blocked_codes
+            .iter()
+            .position(|notice| notice.code == RulesSetupCode::AdoptedSyncPending)?;
+        (self.blocked.len() == self.blocked_codes.len()).then(|| self.blocked[index].as_str())
     }
 
     pub fn extend_blocks(

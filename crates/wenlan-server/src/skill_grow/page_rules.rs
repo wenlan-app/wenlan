@@ -212,6 +212,7 @@ pub(super) async fn projected_rules(db: &MemoryDB) -> Result<Option<Vec<SkillLin
 }
 
 pub(super) async fn apply_delta(
+    generated: super::ToolFileLines,
     headers: &HeaderMap,
     before: PageRuleSnapshot,
     mut after: PageRuleSnapshot,
@@ -228,7 +229,7 @@ pub(super) async fn apply_delta(
     after
         .rules
         .retain(|new| !before.rules.iter().any(|old| unchanged(old, new)));
-    crate::rulesync_routes::personal_rules::page_change(headers, Vec::new(), after, removed).await
+    crate::rulesync_routes::personal_rules::page_change(headers, generated, after, removed).await
 }
 
 pub(crate) struct PageEdit {
@@ -284,7 +285,8 @@ impl PageEdit {
     ) -> Result<(), ServerError> {
         if let Some(before) = self.before {
             let after = snapshot(db, root, Some(id)).await?;
-            apply_delta(headers, before, after).await?;
+            let generated = super::ToolFileLines::read(db, root).await?;
+            apply_delta(generated, headers, before, after).await?;
         }
         Ok(())
     }

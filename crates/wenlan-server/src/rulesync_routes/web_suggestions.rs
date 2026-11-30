@@ -497,7 +497,7 @@ fn runnable_code(text: &str) -> BTreeSet<String> {
 
 /// What the route reads from the running daemon. Tests pass their own.
 pub(super) struct Inputs<'a> {
-    pub(super) generated: &'a [String],
+    pub(super) generated: &'a crate::skill_grow::ToolFileLines,
     pub(super) registry_root: &'a Path,
     pub(super) render: &'a dyn Fn(&str, &str) -> Result<SkillFiles>,
 }
@@ -880,7 +880,8 @@ pub(super) async fn suggest(
         WebSuggestRequest::Skill { .. } if !rulesync_personal::enabled() => {
             return Err(route_error(WebRefusal::SKILLS_OFF.into()));
         }
-        WebSuggestRequest::Skill { .. } => Vec::new(),
+        // A skill suggestion writes no tool rule file.
+        WebSuggestRequest::Skill { .. } => crate::skill_grow::ToolFileLines::nothing_generated(),
     };
     tokio::task::spawn_blocking(move || {
         let setup = match &request {

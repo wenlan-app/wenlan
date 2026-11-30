@@ -50,7 +50,7 @@ impl Web {
             app,
             request,
             &Inputs {
-                generated: &[],
+                generated: &crate::skill_grow::tfl(&[]),
                 registry_root: self.registry.path(),
                 render: &fixture_rule_renderer,
             },
@@ -143,7 +143,7 @@ impl Web {
             self.setup(),
             &filed.card_id,
             None,
-            &[],
+            &crate::skill_grow::tfl(&[]),
             None,
             &fixture_rule_renderer,
         )
@@ -239,7 +239,7 @@ fn ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_a
         web.setup(),
         &plan.id,
         None,
-        &[],
+        &crate::skill_grow::tfl(&[]),
         None,
         &fixture_rule_renderer,
     )
@@ -374,7 +374,7 @@ fn ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines()
         web.setup(),
         &plan.id,
         None,
-        &[],
+        &crate::skill_grow::tfl(&[]),
         None,
         &fixture_rule_renderer,
     )
@@ -935,7 +935,7 @@ fn ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused()
         },
         OLDER.to_owned(),
         APP.to_owned(),
-        &[],
+        &crate::skill_grow::tfl(&[]),
         &fixture_rule_renderer,
     )
     .unwrap_err();
