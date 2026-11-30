@@ -15,7 +15,7 @@ use wenlan_types::rulesync::{
     PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
     RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
     RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
-    SkillUpstream, TO_REVIEW_COMMAND,
+    SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
@@ -713,7 +713,21 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             plan.unmanaged_tools.join(", ")
         ));
     }
+    if !plan.kept_tools.is_empty() {
+        output.push_str(&format!(
+            "\nKeeps its own version, not changed: {}\n",
+            kept_tool_names(&plan.kept_tools)
+        ));
+    }
     output
+}
+
+fn kept_tool_names(tools: &[String]) -> String {
+    tools
+        .iter()
+        .map(|tool| named_target(tool).map_or(tool.as_str(), |target| target.tool.display_name()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn personal_rule_version(version: &wenlan_types::personal_rules::PersonalRuleVersion) -> String {
@@ -782,6 +796,15 @@ pub enum RulesSetupCmd {
         /// Choose the source file when a proposal contains competing edits.
         #[arg(long, value_name = "PATH", requires = "id")]
         file: Option<String>,
+    },
+    /// Use the shared rules again in one tool that keeps its own version.
+    /// Only that tool's rule file changes; you type yes when asked.
+    UseSharedAgain {
+        /// The tool, for example `claude-code` or `codex`.
+        tool: String,
+        /// Show what would be written, without changing anything.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Restore the original tool setup and keep rules you added.
     Restore,
@@ -866,6 +889,18 @@ async fn run_inner(
         )?;
         return run_shared_edits(&client).await;
     }
+    if let RulesSetupCmd::UseSharedAgain { tool, dry_run } = command {
+        ensure!(
+            agent_name.is_none() && session.session.is_none(),
+            "{USE_SHARED_AGAIN_PERSON_ONLY}"
+        );
+        ensure!(
+            *dry_run || (io::stdin().is_terminal() && io::stdout().is_terminal()),
+            "Run this command from your own terminal and type yes when asked."
+        );
+        let client = WenlanClient::for_local_rules_with_identity(None, None)?;
+        return use_shared_again(&client, format, quiet, tool, *dry_run).await;
+    }
     if matches!(command, RulesSetupCmd::Adopt { dry_run: true, .. }) {
         if rulesync_personal::enabled() {
             if let Ok(client) =
@@ -948,6 +983,7 @@ async fn run_inner(
     let report = match command {
         RulesSetupCmd::SharedEdits => unreachable!(),
         RulesSetupCmd::On | RulesSetupCmd::Off => unreachable!(),
+        RulesSetupCmd::UseSharedAgain { .. } => unreachable!(),
         RulesSetupCmd::Adopt {
             confirm: confirmed, ..
         } => {
@@ -1100,6 +1136,63 @@ async fn run_inner(
         }
     }
     Ok(())
+}
+
+const USE_SHARED_AGAIN_PERSON_ONLY: &str = "Only you can use the shared rules again in a tool that keeps its own version. Run `wenlan rules use-shared-again <tool>` from your own terminal outside an AI session.";
+
+/// The tool a person named by its agent id (`claude-code`) or tool id.
+fn named_target(tool: &str) -> Option<&'static rulesync_personal::PersonalTarget> {
+    rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == tool || target.id == tool)
+}
+
+/// `wenlan rules use-shared-again <tool>`: show the one file it writes, then
+/// write it after the person's yes. Nothing else changes.
+async fn use_shared_again(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    tool: &str,
+    dry_run: bool,
+) -> Result<()> {
+    let name = named_target(tool).map_or(tool, |target| target.tool.display_name());
+    let home = rulesync_personal::system_home()?.canonicalize()?;
+    let plan = client
+        .preview_use_shared_again_as_person(&UseSharedAgainPreviewRequest {
+            home: home.clone(),
+            tool: tool.to_owned(),
+        })
+        .await?;
+    let shown = |plan: &AdoptionPlan| one_tool_plan_for_a_person(plan, name);
+    if dry_run {
+        return show(format, quiet, &plan, shown);
+    }
+    // The person must see the same plan even with --quiet or --format json.
+    print!("{}", shown(&plan));
+    if !confirm(&format!(
+        "Use the shared rules again in {name}? Only this file changes."
+    ))? {
+        return Ok(());
+    }
+    let report = client
+        .use_shared_again_as_person(&UseSharedAgainRequest {
+            home,
+            tool: tool.to_owned(),
+            token: plan.token,
+        })
+        .await?;
+    show(format, quiet, &report, |report| {
+        report_for_a_person(report, false, &[])
+    })
+}
+
+fn one_tool_plan_for_a_person(plan: &AdoptionPlan, name: &str) -> String {
+    plan_for_a_person(plan).replacen(
+        "Bring in\n",
+        &format!("Use the shared rules again in {}\n", one_line(name)),
+        1,
+    )
 }
 
 const SHARE_NEXT: &str =
@@ -2413,15 +2506,15 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
     }
     for row in &status.tools {
         if row.reason_code == Some(RulesSetupCode::RuleFileOwnVersion) {
-            let file = rulesync_personal::PERSONAL_TARGETS
-                .iter()
-                .find(|target| target.id == row.tool.id)
+            // The row names the tool by its agent id (`claude-code`).
+            let file = named_target(&row.tool.id)
                 .map_or("its rule file", |target| target.rules.destination);
             writeln!(
                 out,
-                "{} — keeps its own version — Wenlan doesn't update {}. Run `wenlan rules adopt` to use the shared rules again.",
+                "{} — keeps its own version — Wenlan doesn't update {}. Run `wenlan rules use-shared-again {}` to use the shared rules again.",
                 one_line(&row.tool.name),
-                file_label(file)
+                file_label(file),
+                one_line(&row.tool.id)
             )
             .unwrap();
             continue;
@@ -2876,6 +2969,26 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_37_a_rule_plan_names_a_tool_that_keeps_its_own_version() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            kept_tools: vec!["claudecode".into()],
+            page_merge: None,
+            removes_heading: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.contains("Keeps its own version, not changed: Claude Code"),
+            "{shown}"
+        );
+    }
+
+    #[test]
     fn heading_card_can_be_kept_from_the_terminal() {
         let mut output = Vec::new();
         assert_eq!(
@@ -2899,6 +3012,7 @@ mod tests {
             changes: Vec::new(),
             blocked_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: true,
         };
@@ -3267,13 +3381,13 @@ mod tests {
         // A tool that keeps its own version says so instead of its counts.
         let mut status = status;
         status.tools[1].tool = RulesSetupTool {
-            id: "claudecode".into(),
+            id: "claude-code".into(),
             name: "Claude Code".into(),
         };
         status.tools[1].reason_code = Some(RulesSetupCode::RuleFileOwnVersion);
         let own = status_for_a_person(&status, &[]);
         assert!(
-            own.contains("Claude Code — keeps its own version — Wenlan doesn't update .claude/CLAUDE.md. Run `wenlan rules adopt` to use the shared rules again."),
+            own.contains("Claude Code — keeps its own version — Wenlan doesn't update .claude/CLAUDE.md. Run `wenlan rules use-shared-again claude-code` to use the shared rules again."),
             "{own}"
         );
         assert!(!own.contains("2 rules"), "{own}");
@@ -3481,6 +3595,7 @@ mod tests {
             changes: Vec::new(),
             blocked_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
         };

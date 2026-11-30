@@ -948,6 +948,22 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn preview_use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainPreviewRequest,
+    ) -> Result<AdoptionPlan> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again/preview", request)
+            .await
+    }
+
+    pub(crate) async fn use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again", request)
+            .await
+    }
+
     pub(crate) async fn preview_share_as_person(
         &self,
         request: &wenlan_types::rulesync::SharePreviewRequest,

@@ -24,7 +24,8 @@ use wenlan_types::requests;
 use wenlan_types::responses;
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptedSkillUpdate, AdoptionPlan, PullbackDecision,
-    PullbackPreview, RulesSetupStatus, RulesSyncReport,
+    PullbackPreview, RulesSetupStatus, RulesSyncReport, UseSharedAgainPreviewRequest,
+    UseSharedAgainRequest,
 };
 use wenlan_types::*;
 
@@ -4345,6 +4346,38 @@ pub async fn rules_setup_adopt(
     daemon_client(&state)
         .await
         .post_json_as_person("/api/rules/setup/adopt", &request)
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_use_shared_again_preview(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<AdoptionPlan, String> {
+    let request = UseSharedAgainPreviewRequest {
+        home: rules_setup_home()?,
+        tool,
+    };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/use-shared-again/preview", &request)
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_use_shared_again(
+    state: tauri::State<'_, State>,
+    tool: String,
+    token: String,
+) -> Result<RulesSyncReport, String> {
+    let request = UseSharedAgainRequest {
+        home: rules_setup_home()?,
+        tool,
+        token,
+    };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/use-shared-again", &request)
         .await
 }
 

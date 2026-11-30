@@ -150,6 +150,10 @@ pub struct PersonalRulePlan {
     /// Named or previously enrolled tools that will not receive this change.
     #[serde(default)]
     pub unmanaged_tools: Vec<String>,
+    /// Tools that keep their own version of their rule file: this plan
+    /// changes rules they would otherwise get, and leaves them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_merge: Option<PageRuleMergePreview>,
     /// The plan only takes out the older "How I work" heading Wenlan wrote;

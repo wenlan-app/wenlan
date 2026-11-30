@@ -1448,6 +1448,8 @@ export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("ru
 export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
 export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
 export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
+export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });
+export const applySharedRulesAgain = (tool: string, token: string) => invoke<RulesSyncReport>("rules_setup_use_shared_again", { tool, token });
 export const restoreRulesSetup = () => invoke<RulesSyncReport>("rules_setup_restore");
 export const syncRulesSetup = () => invoke<RulesSyncReport>("rules_setup_sync");
 export const getRulesSkillUpdates = () => invoke<AdoptedSkillUpdate[]>("rules_setup_skill_updates");

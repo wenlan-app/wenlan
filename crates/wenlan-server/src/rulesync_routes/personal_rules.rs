@@ -387,7 +387,9 @@ impl Setup {
         };
         if let Some(version) = request.restore {
             for rule in &version.rules {
-                if changes.iter().any(|change| change.layer == rule.layer) {
+                let kept = matches!(&rule.layer, PersonalRuleLayer::Tool { tool }
+                    if current_master.kept_own_rule_files.contains(tool));
+                if kept || changes.iter().any(|change| change.layer == rule.layer) {
                     continue;
                 }
                 let current = show_layer_text(manifest, &self.home, &rule.layer, true)?;
@@ -660,6 +662,11 @@ impl Setup {
             }
         }
         let unmanaged: Vec<_> = unmanaged.into_iter().collect();
+        let kept_tools: Vec<_> = if shared_changed || !items_changed.is_empty() {
+            current_master.kept_own_rule_files.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
         let binding = PlanBinding {
             shared: &manifest.master.shared,
             overlays: &manifest.master.overlays,
@@ -690,6 +697,7 @@ impl Setup {
                 changes,
                 blocked_tools: blocked,
                 unmanaged_tools: unmanaged,
+                kept_tools,
                 page_merge: request.pages.and_then(PagePlan::preview),
                 removes_heading: request.pages.is_some_and(PagePlan::is_heading_drop),
             },
@@ -1859,6 +1867,12 @@ fn restore_edits(
             .entry(PersonalRuleLayer::Tool { tool: tool.clone() })
             .or_default();
     }
+    // A tool that keeps its own version is left as it is; the restore applies
+    // to the tools Wenlan writes.
+    wanted.retain(|layer, _| {
+        !matches!(layer, PersonalRuleLayer::Tool { tool }
+            if manifest.master.kept_own_rule_files.contains(tool))
+    });
     let removed: BTreeSet<_> = manifest
         .master
         .read_when_needed

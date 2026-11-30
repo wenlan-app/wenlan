@@ -1051,6 +1051,11 @@ mod catalog_tests {
             RulesSetupCmd::Status { sync: true }
         ));
         assert!(matches!(parse(RESTORE_COMMAND), RulesSetupCmd::Restore));
+        // The command a kept tool's status row names.
+        assert!(matches!(
+            parse("wenlan rules use-shared-again claude-code --dry-run"),
+            RulesSetupCmd::UseSharedAgain { dry_run: true, ref tool } if tool == "claude-code"
+        ));
         for hint in [TO_REVIEW_COMMAND, PENDING_SKILLS_COMMAND] {
             assert!(matches!(
                 parse(hint),

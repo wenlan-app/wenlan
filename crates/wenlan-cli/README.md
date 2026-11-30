@@ -813,6 +813,22 @@ Options:
 
 - `--file <PATH>`: Choose the source file when a proposal contains competing edits.
 
+#### `wenlan rules use-shared-again`
+
+Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type yes when asked.
+
+```text
+wenlan rules use-shared-again [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>`: The tool, for example `claude-code` or `codex`.
+
+Options:
+
+- `--dry-run`: Show what would be written, without changing anything.
+
 #### `wenlan rules restore`
 
 Restore the original tool setup and keep rules you added.

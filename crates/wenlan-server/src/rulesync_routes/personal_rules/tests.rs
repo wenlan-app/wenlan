@@ -3657,6 +3657,44 @@ async fn ux_skill_37_an_ai_tool_cannot_use_the_shared_rules_again() {
 }
 
 #[test]
+fn ux_skill_37_a_history_restore_leaves_a_kept_tool_and_restores_the_rest() {
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    apply(&fixture, &propose(&fixture, edits)).unwrap();
+    let changed = fixture.setup.load().unwrap().unwrap();
+    let baseline =
+        read_version(&fixture.setup, &changed, &changed.personal_rule_history[0]).unwrap();
+    let kept = keep_claude_version(&fixture, IMPORT_FILE);
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let overlay = manifest.master.overlays.get(CLAUDE_RULES).cloned();
+    let claude = PersonalRuleLayer::Tool {
+        tool: CLAUDE_RULES.into(),
+    };
+    let plan = propose_with_origin(
+        &fixture,
+        restore_edits(&manifest, &baseline).unwrap(),
+        None,
+        Some(baseline.clone()),
+    );
+    assert!(
+        plan.changes.iter().all(|change| change.layer != claude),
+        "{plan:?}"
+    );
+    apply(&fixture, &plan).unwrap();
+    let after = fixture.setup.load().unwrap().unwrap();
+    let shared = &baseline
+        .rules
+        .iter()
+        .find(|rule| rule.layer == PersonalRuleLayer::Shared)
+        .unwrap()
+        .text;
+    assert_eq!(&after.master.shared, shared);
+    assert_eq!(after.master.overlays.get(CLAUDE_RULES).cloned(), overlay);
+    assert!(after.master.kept_own_rule_files.contains(CLAUDE_RULES));
+    assert_eq!(claude_bytes(&fixture), kept);
+}
+
+#[test]
 fn ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here() {
     use wenlan_types::personal_rules::refusal;
     let fixture = adopted_fixture();
@@ -3702,6 +3740,9 @@ fn ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here() {
         }],
     );
     assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+    // The plan names the kept tool, so the person and the AI see it is left as it is.
+    assert_eq!(plan.kept_tools, vec![CLAUDE_RULES.to_owned()]);
+    assert!(!plan.unmanaged_tools.contains(&CLAUDE_RULES.to_owned()));
     apply(&fixture, &plan).unwrap();
 }
 

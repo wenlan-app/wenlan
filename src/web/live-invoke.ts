@@ -1490,6 +1490,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // Adoption verifies the desktop's canonical local tool home against the daemon.
   rules_setup_adopt_preview: async () => { throw unsupportedWebCommand("rules_setup_adopt_preview"); },
   rules_setup_adopt: async () => { throw unsupportedWebCommand("rules_setup_adopt"); },
+  rules_setup_use_shared_again_preview: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again_preview"); },
+  rules_setup_use_shared_again: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again"); },
   rules_setup_restore: () => post("/api/rules/setup/restore", {}, AS_PERSON),
   rules_setup_sync: () => post("/api/rules/setup/sync", {}, AS_PERSON),
   rules_setup_skill_updates: () => post("/api/rules/setup/skill-updates", {}, AS_PERSON),

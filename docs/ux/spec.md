@@ -1953,35 +1953,38 @@ and wait for evidence that people need them.
   that needs review opens the waiting changes on Rules. Turning setup off
   hides the setup controls and cards.
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
-  applies in its tool. It offers exactly two choices, Use in all tools first
-  and Keep in that tool only second. A conflict card offers the same choices
-  in the same order, followed by No. It says “No puts <tool> back to the
-  earlier version” (“選「不要」，<tool> 改回原本的版本”), naming every affected
-  tool when edits compete. The terminal calls that answer `revert` and points
-  people who try `revert` on a scope card to `tool-only`. The app previews
-  the selected choice and asks for confirmation.
+  applies in its tool. It offers Use in all tools first and Keep in that tool
+  only second; Use in all tools is left out when it would share the tool's
+  own lines or empty the shared rules. A card whose edit drops or changes a
+  shared line also offers Put the shared rules back (UX-SKILL-37). A conflict
+  card offers the same choices in the same order, followed by No. It says
+  “No puts <tool> back to the earlier version” (“選「不要」，<tool> 改回原本的版本”),
+  naming every affected tool when edits compete. The terminal calls that
+  answer `revert`. The app previews the selected choice and asks for
+  confirmation.
   Tool-only edits with a known overlay skip this card (UX-SKILL-10).
   An open scope card does not stop a personal rule change: the plan keeps
   that tool's edit, every tool gets the change, and the card stays open with
   both choices. A change to the same lines is refused and names the card; a
   file edited again since Wenlan last saw it still holds back that tool;
   restoring the setup still waits for the card. After Keep in that tool only
-  on a shared line, that tool keeps its own version of the line and still
-  gets later shared and read-when-needed changes. A change to that same line,
-  or to that tool's own layer, is refused with the step that frees it (edit
-  the line in that tool and choose Use in all tools); restoring a version
-  passes when it leaves that tool's own layer as it is. An AI that proposes
+  on an edit that drops or changes a shared line, that tool keeps its own
+  version of its rule file (UX-SKILL-37). A change to that tool's own layer is
+  refused with the step that frees it (use the shared rules again in that
+  tool); restoring a version from history applies to every other tool and
+  leaves that tool as it is. An AI that proposes
   a change gets these reasons as written, plus "No rule change was applied.",
   never a generic failure.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
-  `a_tool_that_keeps_its_own_shared_line_still_gets_new_shared_rules`,
+  `a_scope_card_kept_in_codex_leaves_its_file_and_never_blocks_the_others`,
   `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,
   `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
   `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
   `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
   `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
   `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
-  `rulesync_scope_review_refuses_revert_and_suggests_tool_only`,
+  `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
+  `ux_skill_37_a_history_restore_leaves_a_kept_tool_and_restores_the_rest`,
   `rulesync_review_lists_only_applicable_rule_answers`, and
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
 - **UX-SKILL-21** `shipped` An available adopted skill update appears in
@@ -2362,8 +2365,13 @@ and wait for evidence that people need them.
   make no card, and it does not count as a tool that needs attention or block
   anything; every other tool keeps getting shared changes. Its row, in the
   app and in `wenlan rules status`, says it keeps its own version and Wenlan
-  doesn't update the file, with "Use the shared rules again", which is Bring
-  in: the preview shows the text exactly as it will be written. A "Keep in
+  doesn't update the file, with "Use the shared rules again" (`wenlan rules
+  use-shared-again <tool>` in the terminal). Only the person can choose it,
+  never an AI session; it changes that tool's file alone, after a preview
+  that shows the text exactly as it will be written. Bring in for other tools
+  never sweeps a kept tool back in. A rule change that the kept tool would
+  otherwise get names it as keeping its own version, not changed, for the
+  person and for the AI that proposed it. A "Keep in
   <tool> only" answer saved by 0.22.10 that no longer folds into the shared
   rules is turned into this once, on load. The terminal answers are
   `keep-own-version` and `put-back`.
@@ -2373,6 +2381,8 @@ and wait for evidence that people need them.
   `ux_skill_37_a_kept_override_that_folds_stays_for_its_review`,
   `ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed`,
   `ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here`,
+  `ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again`,
+  `ux_skill_37_a_rule_plan_names_a_tool_that_keeps_its_own_version`,
   `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
   and the app tests named `UX-SKILL-37`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：工具保留自己的版本時，Wenlan 不再更新那個檔，也不擋其他工具；要回來就用「帶進來」。

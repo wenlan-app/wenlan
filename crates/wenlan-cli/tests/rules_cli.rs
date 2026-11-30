@@ -1592,6 +1592,32 @@ fn rules_named_agent_refuses_person_changes() {
     }
 }
 
+/// UX-SKILL-37: only the person uses the shared rules again in a tool that
+/// keeps its own version; an AI session or a named agent is refused before
+/// anything reaches Wenlan, for the preview too.
+#[test]
+fn ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again() {
+    for args in [
+        &["rules", "use-shared-again", "claude-code"][..],
+        &["rules", "use-shared-again", "claude-code", "--dry-run"][..],
+    ] {
+        for (name, value) in [
+            ("WENLAN_SESSION", "codex:fixture"),
+            ("WENLAN_AGENT_NAME", "fixture-agent"),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            personal_rules_cli(state.path())
+                .env(name, value)
+                .args(args)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains(
+                    "Only you can use the shared rules again in a tool that keeps its own version.",
+                ));
+        }
+    }
+}
+
 #[test]
 fn rules_status_sends_caller_identity() {
     use std::io::{BufRead, BufReader, Write};

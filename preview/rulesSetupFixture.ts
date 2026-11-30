@@ -242,6 +242,10 @@ export function createRulesSetupFixture() {
       case "rules_setup_adopt":
         adoptionChanged = true;
         return report;
+      case "rules_setup_use_shared_again_preview":
+        return adoption;
+      case "rules_setup_use_shared_again":
+        return report;
       case "rules_setup_restore":
         adoptionChanged = false;
         return report;

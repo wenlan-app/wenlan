@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  adoptRulesSetup, previewRulesAdoption, restoreRulesSetup, syncRulesSetup, getRulesDelivery,
+  adoptRulesSetup, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type RulesAdoptionPlan, type RulesReviewItem, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -32,14 +32,18 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const [showTools, setShowTools] = useState(false);
   const review = useRulesSetupReview(true);
   const [dialog, setDialog] = useState<RulesAdoptionPlan | "restore" | null>(null);
+  // Set while the dialog shows the plan for one tool that keeps its own version.
+  const [sharedAgain, setSharedAgain] = useState<{ tool: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[] } | null>(null);
 
-  async function preview() {
+  async function preview(oneTool?: { tool: string; name: string }) {
     setBusy(true);
     setFeedback(null);
     try {
-      setDialog(await previewRulesAdoption());
+      const plan = oneTool ? await previewUseSharedAgain(oneTool.tool) : await previewRulesAdoption();
+      setSharedAgain(oneTool ?? null);
+      setDialog(plan);
     } catch {
       setFeedback({ failed: true, message: t("rulesSetup.previewFailed") });
     } finally {
@@ -49,6 +53,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
 
   async function run(action: () => Promise<RulesSyncReport>, success: string, refreshSkills = false) {
     setDialog(null);
+    setSharedAgain(null);
     setBusy(true);
     setFeedback(null);
     try {
@@ -173,8 +178,8 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           {(() => {
             const state = shownState(tool);
             // A tool that keeps its own version: Wenlan doesn't update its file, and the
-            // row offers the way back through the Bring in preview (UX-SKILL-37).
-            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy || !status.can_adopt} onClick={() => void preview()}>{t("rulesSetup.useSharedAgain")}</button></span>;
+            // row offers the way back for that tool alone, after showing what changes (UX-SKILL-37).
+            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview({ tool: tool.id, name: rulesSetupName(tool.name) || t("rulesSetup.thisTool") })}>{t("rulesSetup.useSharedAgain")}</button></span>;
             // A linked file has nothing to review: say Wenlan isn't updating it, and why.
             const leftAlone = tool.reason_code === "rule_file_linked";
             const label = leftAlone ? t("rulesSetup.statusLinked")
@@ -226,14 +231,17 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
         />
       ) : (
         <ConfirmDialog
-          message={t("rulesSetup.adoptPreviewTitle")}
+          message={sharedAgain ? t("rulesSetup.useSharedAgainTitle", { tool: sharedAgain.name }) : t("rulesSetup.adoptPreviewTitle")}
           details={<AdoptionDetails plan={dialog} />}
           tone="neutral"
-          confirmLabel={t(canConfirmAdoption ? "rulesSetup.adopt" : "rulesSetup.close")}
+          confirmLabel={!canConfirmAdoption ? t("rulesSetup.close") : sharedAgain ? t("rulesSetup.useSharedAgain") : t("rulesSetup.adopt")}
           cancelLabel={canConfirmAdoption ? t("rulesSetup.cancel") : undefined}
           onAnswer={(yes) => {
-            if (yes && canConfirmAdoption) void run(() => adoptRulesSetup(dialog.token), t("rulesSetup.adoptDone"), true);
-            else setDialog(null);
+            if (yes && canConfirmAdoption && sharedAgain) {
+              const { tool, name } = sharedAgain;
+              void run(() => applySharedRulesAgain(tool, dialog.token), t("rulesSetup.useSharedAgainDone", { tool: name }), true);
+            } else if (yes && canConfirmAdoption) void run(() => adoptRulesSetup(dialog.token), t("rulesSetup.adoptDone"), true);
+            else { setDialog(null); setSharedAgain(null); }
           }}
         />
       ), document.body)}

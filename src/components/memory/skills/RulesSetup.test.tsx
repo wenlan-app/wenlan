@@ -284,7 +284,8 @@ it.each([
       { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
     ] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
-    if (command === "rules_setup_adopt_preview") return plan;
+    if (command === "rules_setup_use_shared_again_preview") return plan;
+    if (command === "rules_setup_use_shared_again") return { changed: [], blocked: [] };
     return undefined;
   });
   mount(<RulesSetupSettings />);
@@ -297,7 +298,18 @@ it.each([
   expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeNull();
   expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
   await userEvent.click(within(shown).getByRole("button", { name: again }));
-  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_adopt_preview"));
+  // Only this tool: the preview names it and shows what its file gets, before anything changes.
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_use_shared_again_preview", { tool: "claude-code" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText(i18n.t("rulesSetup.useSharedAgainTitle", { tool: "Claude Code" }))).toBeVisible();
+  expect(dialog.getByText(i18n.t("rulesSetup.updatedTools"))).toBeVisible();
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_use_shared_again", expect.anything());
+  await userEvent.click(dialog.getByRole("button", { name: again }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_use_shared_again", { tool: "claude-code", token: plan.token }));
+  expect(await screen.findByText(i18n.t("rulesSetup.useSharedAgainDone", { tool: "Claude Code" }))).toBeInTheDocument();
+  // Never the full Bring in for every tool.
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt_preview");
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt", expect.anything());
 });
 
 it.each([
