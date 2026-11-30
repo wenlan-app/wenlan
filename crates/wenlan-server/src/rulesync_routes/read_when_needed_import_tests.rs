@@ -264,6 +264,100 @@ fn ux_skill_29_import_treats_two_spellings_of_one_file_as_one() {
     assert_eq!(rows[0].notice_codes, [Code::PointedFileMissing], "{rows:?}");
 }
 
+/// A pointed file brought in is delivered as a rule read when needed, so it
+/// goes through the cards path like any other: an edit outside Wenlan waits
+/// on a card and is never overwritten, and a line the person writes back into
+/// a tool file is a card too, not dropped.
+#[test]
+fn ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card() {
+    use super::super::tests::pullback_file;
+
+    let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[PR_PROOF]);
+    bring_in(&f);
+    let settled = f.sync_generated(&[]);
+    assert!(
+        settled.proposals.is_empty() && settled.blocked.is_empty(),
+        "{settled:?}"
+    );
+
+    let body = ".wenlan/rules/pr-proof.md";
+    fs::write(f.setup.home.join(body), "Show the evidence.\n").unwrap();
+    let claude = f.text(CLAUDE);
+    f.write(CLAUDE, &format!("{claude}{PR_POINTER}\n"));
+    let report = f.sync_generated(&[]);
+    let card = pullback_file(&report, body);
+    assert_eq!(card.reason_code, Some(Code::ReadWhenNeededEdit), "{card:?}");
+    assert!(card.diff.contains("+Show the evidence."), "{card:?}");
+    let line = pullback_file(&report, CLAUDE);
+    assert!(line.diff.contains(PR_POINTER), "{line:?}");
+    // Nothing the person wrote is overwritten while the cards wait.
+    assert_eq!(f.text(body), "Show the evidence.\n");
+    assert!(f.text(CLAUDE).contains(PR_POINTER), "{}", f.text(CLAUDE));
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert_eq!(
+        manifest.master.read_when_needed["pr-proof"].body,
+        "Show the test output.\n"
+    );
+}
+
+/// Bring in syncs in the same request (UX-SKILL-38). The tool files it
+/// writes carry the brought-in rule's pointer once and the part of rules for
+/// one project once; when that sync fails, the next one catches up with no
+/// card.
+#[test]
+fn ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part() {
+    const RULE: &str = "Run the release checklist before tagging a version.";
+    let generated = [wenlan_core::skill_grow::space_part_entry(&format!(
+        "## Rules for one project\n\nProject Origin:\n- {RULE}\n"
+    ))];
+    for sync_fails in [false, true] {
+        let f = pointing_fixture(&lines(&[PR_POINTER]), "", &[PR_PROOF]);
+        let plan = preview(&f);
+        let report = f
+            .setup
+            .adopt_then_sync(
+                true,
+                || {
+                    f.setup
+                        .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+                },
+                || {
+                    if sync_fails {
+                        Err(anyhow::anyhow!("the tool folder is busy"))
+                    } else {
+                        Ok(f.sync_generated(&generated))
+                    }
+                },
+            )
+            .unwrap();
+        if sync_fails {
+            assert!(report.adopted_sync_pending().is_some(), "{report:?}");
+            let later = f.sync_generated(&generated);
+            assert!(
+                later.blocked.is_empty() && later.proposals.is_empty(),
+                "{later:?}"
+            );
+        } else {
+            assert!(report.blocked.is_empty(), "{report:?}");
+        }
+        let pointer = read_when_needed_pointer(
+            "Before opening a pull request",
+            &f.setup.home.join(read_when_needed_path("pr-proof")),
+        );
+        for tool in [CLAUDE, CODEX] {
+            let text = f.text(tool);
+            assert_eq!(text.matches(&pointer).count(), 1, "{tool}: {text}");
+            assert!(!text.contains(PR_POINTER), "{tool}: {text}");
+        }
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        assert_eq!(
+            f.text(".wenlan/rules/pr-proof.md"),
+            read_when_needed_file("Show the test output.\n")
+        );
+        assert!(f.setup.status().unwrap().proposals.is_empty());
+    }
+}
+
 #[test]
 fn ux_skill_29_import_follows_markdown_links_and_see_lines() {
     let pointers = [

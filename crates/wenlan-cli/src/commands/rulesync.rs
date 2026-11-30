@@ -3982,6 +3982,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!has_anything_to_adopt(&plan));

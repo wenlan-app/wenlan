@@ -2366,6 +2366,8 @@ and wait for evidence that people need them.
   `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
   `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
   `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
+  `ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card`,
+  `ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part`,
   `ux_skill_29_import_treats_two_spellings_of_one_file_as_one` (macOS and Windows),
   `rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs`,
   `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
