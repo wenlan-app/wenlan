@@ -62,7 +62,6 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_skill_updates",
   "rules_setup_review_list",
   "rules_setup_personal_overview",
-  "rules_setup_held_skills",
   "rules_setup_apply_personal_plan",
   "rules_setup_decline_page_merge",
   "rules_setup_skill_review",

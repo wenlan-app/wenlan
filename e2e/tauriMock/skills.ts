@@ -72,7 +72,7 @@ export class SkillsFixture {
   private local = [...LOCAL];
 
   supports(command: string): boolean {
-    return command.startsWith("skills_");
+    return command.startsWith("skills_") || command === "rules_setup_held_skills";
   }
 
   invoke(command: string, args: Record<string, unknown> | undefined): unknown {
@@ -110,6 +110,9 @@ export class SkillsFixture {
         return { skill, tools: ["~/.claude/skills/meeting-notes", "~/.agents/skills/meeting-notes"], skipped: [] };
       }
       case "skills_installed": return this.installed;
+      // The daemon's held list: the fixture keeps no adopted or saved skills,
+      // and the page adds what was installed from skills_installed.
+      case "rules_setup_held_skills": return { skills: [] };
       case "skills_refresh": return [];
       case "skills_scan_local": return this.local;
       case "skills_import_local": {
