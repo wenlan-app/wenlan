@@ -499,12 +499,7 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
                 .flat_map(|local| [&local.base, &local.edited]),
         )
         .chain(&manifest.kept_share_rules)
-        .chain(
-            manifest
-                .kept_rule_text
-                .values()
-                .flat_map(|kept| [&kept.wenlan, &kept.delivered]),
-        )
+        .chain(manifest.kept_rule_text.values().map(|kept| &kept.delivered))
         .chain(
             manifest
                 .authored_rules

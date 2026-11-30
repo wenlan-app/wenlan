@@ -1649,9 +1649,11 @@ fn without_saved_imports(
     Ok(body)
 }
 
-/// Whether a file is mostly the shared rules: it holds at least half of the
-/// shared rules' lines, and at least half of its own rule lines are shared.
-/// A big file that happens to hold a shared line or two is the person's.
+/// Whether a file is the shared rules: it holds at least half of the shared
+/// rules' lines, and enough of them to be clearly that file: three or more,
+/// or with fewer shared lines all of them in a file not much larger. A big
+/// file that happens to hold a shared line or two is the person's; a copy
+/// of the shared rules with many lines of its own is still the shared rules.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
         text.lines()
@@ -1663,7 +1665,9 @@ fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let shared = lines(shared);
     let held = lines(text);
     let common = shared.intersection(&held).count();
-    !shared.is_empty() && common * 2 >= shared.len() && common * 2 >= held.len()
+    !shared.is_empty()
+        && common * 2 >= shared.len()
+        && (common >= 3 || (common == shared.len() && held.len() <= shared.len() * 2))
 }
 
 fn looks_like_import_path(import: &str) -> bool {
@@ -2256,6 +2260,21 @@ mod tests {
             &format!("{shared}- One more.\n"),
             shared
         ));
+    }
+
+    /// Patch 8 (S4): the imported file holds every shared rule and more
+    /// lines of its own than shared ones. It is still the shared rules file.
+    #[test]
+    fn a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules() {
+        let mut shared = String::from("# Shared\n\n");
+        for at in 0..10 {
+            shared.push_str(&format!("- Shared rule {at}.\n"));
+        }
+        let mut file = shared.clone();
+        for at in 0..12 {
+            file.push_str(&format!("- My own line {at}.\n"));
+        }
+        assert!(super::holds_most_shared_lines(&file, &shared));
     }
 
     use super::*;

@@ -1076,7 +1076,7 @@ impl Setup {
                 manifest.keys.intents.len()
             ));
         }
-        status.can_adopt = manifest.adopted || manifest.settings_only || manifest.backup.is_empty();
+        status.can_adopt = manifest.adopted || manifest.settings_only || backup_retired(&manifest);
         status.can_restore = manifest.adopted || !manifest.backup.is_empty();
         if manifest.adopted {
             status.last_checked_at = watch::last_checked_at();
@@ -2277,7 +2277,7 @@ impl Setup {
         rulesync_registry::check_skill_format(&self.data)?;
         if let Some(manifest) = manifest.as_ref().filter(|manifest| !manifest.settings_only) {
             ensure!(
-                manifest.adopted || manifest.backup.is_empty(),
+                manifest.adopted || backup_retired(manifest),
                 "The previous setup is incomplete. Run `wenlan rules restore` before adopting again."
             );
             ensure!(
@@ -2887,6 +2887,7 @@ impl Setup {
                 .unmanaged_personal_files
                 .append(&mut skipped_personal);
             extend_personal_master(&mut manifest.master, master);
+            forget_unkept_rule_text(&mut manifest);
             manifest.unmanaged_skills.append(&mut skipped);
             manifest.worktree_writes.append(&mut worktree_writes);
             manifest
@@ -3516,8 +3517,15 @@ impl Setup {
             result.blocked.extend(checkouts.blocked);
             result.blocked_codes.extend(checkouts.blocked_codes);
         }
-        self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
+        let left_as_is =
+            self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
         let mut kept = kept;
+        kept.extend(left_as_is.iter().map(|path| {
+            format!(
+                "{} was left as it is: Wenlan can't tell its lines from yours. Its original is still in the backup.",
+                path.display()
+            )
+        }));
         if unknown_origins {
             kept.push(UNKNOWN_ORIGINS_NOTE.into());
         }
@@ -3607,7 +3615,8 @@ impl Setup {
             // The setup backup is retired, but the personal rules and their
             // history remain the person's editable store after restore.
             manifest.adopted = false;
-            manifest.backup.clear();
+            // A kept rule file left as it is keeps its backup and its keep.
+            manifest.backup.retain(|path, _| left_as_is.contains(path));
             // The restored native files now contain their own additions. A
             // later adoption takes a new backup and must not add them twice.
             manifest.authored_rules.clear();
@@ -3619,8 +3628,14 @@ impl Setup {
             manifest.rule_share = None;
             manifest.extension_paths.clear();
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
-            manifest.master.kept_own_rule_files.clear();
-            manifest.kept_rule_text.clear();
+            manifest.master.kept_own_rule_files.retain(|tool| {
+                personal_target(tool).is_some_and(|target| {
+                    left_as_is.contains(&PathBuf::from(target.rules.destination))
+                })
+            });
+            manifest
+                .kept_rule_text
+                .retain(|path, _| left_as_is.contains(path));
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -3645,7 +3660,8 @@ impl Setup {
         result: &mut RulesSyncReport,
         extension_only: bool,
         in_place: &BTreeSet<PathBuf>,
-    ) -> Result<()> {
+    ) -> Result<Vec<PathBuf>> {
+        let mut left_as_is = Vec::new();
         let selected = |manifest: &Manifest, path: &Path| {
             (!extension_only || manifest.extension_paths.contains(path)) && !in_place.contains(path)
         };
@@ -3678,7 +3694,7 @@ impl Setup {
                             alias.display()
                         ),
                     );
-                    return Ok(());
+                    return Ok(left_as_is);
                 }
             }
         }
@@ -3717,10 +3733,13 @@ impl Setup {
                         Ok((seen, desired))
                     });
                 match restored {
-                    Ok((seen, desired)) if seen == desired && desired == original => {
+                    // Wenlan can't tell its lines from the person's: the
+                    // file stays as it is, and so do its backup and keep.
+                    Ok((_, None)) => left_as_is.push(path),
+                    Ok((seen, Some(desired))) if seen == desired && desired == original => {
                         forget_kept_rule_file(manifest, &path);
                     }
-                    Ok((seen, desired)) => {
+                    Ok((seen, Some(desired))) => {
                         // The same Windows owner check as every other restore.
                         #[cfg(windows)]
                         if let Err(reason) =
@@ -4015,7 +4034,7 @@ impl Setup {
                     .join(", ")
             ));
         }
-        Ok(())
+        Ok(left_as_is)
     }
 
     fn prepare_restore_directories(
@@ -6705,6 +6724,17 @@ fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
         })
 }
 
+/// No backup is left from an earlier setup, other than the rule files a
+/// restore left as they are because Wenlan couldn't tell its lines from the
+/// person's. Those tools keep their own version, and a new Bring in skips
+/// them as it skips every kept tool.
+fn backup_retired(manifest: &Manifest) -> bool {
+    manifest
+        .backup
+        .keys()
+        .all(|path| kept_own_rule_file(manifest, path))
+}
+
 /// The tool whose rule file is at `path` no longer keeps its own version:
 /// restore put the file back, so the tool is as before Wenlan.
 fn forget_kept_rule_file(manifest: &mut Manifest, path: &Path) {
@@ -6712,6 +6742,22 @@ fn forget_kept_rule_file(manifest: &mut Manifest, path: &Path) {
     manifest.master.kept_own_rule_files.retain(|tool| {
         personal_target(tool).is_none_or(|target| Path::new(target.rules.destination) != path)
     });
+}
+
+/// A tool that uses the shared rules again no longer keeps its own version:
+/// what Wenlan delivered to its file before goes with the keep, so a later
+/// keep never uses it.
+fn forget_unkept_rule_text(manifest: &mut Manifest) {
+    let kept: BTreeSet<PathBuf> = manifest
+        .master
+        .kept_own_rule_files
+        .iter()
+        .filter_map(|tool| personal_target(tool))
+        .map(|target| PathBuf::from(target.rules.destination))
+        .collect();
+    manifest
+        .kept_rule_text
+        .retain(|path, _| kept.contains(path));
 }
 
 /// Restore of a setup brought in before Wenlan recorded where shared rules
@@ -7718,9 +7764,10 @@ fn release_kept_versions(manifest: &mut Manifest) {
         manifest.master.unenrolled_overlays.remove(&tool);
         manifest.master.kept_own_rule_files.insert(tool);
         for path in paths {
-            if let Some(text) = manifest.delivered.get(&path).and_then(KeptRuleText::of) {
-                manifest.kept_rule_text.insert(path.clone(), text);
-            }
+            match manifest.delivered.get(&path).and_then(KeptRuleText::of) {
+                Some(text) => manifest.kept_rule_text.insert(path.clone(), text),
+                None => manifest.kept_rule_text.remove(&path),
+            };
             manifest.delivered.remove(&path);
             manifest.authored_rules.remove(&path);
             manifest.shared_rule_proposals.remove(&path);
@@ -7737,25 +7784,19 @@ fn release_kept_versions(manifest: &mut Manifest) {
 /// version, so restore can tell Wenlan's text from the person's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct KeptRuleText {
-    /// The shared rules before the tool's own layer and the generated text
-    /// after it: Wenlan wrote these, not the person.
-    wenlan: String,
-    /// The whole text delivered, the tool's own layer included.
+    /// The text Wenlan last rendered for the file from its own rules: the
+    /// bytes it wrote there, or, when it wrote back the tool's own version
+    /// the person saved, the text that version was edited from. The
+    /// person's lines are never in it.
     delivered: String,
 }
 
 impl KeptRuleText {
     fn of(delivery: &Delivery) -> Option<Self> {
-        let Kind::Rule {
-            base,
-            authored_ends: Some([shared, authored]),
-            ..
-        } = &delivery.kind
-        else {
+        let Kind::Rule { base, .. } = &delivery.kind else {
             return None;
         };
         Some(Self {
-            wenlan: format!("{}\n{}", base.get(..*shared)?, base.get(*authored..)?),
             delivered: base.clone(),
         })
     }

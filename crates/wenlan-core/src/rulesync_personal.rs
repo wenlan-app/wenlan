@@ -2179,6 +2179,59 @@ pub fn merge_rule_text(base: &str, left: &str, right: &str) -> Result<String> {
     Ok(apply_rule_text_changes(base, changes))
 }
 
+/// The edits made since `base` in `ours`, put in place on `theirs`, which
+/// was also made from `base`. Every line keeps its bytes: blank lines, line
+/// endings and code fences are never touched. A line added right before or
+/// after lines the other side changed stays where it was. `None` when both
+/// sides changed the same lines in different ways, or the texts are too
+/// long to compare safely: no guess is made.
+pub fn rebase_line_edits(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if ours == base {
+        return Some(theirs.into());
+    }
+    if theirs == base || ours == theirs {
+        return Some(ours.into());
+    }
+    // A pure insertion touches a change only inside it; two lines inserted
+    // at the same place would have no order.
+    let touches = |left: &LineChange, right: &LineChange| {
+        let (left_end, right_end) = (
+            left.start + left.removed.len(),
+            right.start + right.removed.len(),
+        );
+        match (left.removed.is_empty(), right.removed.is_empty()) {
+            (true, true) => left.start == right.start,
+            (true, false) => right.start < left.start && left.start < right_end,
+            (false, true) => left.start < right.start && right.start < left_end,
+            (false, false) => left.start < right_end && right.start < left_end,
+        }
+    };
+    let mut changes = line_changes(base, theirs).ok()?;
+    let theirs_count = changes.len();
+    for change in line_changes(base, ours).ok()? {
+        // The same change, or lines the other side removes too.
+        let end = change.start + change.removed.len();
+        if changes[..theirs_count].iter().any(|other| {
+            *other == change
+                || change.added.is_empty()
+                    && other.start <= change.start
+                    && end <= other.start + other.removed.len()
+        }) {
+            continue;
+        }
+        if changes[..theirs_count]
+            .iter()
+            .any(|other| touches(other, &change))
+        {
+            return None;
+        }
+        changes.push(change);
+    }
+    // An insertion goes before a change that starts at the same line.
+    changes.sort_by_key(|change| (change.start, change.removed.len()));
+    Some(apply_rule_text_changes(base, changes))
+}
+
 fn apply_rule_text_changes(base: &str, changes: Vec<LineChange>) -> String {
     let lines: Vec<_> = base.split_inclusive('\n').collect();
     let (mut result, mut at) = (String::new(), 0);
@@ -2311,6 +2364,29 @@ pub mod sharing;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UX-SKILL-37: Restore puts the person's edits (base to ours) on the
+    /// original (theirs), byte for byte, and gives up where both touch the
+    /// same lines.
+    #[test]
+    fn rebasing_line_edits_puts_them_on_the_original_or_gives_up() {
+        let base = "A\nB\nC\n";
+        let theirs = "X\r\nB\nC\n";
+        assert_eq!(
+            rebase_line_edits(base, "Top.\nA\nB\n\nMine.\nC\nEnd.\r\n", theirs).as_deref(),
+            Some("Top.\nX\r\nB\n\nMine.\nC\nEnd.\r\n")
+        );
+        assert_eq!(
+            rebase_line_edits(base, base, theirs).as_deref(),
+            Some(theirs)
+        );
+        assert_eq!(
+            rebase_line_edits(base, "A\nC\n", theirs).as_deref(),
+            Some("X\r\nC\n")
+        );
+        assert_eq!(rebase_line_edits(base, "Y\nB\nC\n", theirs), None);
+        assert_eq!(rebase_line_edits("A\nB\n", "A\nM\nB\n", "A\nT\nB\n"), None);
+    }
 
     /// Refusals name a tool by its agent id from wenlan-types; it must be
     /// the id `wenlan rules use-shared-again` accepts.

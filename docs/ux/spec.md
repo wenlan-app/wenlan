@@ -2528,7 +2528,15 @@ and wait for evidence that people need them.
   the step: answer in that tool first. An AI's reply to a rule change names the
   kept tools in its text. Restore undoes Wenlan: every rule file, kept ones
   included, goes back to its original plus the lines the person wrote there,
-  and the tool no longer keeps its own version. On a setup that never recorded
+  and the tool no longer keeps its own version. For a kept file, the person's
+  edits are the changes from the text Wenlan last wrote there to the file now,
+  put on the original byte for byte. When Wenlan can't tell its lines from the
+  person's (no record of what it wrote, or the edits touch the same lines as
+  the original's), that one file is left exactly as it is: restore names it,
+  its original stays in the backup and the tool keeps its own version, while
+  every other file is restored and restore completes. Bring in still works
+  afterwards and skips that tool. Using the shared rules again forgets what
+  Wenlan last wrote to that tool's file. On a setup that never recorded
   which tool file a later shared rule came from, restore still puts the files
   back, and that rule stays in the shared rules, as restore says. A 0.22.10
   "Kept for this tool. Share across tools?" card still waiting does not hold a
@@ -2538,7 +2546,12 @@ and wait for evidence that people need them.
   `ux_skill_37_using_the_shared_rules_again_drops_the_import_an_older_setup_did_not_record`,
   `ux_skill_37_restore_puts_a_kept_rule_file_back_and_forgets_the_keep`,
   `ux_skill_37_restore_puts_a_kept_file_back_and_completes`,
-  `ux_skill_37_restore_keeps_every_line_the_person_wrote_in_a_kept_file`,
+  `ux_skill_37_restore_puts_the_persons_edits_on_the_original`,
+  `ux_skill_37_restore_keeps_lines_saved_in_the_kept_version`,
+  `ux_skill_37_restore_keeps_a_kept_files_line_later_shared_from_another_tool`,
+  `ux_skill_37_restore_leaves_a_kept_file_it_cannot_tell_apart`,
+  `ux_skill_37_using_the_shared_rules_again_forgets_the_kept_text`,
+  `a_shared_rules_file_with_more_own_lines_is_still_the_shared_rules`,
   `ux_skill_37_restore_drops_generated_lines_of_a_kept_file_and_keeps_the_persons`,
   `ux_skill_37_restore_of_a_kept_file_checks_its_windows_owner`,
   `a_big_file_holding_a_shared_line_is_not_the_shared_rules`,
