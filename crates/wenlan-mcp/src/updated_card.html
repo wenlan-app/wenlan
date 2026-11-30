@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wenlan updated</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --brand: #5b5bd6;
+    --bg: #ffffff;
+    --card-bg: #f8f8fb;
+    --border: #e4e4ec;
+    --text: #18181b;
+    --muted: #52525b;
+    --kind-bg: #ececf6;
+    --kind-text: #3f3f46;
+    --red: #b91c1c;
+    --red-bg: #fef2f2;
+    --green: #15803d;
+    --green-bg: #f0fdf4;
+    --chip-ok-bg: #ecfdf5;
+    --chip-ok-text: #166534;
+    --chip-ok-border: #bbf7d0;
+    --chip-warn-bg: #fffbeb;
+    --chip-warn-text: #92400e;
+    --chip-warn-border: #fde68a;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --brand: #7b7be8;
+      --bg: #141418;
+      --card-bg: #1c1c22;
+      --border: #2c2c36;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --kind-bg: #272732;
+      --kind-text: #d4d4d8;
+      --red: #f87171;
+      --red-bg: #3b1818;
+      --green: #4ade80;
+      --green-bg: #132f1e;
+      --chip-ok-bg: #132a1e;
+      --chip-ok-text: #86efac;
+      --chip-ok-border: #1e4631;
+      --chip-warn-bg: #2e2211;
+      --chip-warn-text: #fcd34d;
+      --chip-warn-border: #523b18;
+    }
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+    background: transparent;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 360px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+
+  .header {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 0 10px 0;
+    color: var(--text);
+    word-break: break-word;
+  }
+
+  .brand {
+    color: var(--brand);
+  }
+
+  .items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .item {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 10px;
+    min-width: 0;
+  }
+
+  .item-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .kind {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--kind-text);
+    background: var(--kind-bg);
+    border-radius: 4px;
+    padding: 1px 6px;
+    line-height: 1.5;
+  }
+
+  .title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 500;
+    color: var(--text);
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .diff {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .before {
+    color: var(--red);
+    background: var(--red-bg);
+    text-decoration: line-through;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+
+  .arrow {
+    color: var(--muted);
+    margin: 0 4px;
+  }
+
+  .after {
+    color: var(--green);
+    background: var(--green-bg);
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 7px;
+  }
+
+  .chip {
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 999px;
+    padding: 2px 7px;
+    border: 1px solid transparent;
+    max-width: 100%;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .chip-ok {
+    background: var(--chip-ok-bg);
+    color: var(--chip-ok-text);
+    border-color: var(--chip-ok-border);
+  }
+
+  .chip-warn {
+    background: var(--chip-warn-bg);
+    color: var(--chip-warn-text);
+    border-color: var(--chip-warn-border);
+  }
+
+  .from {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+</style>
+</head>
+<body>
+<div id="card" class="card" hidden>
+  <div id="header" class="header"></div>
+  <div id="items" class="items"></div>
+</div>
+<script>
+(function () {
+  var initializedSent = false;
+
+  function kindLabel(kind) {
+    switch (kind) {
+      case "rule": return "Rule";
+      case "skill": return "Skill";
+      case "page": return "Page";
+      case "memory": return "Memory";
+      default: return "Item";
+    }
+  }
+
+  function postToParent(payload) {
+    if (window.parent && typeof window.parent.postMessage === "function") {
+      window.parent.postMessage(payload, "*");
+    }
+  }
+
+  function reportSize() {
+    var card = document.getElementById("card");
+    if (!card || card.hidden) return;
+    var rect = card.getBoundingClientRect();
+    postToParent({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: {
+        width: Math.ceil(rect.width),
+        height: Math.ceil(rect.height)
+      }
+    });
+  }
+
+  function render(updated) {
+    if (!updated || !Array.isArray(updated.items)) return;
+
+    var card = document.getElementById("card");
+    var header = document.getElementById("header");
+    var itemsEl = document.getElementById("items");
+
+    while (header.firstChild) header.removeChild(header.firstChild);
+    while (itemsEl.firstChild) itemsEl.removeChild(itemsEl.firstChild);
+
+    var count = typeof updated.count === "number" ? updated.count : updated.items.length;
+    var allWaiting = updated.items.length > 0 && updated.items.every(function (it) {
+      return it && it.waiting === true;
+    });
+    var verb = allWaiting ? (count === 1 ? " waits for your OK" : " wait for your OK") : " updated";
+    var brand = document.createElement("span");
+    brand.className = "brand";
+    brand.textContent = "Wenlan";
+    header.appendChild(brand);
+    header.appendChild(
+      document.createTextNode(" · " + count + (count === 1 ? " thing" : " things") + verb)
+    );
+
+    for (var i = 0; i < updated.items.length; i++) {
+      var item = updated.items[i] || {};
+      var row = document.createElement("div");
+      row.className = "item";
+
+      var top = document.createElement("div");
+      top.className = "item-top";
+
+      var kind = document.createElement("span");
+      kind.className = "kind";
+      kind.textContent = kindLabel(item.kind);
+      top.appendChild(kind);
+
+      var title = document.createElement("div");
+      title.className = "title";
+      title.textContent = item.title || "";
+      top.appendChild(title);
+
+      row.appendChild(top);
+
+      var hasBefore = typeof item.before === "string" && item.before.length > 0;
+      var hasAfter = typeof item.after === "string" && item.after.length > 0;
+      if (hasBefore || hasAfter) {
+        var diff = document.createElement("div");
+        diff.className = "diff";
+        if (hasBefore) {
+          var beforeEl = document.createElement("del");
+          beforeEl.className = "before";
+          beforeEl.textContent = item.before;
+          diff.appendChild(beforeEl);
+        }
+        if (hasBefore && hasAfter) {
+          var arrow = document.createElement("span");
+          arrow.className = "arrow";
+          arrow.textContent = "→";
+          diff.appendChild(arrow);
+        }
+        if (hasAfter) {
+          var afterEl = document.createElement("span");
+          afterEl.className = "after";
+          afterEl.textContent = item.after;
+          diff.appendChild(afterEl);
+        }
+        row.appendChild(diff);
+      }
+
+      if (item.waiting === true) {
+        var waitChips = document.createElement("div");
+        waitChips.className = "chips";
+        var waitChip = document.createElement("span");
+        waitChip.className = "chip chip-warn";
+        waitChip.textContent = "Waits for your OK in Wenlan";
+        waitChips.appendChild(waitChip);
+        row.appendChild(waitChips);
+      } else if (item.not_for_ai_tools === true) {
+        var heldChips = document.createElement("div");
+        heldChips.className = "chips";
+        var heldChip = document.createElement("span");
+        heldChip.className = "chip chip-warn";
+        heldChip.textContent = "Not sent to AI tools";
+        heldChips.appendChild(heldChip);
+        row.appendChild(heldChips);
+      } else if (Array.isArray(item.sent_to) && item.sent_to.length > 0) {
+        var chips = document.createElement("div");
+        chips.className = "chips";
+        for (var j = 0; j < item.sent_to.length; j++) {
+          var target = item.sent_to[j] || {};
+          var chip = document.createElement("span");
+          if (target.state === "needs_review") {
+            chip.className = "chip chip-warn";
+            chip.textContent = "! " + (target.tool || "") + " needs review";
+          } else {
+            chip.className = "chip chip-ok";
+            chip.textContent = "✓ " + (target.tool || "");
+          }
+          chips.appendChild(chip);
+        }
+        row.appendChild(chips);
+      }
+
+      if (typeof item.from === "string" && item.from.length > 0) {
+        var from = document.createElement("div");
+        from.className = "from";
+        from.textContent = "From: " + item.from;
+        row.appendChild(from);
+      }
+
+      itemsEl.appendChild(row);
+    }
+
+    card.hidden = false;
+    reportSize();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(reportSize);
+    }
+  }
+
+  var META_KEY = "wenlan/updated";
+
+  // The card rides in the result's metadata, and in its structured output
+  // when the tool has one.
+  function cardFrom(meta, structured) {
+    if (meta && meta[META_KEY]) return meta[META_KEY];
+    // ChatGPT can hand over the whole MCP result under mcp_tool_result.
+    var inner = meta && meta.mcp_tool_result && meta.mcp_tool_result._meta;
+    if (inner && inner[META_KEY]) return inner[META_KEY];
+    if (structured && structured.updated) return structured.updated;
+    return null;
+  }
+
+  function tryOpenAiToolOutput() {
+    if (!window.openai) return;
+    var found = cardFrom(window.openai.toolResponseMetadata, window.openai.toolOutput);
+    if (found) render(found);
+  }
+
+  window.addEventListener("message", function (event) {
+    // Only the host that embeds this card may talk to it.
+    if (!event || event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id === 1 && Object.prototype.hasOwnProperty.call(msg, "result") && !initializedSent) {
+      initializedSent = true;
+      postToParent({
+        jsonrpc: "2.0",
+        method: "ui/notifications/initialized"
+      });
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result" && msg.params) {
+      var found = cardFrom(msg.params._meta, msg.params.structuredContent);
+      if (found) render(found);
+    }
+  });
+
+  window.addEventListener("openai:set_globals", tryOpenAiToolOutput);
+
+  function onLoad() {
+    tryOpenAiToolOutput();
+    postToParent({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "wenlan-updated", version: "1" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26"
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onLoad);
+  } else {
+    onLoad();
+  }
+})();
+</script>
+</body>
+</html>

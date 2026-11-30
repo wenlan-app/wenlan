@@ -7,10 +7,11 @@ use rmcp::{
     handler::server::wrapper::Parameters,
     model::{
         CallToolRequestParams, CallToolResult, ContentBlock, Implementation, InitializeResult,
-        ListToolsResult, PaginatedRequestParams, ServerCapabilities, Tool,
+        ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResult, ResourceContents, ServerCapabilities, Tool,
     },
     service::{NotificationContext, RequestContext, RoleServer},
-    tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler,
+    tool, tool_handler, tool_router, ErrorData as McpError, Peer, ServerHandler,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use wenlan_types::rulesync_skill::{
@@ -3930,6 +3931,7 @@ impl WenlanMcpServer {
 
         let resp: StoreMemoryResponse =
             try_call!(client.post_save("/api/memory/store", &req), "memory store");
+        crate::updated::note_change(crate::updated::CardNote::Memory { gated: resp.gated });
 
         // A capture that replaces a memory can leave notes waiting for steep.
         let output = self
@@ -5220,6 +5222,32 @@ impl WenlanMcpServer {
                 // in place; the daemon stages a revision card. Surface that so the
                 // caller does not believe the prose was rewritten.
                 let change = refresh_saved_page_change(&resp);
+                // The card claims only what the daemon says happened: a write
+                // it reported, or a proposal waiting for the person's OK. A
+                // missing outcome (older daemon) or an unchanged body gets none,
+                // even when a new summary was saved with it.
+                let card_change = match change {
+                    Some(wenlan_types::SavedPageChange::Updated)
+                        if resp.write_outcome
+                            != Some(wenlan_types::responses::PageWriteOutcome::Wrote) =>
+                    {
+                        None
+                    }
+                    other => other,
+                }
+                .or_else(|| {
+                    // A sentence the person wrote is never rewritten in place: a
+                    // proposal for it waits for their OK even when nothing else moved.
+                    (!resp.sentence_proposals.is_empty())
+                        .then_some(wenlan_types::SavedPageChange::Proposal)
+                });
+                if let Some(change) = card_change {
+                    crate::updated::note_change(crate::updated::CardNote::Page {
+                        page_id: page_id.clone(),
+                        title: None,
+                        change,
+                    });
+                }
                 let held_back = !resp.gated
                     && (!resp.edits_not_applied.is_empty() || !resp.sentence_proposals.is_empty());
                 let mut msg = format_update_page_response(&page_id, resp);
@@ -5290,6 +5318,21 @@ impl WenlanMcpServer {
                     ) => (None, Some(wenlan_types::SavedPageChange::Updated)),
                     Some(wenlan_types::WriteOutcome::Unknown) => (None, None),
                 };
+                // Only a new page is a sure change: a write that landed on a page
+                // already there may have changed nothing, and the reply cannot tell.
+                let created = match resp.write_outcome {
+                    Some(wenlan_types::WriteOutcome::Created) => true,
+                    // An older daemon names no outcome; attached_to still tells.
+                    None => resp.attached_to.is_none(),
+                    Some(_) => false,
+                };
+                if let (Some(change), true) = (change, created) {
+                    crate::updated::note_change(crate::updated::CardNote::Page {
+                        page_id: page_id.clone(),
+                        title: title.clone(),
+                        change,
+                    });
+                }
                 let text = format_create_page_response(resp);
                 let text = self.with_steep_line(&client, None, text).await;
                 let text = self
@@ -7429,9 +7472,25 @@ impl WenlanMcpServer {
     )]
     async fn capture(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<CaptureParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.capture_impl(params).await
+        let title = crate::updated::memory_title(&params.content);
+        let (result, note) = crate::updated::with_card_note(self.capture_impl(params)).await;
+        let mut result = result?;
+        if let Some(crate::updated::CardNote::Memory { gated }) = note {
+            let mut item = crate::updated::UpdatedItem::new(
+                crate::updated::UpdatedKind::Memory,
+                title,
+                self.updated_from(&peer),
+            );
+            item.waiting = gated;
+            crate::updated::attach_updated(
+                &mut result,
+                &crate::updated::UpdatedCard::new(vec![item]),
+            )?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -7816,9 +7875,34 @@ impl WenlanMcpServer {
     )]
     async fn write_page(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<WritePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.write_page_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
+        let mut result = result?;
+        if let Some(crate::updated::CardNote::Page {
+            page_id,
+            title,
+            change,
+        }) = note
+        {
+            let title = match title.filter(|title| !title.trim().is_empty()) {
+                Some(title) => title.trim().to_string(),
+                None => self.page_title_for_card(&page_id, session.as_deref()).await,
+            };
+            let mut item = crate::updated::UpdatedItem::new(
+                crate::updated::UpdatedKind::Page,
+                title,
+                self.updated_from(&peer),
+            );
+            item.waiting = change == wenlan_types::SavedPageChange::Proposal;
+            crate::updated::attach_updated(
+                &mut result,
+                &crate::updated::UpdatedCard::new(vec![item]),
+            )?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -8058,9 +8142,31 @@ impl WenlanMcpServer {
     )]
     async fn add_rule(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<AddRuleParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.add_rule_impl(params).await
+        let rule_text = params.text.trim().to_string();
+        let mut result = self.add_rule_impl(params).await?;
+        if let Some(response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
+            let mut item = crate::updated::UpdatedItem::new(
+                crate::updated::UpdatedKind::Rule,
+                rule_text.clone(),
+                self.updated_from(&peer),
+            );
+            item.after = Some(rule_text);
+            if response.not_for_ai_tools
+                && response.status != wenlan_types::SavedRuleStatus::Waiting
+            {
+                item.not_for_ai_tools = true;
+            } else {
+                self.finish_rule_item(&mut item, response.status).await;
+            }
+            crate::updated::attach_updated(
+                &mut result,
+                &crate::updated::UpdatedCard::new(vec![item]),
+            )?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -8075,9 +8181,29 @@ impl WenlanMcpServer {
     )]
     async fn remove_rule(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<RemoveRuleParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.remove_rule_impl(params).await
+        let mut result = self.remove_rule_impl(params).await?;
+        if let Some(response) = typed_structured::<wenlan_types::RemoveRuleResponse>(&result) {
+            // The daemon does not return the removed sentence, only where it was.
+            let verb = if response.status == wenlan_types::SavedRuleStatus::Waiting {
+                "Remove"
+            } else {
+                "Removed"
+            };
+            let mut item = crate::updated::UpdatedItem::new(
+                crate::updated::UpdatedKind::Rule,
+                format!("{verb} a rule from {}", response.page_title.trim()),
+                self.updated_from(&peer),
+            );
+            self.finish_rule_item(&mut item, response.status).await;
+            crate::updated::attach_updated(
+                &mut result,
+                &crate::updated::UpdatedCard::new(vec![item]),
+            )?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -8143,9 +8269,25 @@ impl WenlanMcpServer {
     )]
     async fn save_skill(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SaveSkillParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.save_skill_impl(params).await
+        let skill_name = params.name.trim().to_string();
+        let mut result = self.save_skill_impl(params).await?;
+        if result.is_error != Some(true) {
+            // A proposed skill reaches no tool until the person accepts it.
+            let mut item = crate::updated::UpdatedItem::new(
+                crate::updated::UpdatedKind::Skill,
+                skill_name,
+                self.updated_from(&peer),
+            );
+            item.waiting = true;
+            crate::updated::attach_updated(
+                &mut result,
+                &crate::updated::UpdatedCard::new(vec![item]),
+            )?;
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -8374,9 +8516,38 @@ impl WenlanMcpServer {
     )]
     async fn propose_personal_rules(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ProposePersonalRulesParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.propose_personal_rules_impl(params).await
+        let mut result = self.propose_personal_rules_impl(params).await?;
+        // A plan changes nothing until the person applies it.
+        if let Some(plan) =
+            typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
+        {
+            let from = self.updated_from(&peer);
+            let items: Vec<_> = plan
+                .changes
+                .into_iter()
+                .map(|change| {
+                    let mut item = crate::updated::UpdatedItem::new(
+                        crate::updated::UpdatedKind::Rule,
+                        crate::updated::personal_rule_layer_title(&change.layer),
+                        from.clone(),
+                    );
+                    item.before = Some(change.before.trim().to_string()).filter(|t| !t.is_empty());
+                    item.after = Some(change.after.trim().to_string()).filter(|t| !t.is_empty());
+                    item.waiting = true;
+                    item
+                })
+                .collect();
+            if !items.is_empty() {
+                crate::updated::attach_updated(
+                    &mut result,
+                    &crate::updated::UpdatedCard::new(items),
+                )?;
+            }
+        }
+        Ok(result)
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
@@ -8600,6 +8771,14 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     }
     tool.input_schema = std::sync::Arc::new(schema);
     tool
+}
+
+/// A tool's own successful structured output read back as its typed shape.
+fn typed_structured<T: serde::de::DeserializeOwned>(result: &CallToolResult) -> Option<T> {
+    if result.is_error == Some(true) {
+        return None;
+    }
+    T::deserialize(result.structured_content.as_ref()?).ok()
 }
 
 fn query_success<T: Serialize>(output: T) -> Result<CallToolResult, McpError> {
@@ -8835,6 +9014,52 @@ impl WenlanMcpServer {
             CallToolResult::error(vec![ContentBlock::text(message)])
         })
     }
+
+    fn server_capabilities() -> ServerCapabilities {
+        ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .enable_extensions_with(crate::updated::ui_extension_capabilities())
+            .build()
+    }
+
+    fn updated_from(&self, peer: &Peer<RoleServer>) -> String {
+        crate::updated::client_from_label(
+            peer.peer_info().as_deref(),
+            &self.agent_identity.current(),
+        )
+    }
+
+    async fn page_title_for_card(&self, page_id: &str, session: Option<&str>) -> String {
+        let client = self.session_client(session).await;
+        let fetched = tokio::time::timeout(
+            OPTIONAL_LINE_DEADLINE,
+            client
+                .get::<wenlan_types::responses::PageReadResponse>(&format!("/api/pages/{page_id}")),
+        )
+        .await;
+        match fetched {
+            Ok(Ok(read)) if !read.page.page.title.trim().is_empty() => {
+                read.page.page.title.trim().to_string()
+            }
+            _ => "A page".to_string(),
+        }
+    }
+
+    /// A rule on a locked page waits for the person; a saved or removed one
+    /// lists the tools it reaches.
+    async fn finish_rule_item(
+        &self,
+        item: &mut crate::updated::UpdatedItem,
+        status: wenlan_types::SavedRuleStatus,
+    ) {
+        // `sent_to` stays empty: the only per-tool status (GET
+        // /api/rules/setup/status) answers the person alone, never an AI
+        // connection, and it describes each tool's whole setup, not this rule.
+        if status == wenlan_types::SavedRuleStatus::Waiting {
+            item.waiting = true;
+        }
+    }
 }
 
 // ===== ServerHandler =====
@@ -8911,11 +9136,51 @@ impl ServerHandler for WenlanMcpServer {
         } else {
             tools
         };
+        // Team connections write through their own paths and return no card.
+        let tools = if self.team_library.is_none() && self.agent_identity.team_member().is_none() {
+            tools
+                .into_iter()
+                .map(crate::updated::attach_card_meta)
+                .collect()
+        } else {
+            tools
+        };
         Ok(ListToolsResult {
             tools,
             meta: None,
             next_cursor: None,
         })
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Ok(ListResourcesResult {
+            resources: vec![crate::updated::updated_card_resource()],
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResult, McpError> {
+        if request.uri == crate::updated::UPDATED_CARD_URI {
+            Ok(ReadResourceResult::new(vec![ResourceContents::text(
+                crate::updated::UPDATED_CARD_HTML,
+                crate::updated::UPDATED_CARD_URI,
+            )
+            .with_mime_type(crate::updated::MCP_APP_MIME_TYPE)]))
+        } else {
+            Err(McpError::resource_not_found(
+                format!("Resource not found: {}", request.uri),
+                None,
+            ))
+        }
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -8935,7 +9200,7 @@ impl ServerHandler for WenlanMcpServer {
 
     fn get_info(&self) -> InitializeResult {
         if self.team_library.is_some() {
-            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+            return InitializeResult::new(Self::server_capabilities())
                 .with_server_info(Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION")))
                 .with_instructions(format!("This connection reads an authenticated team library. Use brief for its overview, recall to find approved team items, and list_pages, read_page and get_page_sources to browse. {READ_ONLY_TEAM_NOTE}"));
         }
@@ -8945,12 +9210,12 @@ impl ServerHandler for WenlanMcpServer {
             } else {
                 READ_ONLY_TEAM_INSTRUCTIONS
             };
-            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+            return InitializeResult::new(Self::server_capabilities())
                 .with_server_info(Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION")))
                 .with_instructions(instructions);
         }
         if self.tool_profile == ToolProfile::QueryOnly {
-            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+            return InitializeResult::new(Self::server_capabilities())
                 .with_server_info(Implementation::new(
                     "wenlan-mcp",
                     env!("CARGO_PKG_VERSION"),
@@ -9008,16 +9273,12 @@ impl ServerHandler for WenlanMcpServer {
                     " Before a task, call read_skill with no name and read the skill that fits.",
                 );
             }
-            return InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
+            return InitializeResult::new(Self::server_capabilities())
                 .with_server_info(Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION")))
                 .with_instructions(instructions);
         }
 
-        let mut info = InitializeResult::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .build(),
-        )
+        let mut info = InitializeResult::new(Self::server_capabilities())
         .with_server_info(
             Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION"))
         )
