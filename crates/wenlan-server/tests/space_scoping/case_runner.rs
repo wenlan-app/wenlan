@@ -438,12 +438,12 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // the team host's own Rules review (list, propose, decide) adds three more;
     // the read-only personal rules overview for the Rules page adds one more;
     // listing and reading the person's held skills add two more Global routes.
-    assert_eq!(rows.len(), 197);
+    assert_eq!(rows.len(), 199);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        74
+        76
     );
     assert_eq!(
         rows.iter()
@@ -487,7 +487,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 74, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 76, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),
