@@ -3347,6 +3347,8 @@ mod tests {
             unmanaged_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
         };
         let item = || RulesReviewItem {
             id: "p1".into(),

@@ -413,6 +413,9 @@ mod tests {
             scope,
             files: Vec::new(),
             changes: None,
+            reaches_tools: Vec::new(),
+            base_changed: false,
+            base_conflict: false,
         };
         assert_eq!(
             skill_review_item(proposal(
