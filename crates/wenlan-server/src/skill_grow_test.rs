@@ -5882,6 +5882,7 @@ async fn ux_skill_14_a_locked_page_takes_a_card_and_the_mark_silences_it() {
     .unwrap();
     assert_eq!(silenced.status, wenlan_types::SavedRuleStatus::Saved);
     assert!(silenced.message.contains("#not-for-ai-tools"));
+    assert!(silenced.not_for_ai_tools);
     assert!(texts(&read_rules_as_codex(&scratch, Some("Project")).await).is_empty());
 }
 
