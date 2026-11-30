@@ -1733,6 +1733,22 @@ export async function teamLibraryDraft(kind: TeamItemKind, id: string): Promise<
   return invoke("team_library_draft", { kind, id });
 }
 
+export interface TeamSentPlace {
+  item_id: string;
+  team: TeamInfo;
+  space: TeamGroup | null;
+  published_at: string | null;
+}
+
+export interface TeamSent {
+  places: TeamSentPlace[];
+}
+
+/** Where this computer's owner sent one personal page or memory on its team. */
+export async function teamLibrarySent(kind: TeamItemKind, id: string): Promise<TeamSent> {
+  return invoke("team_library_sent", { kind, id });
+}
+
 export async function teamLibrarySpaces(): Promise<TeamGroup[]> {
   return invoke("team_library_spaces");
 }

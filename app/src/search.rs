@@ -4001,6 +4001,20 @@ pub async fn team_library_draft(
         .await
 }
 
+/// Where the person sent one personal page or memory on the team this
+/// computer hosts. Person-only like the other team-library reads.
+#[tauri::command]
+pub async fn team_library_sent(
+    state: tauri::State<'_, State>,
+    kind: wenlan_types::team_library::TeamItemKind,
+    id: String,
+) -> Result<wenlan_types::team_library::TeamSent, String> {
+    daemon_client(&state)
+        .await
+        .team_library_sent(kind, &id)
+        .await
+}
+
 /// Lists the team-library Spaces available to the person choosing a publish
 /// destination. This is a read, but it remains person-only because the local
 /// daemon must not expose the host library to an AI caller.

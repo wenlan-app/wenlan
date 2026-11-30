@@ -918,6 +918,10 @@ and wait for evidence that people need them.
   review says so, and members see the new send time. When the text is the
   same as what the team has, the review says there is nothing new to send and
   Publish stays off.
+- **UX-SHARE-8** `shipped` On the computer running the team, a page that was
+  sent to the team says so quietly in its Info: "Sent to Acme · 5m ago" (or
+  "Acme › Space"), with the time the team's copy was sent. A page never sent
+  shows nothing. The review lists every cited memory without a hidden scroll.
 
 - **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
   once for the whole library: the first non-private Space with grounded

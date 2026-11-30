@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./navigation/WorkspacePaneHost";
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
+import { TeamSentLine } from "./page/TeamSentLine";
 import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
 import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
@@ -3647,6 +3648,7 @@ export default function PageDetail({
                   {t("pageDetail.dateline.sourceMemories", { count: sourceCount })}
                 </span>}
             </div>
+            <TeamSentLine pageId={page.id} />
             <AiUpdateLine
               key={page.id}
               pageId={page.id}
