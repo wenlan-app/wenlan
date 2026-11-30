@@ -3464,6 +3464,7 @@ SIGNPATH_STATUS_MUTATIONS: tuple[tuple[str, str, frozenset[str], str], ...] = (
         '                    elif type == "object" then\n'
         '                      if (.values | type) == "array" then (.values | length)\n'
         '                      elif (.items | type) == "array" then (.items | length)\n'
+        '                      elif (.signingRequests | type) == "array" then (.signingRequests | length)\n'
         '                      else empty end\n'
         '                    else empty end',
         '                    if type == "object" then (.values // .items // [])\n'
