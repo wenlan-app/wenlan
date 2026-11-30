@@ -811,6 +811,9 @@ fn recorded_delivery(
     delivery: &Delivery,
 ) -> (Option<i64>, Option<&'static str>) {
     match home.read(path, true) {
+        Ok(actual) if loads_another_file(&delivery.kind, &actual) => {
+            (None, Some("loads_another_file"))
+        }
         Ok(actual) if actual == delivery.delivered => (Some(delivery.at), None),
         Ok(Snapshot::Symlink { .. }) => (None, Some("symlink_requires_adoption")),
         Ok(Snapshot::Directory { .. }) => (None, Some("not_a_file")),
@@ -1011,16 +1014,28 @@ impl Setup {
                 )
                 .map(|path| credential_note(path)),
         );
+        // A Claude file that loads its rules with an @ line is left alone on
+        // purpose (UX-SKILL-36): it is not a problem to fix or a sync to run.
         status.in_sync = manifest.adopted
             && drafts.is_empty()
-            && blocked.is_empty()
+            && blocked
+                .values()
+                .all(|(code, _)| *code == Code::RuleFileImports)
             && manifest.pending.is_empty()
             && manifest.extension_paths.is_empty()
             && manifest.delivery_issues.is_empty()
             && manifest.scope_reviews.is_empty()
             && manifest.shared_rule_proposals.is_empty();
         status.in_sync &= !stale_key_receipt;
-        if manifest.adopted && !manifest.settings_only && !deliveries_match_master(&manifest) {
+        let left_alone: BTreeSet<&PathBuf> = blocked
+            .iter()
+            .filter(|(_, (code, _))| *code == Code::RuleFileImports)
+            .map(|(path, _)| path)
+            .collect();
+        if manifest.adopted
+            && !manifest.settings_only
+            && !deliveries_match_master(&manifest, &left_alone)
+        {
             status.in_sync = false;
             let note = format!(
                 "Shared rules are saved in Wenlan but are not delivered to every managed tool. Run `{SYNC_COMMAND}` and resolve any delivery problems."
@@ -1042,7 +1057,7 @@ impl Setup {
                 blocked
                     .iter()
                     .filter(|(_, (code, _))| {
-                        matches!(code, Code::RuleFileLinked | Code::RuleImportUnreadable)
+                        matches!(code, Code::RuleFileLinked | Code::RuleFileImports)
                     })
                     .map(|(path, (code, _))| (path.clone(), *code)),
             )
@@ -1063,7 +1078,7 @@ impl Setup {
                 matches!(
                     code,
                     Code::RuleFileLinked
-                        | Code::RuleImportUnreadable
+                        | Code::RuleFileImports
                         | Code::ReadFailed
                         | Code::RuleEncoding
                 )
@@ -1183,7 +1198,9 @@ impl Setup {
         }
         affected.extend(
             blocked
-                .keys()
+                .iter()
+                .filter(|(_, (code, _))| *code != Code::RuleFileImports)
+                .map(|(path, _)| path)
                 .chain(manifest.pending.iter().map(|entry| &entry.path))
                 .chain(manifest.stages.keys())
                 .chain(manifest.delivery_issues.keys())
@@ -1624,8 +1641,13 @@ const RULE_IMPORT_NOTICE: &str = "Edit your shared rules in Wenlan from now on."
 const TEAM_RULES_MOVED_NOTICE: &str =
     "Team rules now appear only in your team's repositories, not in your global tool files.";
 
-fn deliveries_match_master(manifest: &Manifest) -> bool {
-    manifest.active_deliveries().all(|(_, delivery)| {
+/// Whether every rule delivery holds the saved rules, apart from `skip`:
+/// files Wenlan leaves alone.
+fn deliveries_match_master(manifest: &Manifest, skip: &BTreeSet<&PathBuf>) -> bool {
+    manifest.active_deliveries().all(|(path, delivery)| {
+        if skip.contains(path) {
+            return true;
+        }
         let Kind::Rule {
             target,
             base,
@@ -3441,7 +3463,15 @@ impl Setup {
                     continue;
                 }
             };
-            let desired = if path_blocked(&retained_skills, &path) && original == Snapshot::Absent {
+            let left_alone = manifest
+                .delivered
+                .get(&path)
+                .is_some_and(|record| loads_another_file(&record.kind, &seen));
+            let desired = if left_alone
+                || (path_blocked(&retained_skills, &path) && original == Snapshot::Absent)
+            {
+                // A Claude file that loads its rules from another file was
+                // never written by Wenlan, so Restore leaves it as it is.
                 seen.clone()
             } else if restore_rule {
                 match restore_rules::restored_rule(manifest, &path, &seen) {
@@ -3939,10 +3969,10 @@ impl Setup {
             let Ok(current) = root.read(path, false) else {
                 continue;
             };
-            if snapshot_has_credentials(&current) {
+            let record = &manifest.delivered[path];
+            if snapshot_has_credentials(&current) || loads_another_file(&record.kind, &current) {
                 continue;
             }
-            let record = &manifest.delivered[path];
             let previous = record.observed.as_ref().unwrap_or(&record.delivered);
             let (Ok(before), Ok(delivered), Ok(after)) =
                 (text(previous), text(&record.delivered), text(&current))
@@ -4149,7 +4179,15 @@ impl Setup {
     ) -> Result<()> {
         let mut result = report("Checked the local tool setup");
         let blocked = self.pull_back(root, manifest, &mut result, true)?;
-        if !blocked.is_empty()
+        // A Claude file that loads its rules with `@` stays as it is and
+        // never holds back delivery to the other tools.
+        let waits = blocked.iter().any(|path| {
+            !manifest.delivered.get(path).is_some_and(|delivery| {
+                root.read(path, false)
+                    .is_ok_and(|current| loads_another_file(&delivery.kind, &current))
+            })
+        });
+        if waits
             || !result.proposals.is_empty()
             || !manifest.shared_rule_proposals.is_empty()
             || rulesync_registry::has_pending_skill_reviews(&self.data)?
@@ -4229,7 +4267,6 @@ impl Setup {
             .active_deliveries()
             .map(|(path, _)| path.clone())
             .collect();
-        let mut loads_delivered = Vec::new();
         let mut operations = Vec::new();
         for path in paths {
             if blocked.contains(&path) {
@@ -4245,9 +4282,12 @@ impl Setup {
                 .unwrap_or(&delivery.delivered)
                 .clone();
             let actual = root.read(&path, false)?;
+            if loads_another_file(&delivery.kind, &actual) {
+                continue;
+            }
             if let (Ok(expected), Ok(current)) = (text(&seen), text(&actual)) {
                 if expected.replace("\r\n", "\n") == current.replace("\r\n", "\n") {
-                    seen = actual.clone();
+                    seen = actual;
                 }
             }
             let master = read_when_needed::pointing_to_bodies(&manifest.master, held);
@@ -4310,20 +4350,6 @@ impl Setup {
                     _ => bytes.clone(),
                 })
                 .unwrap_or_else(|| bytes.clone());
-            if let (Ok(Ok(Some(loaded))), Ok(rendered)) = (
-                text(&actual)
-                    .map(|current| claude_loaded_text(&self.home, &path, &delivery.kind, current)),
-                std::str::from_utf8(&rendered),
-            ) {
-                if loaded.replace("\r\n", "\n") == rendered.replace("\r\n", "\n") {
-                    // The file already loads exactly these rules through `@`:
-                    // it is this delivery, so keep it as it is.
-                    if actual != delivery.delivered || delivery.observed.is_some() {
-                        loads_delivered.push((path, actual));
-                    }
-                    continue;
-                }
-            }
             // A file put back after it was removed gets the mode Wenlan
             // delivered it with, not the private default for new files.
             let desired = match (&seen, &delivery.delivered) {
@@ -4343,14 +4369,6 @@ impl Setup {
                 kind: Some(Kind::rule(&master, target, generated, source, &self.home)),
                 allow_link: false,
             });
-        }
-        if !loads_delivered.is_empty() {
-            for (path, actual) in loads_delivered {
-                let delivery = manifest.delivered.get_mut(&path).expect("delivered rule");
-                delivery.delivered = actual;
-                delivery.observed = None;
-            }
-            self.save(manifest)?;
         }
         for (path, status) in self.sync_batch(root, manifest, operations, result)? {
             if status == ApplyOutcome::Applied {
@@ -5328,13 +5346,14 @@ impl Setup {
                     let delivery = &manifest.delivered[&draft.path];
                     match &delivery.kind {
                         Kind::Rule { target, .. } => {
-                            let before =
-                                rulesync_layers::only_personal(&draft.baseline_text(delivery)?)?;
-                            let after = rulesync_layers::only_personal(&draft.rule_text()?)?;
+                            let before = rulesync_layers::only_personal(text(
+                                delivery.observed.as_ref().unwrap_or(&delivery.delivered),
+                            )?)?;
+                            let after = rulesync_layers::only_personal(text(&draft.current)?)?;
                             let authored = restore_rules::AuthoredRules::for_review(
                                 &manifest,
                                 &draft.path,
-                                &draft.rule_snapshot(),
+                                &draft.current,
                                 &before,
                                 &after,
                             )?;
@@ -6450,42 +6469,6 @@ struct Draft {
     diff: String,
     diff_codes: Vec<Code>,
     needs_review: bool,
-    /// What a Claude rule file loads once its `@` imports are followed, now
-    /// and at the receipt, when that differs from the file's own text.
-    loaded: Loaded,
-}
-
-#[derive(Default)]
-struct Loaded {
-    current: Option<String>,
-    baseline: Option<String>,
-}
-
-impl Draft {
-    /// The rule text the tool reads now: compare and keep this, never the
-    /// bare `@` line that stands for it.
-    fn rule_snapshot(&self) -> Snapshot {
-        match &self.loaded.current {
-            Some(loaded) => with_bytes(&self.current, loaded.clone().into_bytes()),
-            None => self.current.clone(),
-        }
-    }
-
-    fn rule_text(&self) -> Result<String> {
-        match &self.loaded.current {
-            Some(loaded) => Ok(loaded.clone()),
-            None => text(&self.current).map(str::to_owned),
-        }
-    }
-
-    fn baseline_text(&self, delivery: &Delivery) -> Result<String> {
-        match &self.loaded.baseline {
-            Some(loaded) => Ok(loaded.clone()),
-            None => {
-                text(delivery.observed.as_ref().unwrap_or(&delivery.delivered)).map(str::to_owned)
-            }
-        }
-    }
 }
 
 enum DraftScope {
@@ -6614,9 +6597,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         } else if let Kind::Rule { target, .. } = &delivery.kind {
             let lines = snapshot_credential_lines(&current);
             if lines.is_empty() {
-                if let Some(draft) =
-                    inspect_rule(data, home, path, delivery, current, &mut blocked)?
-                {
+                if let Some(draft) = inspect_rule(data, path, delivery, current, &mut blocked)? {
                     drafts.push(draft);
                 }
             } else {
@@ -6730,10 +6711,6 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
     })
 }
 
-/// Claude Code loads the files its rule file names with `@`. Read such a file
-/// by what it loads, the way setup reads it, so a file that imports the shared
-/// rules is not taken for one that removed them. `Ok(None)` for another tool or
-/// a file that imports nothing; `Err` says plainly what cannot be read.
 /// Share a tool's edit with every tool, refusing one that would leave no
 /// shared rule at all (a file emptied or reduced to its own lines).
 fn promote_keeping_rules(
@@ -6755,53 +6732,54 @@ fn promote_keeping_rules(
     Ok(())
 }
 
-/// Whether rule text holds a rule: a line that is not blank, a heading or a
-/// bare `@` import standing for a file.
+/// Whether rule text holds a rule: a line that is not blank or a Markdown
+/// heading.
 fn holds_rules(text: &str) -> bool {
-    text.lines()
-        .map(str::trim)
-        .any(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('@'))
-}
-
-fn claude_loaded_text(
-    home: &Path,
-    path: &Path,
-    kind: &Kind,
-    text: &str,
-) -> std::result::Result<Option<String>, String> {
-    let Kind::Rule { target, .. } = kind else {
-        return Ok(None);
-    };
-    if !matches!(target.as_str(), "claudecode" | "claude-code") {
-        return Ok(None);
-    }
-    wenlan_core::rulesync_adopt::claude_effective_rules(home, path, text).map_err(|error| {
-        format!(
-            "This file loads another file with @ that Wenlan can't read ({error:#}), so Wenlan left it alone. Fix or remove that @ line and sync again."
-        )
+    text.lines().map(str::trim).any(|line| {
+        let rest = line.trim_start_matches('#');
+        !line.is_empty()
+            && !(rest.len() < line.len()
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
     })
 }
 
-/// A Claude rule file that loads exactly the delivered rules through `@` is
-/// that delivery, not a hand edit (the next sync records it as delivered).
-fn loads_delivered_rules(home: &Path, path: &Path, delivery: &Delivery, live: &Snapshot) -> bool {
-    let (Ok(current), Ok(delivered)) = (text(live), text(&delivery.delivered)) else {
-        return false;
-    };
-    matches!(
-        claude_loaded_text(home, path, &delivery.kind, current),
-        Ok(Some(loaded)) if loaded.replace("\r\n", "\n") == delivered.replace("\r\n", "\n")
-    )
+/// A Claude Code rule file that loads its rules from another file with an
+/// `@` line. Wenlan never writes such a file and never reads what it loads:
+/// it stays exactly as the person set it up, and the other tools keep
+/// syncing. Only Claude Code has this syntax.
+fn loads_another_file(kind: &Kind, current: &Snapshot) -> bool {
+    matches!(kind, Kind::Rule { target, .. } if matches!(target.as_str(), "claudecode" | "claude-code"))
+        && text(current).is_ok_and(wenlan_core::rulesync_adopt::claude_imports_another_file)
 }
+
+/// Version 0.22.10's "Keep in Claude Code only" on a file that loads its
+/// rules with `@` kept the whole file text as Claude's own version of the
+/// shared rules, so every later shared change was refused. Such a file is
+/// left alone now, so that kept version stands for nothing: drop it, without
+/// reading the file it loads.
+pub(super) fn forget_kept_import_files(master: &mut PersonalMaster) {
+    master.overrides.retain(|tool, local| {
+        !(matches!(tool.as_str(), "claudecode" | "claude-code")
+            && wenlan_core::rulesync_adopt::claude_imports_another_file(&local.edited))
+    });
+}
+
+const IMPORTS_RULE_FILE_REASON: &str = "This rules file loads its rules from another file with an @ line, so Wenlan leaves it alone. To have Wenlan update it, replace the @ line with the rules themselves.";
 
 fn inspect_rule(
     data: &Path,
-    home: &Path,
     path: &Path,
     delivery: &Delivery,
     current: Snapshot,
     blocked: &mut BTreeMap<PathBuf, (Code, String)>,
 ) -> Result<Option<Draft>> {
+    if loads_another_file(&delivery.kind, &current) {
+        blocked.insert(
+            path.to_owned(),
+            (Code::RuleFileImports, IMPORTS_RULE_FILE_REASON.into()),
+        );
+        return Ok(None);
+    }
     let baseline = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
     if *baseline == current {
         return Ok(None);
@@ -6820,7 +6798,6 @@ fn inspect_rule(
                 diff,
                 diff_codes: Vec::new(),
                 needs_review: true,
-                loaded: Loaded::default(),
             }));
         }
     }
@@ -6828,18 +6805,6 @@ fn inspect_rule(
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
         return Ok(None);
     };
-    let loaded_before = claude_loaded_text(home, path, &delivery.kind, before)
-        .ok()
-        .flatten();
-    let before = loaded_before.as_deref().unwrap_or(before);
-    let loaded_after = match claude_loaded_text(home, path, &delivery.kind, after) {
-        Ok(loaded) => loaded,
-        Err(reason) => {
-            blocked.insert(path.to_owned(), (Code::RuleImportUnreadable, reason));
-            return Ok(None);
-        }
-    };
-    let after = loaded_after.as_deref().unwrap_or(after);
     if before.replace("\r\n", "\n") == after.replace("\r\n", "\n") {
         return Ok(None);
     }
@@ -6910,10 +6875,6 @@ fn inspect_rule(
         diff,
         diff_codes: Vec::new(),
         needs_review,
-        loaded: Loaded {
-            current: loaded_after,
-            baseline: loaded_before,
-        },
     }))
 }
 
@@ -7008,8 +6969,10 @@ fn competing_edits(first: &Draft, second: &Draft) -> bool {
 // that state under the setup lock. Delivery is handled separately.
 fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     let delivery = &manifest.delivered[&draft.path];
-    let before = rulesync_layers::only_personal(&draft.baseline_text(delivery)?)?;
-    let after = rulesync_layers::only_personal(&draft.rule_text()?)?;
+    let before = rulesync_layers::only_personal(text(
+        delivery.observed.as_ref().unwrap_or(&delivery.delivered),
+    )?)?;
+    let after = rulesync_layers::only_personal(text(&draft.current)?)?;
     let id = fingerprint(&(&draft.path, &before, &after))?;
     accept_tool_edit(manifest, draft)?;
     manifest
@@ -7058,7 +7021,7 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
         .map_or("", String::as_str);
     let overlay = merge_rule_text(previous_overlay, overlay, current_overlay)?;
     let authored =
-        restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.rule_snapshot())?;
+        restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?;
     let before = manifest.clone();
     manifest.master.overlays.insert(target.clone(), overlay);
     manifest
@@ -7118,25 +7081,6 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         lines
     }
     let mut normalized = master.clone();
-    // Before the fix, keeping an imported Claude file stored its bare `@`
-    // line as Claude's own version, which hid every later shared rule. Keep
-    // what that line loads instead.
-    for (tool, local) in normalized.overrides.iter_mut() {
-        if !matches!(tool.as_str(), "claudecode" | "claude-code") {
-            continue;
-        }
-        let Some(target) = PERSONAL_TARGETS.iter().find(|target| target.id == tool) else {
-            continue;
-        };
-        if let Ok(Some(loaded)) = wenlan_core::rulesync_adopt::claude_effective_rules(
-            home,
-            Path::new(target.rules.destination),
-            &local.edited,
-        ) {
-            local.edited = loaded;
-        }
-    }
-    let master = normalized.clone();
     for (tool, local) in &master.overrides {
         let Ok(effective) = normalized.rule_text(tool, &[], home) else {
             continue;
@@ -7175,11 +7119,9 @@ fn materialize_confirmed_tool_overrides(manifest: &Manifest, home: &Path) -> Per
 
 fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     let authored = match manifest.delivered.get(&draft.path).map(|entry| &entry.kind) {
-        Some(Kind::Rule { .. }) => restore_rules::AuthoredRules::for_tool_edit(
-            manifest,
-            &draft.path,
-            &draft.rule_snapshot(),
-        )?,
+        Some(Kind::Rule { .. }) => {
+            restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?
+        }
         _ => None,
     };
     let delivery = manifest
@@ -7195,9 +7137,10 @@ fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
     else {
         bail!("a skill proposal must be resolved in the skill's source");
     };
+    let baseline = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
     let previous = current_rule_source(&manifest.master, target, base, source)?;
-    let before = rulesync_layers::only_personal(&draft.baseline_text(delivery)?)?;
-    let after = rulesync_layers::only_personal(&draft.rule_text()?)?;
+    let before = rulesync_layers::only_personal(text(baseline)?)?;
+    let after = rulesync_layers::only_personal(text(&draft.current)?)?;
     // A renderer can trim edge newlines or normalize line endings. When the
     // source and the delivery still have the same rule lines, accept the edit
     // against what the tool saw without merging those formatting differences.

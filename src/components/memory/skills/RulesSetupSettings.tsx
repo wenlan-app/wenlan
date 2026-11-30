@@ -79,19 +79,26 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const tools = delivery.isSuccess
     ? (status.tools ?? []).filter((tool) => connected.has(tool.id))
     : (status.tools ?? []);
-  const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state)).map((tool) => tool.id));
+  // A Claude file that loads its rules with an @ line is left alone on purpose
+  // (UX-SKILL-36): its row says why, but it needs no attention and no sync.
+  const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state) && tool.blocked_reason !== "loads_another_file").map((tool) => tool.id));
   // A tool with a change waiting counts as needing review, as its chip shows.
   const waiting = new Set(Object.values(status.review_tools ?? {}).map((tool) => tool.id));
   const shownState = (tool: (typeof tools)[number]) => tool.state === "up_to_date" && waiting.has(tool.id) ? "needs_review" as const : tool.state;
-  const problems = tools.filter((tool) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id));
+  const needsAttention = (tool: (typeof tools)[number]) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id);
+  const attention = tools.filter(needsAttention);
+  const problems = tools.filter((tool) => needsAttention(tool) || tool.reason_code === "rule_file_imports");
   const managed = tools.filter((tool) => tool.state !== "not_managed");
   const lastCheck = status.last_checked_at ? new Date(status.last_checked_at * 1000) : null;
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
   const syncNeeded = status.adopted && (!status.in_sync || problems.some((tool) => deliveryProblems.has(tool.id)));
   const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
-    : `${t("rulesSetup.line.usedBy", { count: managed.length })} · ${problems.length > 0
-      ? t("rulesSetup.line.attention", { count: problems.length })
+    : attention.length === 0 && !syncNeeded && problems.length > 0
+      // A file left alone on purpose is neither a problem nor "up to date" (UX-SKILL-36).
+      ? t("rulesSetup.line.usedBy", { count: managed.length })
+    : `${t("rulesSetup.line.usedBy", { count: managed.length })} · ${attention.length > 0
+      ? t("rulesSetup.line.attention", { count: attention.length })
       : t(syncNeeded ? "rulesSetup.line.sync" : "rulesSetup.line.upToDate")}`;
   const menu = [
     ...(status.can_adopt && status.adopted && problems.some((tool) => tool.state === "not_managed")
@@ -163,12 +170,14 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
           {(() => {
             const state = shownState(tool);
-            // A linked file has nothing to review: say Wenlan isn't updating it, and why.
-            const label = tool.reason_code === "rule_file_linked" ? t("rulesSetup.statusLinked")
+            // A linked file, or a Claude file that loads its rules with an @ line, has
+            // nothing to review: say Wenlan isn't updating it, and why (UX-SKILL-36).
+            const leftAlone = tool.reason_code === "rule_file_linked" || tool.reason_code === "rule_file_imports";
+            const label = leftAlone ? t("rulesSetup.statusLinked")
               : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
             // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
             // file's reason lives on its review card, which this row's Review button opens.
-            const reason = tool.reason_code === "rule_file_linked" && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
+            const reason = leftAlone && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
             if (reason) return <span>{label}{reason}</span>;
             // The row offers its own next step instead of pointing elsewhere: Review opens
             // the waiting list at this tool's first card. Before the list loads, the status
@@ -186,6 +195,8 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
         ? <PersonalRuleReview key={item.id} plan={item.plan} /> : null)}
       {/* Something waits for the person: one banner. Nothing waits: nothing shows. */}
       {review.isError && <p role="alert">{t("rulesSetup.reviewLoadFailed")}</p>}
+      {/* On a large setup the list can take a while: say so at once instead of a Review that seems to do nothing. */}
+      {showReview && !review.data && !review.isError && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
       {!!count && <div className="rules-setup-banner" role="region" aria-label={t("rulesSetup.reviewAction")}>
         <p>{t("rulesSetup.banner.waiting", { count })}</p>
         <Button type="button" size="sm" variant={reviewOpen ? "secondary" : "primary"} aria-expanded={reviewOpen}

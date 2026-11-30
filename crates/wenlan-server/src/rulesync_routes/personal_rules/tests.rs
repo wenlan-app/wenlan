@@ -3269,68 +3269,79 @@ fn how_i_work_a_new_shared_line_goes_before_the_first_heading() {
     );
 }
 
-/// What Claude Code loads from its rule file, following `@` imports.
-fn claude_loads(fixture: &Fixture) -> String {
+/// A setup script rewrote Claude's file as an import of the shared rules plus
+/// its own part, the shape a real harness writes. Sync leaves it alone.
+const IMPORT_FILE: &str = "@~/.agents/AGENTS.md\nClaude only.\n";
+
+fn import_only_claude(fixture: &Fixture) -> Vec<u8> {
     use super::super::tests::CLAUDE;
-    let text = fixture.text(CLAUDE);
-    wenlan_core::rulesync_adopt::claude_effective_rules(
-        &fixture.setup.home,
-        Path::new(CLAUDE),
-        &text,
-    )
-    .unwrap()
-    .unwrap_or(text)
+    fixture.write(CLAUDE, IMPORT_FILE);
+    let report = fixture.sync_with("");
+    assert!(report.proposals.is_empty(), "{report:?}");
+    assert_left_alone(&report);
+    claude_bytes(fixture)
 }
 
-/// A setup script rewrote Claude's file as an import of the shared rules plus
-/// its own part, the shape a real harness writes.
-fn import_only_claude(fixture: &Fixture) {
-    use super::super::tests::CLAUDE;
-    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\n");
-    let report = fixture.sync_with("");
+fn claude_bytes(fixture: &Fixture) -> Vec<u8> {
+    std::fs::read(fixture.setup.home.join(super::super::tests::CLAUDE)).unwrap()
+}
+
+fn assert_left_alone(report: &RulesSyncReport) {
+    use wenlan_types::rulesync::RulesSetupCode;
     assert!(
-        report.proposals.is_empty() && report.blocked.is_empty(),
+        report
+            .blocked_codes
+            .iter()
+            .any(|notice| notice.code == RulesSetupCode::RuleFileImports),
         "{report:?}"
     );
-    assert_eq!(fixture.text(CLAUDE), "@~/.agents/AGENTS.md\nClaude only.\n");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    assert!(manifest.current_scope_reviews().next().is_none());
-    assert!(manifest.master.overrides.is_empty());
 }
 
 #[test]
-fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
+fn ux_skill_36_a_claude_file_that_imports_another_file_is_never_written() {
+    use super::super::tests::{CODEX, SHARED_RULES};
     let fixture = adopted_fixture();
-    import_only_claude(&fixture);
-
-    // The same rule an AI proposed, then a different later one.
-    for line in ["Reply in English by default.", "Run the tests first."] {
-        let plan = add_shared_line(&fixture, line);
-        assert!(plan.blocked_tools.is_empty(), "{plan:?}");
-        apply(&fixture, &plan).unwrap();
-        assert!(
-            claude_loads(&fixture).contains(line),
-            "{}",
-            claude_loads(&fixture)
-        );
-    }
-    // A line added in the middle of the shared rules.
-    let master = fixture.setup.load().unwrap().unwrap().master;
-    let plan = propose(
-        &fixture,
-        vec![PersonalRuleEdit {
-            layer: PersonalRuleLayer::Shared,
-            text: master
-                .shared
-                .replace("One rule.\n", "One rule.\nA middle rule.\n"),
-            remove: false,
-        }],
+    let bytes = import_only_claude(&fixture);
+    // Leaving it alone is on purpose: nothing needs review and no sync is due,
+    // and Claude's row still says why Wenlan does not update it.
+    let status = fixture.setup.status().unwrap();
+    assert!(status.in_sync, "{status:?}");
+    let claude = status
+        .tools
+        .iter()
+        .find(|row| row.tool.id == "claude-code")
+        .unwrap();
+    assert_eq!(
+        (claude.state, claude.reason_code),
+        (
+            wenlan_types::rulesync::RulesToolState::UpToDate,
+            Some(wenlan_types::rulesync::RulesSetupCode::RuleFileImports)
+        ),
+        "{status:?}"
     );
-    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
-    apply(&fixture, &plan).unwrap();
-    // A Claude-only rule.
+
+    // Shared rules from the person (CLI) and from an AI (MCP), then a
+    // Claude-only rule: each reaches Codex and never touches Claude's file.
+    let person = {
+        let master = fixture.setup.load().unwrap().unwrap().master;
+        propose_with_origin(
+            &fixture,
+            vec![PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: format!("{}Reply in English by default.\n", master.shared),
+                remove: false,
+            }],
+            None,
+            None,
+        )
+    };
+    assert!(person.blocked_tools.is_empty(), "{person:?}");
+    apply(&fixture, &person).unwrap();
+    let ai = add_shared_line(&fixture, "Run the tests first.");
+    assert!(ai.blocked_tools.is_empty(), "{ai:?}");
+    apply(&fixture, &ai).unwrap();
     let overlay = fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES].clone();
-    let plan = propose(
+    let own = propose(
         &fixture,
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Tool {
@@ -3340,143 +3351,149 @@ fn a_claude_file_that_imports_the_shared_rules_is_no_edit_and_blocks_nothing() {
             remove: false,
         }],
     );
-    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
-    apply(&fixture, &plan).unwrap();
-
-    let loads = claude_loads(&fixture);
-    for line in [
-        "One rule.\nA middle rule.\n",
-        "Reply in English by default.",
-        "Run the tests first.",
-        "Claude only.",
-        "Claude-only new rule.",
-    ] {
-        assert!(loads.contains(line), "{line}: {loads}");
+    assert!(own.blocked_tools.is_empty(), "{own:?}");
+    apply(&fixture, &own).unwrap();
+    for line in ["Reply in English by default.", "Run the tests first."] {
+        assert!(
+            fixture.text(CODEX).contains(line),
+            "{}",
+            fixture.text(CODEX)
+        );
     }
-    let report = fixture.sync_with("");
-    assert!(
-        report.proposals.is_empty() && report.blocked.is_empty(),
-        "{report:?}"
+    assert_eq!(claude_bytes(&fixture), bytes);
+
+    // Sharing, a hand edit of the imported file and a sync.
+    share_fixture_rules(&fixture);
+    assert_eq!(claude_bytes(&fixture), bytes);
+    fixture.write(
+        SHARED_RULES,
+        &format!("{}Edited by hand.\n", fixture.text(SHARED_RULES)),
     );
-}
+    let report = fixture.sync_with("");
+    assert_left_alone(&report);
+    assert_eq!(claude_bytes(&fixture), bytes);
 
-#[test]
-fn a_plan_made_before_sync_sees_an_import_of_the_delivered_rules_as_no_edit() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    // The import form, written before any sync has looked at it.
-    let delivered = fixture.text(CLAUDE);
-    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
-    let own = delivered
-        .strip_prefix(shared.as_str())
-        .expect("shared rules lead");
-    fixture.write(CLAUDE, &format!("@~/.agents/AGENTS.md\n{own}"));
-    assert_eq!(claude_loads(&fixture), delivered);
-
-    let plan = add_shared_line(&fixture, "Run the tests first.");
-    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
-    apply(&fixture, &plan).unwrap();
-    assert!(claude_loads(&fixture).contains("Run the tests first."));
-
-    // An import that loads anything else is still the person's edit.
-    let now = fixture.text(CLAUDE);
-    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nA hand-added line.\n");
-    assert_ne!(claude_loads(&fixture), now);
-    let plan = add_shared_line(&fixture, "Keep commits small.");
-    assert!(!plan.blocked_tools.is_empty(), "{plan:?}");
-}
-
-#[test]
-fn a_claude_import_wenlan_cannot_read_is_named_on_the_row_with_no_card() {
-    use super::super::tests::CLAUDE;
-    let fixture = adopted_fixture();
-    let text = "@~/.agents/gone.md\nClaude only.\n";
-    fixture.write(CLAUDE, text);
+    // A hand edit of Claude's own file: still no card and no write.
+    let edited = "@~/.agents/AGENTS.md\nClaude only.\nA hand-added line.\n";
+    fixture.write(super::super::tests::CLAUDE, edited);
     let report = fixture.sync_with("");
     assert!(report.proposals.is_empty(), "{report:?}");
-    assert!(
-        report
-            .blocked_codes
-            .iter()
-            .any(|notice| notice.code
-                == wenlan_types::rulesync::RulesSetupCode::RuleImportUnreadable),
-        "{report:?}"
-    );
-    assert_eq!(fixture.text(CLAUDE), text);
+    assert_left_alone(&report);
+    assert_eq!(claude_bytes(&fixture), edited.as_bytes());
     let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.current_scope_reviews().next().is_none());
     assert!(manifest.master.overrides.is_empty());
+
+    // Restore leaves the file as the person last wrote it.
+    fixture.setup.restore().unwrap();
+    assert_eq!(claude_bytes(&fixture), edited.as_bytes());
 }
 
 #[test]
-fn keeping_an_imported_claude_file_keeps_the_lines_it_loads_not_the_at_line() {
-    use super::super::tests::{pullback_file, review_file, CLAUDE, SHARED_RULES};
-    use wenlan_types::rulesync::PullbackAction;
+fn a_kept_import_file_from_0_22_10_is_dropped_and_shared_changes_apply() {
+    use super::super::tests::CODEX;
     let fixture = adopted_fixture();
-    // The harness's shared file moved on by one line, and Claude's file is
-    // an import of it: the only real difference is that line.
-    fixture.write(
-        SHARED_RULES,
-        &fixture
-            .text(SHARED_RULES)
-            .replace("One rule.", "One rule, newer wording."),
-    );
-    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nClaude only.\n");
-    let card = pullback_file(&fixture.sync_with(""), CLAUDE);
-    assert!(card.diff.contains("newer wording"), "{}", card.diff);
-    assert!(!card.diff.contains("@~/.agents"), "{}", card.diff);
-
-    let answered = review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
-    assert!(answered.blocked.is_empty(), "{answered:?}");
-    let manifest = fixture.setup.load().unwrap().unwrap();
-    let kept = &manifest.master.overrides[CLAUDE_RULES];
-    assert!(!kept.edited.contains("@~/"), "{}", kept.edited);
-    assert!(
-        kept.edited.contains("One rule, newer wording."),
-        "{}",
-        kept.edited
-    );
-
-    // A later shared rule still reaches Claude, next to the kept line.
-    let plan = add_shared_line(&fixture, "Reply in English by default.");
-    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
-    apply(&fixture, &plan).unwrap();
-    let loads = claude_loads(&fixture);
-    for line in [
-        "One rule, newer wording.",
-        "Reply in English by default.",
-        "Claude only.",
-    ] {
-        assert!(loads.contains(line), "{line}: {loads}");
-    }
-}
-
-#[test]
-fn a_kept_bare_at_line_from_an_older_version_is_healed_to_what_it_loads() {
-    use super::super::tests::SHARED_RULES;
-    let fixture = adopted_fixture();
-    fixture.write(
-        SHARED_RULES,
-        &fixture
-            .text(SHARED_RULES)
-            .replace("One rule.", "One rule, newer wording."),
-    );
-    // The state an older version left after "Keep in Claude Code only".
+    let bytes = import_only_claude(&fixture);
+    // "Keep in Claude Code only" in 0.22.10 stored the raw import text.
     let mut manifest = fixture.setup.load().unwrap().unwrap();
     let base = manifest.master.authored_rule_text(CLAUDE_RULES);
     manifest.master.overrides.insert(
         CLAUDE_RULES.into(),
         LocalText {
             base,
-            edited: "@~/.agents/AGENTS.md\nClaude only.\n".into(),
+            edited: IMPORT_FILE.into(),
         },
     );
-    let healed = materialize_tool_overrides(&manifest.master, &fixture.setup.home);
-    let text = healed
-        .rule_text(CLAUDE_RULES, &[], &fixture.setup.home)
+    fixture.setup.save(&manifest).unwrap();
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .overrides
+        .is_empty());
+
+    for (proposer, line) in [
+        (None, "Reply in English by default."),
+        (Some("claude-code".to_owned()), "Run the tests first."),
+    ] {
+        let master = fixture.setup.load().unwrap().unwrap().master;
+        let plan = propose_with_origin(
+            &fixture,
+            vec![PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: format!("{}{line}\n", master.shared),
+                remove: false,
+            }],
+            proposer,
+            None,
+        );
+        assert!(plan.blocked_tools.is_empty(), "{plan:?}");
+        apply(&fixture, &plan).unwrap();
+        assert!(
+            fixture.text(CODEX).contains(line),
+            "{}",
+            fixture.text(CODEX)
+        );
+    }
+    assert_eq!(claude_bytes(&fixture), bytes);
+}
+
+#[test]
+fn bring_in_previews_the_import_line_going_and_writes_exactly_that() {
+    use super::super::tests::CLAUDE;
+    let fixture = Fixture::new();
+    assert_eq!(fixture.text(CLAUDE), IMPORT_FILE);
+    let plan = fixture
+        .setup
+        .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
         .unwrap();
-    assert!(!text.contains("@~/"), "{text}");
-    assert!(text.contains("One rule, newer wording."), "{text}");
-    assert!(text.contains("Claude only."), "{text}");
+    let change = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("CLAUDE.md"))
+        .expect("Claude's file is in the preview");
+    fixture
+        .setup
+        .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let written = fixture.text(CLAUDE);
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for line in change.diff.lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if let Some(line) = line.strip_prefix('-') {
+            removed.push(line);
+        } else if let Some(line) = line.strip_prefix('+') {
+            added.push(line);
+        }
+    }
+    assert!(removed.contains(&"@~/.agents/AGENTS.md"), "{}", change.diff);
+    assert!(!written.contains("@~/"), "{written}");
+    let kept: Vec<&str> = IMPORT_FILE
+        .lines()
+        .filter(|line| !removed.contains(line))
+        .collect();
+    for line in written.lines() {
+        assert!(
+            added.contains(&line) || kept.contains(&line),
+            "{line:?} written but not previewed: {}",
+            change.diff
+        );
+    }
+    for line in &added {
+        assert!(written.lines().any(|written| written == *line), "{line:?}");
+    }
+}
+
+#[test]
+fn an_at_mention_is_a_rule_line() {
+    assert!(super::super::holds_rules("@alice reviews every PR\n"));
+    assert!(super::super::holds_rules("#hashtag style\n"));
+    assert!(!super::super::holds_rules("# Heading\n\n"));
 }
 
 #[test]

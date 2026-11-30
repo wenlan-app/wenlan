@@ -2292,6 +2292,25 @@ and wait for evidence that people need them.
   `skills are read only through a whole-library write grant` (relay), and the
   daemon tests named `held_skill*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
+- **UX-SKILL-36** `shipped` Wenlan never writes a Claude Code rule file whose
+  rules come from another file through an `@` import line, and never follows
+  the import to compare or deliver. Its row says "Not updated by Wenlan" with
+  one plain line: the file loads its rules from another file, so Wenlan
+  leaves it alone; to have Wenlan update it, replace the `@` line with the
+  rules themselves. It gets no card, does not count as a tool that needs
+  attention, and asks for no sync. Sync, share, rule changes from the person
+  or an AI tool, the background check and Restore leave its bytes as they are,
+  and every other tool keeps getting shared changes. A "Keep in Claude Code
+  only" answer that an older version saved from such a file is dropped on
+  load, so shared changes apply again. Taking the file over is the person's
+  step through Bring in, whose preview shows the text as it will be written,
+  with the import line going. Only Claude Code has import syntax; in every
+  other tool an `@` line is an ordinary rule line.
+  Tests `ux_skill_36_a_claude_file_that_imports_another_file_is_never_written`,
+  `a_kept_import_file_from_0_22_10_is_dropped_and_shared_changes_apply`,
+  `bring_in_previews_the_import_line_going_and_writes_exactly_that` and
+  `an_at_mention_is_a_rule_line`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：真實設定檢查發現，用 `@` 匯入的 Claude 檔被同步改寫、卡住；決定 Wenlan 不改這種檔。
 
 ## From the terminal
 

@@ -569,24 +569,22 @@ impl Setup {
             }
             let target_name =
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
-            let mut expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
+            let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
             let live = root.read(path, false);
-            // A Claude file that loads exactly the delivered rules through `@`
-            // is that delivery, even before a sync has recorded it so.
-            let loaded_delivery = live.as_ref().ok().filter(|snapshot| {
-                receipt.observed.is_none()
-                    && *snapshot != expected
-                    && super::loads_delivered_rules(&self.home, path, receipt, snapshot)
-            });
-            if let Some(snapshot) = loaded_delivery {
-                expected = snapshot;
+            // A Claude file that loads its rules with `@` stays as it is; the
+            // change still reaches every other tool.
+            if live
+                .as_ref()
+                .is_ok_and(|snapshot| super::loads_another_file(&receipt.kind, snapshot))
+            {
+                continue;
             }
             // The file must still be exactly what Wenlan last saw, so a newer
             // hand edit is never overwritten. An observed edit is fine only
             // when its scope card is what is waiting.
             let waiting_card = waiting_cards.contains(target.as_str());
             if (receipt.observed.is_some() && !waiting_card)
-                || !live.as_ref().is_ok_and(|snapshot| snapshot == expected)
+                || !live.is_ok_and(|snapshot| snapshot == *expected)
             {
                 blocked.push(format!("{target_name}: review its local rule file first."));
                 continue;

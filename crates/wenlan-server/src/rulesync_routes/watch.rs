@@ -178,15 +178,9 @@ impl RulesWatch {
         let mut drafts = Vec::new();
         for path in changed {
             let current = self.rules[path].content.clone();
-            if let Some(draft) = inspect_rule(
-                data,
-                &setup.home,
-                path,
-                &manifest.delivered[path],
-                current,
-                &mut blocked,
-            )
-            .context("inspect delivered rule edit")?
+            if let Some(draft) =
+                inspect_rule(data, path, &manifest.delivered[path], current, &mut blocked)
+                    .context("inspect delivered rule edit")?
             {
                 drafts.push(draft);
             }

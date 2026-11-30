@@ -162,7 +162,8 @@ impl Setup {
         // An unlocked status reader can race a successful restore, which
         // removes the manifest first and then retires its blob directory.
         match loaded {
-            Ok(manifest) => {
+            Ok(mut manifest) => {
+                super::forget_kept_import_files(&mut manifest.master);
                 note_saved_rules(None);
                 Ok(Some(manifest))
             }

@@ -48,9 +48,9 @@ pub enum RulesSetupCode {
     /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
     /// the link and its target alone until a regular file is back.
     RuleFileLinked,
-    /// Claude Code's rule file loads another file with `@` that Wenlan
-    /// cannot or must not read, so it cannot tell what the file holds.
-    RuleImportUnreadable,
+    /// Claude Code's rule file loads its rules from another file with an
+    /// `@` line. Wenlan leaves it alone and keeps syncing the other tools.
+    RuleFileImports,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,

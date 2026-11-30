@@ -9,6 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
+import { toolDot, toolStanding } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
@@ -265,6 +266,72 @@ it.each([
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
   // Nothing waits to be reviewed, so the row promises no review.
   expect(shown.closest("li")?.querySelector("button")).toBeNull();
+});
+
+it.each([
+  ["en", "Not updated by Wenlan · This file loads its rules from another file with an @ line, so Wenlan leaves it alone. To have Wenlan update it, replace the @ line with the rules themselves."],
+  ["zh-Hant", "Wenlan 不更新 · 這個檔案用一行 @ 從另一個檔案載入規則，所以 Wenlan 不會改它。想讓 Wenlan 更新它，請把那一行 @ 換成規則本身。"],
+  ["zh-Hans", "Wenlan 不更新 · 这个文件用一行 @ 从另一个文件载入规则，所以 Wenlan 不会改它。想让 Wenlan 更新它，请把那一行 @ 换成规则本身。"],
+])("UX-SKILL-36: a Claude file that loads its rules with an @ line says so in its row in %s", async (locale, row) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_imports" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [
+      { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "blocked", blocked_reason: "loads_another_file", rule_count: 1 },
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const shown = await screen.findByText(row);
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
+  expect(shown.closest("li")?.querySelector("button")).toBeNull();
+  // Left alone on purpose: nothing needs attention and no sync is due.
+  expect(screen.getByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
+  expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.upToDate")))).toBeNull();
+  expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeNull();
+  expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
+});
+
+it.each([
+  ["en", "Loading the changes waiting for you…"],
+  ["zh-Hant", "正在載入待確認的變更…"],
+  ["zh-Hans", "正在载入待确认的变更…"],
+])("Review says the list is loading at once while it is still on its way in %s", async (locale, line) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+      { id: "codex", name: "Codex", state: "needs_review", counts },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 }] };
+    if (command === "rules_setup_review_list") return new Promise(() => {});
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const row = (await screen.findByText("Codex")).closest("li")!;
+  expect(screen.queryByText(line)).toBeNull();
+  await userEvent.click(within(row as HTMLElement).getByRole("button"));
+  expect(await screen.findByText(line)).toBeInTheDocument();
+});
+
+it("UX-SKILL-36: the tools header calls a file left alone on purpose connected, not a problem", () => {
+  const tool = { id: "claude-code", display_name: "Claude Code", connected: true, method: "file" as const, state: "blocked" as const, rule_count: 3 };
+  expect(toolStanding({ ...tool, blocked_reason: "loads_another_file" })).toBe("leftAlone");
+  expect(toolDot("leftAlone")).toBe("connected");
+  expect(toolStanding({ ...tool, blocked_reason: "read_only" })).toBe("blocked");
+  for (const locale of ["en", "zh-Hans", "zh-Hant"] as const) {
+    expect(resources[locale].translation.howIWork.tools.leftAlone).toBeTruthy();
+  }
 });
 
 it.each([

@@ -1600,6 +1600,15 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
         .collect()
 }
 
+/// Whether a Claude rule file loads another file with an `@` import line,
+/// outside code. A line such as `@alice reviews every PR` is a rule, not an
+/// import.
+pub fn claude_imports_another_file(text: &str) -> bool {
+    claude_imports(text)
+        .iter()
+        .any(|(_, import)| looks_like_import_path(import))
+}
+
 fn looks_like_import_path(import: &str) -> bool {
     import.contains(['/', '\\']) || Path::new(import).extension().is_some()
 }
@@ -1609,34 +1618,6 @@ fn import_path(path: &Path, import: &str) -> PathBuf {
         Some(path) => PathBuf::from(path),
         None => path.parent().unwrap_or(Path::new("")).join(import),
     }
-}
-
-/// What a Claude rule file loads once its `@` imports are followed, read the
-/// same way adoption reads them (cycle, depth, size and configuration checks).
-/// `Ok(None)` when the file imports nothing. An import that cannot or must not
-/// be read is an error naming it; an imported file that holds a credential is
-/// refused too, so its text never reaches a comparison or a card.
-pub fn claude_effective_rules(home: &Path, path: &Path, text: &str) -> Result<Option<String>> {
-    if claude_imports(text).is_empty() {
-        return Ok(None);
-    }
-    let home = Home::open(home)?;
-    let mut sources = BTreeSet::new();
-    let mut referenced = BTreeSet::new();
-    let mut credentials = BTreeMap::new();
-    let mut imports = RuleImports {
-        home: &home,
-        sources: &mut sources,
-        referenced: &mut referenced,
-        credentials: &mut credentials,
-        stack: BTreeSet::new(),
-        remaining: MAX_CLAUDE_IMPORTS,
-    };
-    let body = imports.expand(path, text, &mut BTreeMap::new(), false)?;
-    if let Some(path) = credentials.keys().next() {
-        bail!("{} holds a credential", path.display());
-    }
-    Ok((body != text).then_some(body))
 }
 
 /// The checkout render sits outside the tool home. Anchor paths that were

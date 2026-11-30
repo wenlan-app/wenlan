@@ -150,6 +150,14 @@ pub(super) fn plan(
         if id != target.id {
             continue;
         }
+        // A Claude file that loads its rules from another file is left alone:
+        // it gives no lines to share and is never rewritten by a share.
+        if current
+            .as_ref()
+            .is_ok_and(|snapshot| super::loads_another_file(&receipt.kind, snapshot))
+        {
+            continue;
+        }
         let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
         if writable {
             verify_rule_snapshot(path, current, expected)?;
