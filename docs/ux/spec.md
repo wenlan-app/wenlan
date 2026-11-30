@@ -2517,6 +2517,19 @@ and wait for evidence that people need them.
   Tests `ux_cli_10_adopt_asks_when_it_only_writes_new_tool_files` and
   `ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
   hint is checked by the new-user walk.
+- **UX-CLI-11** `shipped` The terminal answers rule cards the way the app
+  does. `wenlan rules review <id>` takes the start of an ID when no other
+  item starts the same way; an ID that matches nothing, or a start more than
+  one item shares, says so and names the IDs. The confirm question names the
+  file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
+  only?"). A plan that waits for the person's yes, such as taking out the
+  older heading, is answered with just its ID: the person types yes or no in
+  their own terminal, never from an AI session or piped input. `wenlan rules
+  status` lists a tool that gets the rules when it asks as "on request".
+  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
+  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request` and
+  `heading_card_can_be_kept_from_the_terminal`.
 
 ## Adding to Wenlan
 

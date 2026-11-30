@@ -115,11 +115,7 @@ pub(super) async fn list(
     }
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
-            queue.items.push(RulesReviewItem {
-                id,
-                answers: vec![PullbackAction::Dismiss],
-                content: RulesReviewContent::SkillUpdate { update },
-            });
+            queue.items.push(skill_update_item(id, update));
         }
     }
     Ok(Json(queue))
@@ -169,12 +165,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         let root = setup.home_files()?;
         match rulesync_settings_routes::plan_local(setup, &root) {
             Ok(Some(settings)) => {
-                let plan = settings.response;
-                items.push(RulesReviewItem {
-                    id: format!("settings:{}", plan.token),
-                    answers: vec![PullbackAction::AllTools],
-                    content: RulesReviewContent::Settings { plan },
-                });
+                items.push(settings_item(settings.response));
             }
             Ok(None) => (),
             Err(error) => items.push(RulesReviewItem {
@@ -194,6 +185,22 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items,
         review_tools: tools,
     })
+}
+
+fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem {
+    RulesReviewItem {
+        id,
+        answers: vec![PullbackAction::Dismiss],
+        content: RulesReviewContent::SkillUpdate { update },
+    }
+}
+
+fn settings_item(plan: wenlan_types::rulesync_settings::SettingsPlan) -> RulesReviewItem {
+    RulesReviewItem {
+        id: format!("settings:{}", plan.token),
+        answers: vec![PullbackAction::AllTools],
+        content: RulesReviewContent::Settings { plan },
+    }
 }
 
 fn page_plan_item(plan: wenlan_types::personal_rules::PersonalRulePlan) -> RulesReviewItem {
@@ -393,6 +400,66 @@ mod tests {
             .items
             .iter()
             .any(|item| item.id.starts_with("setting-")));
+    }
+
+    /// `wenlan rules review <id> <answer>` refuses an item with no answers,
+    /// so every kind a person can answer must list at least one.
+    #[test]
+    fn ux_cli_11_every_answerable_review_kind_lists_its_answers() {
+        let proposal = |origin, scope| SkillProposal {
+            id: "skill-1".into(),
+            name: "notes".into(),
+            origin,
+            scope,
+            files: Vec::new(),
+            changes: None,
+        };
+        assert_eq!(
+            skill_review_item(proposal(
+                SkillProposalOrigin::Tool {
+                    tool: wenlan_types::rulesync_skill::SavedSkillTool::Codex
+                },
+                SavedSkillScope::Shared
+            ))
+            .answers,
+            [
+                PullbackAction::ToolOnly,
+                PullbackAction::AllTools,
+                PullbackAction::Dismiss
+            ]
+        );
+        assert_eq!(
+            skill_review_item(proposal(
+                SkillProposalOrigin::Agent {
+                    agent: "fixture-agent".into()
+                },
+                SavedSkillScope::Shared
+            ))
+            .answers,
+            [PullbackAction::AllTools, PullbackAction::Dismiss]
+        );
+        let update = AdoptedSkillUpdate {
+            name: "notes".into(),
+            upstream: SkillUpstream::Npm {
+                package: "notes".into(),
+                version: "1.0.0".into(),
+                directory: String::new(),
+            },
+            status: SkillUpdateStatus::Available {
+                revision: "2.0.0".into(),
+            },
+        };
+        assert_eq!(
+            skill_update_item("update-1".into(), update).answers,
+            [PullbackAction::Dismiss]
+        );
+        let settings = settings_item(wenlan_types::rulesync_settings::SettingsPlan {
+            token: "t1".into(),
+            files: Vec::new(),
+            notice: None,
+        });
+        assert_eq!(settings.id, "settings:t1");
+        assert_eq!(settings.answers, [PullbackAction::AllTools]);
     }
 
     #[test]
