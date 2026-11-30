@@ -4,7 +4,7 @@ import { deleteProviderGrant } from './cleanup-kv.ts';
 import { beginPairing, cancelPairingRequest, consumePairing, type PairingStore } from './pairing.ts';
 import { authorizationChallenge, isWriteGrant, isWriteToolCall, QUERY_SCOPE, readQueryBody, WRITE_SCOPE, type ConnectorRoute, type QueryGrant, type ProxyOptions } from './proxy.ts';
 import { forwardSessionQuery } from './sessions.ts';
-import { authorizationGrantActive, authorizationGrantEnd, claimAuthorizationGrant, replaceClientAuthorization, touchGrant } from './grants.ts';
+import { authorizationGrantActive, authorizationGrantEnd, chatGptGrant, claimAuthorizationGrant, replaceClientAuthorization, touchGrant } from './grants.ts';
 import { randomSecret, validSecret } from './secrets.ts';
 
 export interface OAuthEnv {
@@ -164,7 +164,8 @@ export async function forwardOAuthQuery(
       && current.scope.includes(QUERY_SCOPE);
   };
   const response = await forwardSessionQuery(request, queryGrant, identity, store,
-    { publicOrigin: origin, loadRoute, fetch: fetcher, fetchReverse, authorize, grantActive: authorize });
+    { publicOrigin: origin, loadRoute, fetch: fetcher, fetchReverse, authorize, grantActive: authorize,
+      chatGptGrant: () => chatGptGrant(store, identity, queryGrant) });
   // Usage is display-only: a failed write never fails the authorized request.
   if (response.status < 400) {
     try { await touchGrant(store, identity, queryGrant); } catch { /* best effort */ }

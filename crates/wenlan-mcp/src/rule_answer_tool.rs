@@ -2,8 +2,9 @@
 //! The person's yes to a waiting rule change, asked inside their AI tool.
 //!
 //! `ask_to_sync_rules` puts Wenlan's waiting page-move offer in front of the
-//! person: through the host's own prompt when the host offers one, otherwise
-//! on the card, whose "Turn on" button calls the card-only `answer_rule_plan`.
+//! person: through the host's own prompt when the host offers one and runs on
+//! this computer, otherwise on the card, whose "Turn on" button calls the
+//! card-only `answer_rule_plan`, with the words to answer in Wenlan.
 //! Which answers count is decided in one place,
 //! [`crate::plan_answer::plan_answer_source`]; a plain call from the model
 //! never turns anything on.
@@ -178,6 +179,19 @@ impl WenlanMcpServer {
         }
     }
 
+    /// The host's own prompt is used only by a tool on this computer. A web
+    /// connection reaches this server only through a connector profile, which
+    /// Wenlan fixes when it starts that server (`--tool-profile web-write`) and
+    /// no request can change. Over the web, the relay forwards no answer to a
+    /// prompt anyway, so asking would only wait out the timeout; the card and
+    /// "answer in Wenlan" are the answer there.
+    fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
+        !crate::serve::is_connector_profile(self.tool_profile)
+            && peer
+                .supported_elicitation_modes()
+                .contains(&ElicitationMode::Form)
+    }
+
     pub(super) async fn ask_to_sync_rules_impl(
         &self,
         peer: &Peer<RoleServer>,
@@ -188,10 +202,7 @@ impl WenlanMcpServer {
             Err(_) => return Ok(refusal(NOT_REACHED)),
         };
         let question = question(&plan, &self.this_tool_name(peer));
-        if !peer
-            .supported_elicitation_modes()
-            .contains(&ElicitationMode::Form)
-        {
+        if !self.host_prompt_reaches_the_person(peer) {
             let mut result = text(&format!("{question} {ONLY_YOU} {ANSWER_IN_WENLAN}"));
             crate::updated::attach_waiting_plan(
                 &mut result,

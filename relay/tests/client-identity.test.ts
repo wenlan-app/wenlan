@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanClientName, clientIdentity, displayName, knownClientName, redirectHostOf } from '../src/client-identity.ts';
+import { chatGptClient, cleanClientName, clientIdentity, displayName, knownClientName, redirectHostOf } from '../src/client-identity.ts';
 
 test('allowlisted redirect hosts are the only known clients', () => {
   for (const [uri, name] of [
@@ -66,4 +66,25 @@ test('redirect host is the lowercased parsed host, or empty', () => {
   assert.equal(redirectHostOf('https://Client.Example:8443/cb?x=1'), 'client.example');
   assert.equal(redirectHostOf('nonsense'), '');
   assert.equal(redirectHostOf(undefined), '');
+});
+
+test('ux_chat_17 only a ChatGPT redirect recorded as known is a ChatGPT client', () => {
+  for (const uri of ['https://chatgpt.com/connector_platform_oauth_redirect', 'https://chat.openai.com/aip/callback',
+    'https://ChatGPT.com/callback']) {
+    assert.equal(chatGptClient(clientIdentity(uri, 'ChatGPT')), true, uri);
+  }
+  for (const uri of ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/callback', 'https://agent.meta.ai/callback',
+    'https://client.example/callback', 'https://evil.chatgpt.com/callback', 'https://chatgpt.com.evil.example/callback',
+    'https://chatgpt.co/callback', 'https://chat.openai.com.evil.example/callback', 'https://openai.com/callback',
+    'http://chatgpt.com/callback', 'https://chatgpt.com:8443/callback', 'https://user@chatgpt.com/callback', 'not a url']) {
+    // A self-chosen client_name never makes a client ChatGPT.
+    assert.equal(chatGptClient(clientIdentity(uri, 'ChatGPT')), false, uri);
+  }
+  // Records written before these fields existed, or with only one of them, are not ChatGPT.
+  for (const record of [null, undefined, {}, { redirectHost: 'chatgpt.com' }, { knownClient: true },
+    { redirectHost: 'chatgpt.com', knownClient: false }, { redirectHost: 'chatgpt.com', knownClient: 'true' },
+    { redirectHost: null, knownClient: true }, { redirectHost: 'claude.ai', knownClient: true },
+    { redirectHost: 'CHATGPT.COM', knownClient: true }]) {
+    assert.equal(chatGptClient(record), false, JSON.stringify(record));
+  }
 });

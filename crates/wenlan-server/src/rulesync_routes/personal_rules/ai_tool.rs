@@ -33,6 +33,12 @@
 //! - The answer names the fingerprint of the plan it was shown, the plan
 //!   must still be waiting and unexpired, and the apply consumes it, so a yes
 //!   counts once and only for what the person saw.
+//! - From the web, the card button's yes counts only through a ChatGPT
+//!   connection. Any caller can write the button's `openai/action_name` tag,
+//!   so the relay forwards `answer_rule_plan` only for a grant recorded at
+//!   consent as ChatGPT (an exact allowlisted redirect host, so only OpenAI's
+//!   servers hold its token) and refuses it for every other client
+//!   (`relay/src/proxy.ts`, `CARD_BUTTON_TOOL`).
 //!
 //! What it does not stop, said plainly: a program on this computer that
 //! writes the AI-tool marker itself can turn on a waiting page-move offer

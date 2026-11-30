@@ -306,10 +306,10 @@
     return el;
   }
 
-  // Say "Turned on" only when Wenlan said so; anything else may not have.
+  // Say "Turned on" only when Wenlan's own words came back; an empty or
+  // unfamiliar result may not have turned anything on.
   function turnedOn(result) {
-    if (!result || result.isError === true) return false;
-    if (!Array.isArray(result.content)) return result.isError === false;
+    if (!result || result.isError === true || !Array.isArray(result.content)) return false;
     return result.content.some(function (block) {
       return block && block.text === TURNED_ON;
     });
