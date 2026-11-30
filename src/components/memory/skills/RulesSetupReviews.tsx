@@ -287,13 +287,17 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
   const edited = card.reason_code === "read_when_needed_edit";
   // A delivered rules file deleted by hand: put it back, or keep it removed (UX-SKILL-30).
   const removed = card.reason_code === "rule_file_removed";
+  // Kept in its tool, this file would no longer hold the shared rules, so Wenlan
+  // stops updating it; the card says so and offers the shared rules back (UX-SKILL-37).
+  const leaving = !removed && !!card.leaves_shared?.includes(source);
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
-  const only = removed ? t("rulesSetup.keepRemoved") : t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : t("rulesSetup.no");
+  const only = removed ? t("rulesSetup.keepRemoved") : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
+  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
-  const done = (action: PullbackAction) => action === "tool_only" && !removed ? t("rulesSetup.keptInTool", { tool }) : undefined;
+  const done = (action: PullbackAction) => action !== "tool_only" || removed ? undefined
+    : t(leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
 
@@ -304,6 +308,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
         : t("rulesSetup.reviewTitle")}</h2>
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
+      {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
         <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : card.files.length > 1 ? (
@@ -320,9 +325,9 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
         {answers.includes("all_tools") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("all_tools", all)}>{all}</Button>}
         {removed && answers.includes("revert") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
-        {!removed && !scope && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
+        {!removed && (!scope || leaving) && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !removed && !scope && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>

@@ -811,9 +811,6 @@ fn recorded_delivery(
     delivery: &Delivery,
 ) -> (Option<i64>, Option<&'static str>) {
     match home.read(path, true) {
-        Ok(actual) if loads_another_file(&delivery.kind, &actual) => {
-            (None, Some("loads_another_file"))
-        }
         Ok(actual) if actual == delivery.delivered => (Some(delivery.at), None),
         Ok(Snapshot::Symlink { .. }) => (None, Some("symlink_requires_adoption")),
         Ok(Snapshot::Directory { .. }) => (None, Some("not_a_file")),
@@ -1014,28 +1011,16 @@ impl Setup {
                 )
                 .map(|path| credential_note(path)),
         );
-        // A Claude file that loads its rules with an @ line is left alone on
-        // purpose (UX-SKILL-36): it is not a problem to fix or a sync to run.
         status.in_sync = manifest.adopted
             && drafts.is_empty()
-            && blocked
-                .values()
-                .all(|(code, _)| *code == Code::RuleFileImports)
+            && blocked.is_empty()
             && manifest.pending.is_empty()
             && manifest.extension_paths.is_empty()
             && manifest.delivery_issues.is_empty()
             && manifest.scope_reviews.is_empty()
             && manifest.shared_rule_proposals.is_empty();
         status.in_sync &= !stale_key_receipt;
-        let left_alone: BTreeSet<&PathBuf> = blocked
-            .iter()
-            .filter(|(_, (code, _))| *code == Code::RuleFileImports)
-            .map(|(path, _)| path)
-            .collect();
-        if manifest.adopted
-            && !manifest.settings_only
-            && !deliveries_match_master(&manifest, &left_alone)
-        {
+        if manifest.adopted && !manifest.settings_only && !deliveries_match_master(&manifest) {
             status.in_sync = false;
             let note = format!(
                 "Shared rules are saved in Wenlan but are not delivered to every managed tool. Run `{SYNC_COMMAND}` and resolve any delivery problems."
@@ -1056,10 +1041,8 @@ impl Setup {
             .chain(
                 blocked
                     .iter()
-                    .filter(|(_, (code, _))| {
-                        matches!(code, Code::RuleFileLinked | Code::RuleFileImports)
-                    })
-                    .map(|(path, (code, _))| (path.clone(), *code)),
+                    .filter(|(_, (code, _))| *code == Code::RuleFileLinked)
+                    .map(|(path, _)| (path.clone(), Code::RuleFileLinked)),
             )
             .collect();
         let removed = cards
@@ -1077,10 +1060,7 @@ impl Setup {
             .filter(|(_, (code, _))| {
                 matches!(
                     code,
-                    Code::RuleFileLinked
-                        | Code::RuleFileImports
-                        | Code::ReadFailed
-                        | Code::RuleEncoding
+                    Code::RuleFileLinked | Code::ReadFailed | Code::RuleEncoding
                 )
             })
             .map(|(path, (_, reason))| format!("{}: {reason}", path.display()));
@@ -1100,7 +1080,7 @@ impl Setup {
                         && !blocked.contains_key(&review.path)
                         && !drafts.iter().any(|draft| draft.path == review.path)
                 })
-                .map(ScopeReview::wire),
+                .map(|review| scope_card(&manifest, &self.home, review)),
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
@@ -1198,9 +1178,7 @@ impl Setup {
         }
         affected.extend(
             blocked
-                .iter()
-                .filter(|(_, (code, _))| *code != Code::RuleFileImports)
-                .map(|(path, _)| path)
+                .keys()
                 .chain(manifest.pending.iter().map(|entry| &entry.path))
                 .chain(manifest.stages.keys())
                 .chain(manifest.delivery_issues.keys())
@@ -1224,6 +1202,23 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
             {
                 row.state = RulesToolState::NeedsReview;
+            }
+        }
+        // A tool that keeps its own rule file is still managed: it needs no
+        // attention, and its row says Wenlan doesn't update that file.
+        for tool in &manifest.master.kept_own_rule_files {
+            let Some(target) = personal_target(tool) else {
+                continue;
+            };
+            if let Some(row) = status
+                .tools
+                .iter_mut()
+                .find(|row| row.tool.id == target.agent)
+            {
+                if row.state == RulesToolState::NotManaged {
+                    row.state = RulesToolState::UpToDate;
+                }
+                row.reason_code = Some(Code::RuleFileOwnVersion);
             }
         }
         for (path, code) in reasons {
@@ -1641,13 +1636,8 @@ const RULE_IMPORT_NOTICE: &str = "Edit your shared rules in Wenlan from now on."
 const TEAM_RULES_MOVED_NOTICE: &str =
     "Team rules now appear only in your team's repositories, not in your global tool files.";
 
-/// Whether every rule delivery holds the saved rules, apart from `skip`:
-/// files Wenlan leaves alone.
-fn deliveries_match_master(manifest: &Manifest, skip: &BTreeSet<&PathBuf>) -> bool {
-    manifest.active_deliveries().all(|(path, delivery)| {
-        if skip.contains(path) {
-            return true;
-        }
+fn deliveries_match_master(manifest: &Manifest) -> bool {
+    manifest.active_deliveries().all(|(_, delivery)| {
         let Kind::Rule {
             target,
             base,
@@ -2423,7 +2413,8 @@ impl Setup {
             for op in &operations {
                 ensure!(
                     !manifest.backup.contains_key(&op.path)
-                        || unclaimed_original(&manifest, &op.path),
+                        || unclaimed_original(&manifest, &op.path)
+                        || kept_own_rule_file(&manifest, &op.path),
                     "{} already belongs to the local setup backup",
                     op.path.display()
                 );
@@ -3463,15 +3454,7 @@ impl Setup {
                     continue;
                 }
             };
-            let left_alone = manifest
-                .delivered
-                .get(&path)
-                .is_some_and(|record| loads_another_file(&record.kind, &seen));
-            let desired = if left_alone
-                || (path_blocked(&retained_skills, &path) && original == Snapshot::Absent)
-            {
-                // A Claude file that loads its rules from another file was
-                // never written by Wenlan, so Restore leaves it as it is.
+            let desired = if path_blocked(&retained_skills, &path) && original == Snapshot::Absent {
                 seen.clone()
             } else if restore_rule {
                 match restore_rules::restored_rule(manifest, &path, &seen) {
@@ -3969,10 +3952,10 @@ impl Setup {
             let Ok(current) = root.read(path, false) else {
                 continue;
             };
-            let record = &manifest.delivered[path];
-            if snapshot_has_credentials(&current) || loads_another_file(&record.kind, &current) {
+            if snapshot_has_credentials(&current) {
                 continue;
             }
+            let record = &manifest.delivered[path];
             let previous = record.observed.as_ref().unwrap_or(&record.delivered);
             let (Ok(before), Ok(delivered), Ok(after)) =
                 (text(previous), text(&record.delivered), text(&current))
@@ -4179,15 +4162,7 @@ impl Setup {
     ) -> Result<()> {
         let mut result = report("Checked the local tool setup");
         let blocked = self.pull_back(root, manifest, &mut result, true)?;
-        // A Claude file that loads its rules with `@` stays as it is and
-        // never holds back delivery to the other tools.
-        let waits = blocked.iter().any(|path| {
-            !manifest.delivered.get(path).is_some_and(|delivery| {
-                root.read(path, false)
-                    .is_ok_and(|current| loads_another_file(&delivery.kind, &current))
-            })
-        });
-        if waits
+        if !blocked.is_empty()
             || !result.proposals.is_empty()
             || !manifest.shared_rule_proposals.is_empty()
             || rulesync_registry::has_pending_skill_reviews(&self.data)?
@@ -4282,9 +4257,6 @@ impl Setup {
                 .unwrap_or(&delivery.delivered)
                 .clone();
             let actual = root.read(&path, false)?;
-            if loads_another_file(&delivery.kind, &actual) {
-                continue;
-            }
             if let (Ok(expected), Ok(current)) = (text(&seen), text(&actual)) {
                 if expected.replace("\r\n", "\n") == current.replace("\r\n", "\n") {
                     seen = actual;
@@ -4485,7 +4457,7 @@ impl Setup {
             manifest
                 .current_scope_reviews()
                 .filter(|review| !blocked.contains_key(&review.path))
-                .map(ScopeReview::wire),
+                .map(|review| scope_card(manifest, &self.home, review)),
         );
         for (path, (code, reason)) in &blocked {
             block_path(result, path, *code, format!("{}: {reason}", path.display()));
@@ -5149,8 +5121,18 @@ impl Setup {
                 !snapshot_has_credentials(&root.read(&scope.path, false)?),
                 CREDENTIAL_FILE_REASON
             );
+            let diff = if action == PullbackAction::Revert {
+                describe_change(
+                    &scope.path.display().to_string(),
+                    &scope.after,
+                    &scope.before,
+                )
+                .2
+            } else {
+                scope.card.diff.clone()
+            };
             return Ok(PullbackPreview {
-                diff: scope.card.diff.clone(),
+                diff,
                 plan: scope.card.reason.clone(),
                 plan_codes: vec![rule_review_code(action).into()],
                 diff_codes: scope.card.diff_codes.clone(),
@@ -5281,12 +5263,39 @@ impl Setup {
                 if let Some(authored) = authored {
                     manifest.authored_rules.insert(scope.path.clone(), authored);
                 }
+            } else if action == PullbackAction::Revert {
+                // Put the shared rules back: drop the tool's version, and the
+                // next sync writes the file from the shared rules again.
+                let delivery = manifest
+                    .delivered
+                    .get(&scope.path)
+                    .context("file is no longer managed")?;
+                let expected = delivery
+                    .observed
+                    .as_ref()
+                    .unwrap_or(&delivery.delivered)
+                    .clone();
+                ensure!(
+                    root.read(&scope.path, false)? == expected,
+                    "the tool edited this file again. Run {SYNC_COMMAND}"
+                );
+                let Kind::Rule { target, .. } = &delivery.kind else {
+                    bail!("the proposal no longer belongs to a managed rule");
+                };
+                let target = target.clone();
+                manifest.master.overrides.remove(&target);
+                manifest
+                    .delivered
+                    .get_mut(&scope.path)
+                    .expect("managed rule")
+                    .observe(expected);
             }
             manifest
                 .scope_reviews
                 .retain(|_, review| review.path != scope.path);
             manifest.scope_review_heads.remove(&scope.path);
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+            release_kept_versions(&mut manifest);
             personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
             return sync(&root, &mut manifest);
         }
@@ -5377,6 +5386,7 @@ impl Setup {
             delivery.reviewed |= all_tools;
         }
         manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        release_kept_versions(&mut manifest);
         personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
         sync(&root, &mut manifest)
     }
@@ -5843,6 +5853,7 @@ fn registry_removals(
 fn extend_personal_master(master: &mut PersonalMaster, added: PersonalMaster) {
     for tool in added.overlays.keys() {
         master.unenrolled_overlays.remove(tool);
+        master.kept_own_rule_files.remove(tool);
     }
     master.overlays.extend(added.overlays);
     if added.claude_imported_rules.is_some() {
@@ -6252,6 +6263,15 @@ fn with_missing_parents(
         batch.push(op);
     }
     Ok(batch)
+}
+
+/// The rule file of a tool that keeps its own version. Bring in takes it back
+/// and keeps the backup Wenlan made when it first took the file.
+fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
+    !manifest.delivered.contains_key(path)
+        && manifest.master.kept_own_rule_files.iter().any(|tool| {
+            personal_target(tool).is_some_and(|target| Path::new(target.rules.destination) == path)
+        })
 }
 
 fn unclaimed_original(manifest: &Manifest, path: &Path) -> bool {
@@ -6698,10 +6718,29 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 reason_code: Some(reason_code),
                 diff_codes,
                 kind: PullbackKind::Conflict,
+                leaves_shared: Vec::new(),
+                empties_shared: Vec::new(),
             },
             paths,
             share_plans,
         });
+        if reason_code != Code::RuleFileRemoved {
+            let card = cards.last_mut().expect("just pushed");
+            for path in &card.paths {
+                let Some(draft) = drafts.iter().find(|draft| draft.path == *path) else {
+                    continue;
+                };
+                if let Some((leaves, empties)) = draft_outcome(manifest, home, draft) {
+                    let file = draft.path.display().to_string();
+                    if leaves {
+                        card.wire.leaves_shared.push(file.clone());
+                    }
+                    if empties {
+                        card.wire.empties_shared.push(file);
+                    }
+                }
+            }
+        }
     }
     Ok(Pullback {
         drafts,
@@ -6711,61 +6750,6 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
     })
 }
 
-/// Share a tool's edit with every tool, refusing one that would leave no
-/// shared rule at all (a file emptied or reduced to its own lines).
-fn promote_keeping_rules(
-    master: &mut PersonalMaster,
-    target: &str,
-    before: &str,
-    after: &str,
-) -> Result<()> {
-    let mut promoted = master.clone();
-    promoted.promote_tool_edit(target, before, after)?;
-    ensure!(
-        holds_rules(&promoted.shared) || !holds_rules(&master.shared),
-        "{}",
-        wenlan_types::personal_rules::refusal::all_tools_would_empty(
-            personal_target(target).map_or(target, |item| item.tool.display_name())
-        )
-    );
-    *master = promoted;
-    Ok(())
-}
-
-/// Whether rule text holds a rule: a line that is not blank or a Markdown
-/// heading.
-fn holds_rules(text: &str) -> bool {
-    text.lines().map(str::trim).any(|line| {
-        let rest = line.trim_start_matches('#');
-        !line.is_empty()
-            && !(rest.len() < line.len()
-                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
-    })
-}
-
-/// A Claude Code rule file that loads its rules from another file with an
-/// `@` line. Wenlan never writes such a file and never reads what it loads:
-/// it stays exactly as the person set it up, and the other tools keep
-/// syncing. Only Claude Code has this syntax.
-fn loads_another_file(kind: &Kind, current: &Snapshot) -> bool {
-    matches!(kind, Kind::Rule { target, .. } if matches!(target.as_str(), "claudecode" | "claude-code"))
-        && text(current).is_ok_and(wenlan_core::rulesync_adopt::claude_imports_another_file)
-}
-
-/// Version 0.22.10's "Keep in Claude Code only" on a file that loads its
-/// rules with `@` kept the whole file text as Claude's own version of the
-/// shared rules, so every later shared change was refused. Such a file is
-/// left alone now, so that kept version stands for nothing: drop it, without
-/// reading the file it loads.
-pub(super) fn forget_kept_import_files(master: &mut PersonalMaster) {
-    master.overrides.retain(|tool, local| {
-        !(matches!(tool.as_str(), "claudecode" | "claude-code")
-            && wenlan_core::rulesync_adopt::claude_imports_another_file(&local.edited))
-    });
-}
-
-const IMPORTS_RULE_FILE_REASON: &str = "This rules file loads its rules from another file with an @ line, so Wenlan leaves it alone. To have Wenlan update it, replace the @ line with the rules themselves.";
-
 fn inspect_rule(
     data: &Path,
     path: &Path,
@@ -6773,13 +6757,6 @@ fn inspect_rule(
     current: Snapshot,
     blocked: &mut BTreeMap<PathBuf, (Code, String)>,
 ) -> Result<Option<Draft>> {
-    if loads_another_file(&delivery.kind, &current) {
-        blocked.insert(
-            path.to_owned(),
-            (Code::RuleFileImports, IMPORTS_RULE_FILE_REASON.into()),
-        );
-        return Ok(None);
-    }
     let baseline = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
     if *baseline == current {
         return Ok(None);
@@ -6919,9 +6896,6 @@ fn needs_conflict_card(drafts: &[Draft], group: &[usize]) -> bool {
 fn rule_answer(kind: PullbackKind, action: PullbackAction) -> Result<PullbackAction> {
     match (kind, action) {
         (PullbackKind::Scope, PullbackAction::Dismiss) => Ok(PullbackAction::ToolOnly),
-        (PullbackKind::Scope, PullbackAction::Revert) => {
-            bail!("This rule-line review has nothing to put back. Use `tool-only`.")
-        }
         (PullbackKind::Conflict, PullbackAction::Dismiss) => {
             bail!("This review puts the tool back to the earlier version. Use `revert`.")
         }
@@ -6993,6 +6967,8 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 kind: PullbackKind::Scope,
                 reason_code: Some(Code::ScopeEdit),
                 diff_codes: Vec::new(),
+                leaves_shared: Vec::new(),
+                empties_shared: Vec::new(),
             },
         });
     Ok(())
@@ -7115,6 +7091,178 @@ fn materialize_confirmed_tool_overrides(manifest: &Manifest, home: &Path) -> Per
     let mut normalized = materialize_tool_overrides(&master, home);
     normalized.overrides.extend(pending);
     normalized
+}
+
+/// Share a tool's edit with every tool, unless that would empty the shared
+/// rules that still hold some.
+fn promote_keeping_rules(
+    master: &mut PersonalMaster,
+    target: &str,
+    before: &str,
+    after: &str,
+) -> Result<()> {
+    let mut promoted = master.clone();
+    promoted.promote_tool_edit(target, before, after)?;
+    ensure!(
+        holds_rules(&promoted.shared) || !holds_rules(&master.shared),
+        "{}",
+        wenlan_types::personal_rules::refusal::all_tools_would_empty(
+            personal_target(target).map_or(target, |item| item.tool.display_name())
+        )
+    );
+    *master = promoted;
+    Ok(())
+}
+
+/// Whether the text holds a line other than blanks and bare headings.
+fn holds_rules(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        let rest = line.trim_start_matches('#');
+        !line.is_empty()
+            && !(rest.len() < line.len()
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+    })
+}
+
+/// What each answer to a rule edit would do: whether keeping it in its tool
+/// releases the file, and whether using it in all tools empties the shared
+/// rules. `None` when the edit isn't a managed rule file's.
+fn rule_outcome(
+    manifest: &Manifest,
+    home: &Path,
+    path: &Path,
+    keep: impl FnOnce(&mut Manifest) -> Result<()>,
+    before: &str,
+    after: &str,
+) -> Option<(bool, bool)> {
+    if !manifest.adopted {
+        return None;
+    }
+    let Some(Kind::Rule { target, .. }) = manifest.delivered.get(path).map(|d| &d.kind) else {
+        return None;
+    };
+    let mut kept = manifest.clone();
+    keep(&mut kept).ok()?;
+    let leaves = materialize_confirmed_tool_overrides(&kept, home)
+        .overrides
+        .contains_key(target);
+    let mut promoted = manifest.master.clone();
+    let empties = promoted.promote_tool_edit(target, before, after).is_ok()
+        && holds_rules(&manifest.master.shared)
+        && !holds_rules(&promoted.shared);
+    Some((leaves, empties))
+}
+
+fn draft_outcome(manifest: &Manifest, home: &Path, draft: &Draft) -> Option<(bool, bool)> {
+    let delivery = manifest.delivered.get(&draft.path)?;
+    let before = rulesync_layers::only_personal(
+        text(delivery.observed.as_ref().unwrap_or(&delivery.delivered)).ok()?,
+    )
+    .ok()?;
+    let after = rulesync_layers::only_personal(text(&draft.current).ok()?).ok()?;
+    rule_outcome(
+        manifest,
+        home,
+        &draft.path,
+        |kept| accept_tool_edit(kept, draft),
+        &before,
+        &after,
+    )
+}
+
+/// A scope card as the person sees it, with what its answers would do.
+fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> PullbackCard {
+    let mut card = review.wire();
+    let outcome = rule_outcome(
+        manifest,
+        home,
+        &review.path,
+        |kept| {
+            kept.scope_reviews
+                .retain(|_, other| other.path != review.path);
+            kept.scope_review_heads.remove(&review.path);
+            Ok(())
+        },
+        &review.before,
+        &review.after,
+    );
+    if let Some((leaves, empties)) = outcome {
+        let file = review.path.display().to_string();
+        if leaves {
+            card.leaves_shared.push(file.clone());
+        }
+        if empties {
+            card.empties_shared.push(file);
+        }
+    }
+    card
+}
+
+/// A tool's own version that drops or changes a shared rule can't be a layer
+/// on top of the shared rules, so that tool keeps its own rule file: Wenlan
+/// stops writing it, shared changes still reach every other tool, and a card
+/// open on the file goes with it. Bring in takes the file back. A version
+/// whose scope card is still waiting stays until that card is answered.
+fn release_kept_versions(manifest: &mut Manifest) {
+    if !manifest.adopted {
+        return;
+    }
+    let waiting: BTreeSet<PathBuf> = manifest
+        .current_scope_reviews()
+        .map(|review| review.path.clone())
+        .collect();
+    let kept: Vec<String> = manifest.master.overrides.keys().cloned().collect();
+    for tool in kept {
+        let paths: Vec<PathBuf> = manifest
+            .delivered
+            .iter()
+            .filter(|(_, delivery)| {
+                matches!(&delivery.kind, Kind::Rule { target, .. } if *target == tool)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if paths.iter().any(|path| waiting.contains(path)) {
+            continue;
+        }
+        manifest.master.overrides.remove(&tool);
+        manifest.master.overlays.remove(&tool);
+        manifest.master.unenrolled_overlays.remove(&tool);
+        manifest.master.kept_own_rule_files.insert(tool);
+        for path in paths {
+            manifest.delivered.remove(&path);
+            manifest.authored_rules.remove(&path);
+            manifest.shared_rule_proposals.remove(&path);
+            manifest.delivery_issues.remove(&path);
+            manifest.scope_review_heads.remove(&path);
+            manifest
+                .scope_reviews
+                .retain(|_, review| review.path != path);
+        }
+    }
+}
+
+/// An older version (0.22.10) kept a tool's own version of a shared rule as
+/// an override that blocked every later shared change. On load, such a tool
+/// keeps its own rule file as it would now. An override that still folds into
+/// a layer is left for the next review, as before.
+fn release_saved_kept_versions(manifest: &mut Manifest, home: &Path) {
+    if manifest.master.overrides.is_empty() {
+        return;
+    }
+    let folded = materialize_confirmed_tool_overrides(manifest, home);
+    let foldable: BTreeMap<String, LocalText> = manifest
+        .master
+        .overrides
+        .iter()
+        .filter(|(tool, _)| !folded.overrides.contains_key(*tool))
+        .map(|(tool, local)| (tool.clone(), local.clone()))
+        .collect();
+    manifest
+        .master
+        .overrides
+        .retain(|tool, _| !foldable.contains_key(tool));
+    release_kept_versions(manifest);
+    manifest.master.overrides.extend(foldable);
 }
 
 fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
@@ -9838,44 +9986,6 @@ mod tests {
         assert_eq!(after.master.shared, state.master.shared);
         assert_eq!(after.master.overlays, state.master.overlays);
         assert_eq!(after.personal_rule_history, state.personal_rule_history);
-    }
-
-    #[test]
-    fn rulesync_scope_review_refuses_revert_and_suggests_tool_only() {
-        let f = Fixture::new();
-        f.adopt_from_plan();
-        let changed = f.text(CODEX).replace("Second rule.", "Edited in Codex.");
-        f.write(CODEX, &changed);
-        let card = pullback_file(&f.sync_with(""), CODEX);
-        assert_eq!(card.kind, PullbackKind::Scope);
-        assert_eq!(
-            f.sync_with("").proposals.as_slice(),
-            std::slice::from_ref(&card)
-        );
-        let decision = PullbackDecision {
-            id: card.id,
-            action: PullbackAction::Revert,
-            file: None,
-        };
-        let manifest = fs::read(f.setup.data.join(storage::MANIFEST)).unwrap();
-        assert!(f
-            .setup
-            .preview_review(&decision)
-            .unwrap_err()
-            .to_string()
-            .contains("`tool-only`"));
-        assert!(f
-            .setup
-            .review_using(&decision, |_, _| panic!("revert called Sync"))
-            .unwrap_err()
-            .to_string()
-            .contains("`tool-only`"));
-        assert_eq!(f.text(CODEX), changed);
-        assert_eq!(
-            fs::read(f.setup.data.join(storage::MANIFEST)).unwrap(),
-            manifest
-        );
-        assert_eq!(f.setup.status().unwrap().proposals.len(), 1);
     }
 
     #[test]
@@ -16868,7 +16978,10 @@ mod tests {
         assert_eq!(f.text(CODEX), codex);
         let state = f.setup.load().unwrap().unwrap();
         assert_eq!(state.master.shared, SHARED);
-        assert_eq!(state.master.overrides.len(), 1);
+        // Claude's file changed a shared line, so it keeps its own version.
+        assert!(state.master.overrides.is_empty());
+        assert!(state.master.kept_own_rule_files.contains("claudecode"));
+        assert!(!state.delivered.contains_key(Path::new(CLAUDE)));
     }
 
     #[test]

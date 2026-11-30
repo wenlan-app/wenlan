@@ -215,55 +215,18 @@ pub mod refusal {
         )
     }
 
-    /// The change edits a line the tool keeps its own version of, or adds a
-    /// line right beside it.
-    pub fn conflicts_with_kept_line(tool: &str) -> String {
+    /// The tool keeps its own version of its rule file, so Wenlan neither
+    /// shows nor changes that tool's own rules.
+    pub fn tool_keeps_own_version(tool: &str) -> String {
         format!(
-            "{tool}: this change touches a line {tool} keeps its own version of. Edit that line in {tool}'s rule file and choose Use in all tools, then propose the change again."
+            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. To change it here, use the shared rules again in {tool} first."
         )
     }
 
-    /// A tool that keeps its own version of a shared line can't show its own
-    /// layer apart from that version.
-    pub fn tool_layer_unreadable(tool: &str) -> String {
-        format!(
-            "{tool} keeps its own version of a shared rule, so its own rules can't be shown apart yet. Edit that line in {tool}'s rule file and choose Use in all tools to share it."
-        )
-    }
-
-    /// The change edits the own layer of a tool that keeps its own version.
-    pub fn tool_layer_kept(tool: &str) -> String {
-        format!(
-            "{tool} keeps its own version of a shared rule, so its own rules can't be changed here yet. Change the shared rules instead, or edit {tool}'s rule file and choose Use in all tools."
-        )
-    }
-
-    /// The tool keeps a version that only leaves shared rules out, so
-    /// sharing it would remove them from every tool: ask to put them back.
-    pub fn conflicts_with_left_out_line(tool: &str) -> String {
-        format!(
-            "{tool}: this change touches a shared rule {tool}'s rule file leaves out. Put the shared rules back in {tool}'s rule file and sync, then propose the change again."
-        )
-    }
-
-    /// Like `tool_layer_unreadable`, for a version that only leaves rules out.
-    pub fn tool_layer_left_out_unreadable(tool: &str) -> String {
-        format!(
-            "{tool}'s rule file leaves out some shared rules, so its own rules can't be shown apart yet. Put the shared rules back in {tool}'s rule file and sync."
-        )
-    }
-
-    /// Like `tool_layer_kept`, for a version that only leaves rules out.
-    pub fn tool_layer_left_out(tool: &str) -> String {
-        format!(
-            "{tool}'s rule file leaves out some shared rules, so its own rules can't be changed here yet. Change the shared rules instead, or put them back in {tool}'s rule file and sync."
-        )
-    }
-
-    /// Sharing the tool's version would leave no shared rule in any tool.
+    /// Using a tool's rule file in all tools would empty the shared rules.
     pub fn all_tools_would_empty(tool: &str) -> String {
         format!(
-            "{tool}'s rule file holds no shared rules, so using it in all tools would remove every shared rule from all your tools. Choose Keep in {tool} only, or put the rules back in its file."
+            "{tool}'s rule file holds no shared rules, so using it in all tools would remove every shared rule from all your tools. Choose Keep {tool}'s own version, or put the shared rules back."
         )
     }
 
@@ -272,12 +235,7 @@ pub mod refusal {
         reason == SETUP_WRITE_PENDING
             || TOOLS.iter().map(|tool| tool.display_name()).any(|tool| {
                 reason == conflicts_with_open_card(tool)
-                    || reason == conflicts_with_kept_line(tool)
-                    || reason == tool_layer_kept(tool)
-                    || reason == tool_layer_unreadable(tool)
-                    || reason == conflicts_with_left_out_line(tool)
-                    || reason == tool_layer_left_out_unreadable(tool)
-                    || reason == tool_layer_left_out(tool)
+                    || reason == tool_keeps_own_version(tool)
                     || reason == all_tools_would_empty(tool)
             })
     }
@@ -306,16 +264,11 @@ pub mod refusal {
                 assert_eq!(position(*tool), index);
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
-                assert!(is_fixed(&conflicts_with_kept_line(name)));
-                assert!(is_fixed(&tool_layer_kept(name)));
-                assert!(is_fixed(&tool_layer_unreadable(name)));
-                assert!(is_fixed(&conflicts_with_left_out_line(name)));
-                assert!(is_fixed(&tool_layer_left_out_unreadable(name)));
-                assert!(is_fixed(&tool_layer_left_out(name)));
+                assert!(is_fixed(&tool_keeps_own_version(name)));
                 assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
-            assert!(!is_fixed(&conflicts_with_kept_line("/Users/someone")));
+            assert!(!is_fixed(&tool_keeps_own_version("/Users/someone")));
             assert!(!is_fixed(&format!("{SETUP_WRITE_PENDING} extra")));
         }
     }

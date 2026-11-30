@@ -578,6 +578,8 @@ fn proposal(
             reason_code: Some(Code::PersonalFileEdit),
             diff_codes: Vec::new(),
             kind: PullbackKind::Conflict,
+            leaves_shared: Vec::new(),
+            empties_shared: Vec::new(),
         },
         observed: observed.cloned(),
         destinations,

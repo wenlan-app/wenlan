@@ -805,14 +805,16 @@ pub enum RulesSetupCmd {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ReviewAction {
-    /// Keep the change in that tool only (`keep-removed` for a removed file).
-    #[value(alias = "keep-removed")]
+    /// Keep the change in that tool only (`keep-removed` for a removed file,
+    /// `keep-own-version` for a file that no longer holds the shared rules).
+    #[value(aliases = ["keep-removed", "keep-own-version"])]
     ToolOnly,
     /// Use the change in all tools.
     AllTools,
     #[value(hide = true)]
     Dismiss,
-    /// Put the tool back to the earlier version (`put-back` for a removed file).
+    /// Put the tool back to the earlier version (`put-back` for a removed
+    /// file, or to put the shared rules back in a file).
     #[value(alias = "put-back")]
     Revert,
 }
@@ -1099,11 +1101,6 @@ async fn answer_item(
                 bail!("This review puts the tool back to the earlier version. Use `revert`.");
             }
         },
-        (RulesReviewContent::ToolEdit { card }, PullbackAction::Revert)
-            if card.kind == PullbackKind::Scope =>
-        {
-            bail!("This rule-line review has nothing to put back. Use `tool-only`.");
-        }
         (_, action) => action,
     };
     if let RulesReviewContent::PersonalPlan { plan } = &item.content {
@@ -1129,7 +1126,8 @@ async fn answer_item(
         "--file only selects a tool edit."
     );
     let report = match item.content {
-        RulesReviewContent::ToolEdit { .. } => {
+        RulesReviewContent::ToolEdit { card } => {
+            let leaving = leaving_file(&card, file.as_deref()).map(str::to_owned);
             let decision = PullbackDecision {
                 id: item.id,
                 action,
@@ -1139,7 +1137,13 @@ async fn answer_item(
             let mut text = printable(&preview.plan);
             text.push('\n');
             append_diff(&mut text, &preview.diff);
-            if !review_confirmation(&mut io::stdin().lock(), &mut io::stdout(), &decision, &text)? {
+            if !review_confirmation(
+                &mut io::stdin().lock(),
+                &mut io::stdout(),
+                &decision,
+                leaving.as_deref(),
+                &text,
+            )? {
                 println!("Cancelled.");
                 return Ok(());
             }
@@ -1195,18 +1199,49 @@ async fn answer_item(
 }
 
 /// The word a person types for `answer` on this item. A removed file's card
-/// says "Put it back" and "Keep it removed", so its words match.
+/// says "Put it back" and "Keep it removed", and a file that no longer holds
+/// the shared rules says "Keep <tool>'s own version" and "Put the shared rules
+/// back", so their words match.
 fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str {
-    let removed = matches!(
-        &item.content,
-        RulesReviewContent::ToolEdit { card }
-            if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
-    );
+    let RulesReviewContent::ToolEdit { card } = &item.content else {
+        return answer_word(answer);
+    };
+    let removed = card.reason_code == Some(RulesSetupCode::RuleFileRemoved);
+    let leaves = !card.leaves_shared.is_empty();
     match answer {
         PullbackAction::ToolOnly if removed => "keep-removed",
         PullbackAction::Revert if removed => "put-back",
+        PullbackAction::ToolOnly if leaves => "keep-own-version",
+        PullbackAction::Revert if leaves => "put-back",
         answer => answer_word(answer),
     }
+}
+
+/// The file this answer is about, when keeping it in its tool would make it
+/// leave the shared rules.
+fn leaving_file<'a>(
+    card: &'a wenlan_types::rulesync::PullbackCard,
+    file: Option<&str>,
+) -> Option<&'a str> {
+    let file = match file {
+        Some(file) => file,
+        None => match card.files.as_slice() {
+            [only] => only,
+            _ => return None,
+        },
+    };
+    card.leaves_shared
+        .iter()
+        .find(|leaving| leaving.as_str() == file)
+        .map(String::as_str)
+}
+
+/// The tool whose rule file is `file`, by its display name.
+fn rule_file_tool(file: &str) -> Option<&'static str> {
+    rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.rules.destination == file)
+        .map(|target| target.tool.display_name())
 }
 
 fn answer_word(answer: PullbackAction) -> &'static str {
@@ -1222,9 +1257,27 @@ fn review_confirmation(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
     decision: &PullbackDecision,
+    leaving: Option<&str>,
     preview: &str,
 ) -> Result<bool> {
     writeln!(output, "{}", preview.trim_end())?;
+    if let Some(file) = leaving {
+        let tool = rule_file_tool(file).unwrap_or("this tool");
+        let question = match decision.action {
+            PullbackAction::ToolOnly | PullbackAction::Dismiss => Some(format!(
+                "Keep {tool}'s own version of {}? Wenlan stops updating this file.",
+                file_label(file)
+            )),
+            PullbackAction::Revert => Some(format!(
+                "Put the shared rules back in {}?",
+                file_label(file)
+            )),
+            PullbackAction::AllTools => None,
+        };
+        if let Some(question) = question {
+            return person_says_yes(input, output, &question);
+        }
+    }
     let mut proposal = one_line(&decision.id);
     if let Some(file) = &decision.file {
         proposal.push_str(&format!(" from {}", file_label(file)));
@@ -2213,6 +2266,20 @@ fn status_for_a_person(status: &RulesSetupStatus) -> String {
         .unwrap();
     }
     for row in &status.tools {
+        if row.reason_code == Some(RulesSetupCode::RuleFileOwnVersion) {
+            let file = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.id == row.tool.id)
+                .map_or("its rule file", |target| target.rules.destination);
+            writeln!(
+                out,
+                "{} — keeps its own version — Wenlan doesn't update {}. Run `wenlan rules adopt` to use the shared rules again.",
+                one_line(&row.tool.name),
+                file_label(file)
+            )
+            .unwrap();
+            continue;
+        }
         let state = match row.state {
             RulesToolState::UpToDate => "up to date",
             RulesToolState::NeedsReview => "needs review",
@@ -2545,6 +2612,8 @@ mod tests {
                     reason_code: Some(RulesSetupCode::RuleFileRemoved),
                     diff_codes: Vec::new(),
                     kind: PullbackKind::Conflict,
+                    leaves_shared: Vec::new(),
+                    empties_shared: Vec::new(),
                 },
             },
         };
@@ -2566,6 +2635,78 @@ mod tests {
             review_tools: BTreeMap::new(),
         });
         assert!(listed.contains("keep-removed | put-back"), "{listed}");
+    }
+
+    #[test]
+    fn a_file_that_leaves_the_shared_rules_says_so_in_its_answers_and_question() {
+        let card = wenlan_types::rulesync::PullbackCard {
+            id: "c2".into(),
+            files: vec![".claude/CLAUDE.md".into()],
+            diff: String::new(),
+            reason: "Kept for this tool. Share across tools?".into(),
+            reason_code: Some(RulesSetupCode::ScopeEdit),
+            diff_codes: Vec::new(),
+            kind: PullbackKind::Scope,
+            leaves_shared: vec![".claude/CLAUDE.md".into()],
+            empties_shared: Vec::new(),
+        };
+        let item = RulesReviewItem {
+            id: "c2".into(),
+            answers: vec![
+                PullbackAction::ToolOnly,
+                PullbackAction::AllTools,
+                PullbackAction::Revert,
+            ],
+            content: RulesReviewContent::ToolEdit { card: card.clone() },
+        };
+        assert_eq!(
+            answer_label(&item, PullbackAction::ToolOnly),
+            "keep-own-version"
+        );
+        assert_eq!(answer_label(&item, PullbackAction::Revert), "put-back");
+        assert_eq!(answer_label(&item, PullbackAction::AllTools), "all-tools");
+        for word in ["keep-own-version", "tool-only"] {
+            assert!(matches!(
+                ReviewAction::from_str(word, true),
+                Ok(ReviewAction::ToolOnly)
+            ));
+        }
+        for word in ["put-back", "revert"] {
+            assert!(matches!(
+                ReviewAction::from_str(word, true),
+                Ok(ReviewAction::Revert)
+            ));
+        }
+        let leaving = leaving_file(&card, None);
+        assert_eq!(leaving, Some(".claude/CLAUDE.md"));
+        for (action, question) in [
+            (
+                PullbackAction::ToolOnly,
+                "Keep Claude Code's own version of .claude/CLAUDE.md? Wenlan stops updating this file. Type y to go on:",
+            ),
+            (
+                PullbackAction::Revert,
+                "Put the shared rules back in .claude/CLAUDE.md? Type y to go on:",
+            ),
+        ] {
+            let decision = PullbackDecision {
+                id: "c2".into(),
+                action,
+                file: None,
+            };
+            let mut output = Vec::new();
+            assert!(review_confirmation(&mut &b"y\n"[..], &mut output, &decision, leaving, "plan").unwrap());
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains(question), "{output}");
+        }
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![item],
+            review_tools: BTreeMap::new(),
+        });
+        assert!(
+            listed.contains("keep-own-version | all-tools | put-back"),
+            "{listed}"
+        );
     }
 
     #[test]
@@ -2957,6 +3098,19 @@ mod tests {
             output.contains("2 rules, 2 skills, 2 commands, 2 subagents, 2 MCP servers"),
             "{output}"
         );
+        // A tool that keeps its own version says so instead of its counts.
+        let mut status = status;
+        status.tools[1].tool = RulesSetupTool {
+            id: "claudecode".into(),
+            name: "Claude Code".into(),
+        };
+        status.tools[1].reason_code = Some(RulesSetupCode::RuleFileOwnVersion);
+        let own = status_for_a_person(&status);
+        assert!(
+            own.contains("Claude Code — keeps its own version — Wenlan doesn't update .claude/CLAUDE.md. Run `wenlan rules adopt` to use the shared rules again."),
+            "{own}"
+        );
+        assert!(!own.contains("2 rules"), "{own}");
     }
 
     #[test]
@@ -2982,7 +3136,8 @@ mod tests {
             };
             let mut output = Vec::new();
             assert!(
-                review_confirmation(&mut &b"yes\n"[..], &mut output, &decision, preview).unwrap()
+                review_confirmation(&mut &b"yes\n"[..], &mut output, &decision, None, preview)
+                    .unwrap()
             );
             let output = String::from_utf8(output).unwrap();
             let (before, _) = output.split_once("Type y to go on:").unwrap();

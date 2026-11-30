@@ -375,6 +375,8 @@ pub(super) fn edit_card(
             reason_code: Some(Code::ReadWhenNeededEdit),
             diff_codes: Vec::new(),
             kind: PullbackKind::Conflict,
+            leaves_shared: Vec::new(),
+            empties_shared: Vec::new(),
         },
         paths: BTreeSet::from([path.to_path_buf()]),
         share_plans: BTreeMap::new(),

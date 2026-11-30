@@ -115,6 +115,7 @@ fn empty_master() -> PersonalMaster {
         shared: String::new(),
         overlays: BTreeMap::new(),
         unenrolled_overlays: BTreeSet::new(),
+        kept_own_rule_files: BTreeSet::new(),
         claude_imported_rules: None,
         codex_sync_replaced: false,
         skills: Vec::new(),
@@ -206,27 +207,15 @@ fn show_layer_text(
     layer: &PersonalRuleLayer,
     for_history: bool,
 ) -> Result<PersonalRuleShow> {
-    let pending_scope = match layer {
-        PersonalRuleLayer::Tool { tool } => personal_target(tool).is_some_and(|target| {
-            manifest
-                .current_scope_reviews()
-                .any(|review| review.path == Path::new(target.rules.destination))
-        }),
-        PersonalRuleLayer::Shared | PersonalRuleLayer::ReadWhenNeeded { .. } => false,
-    };
     let master = materialize_confirmed_tool_overrides(manifest, home);
     let text = match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
             ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
-            if !(for_history || pending_scope || !master.overrides.contains_key(tool)) {
+            if !for_history && master.kept_own_rule_files.contains(tool) {
                 let name =
                     personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-                bail!(if keeps_own_lines(&master, tool) {
-                    refusal::tool_layer_unreadable(name)
-                } else {
-                    refusal::tool_layer_left_out_unreadable(name)
-                });
+                bail!(refusal::tool_keeps_own_version(name));
             }
             master.overlays.get(tool).cloned().unwrap_or_default()
         }
@@ -262,6 +251,8 @@ struct PlanBinding<'a> {
     shared: &'a str,
     overlays: &'a BTreeMap<String, String>,
     unenrolled_overlays: &'a BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    kept_own_rule_files: &'a BTreeSet<String>,
     overrides: &'a BTreeMap<String, LocalText>,
     read_when_needed: &'a BTreeMap<String, ReadWhenNeeded>,
     codex_sync_replaced: bool,
@@ -292,48 +283,18 @@ fn tools_with_open_scope_cards(manifest: &Manifest) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Name the open card, or the line a tool keeps, when a plan's edit clashes
-/// with it. Any other failure keeps its own reason.
-fn card_or_kept_line_conflict(
+/// Name the open card when a plan's edit clashes with it. Any other failure
+/// keeps its own reason.
+fn open_card_conflict(
     waiting_cards: &BTreeSet<&'static str>,
-    master: &PersonalMaster,
     target: &str,
     error: &anyhow::Error,
 ) -> Option<anyhow::Error> {
     error.downcast_ref::<wenlan_core::rulesync_personal::RuleTextConflict>()?;
     let tool = personal_target(target).map_or(target, |item| item.tool.display_name());
-    if waiting_cards.contains(target) {
-        return Some(anyhow::anyhow!(refusal::conflicts_with_open_card(tool)));
-    }
-    master.overrides.contains_key(target).then(|| {
-        anyhow::anyhow!(if keeps_own_lines(master, target) {
-            refusal::conflicts_with_kept_line(tool)
-        } else {
-            refusal::conflicts_with_left_out_line(tool)
-        })
-    })
-}
-
-/// Whether the version a tool keeps holds a rule line of its own, one that is
-/// neither shared nor in its own layer. A version that only leaves shared
-/// lines out (an empty file, a bare `@` line) holds none, and sharing it
-/// would remove those lines from every tool.
-pub(super) fn keeps_own_lines(master: &PersonalMaster, tool: &str) -> bool {
-    let Some(local) = master.overrides.get(tool) else {
-        return false;
-    };
-    let known: BTreeSet<&str> = master
-        .shared
-        .lines()
-        .chain(master.overlays.get(tool).map_or("", String::as_str).lines())
-        .map(str::trim)
-        .collect();
-    local
-        .edited
-        .lines()
-        .map(str::trim)
-        .filter(|line| !known.contains(line))
-        .any(super::holds_rules)
+    waiting_cards
+        .contains(target)
+        .then(|| anyhow::anyhow!(refusal::conflicts_with_open_card(tool)))
 }
 
 fn settled(manifest: &Manifest) -> Result<()> {
@@ -385,33 +346,25 @@ impl Setup {
         settled(manifest)?;
         // A tool edit waiting on its scope card is already in that tool. The
         // plan builds on it and leaves the card open, so one unanswered card
-        // does not stop every rule change. Older overrides still refuse.
+        // does not stop every rule change.
         let waiting_cards = tools_with_open_scope_cards(manifest);
         let current_master = materialize_confirmed_tool_overrides(manifest, &self.home);
-        // A tool that keeps its own version of a shared line (an older
-        // "keep in that tool only" answer) still gets shared and
-        // read-when-needed changes merged onto that version. Only its own
-        // layer can't be edited, since that layer can't be shown apart.
+        // A tool that keeps its own version of its rule file is not updated
+        // by Wenlan, so its own layer can't be changed here.
         if let Some(tool) = request.edits.iter().find_map(|edit| match &edit.layer {
             // A restore repeats every tool layer; one that keeps the text as
             // it is changes nothing and passes.
             PersonalRuleLayer::Tool { tool }
-                if current_master.overrides.contains_key(tool)
-                    && !waiting_cards.contains(tool.as_str())
-                    && (edit.remove
-                        || current_master.overlays.get(tool).map_or("", String::as_str)
-                            != edit.text) =>
+                if current_master.kept_own_rule_files.contains(tool)
+                    && current_master.overlays.get(tool).map_or("", String::as_str)
+                        != if edit.remove { "" } else { edit.text.as_str() } =>
             {
                 Some(tool)
             }
             _ => None,
         }) {
             let name = personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
-            bail!(if keeps_own_lines(&current_master, tool) {
-                refusal::tool_layer_kept(name)
-            } else {
-                refusal::tool_layer_left_out(name)
-            });
+            bail!(refusal::tool_keeps_own_version(name));
         }
         let page_edit;
         let mut page_origins = None;
@@ -532,8 +485,7 @@ impl Setup {
             let after = next_master
                 .rule_text(target, &[], &self.home)
                 .map_err(|error| {
-                    card_or_kept_line_conflict(&waiting_cards, &current_master, target, &error)
-                        .unwrap_or(error)
+                    open_card_conflict(&waiting_cards, target, &error).unwrap_or(error)
                 })?;
             for key in authored.line_keys().filter(|line| !line.trim().is_empty()) {
                 if !before.lines().any(|line| line == key) || after.lines().any(|line| line == key)
@@ -571,14 +523,6 @@ impl Setup {
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
             let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
             let live = root.read(path, false);
-            // A Claude file that loads its rules with `@` stays as it is; the
-            // change still reaches every other tool.
-            if live
-                .as_ref()
-                .is_ok_and(|snapshot| super::loads_another_file(&receipt.kind, snapshot))
-            {
-                continue;
-            }
             // The file must still be exactly what Wenlan last saw, so a newer
             // hand edit is never overwritten. An observed edit is fine only
             // when its scope card is what is waiting.
@@ -598,12 +542,11 @@ impl Setup {
             let source_text = pointing_master
                 .rule_text(target, delivery_generated, &self.home)
                 .map_err(|error| {
-                    card_or_kept_line_conflict(&waiting_cards, &current_master, target, &error)
-                        .unwrap_or_else(|| {
-                            anyhow::anyhow!(
-                                "{target_name}: the rule change conflicts with a local edit."
-                            )
-                        })
+                    open_card_conflict(&waiting_cards, target, &error).unwrap_or_else(|| {
+                        anyhow::anyhow!(
+                            "{target_name}: the rule change conflicts with a local edit."
+                        )
+                    })
                 })?;
             if let Some(authored) = next_authored.get_mut(path) {
                 *authored = authored.for_plan(
@@ -721,6 +664,7 @@ impl Setup {
             shared: &manifest.master.shared,
             overlays: &manifest.master.overlays,
             unenrolled_overlays: &manifest.master.unenrolled_overlays,
+            kept_own_rule_files: &manifest.master.kept_own_rule_files,
             overrides: &manifest.master.overrides,
             read_when_needed: &manifest.master.read_when_needed,
             codex_sync_replaced: manifest.master.codex_sync_replaced,

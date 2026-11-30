@@ -79,15 +79,16 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const tools = delivery.isSuccess
     ? (status.tools ?? []).filter((tool) => connected.has(tool.id))
     : (status.tools ?? []);
-  // A Claude file that loads its rules with an @ line is left alone on purpose
-  // (UX-SKILL-36): its row says why, but it needs no attention and no sync.
-  const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state) && tool.blocked_reason !== "loads_another_file").map((tool) => tool.id));
+  // A tool that keeps its own version of its rule file is left alone on purpose
+  // (UX-SKILL-37): its row says so, but it needs no attention and no sync.
+  const ownVersion = new Set((status.tools ?? []).filter((tool) => tool.reason_code === "rule_file_own_version").map((tool) => tool.id));
+  const deliveryProblems = new Set((delivery.isSuccess ? delivery.data : []).filter((tool) => tool.connected && !ownVersion.has(tool.id) && ["out_of_date", "blocked", "over_limit", "folder_missing", "setting_off", "isolated_run", "on_request"].includes(tool.state)).map((tool) => tool.id));
   // A tool with a change waiting counts as needing review, as its chip shows.
   const waiting = new Set(Object.values(status.review_tools ?? {}).map((tool) => tool.id));
   const shownState = (tool: (typeof tools)[number]) => tool.state === "up_to_date" && waiting.has(tool.id) ? "needs_review" as const : tool.state;
   const needsAttention = (tool: (typeof tools)[number]) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id);
   const attention = tools.filter(needsAttention);
-  const problems = tools.filter((tool) => needsAttention(tool) || tool.reason_code === "rule_file_imports");
+  const problems = tools.filter((tool) => needsAttention(tool) || ownVersion.has(tool.id));
   const managed = tools.filter((tool) => tool.state !== "not_managed");
   const lastCheck = status.last_checked_at ? new Date(status.last_checked_at * 1000) : null;
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
@@ -95,7 +96,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
   const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
     : attention.length === 0 && !syncNeeded && problems.length > 0
-      // A file left alone on purpose is neither a problem nor "up to date" (UX-SKILL-36).
+      // A file left alone on purpose is neither a problem nor "up to date" (UX-SKILL-37).
       ? t("rulesSetup.line.usedBy", { count: managed.length })
     : `${t("rulesSetup.line.usedBy", { count: managed.length })} · ${attention.length > 0
       ? t("rulesSetup.line.attention", { count: attention.length })
@@ -170,9 +171,11 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
           <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
           {(() => {
             const state = shownState(tool);
-            // A linked file, or a Claude file that loads its rules with an @ line, has
-            // nothing to review: say Wenlan isn't updating it, and why (UX-SKILL-36).
-            const leftAlone = tool.reason_code === "rule_file_linked" || tool.reason_code === "rule_file_imports";
+            // A tool that keeps its own version: Wenlan doesn't update its file, and the
+            // row offers the way back through the Bring in preview (UX-SKILL-37).
+            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy || !status.can_adopt} onClick={() => void preview()}>{t("rulesSetup.useSharedAgain")}</button></span>;
+            // A linked file has nothing to review: say Wenlan isn't updating it, and why.
+            const leftAlone = tool.reason_code === "rule_file_linked";
             const label = leftAlone ? t("rulesSetup.statusLinked")
               : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
             // A linked rules file says why, without running a sync (UX-SKILL-30). A removed

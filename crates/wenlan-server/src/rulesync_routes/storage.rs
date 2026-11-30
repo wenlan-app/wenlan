@@ -163,8 +163,8 @@ impl Setup {
         // removes the manifest first and then retires its blob directory.
         match loaded {
             Ok(mut manifest) => {
-                super::forget_kept_import_files(&mut manifest.master);
                 note_saved_rules(None);
+                super::release_saved_kept_versions(&mut manifest, &self.home);
                 Ok(Some(manifest))
             }
             Err(_) if root.read_private(Path::new(MANIFEST), None)? == Snapshot::Absent => Ok(None),
@@ -620,6 +620,7 @@ fn map_contents<From, To>(
             shared: master.shared.clone(),
             overlays: master.overlays.clone(),
             unenrolled_overlays: master.unenrolled_overlays.clone(),
+            kept_own_rule_files: master.kept_own_rule_files.clone(),
             claude_imported_rules: master.claude_imported_rules.clone(),
             codex_sync_replaced: master.codex_sync_replaced,
             skills,

@@ -63,14 +63,11 @@ export function internalClient(id: string): boolean {
 /** What the header may say about a connected tool. It only ever says
  *  "connected" and "delivered" (or not): what Wenlan did, never what the AI
  *  does with the rules (UX-SKILL-8). */
-export type ToolStanding = "delivered" | "connected" | "leftAlone" | "pending" | "overLimit" | "blocked" | "notDelivered";
-const STANDING_ORDER: readonly ToolStanding[] = ["delivered", "connected", "leftAlone", "pending", "overLimit", "blocked", "notDelivered"];
+export type ToolStanding = "delivered" | "connected" | "pending" | "overLimit" | "blocked" | "notDelivered";
+const STANDING_ORDER: readonly ToolStanding[] = ["delivered", "connected", "pending", "overLimit", "blocked", "notDelivered"];
 
 export function toolStanding(tool: ToolRulesDelivery): ToolStanding | null {
   if (!tool.connected || tool.state === "not_connected") return null;
-  // A Claude file that loads its rules from another file with an @ line:
-  // Wenlan leaves it alone on purpose (UX-SKILL-36), so it is no problem.
-  if (tool.state === "blocked" && tool.blocked_reason === "loads_another_file") return "leftAlone";
   if (tool.state === "blocked") return "blocked";
   if (tool.state === "over_limit") return "overLimit";
   if (tool.state === "out_of_date") return "pending";
@@ -108,7 +105,6 @@ export function usePageRules(page: Pick<Page, "id" | "version">, spaceName: stri
  *  delivered (not yet, too long, a file Wenlan cannot change). */
 export type ToolDot = "delivered" | "connected" | "problem";
 export function toolDot(standing: ToolStanding): ToolDot {
-  if (standing === "leftAlone") return "connected";
   return standing === "delivered" || standing === "connected" ? standing : "problem";
 }
 

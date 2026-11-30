@@ -563,18 +563,15 @@ mod tests {
                 .review_using(&decision, |root, manifest| f.sync_review(root, manifest))
                 .unwrap();
             let manifest = f.setup.load().unwrap().unwrap();
-            let overrides = serde_json::to_value(&manifest.master.overrides).unwrap();
-            let delivery = &manifest.delivered[Path::new(CODEX)];
-            let receipt = (
-                serde_json::to_value(&delivery.kind).unwrap(),
-                delivery.delivered.clone(),
-                delivery.observed.clone(),
-                delivery.reviewed,
-            );
+            // The edit changed a shared line, so Codex keeps its own version
+            // and Wenlan stops updating its file.
+            assert!(manifest.master.overrides.is_empty());
+            assert!(manifest.master.kept_own_rule_files.contains("codexcli"));
+            assert!(!manifest.delivered.contains_key(Path::new(CODEX)));
             assert!(manifest.scope_reviews.is_empty());
             assert!(manifest.scope_review_heads.is_empty());
 
-            let expected = f.text(CODEX).replace("One rule.", "Accepted in Wenlan.");
+            let kept = f.text(CODEX);
             let mut manifest = manifest;
             manifest.master.shared = manifest
                 .master
@@ -582,12 +579,10 @@ mod tests {
                 .replace("One rule.", "Accepted in Wenlan.");
             f.setup.save(&manifest).unwrap();
             round(&mut watch, &f).unwrap();
-            assert_delivered(&f);
-            assert_eq!(f.text(CODEX), expected);
-            assert!(f.text(CODEX).contains("Edited in Codex."));
-            assert!(!f.text(CLAUDE).contains("Edited in Codex."));
+            assert_eq!(f.text(CODEX), kept);
+            assert!(f.text(CLAUDE).contains("Accepted in Wenlan."));
             assert!(f.setup.status().unwrap().proposals.is_empty());
-            (report, preview, overrides, receipt)
+            (report, preview, kept)
         };
 
         assert_eq!(

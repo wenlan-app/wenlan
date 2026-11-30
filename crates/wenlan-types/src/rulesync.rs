@@ -48,9 +48,10 @@ pub enum RulesSetupCode {
     /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
     /// the link and its target alone until a regular file is back.
     RuleFileLinked,
-    /// Claude Code's rule file loads its rules from another file with an
-    /// `@` line. Wenlan leaves it alone and keeps syncing the other tools.
-    RuleFileImports,
+    /// The tool keeps its own version of its rules file, chosen in a review.
+    /// Wenlan doesn't write that file; every other tool still gets shared
+    /// changes. Bring in uses the shared rules there again.
+    RuleFileOwnVersion,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -472,6 +473,13 @@ pub struct PullbackCard {
     pub diff_codes: Vec<RulesSetupCode>,
     #[serde(default)]
     pub kind: PullbackKind,
+    /// Files on this card that would leave Wenlan's management if kept in
+    /// their tool: their edit drops or changes a shared rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaves_shared: Vec<String>,
+    /// Files whose edit, used in all tools, would remove every shared rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empties_shared: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

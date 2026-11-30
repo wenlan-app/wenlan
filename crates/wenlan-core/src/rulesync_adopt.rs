@@ -1600,15 +1600,6 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
         .collect()
 }
 
-/// Whether a Claude rule file loads another file with an `@` import line,
-/// outside code. A line such as `@alice reviews every PR` is a rule, not an
-/// import.
-pub fn claude_imports_another_file(text: &str) -> bool {
-    claude_imports(text)
-        .iter()
-        .any(|(_, import)| looks_like_import_path(import))
-}
-
 fn looks_like_import_path(import: &str) -> bool {
     import.contains(['/', '\\']) || Path::new(import).extension().is_some()
 }

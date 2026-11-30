@@ -1225,6 +1225,11 @@ export interface PullbackCard {
   reason: string;
   reason_code?: string;
   diff_codes?: string[];
+  /** Files that leave Wenlan's care if the change is kept in their tool: they
+   *  no longer hold the shared rules (UX-SKILL-37). */
+  leaves_shared?: string[];
+  /** Files whose change, used in all tools, would remove every shared rule. */
+  empties_shared?: string[];
 }
 
 export interface PullbackDecision {
@@ -1263,7 +1268,8 @@ export interface RulesSetupStatus {
 export interface RulesToolStatus extends RulesSetupTool {
   state: "up_to_date" | "needs_review" | "not_managed";
   counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
-  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30). */
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30), or
+   *  `rule_file_own_version` for a tool that keeps its own file (UX-SKILL-37). */
   reason_code?: string;
 }
 

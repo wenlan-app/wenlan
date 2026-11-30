@@ -2292,25 +2292,30 @@ and wait for evidence that people need them.
   `skills are read only through a whole-library write grant` (relay), and the
   daemon tests named `held_skill*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
-- **UX-SKILL-36** `shipped` Wenlan never writes a Claude Code rule file whose
-  rules come from another file through an `@` import line, and never follows
-  the import to compare or deliver. Its row says "Not updated by Wenlan" with
-  one plain line: the file loads its rules from another file, so Wenlan
-  leaves it alone; to have Wenlan update it, replace the `@` line with the
-  rules themselves. It gets no card, does not count as a tool that needs
-  attention, and asks for no sync. Sync, share, rule changes from the person
-  or an AI tool, the background check and Restore leave its bytes as they are,
-  and every other tool keeps getting shared changes. A "Keep in Claude Code
-  only" answer that an older version saved from such a file is dropped on
-  load, so shared changes apply again. Taking the file over is the person's
-  step through Bring in, whose preview shows the text as it will be written,
-  with the import line going. Only Claude Code has import syntax; in every
-  other tool an `@` line is an ordinary rule line.
-  Tests `ux_skill_36_a_claude_file_that_imports_another_file_is_never_written`,
-  `a_kept_import_file_from_0_22_10_is_dropped_and_shared_changes_apply`,
-  `bring_in_previews_the_import_line_going_and_writes_exactly_that` and
-  `an_at_mention_is_a_rule_line`.
-  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：真實設定檢查發現，用 `@` 匯入的 Claude 檔被同步改寫、卡住；決定 Wenlan 不改這種檔。
+- **UX-SKILL-37** `shipped` A tool may keep its own version of its rule
+  file. An edit that keeps every shared line stays managed. A change kept in
+  one tool that drops or changes shared lines takes that file out of Wenlan's
+  care: its card says "This file no longer holds your shared rules." and offers
+  "Keep <tool>'s own version · Wenlan stops updating this file" or "Put the
+  shared rules back" ("Use in all tools" only when sharing would not empty the
+  shared rules). From then on Wenlan never writes that file, its hand edits
+  make no card, and it does not count as a tool that needs attention or block
+  anything; every other tool keeps getting shared changes. Its row, in the
+  app and in `wenlan rules status`, says it keeps its own version and Wenlan
+  doesn't update the file, with "Use the shared rules again", which is Bring
+  in: the preview shows the text exactly as it will be written. A "Keep in
+  <tool> only" answer saved by 0.22.10 that no longer folds into the shared
+  rules is turned into this once, on load. The terminal answers are
+  `keep-own-version` and `put-back`.
+  Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
+  `ux_skill_37_an_edit_that_keeps_every_shared_line_stays_managed`,
+  `ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load`,
+  `ux_skill_37_a_kept_override_that_folds_stays_for_its_review`,
+  `ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed`,
+  `ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here`,
+  `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
+  and the app tests named `UX-SKILL-37`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：工具保留自己的版本時，Wenlan 不再更新那個檔，也不擋其他工具；要回來就用「帶進來」。
 
 ## From the terminal
 

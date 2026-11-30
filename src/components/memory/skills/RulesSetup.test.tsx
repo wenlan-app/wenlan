@@ -9,7 +9,6 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { toolDot, toolStanding } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
@@ -269,35 +268,63 @@ it.each([
 });
 
 it.each([
-  ["en", "Not updated by Wenlan · This file loads its rules from another file with an @ line, so Wenlan leaves it alone. To have Wenlan update it, replace the @ line with the rules themselves."],
-  ["zh-Hant", "Wenlan 不更新 · 這個檔案用一行 @ 從另一個檔案載入規則，所以 Wenlan 不會改它。想讓 Wenlan 更新它，請把那一行 @ 換成規則本身。"],
-  ["zh-Hans", "Wenlan 不更新 · 这个文件用一行 @ 从另一个文件载入规则，所以 Wenlan 不会改它。想让 Wenlan 更新它，请把那一行 @ 换成规则本身。"],
-])("UX-SKILL-36: a Claude file that loads its rules with an @ line says so in its row in %s", async (locale, row) => {
+  ["en", "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again", "Use the shared rules again"],
+  ["zh-Hant", "保留自己的版本 · Wenlan 不更新這個檔案 · 重新使用共享規則", "重新使用共享規則"],
+  ["zh-Hans", "保留自己的版本 · Wenlan 不更新这个文件 · 重新使用共享规则", "重新使用共享规则"],
+])("UX-SKILL-37: a tool that keeps its own version says so in its row and offers the shared rules again in %s", async (locale, row, again) => {
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
     if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
-      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_imports" },
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ] };
+    // Its file no longer reads as Wenlan would write it: still no problem.
     if (command === "get_rules_delivery") return { tools: [
-      { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "blocked", blocked_reason: "loads_another_file", rule_count: 1 },
+      { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "out_of_date", rule_count: 1 },
       { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
     ] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    if (command === "rules_setup_adopt_preview") return plan;
     return undefined;
   });
   mount(<RulesSetupSettings />);
   await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const shown = await screen.findByText(row);
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
-  expect(shown.closest("li")?.querySelector("button")).toBeNull();
   // Left alone on purpose: nothing needs attention and no sync is due.
   expect(screen.getByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
-  expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.upToDate")))).toBeNull();
   expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeNull();
   expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
+  await userEvent.click(within(shown).getByRole("button", { name: again }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_adopt_preview"));
+});
+
+it.each([
+  ["en", "This file no longer holds your shared rules.", "Use in all tools", "Keep Cursor’s own version · Wenlan stops updating this file", "Put the shared rules back"],
+  ["zh-Hant", "這個檔案已經不含你的共享規則。", null, "保留 Cursor 自己的版本 · Wenlan 不再更新這個檔案", "放回共享規則"],
+  ["zh-Hans", "这个文件已经不含你的共享规则。", null, "保留 Cursor 自己的版本 · Wenlan 不再更新这个文件", "放回共享规则"],
+])("UX-SKILL-37: a change that leaves the shared rules says so and can put them back in %s", async (locale, line, all, keep, back) => {
+  await i18n.changeLanguage(locale);
+  const card: PullbackCard = { ...scope, leaves_shared: [ruleFile] };
+  mock.mockImplementation(async (command) => command === "rules_setup_review_preview" ? { diff: card.diff, plan: "" } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "r1", kind: "tool_edit", card, answers: ["tool_only", "all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).toHaveTextContent(line);
+  const buttons = within(article).getAllByRole("button").map((button) => button.textContent);
+  expect(buttons.slice(1)).toEqual([keep, back]);
+  if (all) expect(buttons[0]).toBe(all);
+  await userEvent.click(within(article).getByRole("button", { name: back }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_review_preview", { decision: { id: "r1", action: "revert" } });
+});
+
+it("UX-SKILL-37: a scope change that keeps the shared rules offers no way to put them back", async () => {
+  await i18n.changeLanguage("en");
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "r1", kind: "tool_edit", card: scope, answers: ["tool_only", "all_tools"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).not.toHaveTextContent("This file no longer holds your shared rules.");
+  expect(within(article).getAllByRole("button").map((button) => button.textContent)).toEqual(["Use in all tools", "Keep in Cursor only"]);
 });
 
 it.each([
@@ -324,15 +351,6 @@ it.each([
   expect(await screen.findByText(line)).toBeInTheDocument();
 });
 
-it("UX-SKILL-36: the tools header calls a file left alone on purpose connected, not a problem", () => {
-  const tool = { id: "claude-code", display_name: "Claude Code", connected: true, method: "file" as const, state: "blocked" as const, rule_count: 3 };
-  expect(toolStanding({ ...tool, blocked_reason: "loads_another_file" })).toBe("leftAlone");
-  expect(toolDot("leftAlone")).toBe("connected");
-  expect(toolStanding({ ...tool, blocked_reason: "read_only" })).toBe("blocked");
-  for (const locale of ["en", "zh-Hans", "zh-Hant"] as const) {
-    expect(resources[locale].translation.howIWork.tools.leftAlone).toBeTruthy();
-  }
-});
 
 it.each([
   ["en", "3 tools need attention", "1 change is waiting for you"],
