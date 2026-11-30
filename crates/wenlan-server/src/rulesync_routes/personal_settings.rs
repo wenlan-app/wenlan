@@ -399,7 +399,8 @@ pub(super) fn managed_entry<'a>(
         .personal_settings
         .get(path)?
         .iter()
-        .find(|entry| &entry.key == key)
+        // An old record of Wenlan's own hook is not the person's setting.
+        .find(|entry| &entry.key == key && !wenlan_owned(entry))
 }
 
 fn label(state: &Managed) -> String {
@@ -709,6 +710,7 @@ pub(super) fn enroll_shares(
         } = addition.destination;
         let entries = manifest.personal_settings.entry(path.clone()).or_default();
         let key = wanted.key.clone();
+        entries.retain(|entry| entry.key != key || !wenlan_owned(entry));
         approved
             .entry(path.clone())
             .or_default()
