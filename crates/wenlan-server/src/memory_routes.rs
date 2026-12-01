@@ -1730,9 +1730,10 @@ async fn refuse_ai_confirming_working_memory(
             status: axum::http::StatusCode::FORBIDDEN,
             body: serde_json::json!({
                 "code": "confirm_needs_person",
-                "error": "confirm_needs_person: only the person can confirm this, on its \
-                          card in the Wenlan app. An AI tool cannot confirm a preference, tool \
-                          problem or lesson for them.",
+                "error": "confirm_needs_person: only the person can confirm this: on its \
+                          card in the Wenlan app, or in their own terminal with `wenlan \
+                          memories confirm` and its id, typing yes. An AI tool cannot confirm \
+                          a preference, tool problem or lesson for them.",
             }),
         });
     }

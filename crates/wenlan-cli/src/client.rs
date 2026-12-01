@@ -780,6 +780,25 @@ impl WenlanClient {
             .await
     }
 
+    /// POST /api/memory/confirm/{id} as the person. Their typed yes in a
+    /// terminal counts as the yes on the memory's card in the Wenlan app.
+    pub(crate) async fn confirm_memory_as_person(
+        &self,
+        source_id: &str,
+    ) -> Result<wenlan_types::responses::ConfirmResponse> {
+        anyhow::ensure!(
+            !source_id.trim().is_empty(),
+            "Give the memory's id, as `wenlan memories pending` prints it."
+        );
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "memory", "confirm", source_id]);
+        self.post_url_as_person(url.as_str(), &serde_json::json!({}), None, true)
+            .await
+    }
+
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404
     /// (used by the CLI's id-or-name resolver to fall back to a name search).
     pub async fn get_entity(&self, id: &str) -> Result<Option<EntityDetail>> {

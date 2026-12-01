@@ -2799,9 +2799,8 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
              says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
-             app; you cannot confirm it for them. Once their rules live in Wenlan, a terminal \
-             also works: `wenlan memories confirm {}` shows a rule plan, and they apply it \
-             with `wenlan rules shared apply <plan id>`, typing yes themselves.",
+             app, or in their own terminal with `wenlan memories confirm {}`, typing yes \
+             themselves; you cannot confirm it for them.",
             resp.source_id
         ));
     }
@@ -13019,17 +13018,15 @@ mod tests {
         };
         let msg = format_capture_success(&resp);
         assert!(msg.contains("waiting_for_person"), "{msg}");
-        // The app card always works; the terminal only once rules live in
-        // Wenlan, and the receipt says so instead of promising a command
-        // that is refused.
+        // The app card and the person's own terminal both work, before
+        // and after rules live in Wenlan: the terminal's typed yes is theirs.
         assert!(msg.contains("on its card in the Wenlan app"), "{msg}");
         assert!(msg.contains("you cannot confirm it for them"), "{msg}");
-        assert!(msg.contains("Once their rules live in Wenlan"), "{msg}");
-        assert!(msg.contains("`wenlan memories confirm mem_pref`"), "{msg}");
         assert!(
-            msg.contains("`wenlan rules shared apply <plan id>`"),
+            msg.contains("in their own terminal with `wenlan memories confirm mem_pref`"),
             "{msg}"
         );
+        assert!(!msg.contains("Once their rules live in Wenlan"), "{msg}");
         resp.memory_type = "fact".into();
         assert!(!format_capture_success(&resp).contains("waiting_for_person"));
         resp.memory_type = "preference".into();
@@ -13073,8 +13070,9 @@ mod tests {
             .and(path("/api/memory/confirm/mem_pref"))
             .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
                 "code": "confirm_needs_person",
-                "error": "confirm_needs_person: only the person can confirm this, on its card \
-                          in the Wenlan app."
+                "error": "confirm_needs_person: only the person can confirm this: on its card \
+                          in the Wenlan app, or in their own terminal with `wenlan memories \
+                          confirm` and its id, typing yes."
             })))
             .mount(&mock)
             .await;
@@ -13089,6 +13087,7 @@ mod tests {
         let text = text_of(&result);
         assert!(text.contains("only the person can confirm this"), "{text}");
         assert!(text.contains("Wenlan app"), "{text}");
+        assert!(text.contains("`wenlan memories confirm`"), "{text}");
     }
 
     /// A running daemon with a large library can take more than a second to

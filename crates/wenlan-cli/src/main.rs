@@ -474,6 +474,36 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         .await?;
         return Ok(ExitCode::SUCCESS);
     }
+    // The person's own `wenlan memories confirm` in their terminal is their
+    // yes, as on the memory's card in the Wenlan app. Through the
+    // `confirm_memory` tool it would be an AI tool's confirm and be refused.
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Confirm { id }),
+        ..
+    } = &cli.command
+    {
+        use std::io::IsTerminal;
+        let session =
+            wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+        if commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ) {
+            let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
+            let said = commands::page_tools::confirm_memory_as_person(
+                &client,
+                id,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout(),
+            )
+            .await?;
+            if !cli.quiet {
+                println!("{said}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
     // not the daemon client below, so they behave as they do in an AI tool.
     let tool_backed = matches!(
