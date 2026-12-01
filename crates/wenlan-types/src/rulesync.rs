@@ -115,6 +115,23 @@ pub enum RulesSetupCode {
     RecoveryNeeded,
     NameConflict,
     SharedReadOnly,
+    // Why a file a rule line points to is not brought in (its line stays)
+    PointedFileMissing,
+    PointedFileUnreadable,
+    PointedFileNotFile,
+    PointedFileNotText,
+    PointedFileLink,
+    PointedFileTooLarge,
+    PointedFileEmpty,
+    PointedFileKey,
+    PointedFileHidden,
+    PointedFileSkill,
+    PointedFilePathUnsupported,
+    PointedFileNameUnusable,
+    PointedFileNameTaken,
+    PointedFileExists,
+    PointedFileWhenTooLong,
+    PointedFileWhenControl,
     RestoreBlocked,
     ChangedSinceDelivery,
     ChangedDuringRestore,
@@ -220,6 +237,20 @@ pub struct AdoptionPlan {
     /// Tools the first sync will write files for that do not exist yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_files: Vec<AdoptionNewFiles>,
+    /// Files rule lines point to that become rules read when needed, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_when_needed: Vec<AdoptionReadWhenNeeded>,
+}
+
+/// A pointed file Bring in turns into a rule read when needed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptionReadWhenNeeded {
+    pub name: String,
+    pub when: String,
+    /// The rule's text, with home folders written as `~`.
+    pub text: String,
+    /// The `files` row that writes the rule's file, home-relative.
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

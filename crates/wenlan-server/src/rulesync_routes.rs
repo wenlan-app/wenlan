@@ -2401,6 +2401,7 @@ impl Setup {
             return Ok(plan);
         }
         let mut plan = adoption_plan(&adoption)?;
+        wenlan_core::rulesync_personal::shorten_read_when_needed_pointers(&mut plan, &self.home);
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
             && manifest.is_some_and(|manifest| manifest.adopted)
@@ -2732,6 +2733,11 @@ impl Setup {
                 }
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
+            // A pointed file brought in as a read-when-needed item (UX-SKILL-29).
+            let pointed_item = master
+                .read_when_needed
+                .keys()
+                .find(|name| read_when_needed_path(name) == path);
             let kind = match rules.get(path.as_path()) {
                 // Bytes already rendered with their generated part.
                 Some(_) if rule_kinds.contains_key(&path) => {
@@ -2750,8 +2756,11 @@ impl Setup {
                     )
                 }
                 None if personal_file => Kind::PersonalFile,
-                None if desired.is_directory() => Kind::Directory,
-                None => Kind::Skill,
+                None => match pointed_item {
+                    Some(name) => Kind::ReadWhenNeeded { name: name.clone() },
+                    None if desired.is_directory() => Kind::Directory,
+                    None => Kind::Skill,
+                },
             };
             operations.push(Pending {
                 path,
@@ -8626,7 +8635,7 @@ mod tests {
             .collect())
     }
 
-    const RULE_CREDENTIALS: [(&str, &str); 4] = [
+    pub(super) const RULE_CREDENTIALS: [(&str, &str); 4] = [
         (
             "Authorization: Basic Zml4dHVyZTpydWxlLW9ubHk=",
             "Zml4dHVyZTpydWxlLW9ubHk=",
@@ -18185,6 +18194,7 @@ mod tests {
             include_str!("rulesync_checkout.rs"),
             include_str!("rulesync_skill_routes.rs"),
             include_str!("../../wenlan-core/src/rulesync_adopt.rs"),
+            include_str!("../../wenlan-core/src/rulesync_pointed_files.rs"),
             include_str!("../../wenlan-core/src/rulesync_personal.rs"),
             include_str!("../../wenlan-core/src/rulesync_delivery_worktrees.rs"),
         ];

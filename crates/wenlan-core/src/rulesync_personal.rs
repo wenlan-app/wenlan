@@ -14,9 +14,9 @@ use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::rulesync::{
-    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionSkill, AdoptionSkillOutcome,
-    AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code, RulesSetupNotice,
-    RulesSetupTool,
+    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionReadWhenNeeded, AdoptionSkill,
+    AdoptionSkillOutcome, AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code,
+    RulesSetupNotice, RulesSetupTool,
 };
 use wenlan_types::rulesync_skill::SavedSkillTool;
 
@@ -1251,9 +1251,49 @@ fn discover_targets(
     if let Some(files) = personal_files {
         files.add_to(&mut adoption)?;
     }
+    plan_pointed_files(home, &mut adoption);
     check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
     delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
     Ok(adoption)
+}
+
+/// Pointed files brought in as read-when-needed items: each enrolled tool's
+/// rule file gets the generated pointers, and each item its own file, all in
+/// the one adoption plan the person approves.
+fn plan_pointed_files(home: &Path, adoption: &mut Adoption) {
+    if adoption.read_when_needed.is_empty() {
+        return;
+    }
+    for target in PERSONAL_TARGETS {
+        let Some(overlay) = adoption.overlays.get(target.id) else {
+            continue;
+        };
+        let Some(file) = adoption.files.get_mut(Path::new(target.rules.destination)) else {
+            continue;
+        };
+        let authored = rulesync_adopt::personal_rule_body(
+            &adoption.shared,
+            overlay,
+            target.id,
+            adoption.codex_sync_replaced,
+        );
+        let text =
+            with_read_when_needed_pointers(authored, &adoption.read_when_needed, target.id, home);
+        file.after = if matches!(file.before, AdoptionEntry::Missing) && text.trim().is_empty() {
+            AdoptionEntry::Missing
+        } else {
+            AdoptionEntry::File(text.into_bytes())
+        };
+    }
+    for (name, item) in &adoption.read_when_needed {
+        adoption.files.insert(
+            read_when_needed_path(name),
+            rulesync_adopt::AdoptionFile {
+                before: AdoptionEntry::Missing,
+                after: AdoptionEntry::File(read_when_needed_file(&item.body).into_bytes()),
+            },
+        );
+    }
 }
 
 fn legacy_skill_previews(adoption: &mut Adoption) {
@@ -1352,6 +1392,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
         fingerprint(&(
             &adoption.skipped,
             &adoption.skipped_rules,
+            &adoption.skipped_pointers,
             &adoption.skipped_tools,
             &adoption.added_tools,
             &adoption.credentials,
@@ -1361,6 +1402,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
             &adoption.overlays,
             &adoption.imported_rule_paths,
             adoption.codex_sync_replaced,
+            &adoption.read_when_needed,
         ))?,
         fingerprint(&adoption.skills)?,
         fingerprint(&(
@@ -1566,6 +1608,18 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             text_diff: None,
         });
     }
+    for (path, reason) in &adoption.skipped_pointers {
+        skipped_files.push(plan_path(path));
+        files.push(AdoptionChange {
+            path: plan_path(path),
+            added: 0,
+            removed: 0,
+            diff: format!("Not brought in: {}.\n", reason.reason),
+            tool: adoption_tool(path),
+            notice_codes: vec![reason.code],
+            text_diff: None,
+        });
+    }
     files.extend(adoption.settings.preview()?);
     let mut skills = adoption
         .skill_locations
@@ -1663,6 +1717,16 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         plan_id: adoption_plan_id(&token),
         token,
         files,
+        read_when_needed: adoption
+            .read_when_needed
+            .iter()
+            .map(|(name, item)| AdoptionReadWhenNeeded {
+                name: name.clone(),
+                when: item.when.clone(),
+                text: item.body.clone(),
+                path: plan_path(&read_when_needed_path(name)),
+            })
+            .collect(),
         rule_sources: adoption
             .imported_rule_paths
             .iter()
@@ -1757,7 +1821,7 @@ pub struct ReadWhenNeeded {
 
 const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
 const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
-const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+pub(crate) const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
 const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
 
 /// A name becomes a file name, so it follows the staged-rule slug rule, in
@@ -1801,9 +1865,74 @@ pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
     Ok(body)
 }
 
+fn read_when_needed_pointers(
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, item)| item.applies_to(target))
+        .map(|(name, item)| {
+            read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
+        })
+        .collect()
+}
+
+/// Authored text, then the "Read when needed" section of this tool's pointers.
+fn with_read_when_needed_pointers(
+    authored: String,
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> String {
+    let pointers = read_when_needed_pointers(items, target, home);
+    if pointers.is_empty() {
+        return authored;
+    }
+    let mut addition = String::from("\n## Read when needed\n\n");
+    for line in pointers {
+        addition.push_str(&line);
+        addition.push('\n');
+    }
+    join_text(&authored, &addition)
+}
+
 /// One pointer line: trigger first, then the absolute path as written.
 pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
     format!("- {when}, read {}", path.display())
+}
+
+/// The Bring in preview names each brought-in rule's file from home, as
+/// `~/.wenlan/rules/<name>.md`, in the pointer lines Wenlan writes: in the
+/// diff and in the text diff the app shows for a linked rule file. The tool
+/// file keeps the absolute path; only lines ending in that exact pointer change.
+pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
+    for item in &plan.read_when_needed {
+        let full = format!(
+            ", read {}",
+            home.join(read_when_needed_path(&item.name)).display()
+        );
+        let short = format!(", read ~/.wenlan/rules/{}.md", item.name);
+        let shorten = |diff: &mut String| {
+            *diff = diff
+                .split_inclusive('\n')
+                .map(|line| {
+                    let (text, end) = line
+                        .strip_suffix('\n')
+                        .map_or((line, ""), |text| (text, "\n"));
+                    text.strip_suffix(&full)
+                        .map_or_else(|| line.to_owned(), |start| format!("{start}{short}{end}"))
+                })
+                .collect();
+        };
+        for file in &mut plan.files {
+            shorten(&mut file.diff);
+            if let Some(AdoptionTextDiff::Extracted { diff }) = &mut file.text_diff {
+                shorten(diff);
+            }
+        }
+    }
 }
 
 impl ReadWhenNeeded {
@@ -1892,7 +2021,7 @@ impl PersonalMaster {
         Self {
             shared: adoption.shared.clone(),
             overlays: adoption.overlays.clone(),
-            read_when_needed: BTreeMap::new(),
+            read_when_needed: adoption.read_when_needed.clone(),
             unenrolled_overlays: BTreeSet::new(),
             kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: adoption.claude_imported_rules.clone(),
@@ -1910,13 +2039,7 @@ impl PersonalMaster {
 
     /// The pointer lines this tool gets, in name order.
     pub fn read_when_needed_pointers(&self, target: &str, home: &Path) -> Vec<String> {
-        self.read_when_needed
-            .iter()
-            .filter(|(_, item)| item.applies_to(target))
-            .map(|(name, item)| {
-                read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
-            })
-            .collect()
+        read_when_needed_pointers(&self.read_when_needed, target, home)
     }
 
     /// Authored text, then the generated sections: pointers, then the page
@@ -1937,16 +2060,12 @@ impl PersonalMaster {
         home: &Path,
     ) -> String {
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
-        let mut base = authored.to_owned();
-        let pointers = self.read_when_needed_pointers(target, home);
-        if !pointers.is_empty() {
-            let mut addition = String::from("\n## Read when needed\n\n");
-            for line in pointers {
-                addition.push_str(&line);
-                addition.push('\n');
-            }
-            base = join_text(&base, &addition);
-        }
+        let mut base = with_read_when_needed_pointers(
+            authored.to_owned(),
+            &self.read_when_needed,
+            target,
+            home,
+        );
         if !generated.is_empty() {
             let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
             for line in &generated {
@@ -2425,6 +2544,49 @@ mod tests {
         assert!(!master
             .authored_overlay("codexcli", &base, &appended)
             .contains("pr-proof"));
+    }
+
+    #[test]
+    fn rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs() {
+        let home = Path::new("/home/ada");
+        let pointer = read_when_needed_pointer(
+            "Before a pull request",
+            &home.join(read_when_needed_path("pr-proof")),
+        );
+        let diff = format!(
+            "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+{pointer}\n+{pointer}.bak\n"
+        );
+        let change = |text_diff| AdoptionChange {
+            path: ".claude/CLAUDE.md".into(),
+            added: 2,
+            removed: 1,
+            diff: diff.clone(),
+            tool: None,
+            notice_codes: Vec::new(),
+            text_diff,
+        };
+        let mut plan = AdoptionPlan {
+            files: vec![
+                change(Some(AdoptionTextDiff::FileText)),
+                // A linked rule file: the app shows the extracted text diff.
+                change(Some(AdoptionTextDiff::Extracted { diff: diff.clone() })),
+            ],
+            read_when_needed: vec![AdoptionReadWhenNeeded {
+                name: "pr-proof".into(),
+                when: "Before a pull request".into(),
+                text: "Show the proof.\n".into(),
+                path: ".wenlan/rules/pr-proof.md".into(),
+            }],
+            ..serde_json::from_str(r#"{"token":"t","files":[]}"#).unwrap()
+        };
+        shorten_read_when_needed_pointers(&mut plan, home);
+        let shown = "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+- Before a pull request, read /home/ada/.wenlan/rules/pr-proof.md.bak\n";
+        assert_eq!(plan.files[0].diff, shown);
+        assert_eq!(plan.files[1].diff, shown);
+        assert_eq!(
+            plan.files[1].text_diff,
+            Some(AdoptionTextDiff::Extracted { diff: shown.into() })
+        );
     }
 
     #[test]

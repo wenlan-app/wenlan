@@ -1303,6 +1303,8 @@ export interface RulesAdoptionPlan {
   skipped_files?: string[];
   skipped_tools?: string[];
   skipped_tool_codes?: RulesSetupNotice[];
+  /** Pointed files brought in as rules read when needed; `path` is their `files` row. */
+  read_when_needed?: { name: string; when: string; text: string; path: string }[];
   skills: ({
     path: string;
     tool?: RulesSetupTool;

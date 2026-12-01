@@ -2081,7 +2081,7 @@ and wait for evidence that people need them.
   already names the tool. Skills, commands and subagents add the item name to
   the tool or shared setup label. Previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
-  paths in the changed text. Localized notes explain other changes. The
+  paths in the changed text, except that the Bring in preview shows a Markdown file's name and the rule's Wenlan path (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
@@ -2280,7 +2280,9 @@ and wait for evidence that people need them.
   an AI tool may read and propose. History keeps the author, proposing tool,
   confirmer, layer and time when known, and leaves unknown values unknown.
   Restoring a history entry previews its change and creates a new entry.
-  Following referenced files, and changes to page rules, come in later PRs.
+  Bringing rules in follows a line that points to a Markdown file and makes
+  that file a read-when-needed item (UX-SKILL-29). Changes to page rules come
+  in a later PR.
   Tests `ux_skill_28_plan_applies_shared_and_overlay_with_origins`,
   `personal_rule_plan_expiry_requires_a_fresh_preview`, and
   `personal_rule_history_restore_applies_as_one_new_history_entry`.
@@ -2306,8 +2308,43 @@ and wait for evidence that people need them.
   path drops only that item's line, with a notice, and everything else still
   delivers; the next sync tries again. Editing a generated line in a tool's
   rules is refused with "change it on the Rules page"; edits to the person's
-  own lines next to it still work. Team sharing leaves these items out. Following referenced files
-  when bringing rules in comes in a later PR.
+  own lines next to it still work. Team sharing leaves these items out.
+  Bringing rules in for the first time follows a rule line that points to a
+  Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
+  also "see" and a Markdown link, with any words after the path). The path is
+  relative to the folder of the file holding the line, or starts at `~/`.
+  Each pointed file that exists becomes an item: its name comes from the file
+  name, its "when" sentence from the line before the colon, and its text from
+  the file. A home folder at the start of a path is written as `~` when it is
+  the person's own (their home, or the same account name elsewhere, such as
+  `/Users/ada` for `/home/ada`) and as "[another home folder]" when it is
+  anyone else's. The pointing line is dropped, since the item's own pointer
+  replaces it. Only `.md` files inside the folders of the tool rule files and
+  the shared rules are followed; on macOS and Windows two spellings of one
+  file are one file. A web address, a file outside those folders, a rule file
+  or a command or subagent Bring in already takes, a bare file name that is
+  not there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot
+  tell, and another line pointing to a file already brought in with another
+  "when" stay as text with no row. A pointed file's own pointers stay as
+  text, and a tool added later keeps its lines as written, as does a tool
+  that keeps its own version of its rule file (UX-SKILL-37), also when it
+  uses the shared rules again. Each other refusal
+  is a row under "Left as they are: files your rules point to", which says
+  once that the lines pointing to them stay as written. A row is the file name
+  and a short reason, without the file's text: missing, unreadable, a folder,
+  not plain text, a link or linked folder, over 64 KiB, empty, looks like it
+  holds a key, a hidden folder, a skill, a path Wenlan cannot follow (`~` in
+  a part), a name Wenlan cannot use or another item already has, a file
+  already at the item's Wenlan path, a "when" over 200 characters, or a
+  "when" with a tab or other control character. Above those rows the preview
+  lists each item brought in as its name and "when", with the first lines of
+  its text collapsed under it; "File changes" does not list the item's file
+  again. In "File changes" the pointer line each tool gets shows its file as
+  `~/.wenlan/rules/<name>.md`, the only whole path a preview shows; another
+  path to a Markdown file shows its file name alone after "…", so the line it
+  replaces still says which file it read; the header Wenlan writes at the
+  top of a file it manages is left out. All of it is in the one Bring in
+  preview and is written only after the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2330,7 +2367,31 @@ and wait for evidence that people need them.
   `read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document`,
   `proposal_sends_read_when_needed_adds_and_removals_as_typed_edits`,
   `credential_refusal_names_a_read_when_needed_rule_without_echoing_text`,
-  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`, and
+  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`,
+  `ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items`,
+  `ux_skill_29_import_flags_a_missing_pointed_file_and_keeps_its_line`,
+  `ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason`,
+  `ux_skill_29_import_leaves_no_home_path_in_item_text`,
+  `ux_skill_29_import_follows_pointed_files_one_level_deep`,
+  `ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text`,
+  `ux_skill_29_import_does_not_open_the_folder_of_a_claude_import`,
+  `ux_skill_29_import_resolves_an_imported_files_pointer_from_that_files_folder`,
+  `ux_skill_29_import_brings_in_a_file_pointed_from_shared_and_a_tool_once`,
+  `ux_skill_29_import_keeps_a_second_pointer_with_a_different_when`,
+  `ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk`,
+  `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
+  `ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers`,
+  `ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers`,
+  `ux_skill_29_import_follows_markdown_links_and_see_lines`,
+  `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
+  `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
+  `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
+  `ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card`,
+  `ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part`,
+  `ux_skill_29_import_treats_two_spellings_of_one_file_as_one` (macOS and Windows),
+  `rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs`,
+  `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
+  `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
   `SectionListPage.test.tsx`.
 - **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then
