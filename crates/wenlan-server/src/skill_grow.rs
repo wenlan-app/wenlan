@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Suggest-first, Space-scoped working rules and existing-skill suggestions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2913,6 +2913,117 @@ async fn sync_rules_files_in(db: &MemoryDB, page_root: Option<&Path>, dirs: &Ski
 async fn sync_rules_files_locked(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
     if let Err(error) = sync_rules_files(db, page_root, dirs).await {
         warn_rules_files_not_updated(&error);
+    }
+}
+
+/// Which tools' rules files, as they are on disk now, hold the rule's words.
+pub(super) async fn tools_holding(rule: &str) -> BTreeSet<String> {
+    let rule = rule.trim().to_string();
+    tokio::task::spawn_blocking(move || {
+        crate::rulesync_routes::delivery_status()
+            .into_iter()
+            .filter(|(_, delivery)| file_holds(&delivery.path, &rule))
+            .map(|(agent, _)| agent)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn file_holds(path: &Path, rule: &str) -> bool {
+    !rule.is_empty() && std::fs::read_to_string(path).is_ok_and(|text| text.contains(rule))
+}
+
+/// Same as [`sync_rules_files_locked`], then name the AI tools the change
+/// reached, for a save or removal to report. `held_before` is
+/// [`tools_holding`] from before the change. Nothing is named when the
+/// delivery did not run to the end.
+async fn sync_rules_files_naming_tools(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    dirs: &SkillDirs,
+    rule: &str,
+    held_before: BTreeSet<String>,
+    removed: bool,
+) -> Vec<wenlan_types::RuleToolReached> {
+    match sync_rules_files(db, page_root, dirs).await {
+        Ok(ToolFiles::Updated | ToolFiles::NeedsAttention) => {
+            let rule = rule.trim().to_string();
+            tokio::task::spawn_blocking(move || {
+                tools_reached(
+                    &crate::rulesync_routes::delivery_status(),
+                    &|path| file_holds(path, &rule),
+                    &held_before,
+                    removed,
+                )
+            })
+            .await
+            .unwrap_or_default()
+        }
+        Ok(ToolFiles::NotUpdated(_)) => Vec::new(),
+        Err(error) => {
+            warn_rules_files_not_updated(&error);
+            Vec::new()
+        }
+    }
+}
+
+/// The tools a saved or removed rule reached, judged by the files
+/// themselves: a tool counts when its up-to-date file now holds the saved
+/// rule and did not before, or held the removed one before and no longer
+/// does. Words a file already held (the same rule for another Space, the
+/// person's own text) name no tool. A rule the sync
+/// leaves out of tool files (a Space shared with a team, past the cap, a page
+/// not for AI tools) reaches no tool, so none is named, and then no held
+/// file is named either. Otherwise a tool whose file waits for the person's
+/// review is named as needing it. A tool with two files counts once, held if
+/// either is.
+fn tools_reached(
+    status: &std::collections::BTreeMap<String, crate::rulesync_routes::DeliveryStatus>,
+    holds: &dyn Fn(&Path) -> bool,
+    held_before: &BTreeSet<String>,
+    removed: bool,
+) -> Vec<wenlan_types::RuleToolReached> {
+    let mut reached: Vec<wenlan_types::RuleToolReached> = Vec::new();
+    let mut any_reached = false;
+    for (agent, delivery) in status {
+        let needs_review = match (delivery.at, delivery.blocked) {
+            (_, Some(_)) => {
+                // Held for review: only a file that still has to change.
+                if held_before.contains(agent) != removed {
+                    continue;
+                }
+                true
+            }
+            (Some(_), None) => {
+                // The file changed exactly as asked: a saved rule is there
+                // and was not before, a removed one was there and is gone.
+                let held_after = holds(&delivery.path);
+                if held_before.contains(agent) != removed || held_after == removed {
+                    continue;
+                }
+                any_reached = true;
+                false
+            }
+            (None, None) => continue,
+        };
+        // Delivery status is keyed by the tool's agent name, not its id.
+        let Some(target) = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .find(|target| target.agent == agent)
+        else {
+            continue;
+        };
+        let tool = target.tool.display_name().to_string();
+        match reached.iter_mut().find(|known| known.tool == tool) {
+            Some(known) => known.needs_review |= needs_review,
+            None => reached.push(wenlan_types::RuleToolReached { tool, needs_review }),
+        }
+    }
+    if any_reached {
+        reached
+    } else {
+        Vec::new()
     }
 }
 

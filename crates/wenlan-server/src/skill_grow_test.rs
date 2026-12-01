@@ -5143,6 +5143,8 @@ async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands(
     .await
     .unwrap();
     assert_eq!(local.status, wenlan_types::SavedRuleStatus::Saved);
+    // UX-CHAT-18: no tool setup was ever adopted here, so no tool is named.
+    assert!(local.sent_to.is_empty(), "{:?}", local.sent_to);
     let (_, shared) = page_rule_api(
         &scratch,
         "POST",
@@ -5162,6 +5164,7 @@ async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands(
         .await
         .unwrap();
     assert_eq!(waiting.status, wenlan_types::SavedRuleStatus::Waiting);
+    assert!(waiting.sent_to.is_empty(), "a waiting change names no tool");
     // After the move an AI save is a shared-rules plan only: the person's
     // page is not changed until the person confirms.
     let page_id = local.page_id.clone();
@@ -8297,4 +8300,77 @@ async fn ux_skill_38_every_tool_file_writer_gets_the_space_part() {
         1,
         "only the part after the move: {generated:?}"
     );
+}
+
+#[test]
+fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
+    use crate::rulesync_routes::DeliveryStatus;
+    let status = |file: &str, at: Option<i64>, blocked: Option<&'static str>| DeliveryStatus {
+        path: PathBuf::from(file),
+        at,
+        blocked,
+        space_rules: 0,
+    };
+    let status = std::collections::BTreeMap::from([
+        (
+            "claude-code".to_string(),
+            status("claude.md", Some(1), None),
+        ),
+        (
+            "codex".to_string(),
+            status("codex.md", None, Some("local_edit_pending")),
+        ),
+        // Never delivered: not named.
+        ("cursor".to_string(), status("cursor.md", None, None)),
+        // Up to date, but its file does not hold the rule.
+        ("gemini-cli".to_string(), status("gemini.md", Some(1), None)),
+        // Not a tool Wenlan knows: not named.
+        (
+            "someone-else".to_string(),
+            status("other.md", Some(1), None),
+        ),
+    ]);
+    let holding = |files: &'static [&'static str]| {
+        move |path: &Path| files.iter().any(|file| path == Path::new(file))
+    };
+    let named = |reached: Vec<wenlan_types::RuleToolReached>| -> Vec<(String, bool)> {
+        reached
+            .into_iter()
+            .map(|tool| (tool.tool, tool.needs_review))
+            .collect()
+    };
+    let nobody = BTreeSet::new();
+
+    // A save names the tools whose file now holds it, and the held one.
+    assert_eq!(
+        named(tools_reached(
+            &status,
+            &holding(&["claude.md", "other.md"]),
+            &nobody,
+            false
+        )),
+        [
+            ("Claude Code".to_string(), false),
+            ("Codex".to_string(), true)
+        ]
+    );
+    // Words a file already held before the save are not this save's doing.
+    let already = BTreeSet::from(["claude-code".to_string()]);
+    assert!(tools_reached(&status, &holding(&["claude.md"]), &already, false).is_empty());
+    // A rule no tool file took (a team Space, past the cap) names none.
+    assert!(tools_reached(&status, &holding(&[]), &nobody, false).is_empty());
+
+    // A removal names a tool whose file held the rule and now does not.
+    let held = BTreeSet::from(["claude-code".to_string(), "codex".to_string()]);
+    assert_eq!(
+        named(tools_reached(&status, &holding(&[]), &held, true)),
+        [
+            ("Claude Code".to_string(), false),
+            ("Codex".to_string(), true)
+        ]
+    );
+    // A rule never in any tool file (a page not for AI tools) names none.
+    assert!(tools_reached(&status, &holding(&[]), &nobody, true).is_empty());
+    // Still there after the removal: not named.
+    assert!(tools_reached(&status, &holding(&["claude.md"]), &held, true).is_empty());
 }

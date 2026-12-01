@@ -132,9 +132,9 @@ pub use sessions::{
 };
 pub use skills::{
     saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse,
-    RulesDeliveryMethod, RulesDeliveryResponse, RulesDeliveryState, SaveRuleRequest,
-    SaveRuleResponse, SavedBy, SavedByKind, SavedRuleStatus, SkillBorrowRecord, SkillLine,
-    SkillLineKind, SkillReportKind, SkillReportRequest, SkillSuggestion,
+    RuleToolReached, RulesDeliveryMethod, RulesDeliveryResponse, RulesDeliveryState,
+    SaveRuleRequest, SaveRuleResponse, SavedBy, SavedByKind, SavedRuleStatus, SkillBorrowRecord,
+    SkillLine, SkillLineKind, SkillReportKind, SkillReportRequest, SkillSuggestion,
     SkillSuggestionActionResponse, SkillsRefreshResponse, SpaceRulesActionResponse,
     SpaceRulesResponse, SpaceRulesSuggestion, ToolRulesDelivery, RULE_REMOVED_IN_APP,
     RULE_REMOVED_IN_APP_WORDS, SAVED_FROM_TERMINAL, SAVED_FROM_UNNAMED_TOOL, SAVED_RULES_PER_DAY,
