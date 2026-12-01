@@ -26,7 +26,7 @@
 //! blocked starts no read of its own and returns at once, so a file that
 //! never answers holds no caller longer than the deadline. It is tried
 //! again with one fresh read after 30 s, then after twice as long each time
-//! (up to about an hour), so it holds few threads. A read still within its
+//! (up to 8 minutes), one thread per try. A read still within its
 //! deadline, of a folder that answers, is not shared, so no caller gets an
 //! answer read before it asked. A read that answers after its callers gave up still counts: it
 //! updates the last read copy and whether the folder answers. The folder is
@@ -84,7 +84,7 @@ fn stuck_probes() -> &'static Mutex<HashMap<PathBuf, u32>> {
 
 /// How long a stuck read of `path` stands before the next caller tries a
 /// fresh one: `first`, doubled for each try in a row that got stuck too (up
-/// to 128 times `first`).
+/// to 16 times `first`).
 fn probe_interval(path: &Path, first: Duration) -> Duration {
     let tries = stuck_probes()
         .lock()
@@ -92,7 +92,7 @@ fn probe_interval(path: &Path, first: Duration) -> Duration {
         .get(path)
         .copied()
         .unwrap_or(0);
-    first.saturating_mul(1 << tries.min(7))
+    first.saturating_mul(1 << tries.min(4))
 }
 
 fn not_answering() -> &'static Mutex<HashSet<PathBuf>> {
@@ -178,8 +178,7 @@ fn answer_with(
         // the folder answers again.
         // While the folder is known not to answer, even a young read (the
         // probe) is shared, so each try costs one thread; and each try that
-        // gets stuck doubles the time to the next, so a file that never
-        // answers holds a few dozen threads a day at most.
+        // gets stuck doubles the time to the next (up to 8 minutes).
         let known_stuck = not_reachable(path);
         let every = probe_interval(path, probe_again);
         let stuck = flights.get(path).filter(|slot| {
@@ -494,11 +493,17 @@ mod tests {
         std::thread::sleep(wait);
         let error = answer_with(&path, wait, wait, true, stuck(&started, &held, b"x")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        assert_eq!(started.load(Ordering::SeqCst), 3);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while started.load(Ordering::SeqCst) < 3 {
+            assert!(Instant::now() < deadline, "the second try never began");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(probe_interval(&path, wait), wait * 2);
+        // Far from the next try: every caller shares the one in flight.
+        let long = Duration::from_secs(60);
         for _ in 0..5 {
             let error =
-                answer_with(&path, wait, wait, true, stuck(&started, &held, b"x")).unwrap_err();
+                answer_with(&path, wait, long, true, stuck(&started, &held, b"x")).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         }
         assert_eq!(started.load(Ordering::SeqCst), 3);
