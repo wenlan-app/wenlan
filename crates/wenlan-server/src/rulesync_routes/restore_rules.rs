@@ -55,6 +55,14 @@ struct AuthoredLine {
     position: Option<usize>,
 }
 
+impl AuthoredLine {
+    /// A blank line keeps the person's spacing for a restore. It is never a
+    /// rule, shared or not, so its many copies are never counted as repeats.
+    fn shared_rule(&self) -> bool {
+        self.shared && !is_blank(&self.text)
+    }
+}
+
 type PositionedLine = (usize, AuthoredLine);
 
 impl AuthoredRules {
@@ -73,7 +81,7 @@ impl AuthoredRules {
         ensure!(
             self.lines
                 .iter()
-                .filter(|line| line.shared)
+                .filter(|line| line.shared_rule())
                 .all(|line| shared.lines().any(|item| item == line_key(&line.text))),
             "A previously shared rule has an unclear origin. The current file was left in place."
         );
@@ -82,7 +90,7 @@ impl AuthoredRules {
 
     pub(super) fn remove_deleted_shared(&mut self, before: &str, after: &str) -> Result<()> {
         self.check_shared_known(before)?;
-        for line in self.lines.iter().filter(|line| line.shared) {
+        for line in self.lines.iter().filter(|line| line.shared_rule()) {
             let key = line_key(&line.text);
             let old_count = before.lines().filter(|item| *item == key).count();
             let new_count = after.lines().filter(|item| *item == key).count();
@@ -92,7 +100,7 @@ impl AuthoredRules {
             );
         }
         self.lines.retain(|line| {
-            !line.shared
+            !line.shared_rule()
                 || !before.lines().any(|item| item == line_key(&line.text))
                 || after.lines().any(|item| item == line_key(&line.text))
         });
@@ -122,7 +130,7 @@ impl AuthoredRules {
         previous.remove_deleted_shared(shared_before, shared_after)?;
         let mut reconciled = Vec::new();
         for line in &self.lines {
-            if !line.shared {
+            if !line.shared_rule() {
                 reconciled.push(line.clone());
                 continue;
             }
@@ -140,6 +148,14 @@ impl AuthoredRules {
                     new_overlay == 0,
                     "A shared rule and a tool rule have an unclear origin. The rules were left unchanged."
                 );
+                // The blank lines saved directly above it were only its
+                // spacing, so they go with it.
+                while reconciled
+                    .last()
+                    .is_some_and(|above: &AuthoredLine| above.shared && is_blank(&above.text))
+                {
+                    reconciled.pop();
+                }
                 continue;
             }
             let positions: Vec<_> = source
@@ -364,6 +380,10 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
     Ok(restored)
 }
 
+fn is_blank(raw: &str) -> bool {
+    raw.trim().is_empty()
+}
+
 fn line_key(raw: &str) -> &str {
     raw.strip_suffix("\r\n")
         .or_else(|| raw.strip_suffix('\n'))
@@ -458,8 +478,11 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
             before[old.clone()].iter().any(|item| line_key(item) == key)
                 || after[new.clone()].iter().any(|item| line_key(item) == key)
         });
+        // A blank line is spacing, never a repeated rule (see shared_rule).
+        let blank = is_blank(key);
         ensure!(
-            !changed_occurrence
+            blank
+                || !changed_occurrence
                 || matching_after.is_empty()
                 || (count == 1 && matching_after.len() == 1),
             "A repeated rule has an unclear origin. The rules were left unchanged."
@@ -472,7 +495,8 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
             if old.contains(&position) {
                 // Sharing another line can move this unique occurrence in
                 // the projection. Keep it if it is still present exactly once.
-                mapped = matching_after.first().copied();
+                // A blank line inside the change has no one place to follow.
+                mapped = matching_after.first().copied().filter(|_| !blank);
                 removed = mapped.is_none();
                 break;
             }
