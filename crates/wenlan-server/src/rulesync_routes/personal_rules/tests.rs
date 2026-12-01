@@ -3842,6 +3842,7 @@ fn ai_tool_answer(plan: &PersonalRulePlan) -> AiToolAnswerRequest {
     AiToolAnswerRequest {
         plan_id: plan.id.clone(),
         fingerprint: ai_tool::fingerprint(plan).unwrap(),
+        source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
     }
 }
 
@@ -3867,6 +3868,10 @@ fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
     let request = ai_tool_answer(&plan);
     let shown = ai_tool::shown_plan(&fixture.setup, &request).unwrap();
     assert_eq!(shown, plan);
+    // The card's button answers Wenlan's own offer too.
+    let mut pressed = request.clone();
+    pressed.source = wenlan_types::personal_rules::AiToolAnswerSource::CardButton;
+    assert_eq!(ai_tool::shown_plan(&fixture.setup, &pressed).unwrap(), plan);
     let version = fixture
         .setup
         .apply_plan_answered(
@@ -3920,6 +3925,7 @@ fn ux_chat_17_ai_tool_answer_refuses_wrong_fingerprint_unknown_and_expired() {
         let unknown = AiToolAnswerRequest {
             plan_id: id,
             fingerprint: ai_tool::fingerprint(&plan).unwrap(),
+            source: Default::default(),
         };
         let error = ai_tool::shown_plan(&fixture.setup, &unknown).unwrap_err();
         assert!(matches!(error, ServerError::NotFound(_)), "{error}");
@@ -3954,8 +3960,25 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
     assert_eq!(listed[0].changes, plan.changes);
     assert_eq!(listed[0].rule_count, plan.changes.len());
     assert_eq!(listed[0].fingerprint, ai_tool::fingerprint(&plan).unwrap());
-    let (_, added) = listed[0].changes[0].changed_lines();
-    assert_eq!(added, ["Added shared rule."]);
+    let shown_lines = listed[0].changes[0].shown_lines().unwrap();
+    assert!(
+        shown_lines.contains(&wenlan_types::personal_rules::ShownRuleLine::Added(
+            "Added shared rule."
+        )),
+        "{shown_lines:?}"
+    );
+
+    // The card's button, or an answer that names no source, never answers it.
+    let mut pressed = ai_tool_answer(&plan);
+    pressed.source = wenlan_types::personal_rules::AiToolAnswerSource::CardButton;
+    let error = ai_tool::shown_plan(&fixture.setup, &pressed).unwrap_err();
+    assert!(matches!(error, ServerError::ValidationError(_)), "{error}");
+    let unnamed: AiToolAnswerRequest = serde_json::from_value(serde_json::json!({
+        "plan_id": plan.id,
+        "fingerprint": listed[0].fingerprint,
+    }))
+    .unwrap();
+    assert!(ai_tool::shown_plan(&fixture.setup, &unnamed).is_err());
 
     let request = ai_tool_answer(&plan);
     let shown = ai_tool::shown_plan(&fixture.setup, &request).unwrap();
@@ -4022,6 +4045,19 @@ fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
         vec![PersonalRuleEdit {
             layer: PersonalRuleLayer::Shared,
             text: long,
+            remove: false,
+        }],
+    );
+    in_wenlan_only(&fixture, &plan);
+
+    // A change that puts in a heading: the rules below it change meaning.
+    let fixture = adopted_fixture();
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: format!("## Never\n{shared}"),
             remove: false,
         }],
     );

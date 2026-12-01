@@ -3,7 +3,7 @@
 //! The yes counts only from the host's own prompt or the card's button.
 
 use serde_json::{json, Value};
-use wiremock::matchers::{body_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::plan_answer::{AI_TOOL_MARKER, ASK_TOOL_NAME, CARD_ANSWER_TOOL_NAME};
@@ -54,7 +54,7 @@ async fn expect_answer(daemon: &MockServer, expect: u64) {
     Mock::given(method("POST"))
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
-        .and(body_json(
+        .and(body_partial_json(
             json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
@@ -501,7 +501,7 @@ async fn daemon_with_proposed_change(answers: u64) -> MockServer {
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .and(body_json(
-            json!({"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT}),
+            json!({"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT, "source": "host_prompt"}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
         .expect(answers)

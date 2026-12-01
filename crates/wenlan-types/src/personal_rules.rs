@@ -294,32 +294,101 @@ pub struct AiToolWaitingPlan {
 }
 
 impl PersonalRulePlanChange {
-    /// The lines this change takes out and the lines it puts in, as the
-    /// person reads them: blank lines are left out, and a line that only
-    /// moved counts as neither.
-    pub fn changed_lines(&self) -> (Vec<&str>, Vec<&str>) {
-        let lines = |text: &'_ str| -> Vec<String> {
-            text.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let before = lines(&self.before);
-        let after = lines(&self.after);
-        let removed = self
-            .before
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !after.iter().any(|kept| kept == line))
-            .collect();
-        let added = self
-            .after
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !before.iter().any(|had| had == line))
-            .collect();
-        (removed, added)
+    /// Every line this change takes out or puts in, in its place, with the
+    /// heading each one sits under, as the person is shown it. Lines are
+    /// compared whole, indentation included, so a line moved to another
+    /// heading shows as taken out there and put in here. Only blank lines are
+    /// left out. `None` when the texts are too long to compare line by line.
+    pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
+        let before: Vec<&str> = self.before.lines().collect();
+        let after: Vec<&str> = self.after.lines().collect();
+        let (rows, cols) = (before.len() + 1, after.len() + 1);
+        if rows.checked_mul(cols)? > MOST_COMPARED_CELLS {
+            return None;
+        }
+        // Longest common run of whole lines, filled from the end.
+        let mut common = vec![0u32; rows * cols];
+        for i in (0..before.len()).rev() {
+            for j in (0..after.len()).rev() {
+                common[i * cols + j] = if before[i] == after[j] {
+                    common[(i + 1) * cols + j + 1] + 1
+                } else {
+                    common[(i + 1) * cols + j].max(common[i * cols + j + 1])
+                };
+            }
+        }
+        let is_heading = |line: &str| line.trim_start().starts_with('#');
+        let mut shown = Vec::new();
+        // The heading in force on each side, and the last one shown.
+        let (mut heading_before, mut heading_after) = (None, None);
+        let mut heading_shown: Option<&str> = None;
+        let (mut i, mut j) = (0, 0);
+        while i < before.len() || j < after.len() {
+            let (line, change) = if i < before.len() && j < after.len() && before[i] == after[j] {
+                i += 1;
+                j += 1;
+                (after[j - 1], None)
+            } else if j < after.len()
+                && (i == before.len() || common[i * cols + j + 1] > common[(i + 1) * cols + j])
+            {
+                j += 1;
+                (after[j - 1], Some(true))
+            } else {
+                i += 1;
+                (before[i - 1], Some(false))
+            };
+            let heading = is_heading(line).then(|| line.trim());
+            if change != Some(true) && heading.is_some() {
+                heading_before = heading;
+            }
+            if change != Some(false) && heading.is_some() {
+                heading_after = heading;
+            }
+            let Some(added) = change else { continue };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let under = if added { heading_after } else { heading_before };
+            if heading.is_some() {
+                heading_shown = heading;
+            } else if under.is_some() && under != heading_shown {
+                shown.push(ShownRuleLine::Under(under.unwrap_or_default()));
+                heading_shown = under;
+            }
+            shown.push(if added {
+                ShownRuleLine::Added(line.trim_end())
+            } else {
+                ShownRuleLine::Removed(line.trim_end())
+            });
+        }
+        Some(shown)
+    }
+}
+
+/// The most cells [`PersonalRulePlanChange::shown_lines`] compares: two
+/// texts of about 2,000 lines each.
+const MOST_COMPARED_CELLS: usize = 4_000_000;
+
+/// One line of a rule change as the person is shown it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShownRuleLine<'a> {
+    /// The heading the lines that follow sit under.
+    Under(&'a str),
+    Removed(&'a str),
+    Added(&'a str),
+}
+
+impl ShownRuleLine<'_> {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Under(line) | Self::Removed(line) | Self::Added(line) => line,
+        }
+    }
+
+    /// A heading taken out or put in: every rule below it may now mean
+    /// something else without any of its own lines changing.
+    pub fn changes_a_heading(&self) -> bool {
+        matches!(self, Self::Removed(line) | Self::Added(line) if line.trim_start().starts_with('#'))
     }
 }
 
@@ -342,6 +411,21 @@ pub enum AiToolPlanKind {
 pub struct AiToolAnswerRequest {
     pub plan_id: String,
     pub fingerprint: String,
+    /// Where the yes was given. Left out, it counts as the card's button,
+    /// which answers only Wenlan's sync offer.
+    #[serde(default)]
+    pub source: AiToolAnswerSource,
+}
+
+/// Where the person said yes inside their AI tool.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiToolAnswerSource {
+    /// The AI tool's own question box on this computer.
+    HostPrompt,
+    /// The Wenlan card's button, from the web.
+    #[default]
+    CardButton,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -444,5 +528,71 @@ pub mod refusal {
             assert!(!is_fixed(&conflicts_with_kept_line("/Users/someone")));
             assert!(!is_fixed(&format!("{SETUP_WRITE_PENDING} extra")));
         }
+    }
+}
+
+#[cfg(test)]
+mod shown_lines_tests {
+    use super::*;
+
+    fn shown(before: &str, after: &str) -> Vec<String> {
+        PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        }
+        .shown_lines()
+        .unwrap()
+        .iter()
+        .map(|line| match line {
+            ShownRuleLine::Under(text) => format!("under {text}"),
+            ShownRuleLine::Removed(text) => format!("remove {text}"),
+            ShownRuleLine::Added(text) => format!("add {text}"),
+        })
+        .collect()
+    }
+
+    /// UX-CHAT-19: a line that moves to another heading is shown taken out
+    /// there and put in here, each under its heading.
+    #[test]
+    fn ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places() {
+        assert_eq!(
+            shown("## A\n- x\n- y\n## B\n- z\n", "## A\n- x\n## B\n- z\n- y\n"),
+            ["under ## A", "remove - y", "under ## B", "add - y"]
+        );
+    }
+
+    /// UX-CHAT-19: when the swap is cheapest shown as a heading taken out and
+    /// put back, the heading lines are shown changed, which the AI tool may
+    /// not ask about: rules under a moved heading change meaning unseen.
+    #[test]
+    fn ux_chat_19_a_rule_turned_around_shows_a_heading_change() {
+        let change = PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: "## Always\n- ask before pushing\n## Never\n- force push\n".into(),
+            after: "## Always\n- force push\n## Never\n- ask before pushing\n- be concise\n".into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        };
+        let lines = change.shown_lines().unwrap();
+        assert!(
+            lines.iter().any(ShownRuleLine::changes_a_heading),
+            "{lines:?}"
+        );
+    }
+
+    /// UX-CHAT-19: indentation and a dropped copy of a line are shown; only
+    /// blank lines are left out.
+    #[test]
+    fn ux_chat_19_indentation_and_duplicates_are_shown_and_blank_lines_are_not() {
+        assert_eq!(
+            shown("- a\n  - b\n", "- a\n- b\n"),
+            ["remove   - b", "add - b"]
+        );
+        assert_eq!(shown("- a\n- a\n", "- a\n"), ["remove - a"]);
+        assert!(shown("- a\n\n- b\n", "- a\n- b\n\n").is_empty());
+        assert_eq!(shown("## Old\n- a\n", "- a\n"), ["remove ## Old"]);
     }
 }

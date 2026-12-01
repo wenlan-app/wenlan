@@ -56,6 +56,7 @@ use std::net::SocketAddr;
 use axum::extract::connect_info::ConnectInfo;
 use axum::Extension;
 use sha2::{Digest, Sha256};
+use wenlan_types::personal_rules::{AiToolAnswerSource, ShownRuleLine};
 
 use super::*;
 
@@ -169,8 +170,8 @@ const MOST_ASKED_TEXT: usize = 4_000;
 /// What the AI tool may ask about a plan, or `None` when the person must
 /// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or
 /// a proposed change small enough to read whole. A restore, a change that
-/// would replace newer lines, and an edit to page rules are answered in
-/// Wenlan only.
+/// would replace newer lines, one that adds, removes or moves a heading, and
+/// an edit to page rules are answered in Wenlan only.
 fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     if let Some(merge) = held.response.page_merge.as_ref() {
         return held
@@ -180,24 +181,25 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
             .then_some((AiToolPlanKind::SyncOffer, merge.rule_count));
     }
     let plan = &held.response;
-    let text: usize = plan
-        .changes
-        .iter()
-        .map(|change| {
-            let (removed, added) = change.changed_lines();
-            removed
+    // What the person is shown, change by change: each must show at least
+    // one line, move no heading, and all of it fit in one question box.
+    let mut text = 0;
+    for change in &plan.changes {
+        let lines = change.shown_lines()?;
+        if lines.iter().any(ShownRuleLine::changes_a_heading)
+            || !lines
                 .iter()
-                .chain(&added)
-                .map(|line| line.len())
-                .sum::<usize>()
-        })
-        .sum();
+                .any(|line| !matches!(line, ShownRuleLine::Under(_)))
+        {
+            return None;
+        }
+        text += lines.iter().map(|line| line.text().len()).sum::<usize>();
+    }
     (held.pages.is_none()
         && held.restore.is_none()
         && !plan.base_conflict
         && !plan.removes_heading
         && !plan.changes.is_empty()
-        && text > 0
         && text <= MOST_ASKED_TEXT)
         .then_some((AiToolPlanKind::Change, plan.changes.len()))
 }
@@ -248,8 +250,12 @@ pub(super) fn shown_plan(
 ) -> Result<PersonalRulePlan, ServerError> {
     let held = find_plan(setup, &request.plan_id, false)
         .map_err(|_| ServerError::NotFound(ANSWER_IN_WENLAN.into()))?;
-    if relayable(&held).is_none() {
-        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    // The card's button answers only Wenlan's own offer; a change an AI
+    // tool proposed is answered only in the AI tool's own question box.
+    match relayable(&held) {
+        Some((AiToolPlanKind::SyncOffer, _)) => {}
+        Some((AiToolPlanKind::Change, _)) if request.source == AiToolAnswerSource::HostPrompt => {}
+        _ => return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into())),
     }
     if fingerprint(&held.response).map_err(server_error)? != request.fingerprint {
         return Err(ServerError::Conflict(NOT_SHOWN.into()));

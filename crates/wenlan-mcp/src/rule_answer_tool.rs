@@ -19,7 +19,8 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, PersonalRuleVersionSummary,
+    AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    PersonalRuleVersionSummary, ShownRuleLine,
 };
 
 use super::WenlanMcpServer;
@@ -101,19 +102,22 @@ fn join_names(names: &[String]) -> String {
     }
 }
 
-/// "Change your rules?" with every line the change takes out or puts in,
-/// under the rules it changes. The person sees all of it before answering.
+/// "Change your rules?" with every line the change takes out or puts in, in
+/// place under its heading, for each rules it changes. The person sees all
+/// of it before answering; the daemon lists only changes it can show whole.
 pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
     let mut lines = vec!["Change your rules?".to_string()];
     for change in &plan.changes {
-        let (removed, added) = change.changed_lines();
-        if removed.is_empty() && added.is_empty() {
-            continue;
-        }
         lines.push(String::new());
         lines.push(crate::updated::personal_rule_layer_title(&change.layer));
-        lines.extend(removed.iter().map(|line| format!("  remove: {line}")));
-        lines.extend(added.iter().map(|line| format!("  add: {line}")));
+        let Some(shown) = change.shown_lines() else {
+            continue;
+        };
+        lines.extend(shown.iter().map(|line| match line {
+            ShownRuleLine::Under(heading) => format!("  under {heading}"),
+            ShownRuleLine::Removed(text) => format!("  remove: {text}"),
+            ShownRuleLine::Added(text) => format!("  add: {text}"),
+        }));
     }
     lines.join("\n")
 }
@@ -180,6 +184,10 @@ impl WenlanMcpServer {
         let request = AiToolAnswerRequest {
             plan_id,
             fingerprint,
+            source: match source {
+                AnswerSource::HostPrompt => AiToolAnswerSource::HostPrompt,
+                AnswerSource::CardButton => AiToolAnswerSource::CardButton,
+            },
         };
         match self
             .client
