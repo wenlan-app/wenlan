@@ -2083,6 +2083,10 @@ fn daemon_refusal_message(body: &str) -> String {
         reason: Option<String>,
         detail: Option<String>,
     }
+    #[derive(Deserialize)]
+    struct ErrorEnvelope {
+        error: String,
+    }
     const MAX: usize = 300;
     let message = match serde_json::from_str::<Rejection>(body) {
         Ok(Rejection {
@@ -2100,7 +2104,12 @@ fn daemon_refusal_message(body: &str) -> String {
                 _ => format!("Not saved ({reason})."),
             },
         },
-        _ => daemon_error_message(body),
+        // The daemon's own sentence is shown whole: its last step is often
+        // what the person has to do next.
+        _ => match serde_json::from_str::<ErrorEnvelope>(body) {
+            Ok(envelope) => return envelope.error,
+            Err(_) => body.trim().to_string(),
+        },
     };
     if message.chars().count() > MAX {
         let cut: String = message.chars().take(MAX).collect();
@@ -2396,6 +2405,18 @@ mod tests {
         let message = daemon_refusal_message(&"x".repeat(1000));
         assert_eq!(message.chars().count(), 301);
         assert!(message.ends_with('…'));
+    }
+
+    #[test]
+    fn a_long_daemon_refusal_is_shown_whole_with_its_last_step() {
+        let sentence = format!(
+            "{} answer the card in that tool, then propose the change again.",
+            "Only the person can clear this. ".repeat(12)
+        );
+        let body = serde_json::json!({ "error": sentence }).to_string();
+        let message = daemon_refusal_message(&body);
+        assert_eq!(message, sentence);
+        assert!(message.ends_with("then propose the change again."));
     }
 
     #[test]

@@ -1760,9 +1760,13 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
             .copied()
             .collect();
     }
+    // A line that differs from a shared line only in spacing is that shared
+    // line, not a line of the tool's own.
+    let spacing = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     let shared = shared
         .into_iter()
         .filter(|line| !line.trim().is_empty())
+        .map(spacing)
         .collect::<Vec<_>>();
     let tool_nonblank = keys
         .into_iter()
@@ -1771,15 +1775,34 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
         .collect::<Vec<_>>();
     let tool_keys = tool_nonblank
         .iter()
-        .map(|(_, line)| *line)
+        .map(|(_, line)| spacing(line))
         .collect::<Vec<_>>();
-    let duplicates = crate::authorship::lcs_pairs(&shared, &tool_keys)
+    let duplicates = crate::authorship::lcs_pairs(
+        &shared.iter().map(String::as_str).collect::<Vec<_>>(),
+        &tool_keys.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+    .into_iter()
+    .map(|(_, tool_line)| tool_nonblank[tool_line].0)
+    .collect::<BTreeSet<_>>();
+    // A blank line next to a shared line belongs to the shared text's
+    // layout; only blank lines between the tool's own lines stay.
+    let nonblank = |at: &usize| !raw[*at].trim().is_empty();
+    let next_to_shared = |at: usize| {
+        [
+            (0..at).rev().find(nonblank),
+            (at + 1..raw.len()).find(nonblank),
+        ]
         .into_iter()
-        .map(|(_, tool_line)| tool_nonblank[tool_line].0)
-        .collect::<BTreeSet<_>>();
-    raw.into_iter()
+        .flatten()
+        .any(|line| duplicates.contains(&line))
+    };
+    raw.iter()
         .enumerate()
-        .filter_map(|(at, line)| (!duplicates.contains(&at)).then_some(line))
+        .filter(|(at, line)| {
+            let layout = line.trim().is_empty() && next_to_shared(*at);
+            !duplicates.contains(at) && !layout
+        })
+        .map(|(_, line)| *line)
         .collect()
 }
 

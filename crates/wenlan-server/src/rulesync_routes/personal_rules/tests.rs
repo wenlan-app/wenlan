@@ -4140,6 +4140,21 @@ fn use_the_shared_rules_again(fixture: &Fixture) -> RulesSyncReport {
         .unwrap()
 }
 
+/// A kept file whose only difference from a shared line is spacing, with
+/// the shared section's blank lines around it. Using the shared rules again
+/// writes what a sync writes for a tool that never kept its own version:
+/// the spacing edit does not come back as a line of its own, and no blank
+/// lines pile up.
+#[test]
+fn ux_skill_37_using_the_shared_rules_again_writes_what_a_sync_writes() {
+    use super::super::tests::CLAUDE;
+    let fixture = adopted_fixture();
+    keep_and_edit(&fixture, "# Shared\n\nOne  rule.\n\n\nClaude only.\n");
+    let used = use_the_shared_rules_again(&fixture);
+    assert!(used.blocked.is_empty(), "{used:?}");
+    assert_eq!(fixture.text(CLAUDE), DELIVERED);
+}
+
 /// The original was a link, and the person typed a line in the kept file.
 /// Using the shared rules again takes the file as it stands as the
 /// original, and a later restore gives it back, not the link.
