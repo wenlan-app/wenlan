@@ -997,3 +997,85 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
 
     task.abort();
 }
+
+/// A saved or removed rule names the AI tools it reached, taken from the
+/// daemon's own reply to the save; the person-only status is never read.
+#[tokio::test]
+async fn ux_chat_18_a_saved_or_removed_rule_names_the_tools_it_reached() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let reached = json!([
+        {"tool": "Claude Code"},
+        {"tool": "Codex", "needs_review": true}
+    ]);
+    let mut saved = saved_rule_body();
+    saved["sent_to"] = reached.clone();
+    Mock::given(method("POST"))
+        .and(path("/api/skills/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(saved))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/skills/rules/rule0123456789abcdef/remove"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "removed",
+            "id": "rule0123456789abcdef",
+            "page_id": "page_1",
+            "page_title": "Rules I saved — Clinic",
+            "message": "Removed.",
+            "sent_to": [{"tool": "Claude Code"}]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/setup/status"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(setup_status_body()))
+        .expect(0)
+        .mount(&mock)
+        .await;
+
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+
+    let added = client
+        .call_tool(
+            "add_rule",
+            json!({"text": "Ship on Tuesdays", "person_asked": "save rule: ship on Tuesdays"}),
+        )
+        .await;
+    let card: UpdatedCard =
+        serde_json::from_value(added["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
+    let chips: Vec<(&str, UpdatedToolState)> = card.items[0]
+        .sent_to
+        .iter()
+        .map(|target| (target.tool.as_str(), target.state))
+        .collect();
+    assert_eq!(
+        chips,
+        [
+            ("Claude Code", UpdatedToolState::UpToDate),
+            ("Codex", UpdatedToolState::NeedsReview)
+        ]
+    );
+    let text = added["result"]["content"][1]["text"].as_str().unwrap();
+    assert!(
+        text.contains("  sent to: ✓ Claude Code, ! Codex needs review"),
+        "{text}"
+    );
+
+    let removed = client
+        .call_tool(
+            "remove_rule",
+            json!({"rule_id": "rule0123456789abcdef", "person_asked": "remove that rule"}),
+        )
+        .await;
+    let card: UpdatedCard =
+        serde_json::from_value(removed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
+    assert_eq!(card.items[0].sent_to.len(), 1);
+    assert_eq!(card.items[0].sent_to[0].tool, "Claude Code");
+
+    task.abort();
+}

@@ -774,8 +774,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/skills/suggestions/{id}/undo` | main | yes | automatic | `none` | `handle_undo_suggestion` | SkillSuggestionActionResponse returns the library-derived suggestion and source Page title |
 | `GET` | `/api/skills/record` | main | yes | automatic | `none` | `handle_record` | Space-filtered SkillBorrowRecord carries source page titles and rule ids |
 | `POST` | `/api/skills/record` | main | no | not_applicable | `none` | — | self-report receipt contains a boolean and rule id only |
-| `POST` | `/api/skills/rules` | main | no | not_applicable | `none` | — | SaveRuleResponse: a receipt for the rule the caller just sent (status, rule id, the saved-rules page's id and title, where it was saved from); no other page text |
-| `POST` | `/api/skills/rules/{id}/remove` | main | no | not_applicable | `none` | — | RemoveRuleResponse: status, the rule id the caller sent and the saved-rules page's id and title; never the rule's text |
+| `POST` | `/api/skills/rules` | main | no | not_applicable | `none` | — | SaveRuleResponse: a receipt for the rule the caller just sent (status, rule id, the saved-rules page's id and title, where it was saved from, the names of the AI tools it reached); no other page text |
+| `POST` | `/api/skills/rules/{id}/remove` | main | no | not_applicable | `none` | — | RemoveRuleResponse: status, the rule id the caller sent and the saved-rules page's id and title, the names of the AI tools it reached; never the rule's text |
 | `GET` | `/api/skills/registry/search` | main | no | not_applicable | `none` | — | SkillSearchResponse: skills.sh results and their safety verdicts; no library text |
 | `GET` | `/api/skills/registry/preview` | main | no | not_applicable | `none` | — | SkillPreview: another author's skill files fetched from GitHub; no library text |
 | `GET` | `/api/skills/registry/installed` | main | no | not_applicable | `none` | — | InstalledSkillsResponse: SKILL.md folders Wenlan holds and the person's own additions; no Page prose |

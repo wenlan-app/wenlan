@@ -193,6 +193,16 @@ pub enum SavedRuleStatus {
     Waiting,
 }
 
+/// One AI tool a saved or removed rule reached: its own rules file now holds
+/// the current rules, or a change there waits for the person's review first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleToolReached {
+    /// The tool's name as people know it, such as "Claude Code".
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_review: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveRuleResponse {
     pub status: SavedRuleStatus,
@@ -216,6 +226,10 @@ pub struct SaveRuleResponse {
     /// are not told it until the mark is taken off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_for_ai_tools: bool,
+    /// The AI tools the change reached; empty while waiting, when nothing
+    /// is delivered on this computer, or when the delivery did not finish.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_to: Vec<RuleToolReached>,
 }
 
 /// `POST /api/skills/rules/{id}/remove`.
@@ -236,6 +250,9 @@ pub struct RemoveRuleResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_card_id: Option<String>,
     pub message: String,
+    /// The AI tools the removal reached, as for a save.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_to: Vec<RuleToolReached>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

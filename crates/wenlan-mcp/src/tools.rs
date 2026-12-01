@@ -8309,7 +8309,7 @@ impl WenlanMcpServer {
             {
                 item.not_for_ai_tools = true;
             } else {
-                self.finish_rule_item(&mut item, response.status).await;
+                Self::finish_rule_item(&mut item, response.status, &response.sent_to);
             }
             crate::updated::attach_updated(
                 &mut result,
@@ -8347,7 +8347,7 @@ impl WenlanMcpServer {
                 format!("{verb} a rule from {}", response.page_title.trim()),
                 self.updated_from(&peer),
             );
-            self.finish_rule_item(&mut item, response.status).await;
+            Self::finish_rule_item(&mut item, response.status, &response.sent_to);
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9267,18 +9267,27 @@ impl WenlanMcpServer {
     }
 
     /// A rule on a locked page waits for the person; a saved or removed one
-    /// lists the tools it reaches.
-    async fn finish_rule_item(
-        &self,
+    /// lists the tools the daemon's own reply says it reached.
+    fn finish_rule_item(
         item: &mut crate::updated::UpdatedItem,
         status: wenlan_types::SavedRuleStatus,
+        reached: &[wenlan_types::RuleToolReached],
     ) {
-        // `sent_to` stays empty: the only per-tool status (GET
-        // /api/rules/setup/status) answers the person alone, never an AI
-        // connection, and it describes each tool's whole setup, not this rule.
         if status == wenlan_types::SavedRuleStatus::Waiting {
             item.waiting = true;
+            return;
         }
+        item.sent_to = reached
+            .iter()
+            .map(|reached| crate::updated::UpdatedToolTarget {
+                tool: reached.tool.clone(),
+                state: if reached.needs_review {
+                    crate::updated::UpdatedToolState::NeedsReview
+                } else {
+                    crate::updated::UpdatedToolState::UpToDate
+                },
+            })
+            .collect();
     }
 }
 

@@ -1280,11 +1280,58 @@ pub async fn run_rules(
 }
 
 fn saved_for_a_person(saved: &SaveRuleResponse) -> String {
-    format!("{}\n", saved.message)
+    format!("{}\n{}", saved.message, tools_reached_lines(&saved.sent_to))
 }
 
 fn removed_rule_for_a_person(removed: &RemoveRuleResponse) -> String {
-    format!("{}\n", removed.message)
+    format!(
+        "{}\n{}",
+        removed.message,
+        tools_reached_lines(&removed.sent_to)
+    )
+}
+
+/// The AI tools the change reached, in the in-tool card's words.
+fn tools_reached_lines(reached: &[wenlan_types::RuleToolReached]) -> String {
+    if reached.is_empty() {
+        return String::new();
+    }
+    let tools: Vec<String> = reached
+        .iter()
+        .map(|tool| {
+            if tool.needs_review {
+                format!("! {} needs review", tool.tool)
+            } else {
+                format!("✓ {}", tool.tool)
+            }
+        })
+        .collect();
+    format!("Sent to: {}\n", tools.join(", "))
+}
+
+#[cfg(test)]
+mod tools_reached_tests {
+    use super::tools_reached_lines;
+    use wenlan_types::RuleToolReached;
+
+    #[test]
+    fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
+        assert_eq!(tools_reached_lines(&[]), "");
+        let reached = [
+            RuleToolReached {
+                tool: "Claude Code".into(),
+                needs_review: false,
+            },
+            RuleToolReached {
+                tool: "Codex".into(),
+                needs_review: true,
+            },
+        ];
+        assert_eq!(
+            tools_reached_lines(&reached),
+            "Sent to: ✓ Claude Code, ! Codex needs review\n"
+        );
+    }
 }
 
 pub async fn read_space_rules(
