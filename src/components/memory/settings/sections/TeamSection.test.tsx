@@ -65,7 +65,9 @@ describe("TeamSection", () => {
     expect(command.textContent).not.toContain("#");
     expect(command.textContent).not.toContain("WENLAN_");
     expect(command.textContent).toContain("-p 7879:7879 ");
-    expect(command.textContent).not.toContain("7878");
+    // The daemon's own port is never published. The owner hash is random hex
+    // and can hold "7878" by chance, so only a port mapping counts.
+    expect(command.textContent).not.toMatch(/7878:|:7878/);
     // One line: nothing has to be read from the server's output.
     expect(command.textContent).not.toContain("docker logs");
     await userEvent.click(screen.getByRole("button", { name: "More about servers" }));

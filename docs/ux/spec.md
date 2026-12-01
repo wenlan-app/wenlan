@@ -689,9 +689,9 @@ and wait for evidence that people need them.
   and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
   when the tool already returns structured output. A text-only tool gains none,
   so hosts that show the model structured output still show its text. The card
-  names the change and the client it came from. It names no AI tools that got
-  the change: the per-tool status answers the person alone, not an AI
-  connection. Errors return no card. A change that waits for the person (a
+  names the change and the client it came from; which AI tools a rule
+  reached comes only from the save's own reply (UX-CHAT-18), never from the
+  per-tool status, which answers the person alone. Errors return no card. A change that waits for the person (a
   locked rules page, a skill or rules proposal, a memory or page edit held for
   review) is marked waiting and is never called updated or removed; a rule
   saved on a page marked not for AI tools says it was not sent to them; a write
@@ -744,6 +744,20 @@ and wait for evidence that people need them.
   for a ChatGPT connection"), `relay/tests/grants.test.ts` and
   `relay/tests/client-identity.test.ts` (`ux_chat_17_*`).
   原文：Qi-Xuan 2026-11-29（card B: answer in the AI tool）。
+- **UX-CHAT-18** `shipped` A rule saved or removed with `add_rule`,
+  `remove_rule` or `wenlan rules add/remove` names the AI tools it reached:
+  "✓ Claude Code" for a tool whose own rules file now holds the saved rule
+  (or no longer holds the removed one), "! Codex needs review" for one whose
+  file waits for the person's review. The names come from the save's own
+  reply, checked against the tools' files right after Wenlan writes them, so
+  no person-only route is opened to the AI connection. A change that waits, a
+  rule no tool file takes (a page marked not for AI tools, a Space shared
+  with a team, past the size cap), or a delivery that did not finish names no
+  tool. Tests `ux_chat_18_a_saved_or_removed_rule_names_the_tools_it_reached`,
+  `ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached`,
+  `skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands` and
+  `ux_chat_18_the_terminal_names_the_tools_a_rule_reached`.
+  原文：Qi-Xuan 2026-12-01（yes to naming each tool on the card）。
 
 ## The big map
 

@@ -400,6 +400,7 @@ pub(super) async fn save_rule_in(
             message: format!(
                 "This rule waits for the person to confirm personal-rule plan {plan}."
             ),
+            sent_to: Vec::new(),
         });
     }
     let page = match page_of(&db, &entry).await? {
@@ -444,6 +445,8 @@ pub(super) async fn save_rule_in(
 
     // The record comes first, so no reader ever sees the new version
     // without it. It names the version this write will make.
+    let in_tool_files = skill_grow::tool_file_text(&text);
+    let held_before = tools_holding(&in_tool_files).await;
     let record = SavedRule {
         id: uuid::Uuid::new_v4().simple().to_string(),
         text: text.clone(),
@@ -539,6 +542,7 @@ pub(super) async fn save_rule_in(
                 saved_from: saver.label,
                 revision_card_id: Some(card),
                 not_for_ai_tools: false,
+                sent_to: Vec::new(),
             })
         }
         Landed::Wrote(written) => {
@@ -560,7 +564,15 @@ pub(super) async fn save_rule_in(
             } else {
                 None
             };
-            sync_rules_files_locked(&db, page_root, &dirs).await;
+            let reached = sync_rules_files_naming_tools(
+                &db,
+                page_root,
+                &dirs,
+                &in_tool_files,
+                held_before,
+                false,
+            )
+            .await;
             let rule_id = skill_grow::line_id(kind, &written.id, 0, &text);
             let silenced = skill_grow::page_is_not_for_ai_tools(&written.content);
             let message = if let Some(plan) = &pending {
@@ -593,6 +605,11 @@ pub(super) async fn save_rule_in(
                 revision_card_id: None,
                 message,
                 not_for_ai_tools: pending.is_none() && silenced,
+                sent_to: if pending.is_none() && !silenced {
+                    reached
+                } else {
+                    Vec::new()
+                },
             })
         }
     }
@@ -708,6 +725,7 @@ pub(super) async fn remove_rule_in(
             message: format!(
                 "This removal waits for the person to confirm personal-rule plan {plan}."
             ),
+            sent_to: Vec::new(),
         });
     }
     let before_rules = if moved {
@@ -731,6 +749,8 @@ pub(super) async fn remove_rule_in(
             "the rule could not be taken off its page on its own; edit the page instead",
         ))
     })?;
+    let in_tool_files = skill_grow::tool_file_text(&line.text);
+    let held_before = tools_holding(&in_tool_files).await;
     match write_rule_change(&db, page_root, &page, content, &saver, &person_asked).await? {
         Landed::Card(card) => Ok(RemoveRuleResponse {
             status: SavedRuleStatus::Waiting,
@@ -743,6 +763,7 @@ pub(super) async fn remove_rule_in(
             ),
             page_title: page.title,
             revision_card_id: card,
+            sent_to: Vec::new(),
         }),
         Landed::Wrote(written) => {
             let pending = if let Some(before) = before_rules {
@@ -757,7 +778,20 @@ pub(super) async fn remove_rule_in(
             } else {
                 None
             };
-            sync_rules_files_locked(&db, page_root, &dirs).await;
+            let reached = sync_rules_files_naming_tools(
+                &db,
+                page_root,
+                &dirs,
+                &in_tool_files,
+                held_before,
+                true,
+            )
+            .await;
+            let sent_to = if pending.is_none() {
+                reached
+            } else {
+                Vec::new()
+            };
             Ok(RemoveRuleResponse {
                 status: if pending.is_some() { SavedRuleStatus::Waiting } else { SavedRuleStatus::Removed },
                 id: id.to_string(),
@@ -769,6 +803,7 @@ pub(super) async fn remove_rule_in(
                 ), |plan| format!("This removal waits for the person to confirm personal-rule plan {plan}.")),
                 page_title: written.title,
                 revision_card_id: None,
+                sent_to,
             })
         }
     }
