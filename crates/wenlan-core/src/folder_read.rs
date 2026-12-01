@@ -27,7 +27,10 @@
 //! never answers holds no caller longer than the deadline. It is tried
 //! again with one fresh read after 30 s, then after twice as long each time
 //! (up to 8 minutes), one thread per try, and never more than 8 blocked
-//! reads of one file at once. A read still within its
+//! reads of one file at once. A blocked `open` cannot be stopped, so when
+//! all 8 never return (about half an hour of a folder that never answers)
+//! the file stays not reachable until one does or Wenlan restarts; that is
+//! logged once. A read still within its
 //! deadline, of a folder that answers, is not shared, so no caller gets an
 //! answer read before it asked. A read that answers after its callers gave up still counts: it
 //! updates the last read copy and whether the folder answers. The folder is
@@ -108,10 +111,20 @@ fn readers() -> &'static Mutex<HashMap<PathBuf, usize>> {
 fn reader_ended(path: &Path) {
     let mut readers = readers().lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(reading) = readers.get_mut(path) {
-        *reading = reading.saturating_sub(1);
+        // One past the most means "at the most, and said so".
+        *reading = (*reading).min(MAX_READERS).saturating_sub(1);
         if *reading == 0 {
             readers.remove(path);
         }
+    }
+}
+
+/// One read in flight; counted down when its thread ends, a panic included.
+struct Reading(PathBuf);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        reader_ended(&self.0);
     }
 }
 
@@ -215,6 +228,13 @@ fn answer_with(
                     let mut readers = readers().lock().unwrap_or_else(PoisonError::into_inner);
                     let reading = readers.entry(path.to_path_buf()).or_default();
                     if *reading >= MAX_READERS {
+                        if *reading == MAX_READERS {
+                            // Marked so this is said once, not on every call.
+                            *reading += 1;
+                            log::warn!(
+                                "[spaces] {MAX_READERS} reads of a shared folder never returned; it stays not reachable until one does or Wenlan restarts"
+                            );
+                        }
                         return Err(io::Error::new(io::ErrorKind::TimedOut, NOT_REACHABLE));
                     }
                     *reading += 1;
@@ -229,6 +249,8 @@ fn answer_with(
                 std::thread::Builder::new()
                     .name("wenlan-folder-read".into())
                     .spawn(move || {
+                        // Counted down however this thread ends.
+                        let _reading = Reading(owned.clone());
                         let outcome =
                             open(&owned).map_err(|error| (error.kind(), error.to_string()));
                         // Taken out before its answer shows, so no later
@@ -253,7 +275,6 @@ fn answer_with(
                             *done = Some(outcome);
                         }
                         reader.ready.notify_all();
-                        reader_ended(&owned);
                     })
                     .inspect_err(|_| reader_ended(path))?;
                 // The oldest read stays the one a stuck file's callers share,
@@ -564,7 +585,12 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while started.load(Ordering::SeqCst) < MAX_READERS {
+            assert!(Instant::now() < deadline, "the reads never began");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(started.load(Ordering::SeqCst), MAX_READERS);
         drop(_keep);
     }
