@@ -2608,7 +2608,6 @@ impl Setup {
         // lines; it is written once, after them.
         if let Some(own) = adoption.overlays.get_mut(tool) {
             *own = wenlan_core::rulesync_adopt::kept_own_lines(
-                &master.shared_rule_text(tool),
                 &master.with_generated(tool, "", &generated, &self.home),
                 own,
             );

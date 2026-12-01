@@ -1813,17 +1813,21 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
         .collect()
 }
 
+/// A line as [`without_shared_kept`] compares it: the spacing inside it does
+/// not count, its indent does.
+fn kept_key(line: &str) -> String {
+    let line = line_key(line).trim_end();
+    let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let indent = &line[..line.len() - line.trim_start().len()];
+    format!("{indent}{words}")
+}
+
 /// A kept file's own lines, for a tool that takes the shared rules again.
 /// A line that differs from a shared line only in the spacing inside it is
 /// that shared line. Blank lines next to the shared text go with it, and two
 /// own lines the shared text separated keep one blank line between them.
 pub fn without_shared_kept(shared: &str, tool: &str) -> String {
-    let key = |line: &str| {
-        let line = line_key(line).trim_end();
-        let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let indent = &line[..line.len() - line.trim_start().len()];
-        format!("{indent}{words}")
-    };
+    let key = kept_key;
     let shared = shared
         .split_inclusive('\n')
         .map(key)
@@ -1886,31 +1890,53 @@ pub fn without_shared_kept(shared: &str, tool: &str) -> String {
     own
 }
 
-/// A kept file's own lines (found with [`without_shared_kept`]) as they go
-/// between the shared rules and the part Wenlan writes after them. That
-/// part (`generated`, which a kept file still holds from before it was
-/// kept) is not the tool's own, and neither is a heading that repeats the
-/// last heading of the shared rules, right above the own lines.
-pub fn kept_own_lines(shared: &str, generated: &str, own: &str) -> String {
-    let own = without_shared_kept(generated, own);
-    let heading = |line: &str| {
-        let line = line.trim();
-        line.starts_with('#')
-            .then(|| line.split_whitespace().collect::<Vec<_>>().join(" "))
+/// A kept file's own lines (found with [`without_shared_kept`]) without the
+/// part Wenlan writes after them (`generated`), which a kept file still holds
+/// from before it was kept. That part goes only where it is anchored: copied
+/// as one block, or from the first of its headings onward. Lines before that
+/// heading are the person's, even one that reads like a generated line.
+pub fn kept_own_lines(generated: &str, own: &str) -> String {
+    let keys = |text: &str| {
+        text.split_inclusive('\n')
+            .map(kept_key)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
     };
-    let Some(above) = shared.lines().rev().find_map(heading) else {
-        return own;
-    };
+    let generated_keys = keys(generated);
+    if generated_keys.is_empty() {
+        return own.to_owned();
+    }
+    if keys(own)
+        .windows(generated_keys.len())
+        .any(|block| block == generated_keys.as_slice())
+    {
+        return without_shared_kept(generated, own);
+    }
+    let headings = generated_keys
+        .iter()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .collect::<BTreeSet<_>>();
     let lines = own.split_inclusive('\n').collect::<Vec<_>>();
-    match lines.iter().position(|line| !line.trim().is_empty()) {
-        Some(at) if heading(lines[at]).as_deref() == Some(above.as_str()) => {
-            let rest = lines[at + 1..]
-                .iter()
-                .position(|line| !line.trim().is_empty())
-                .map_or(lines.len(), |next| at + 1 + next);
-            lines[..at].concat() + &lines[rest..].concat()
-        }
-        _ => own,
+    let Some(at) = lines
+        .iter()
+        .position(|line| headings.contains(&kept_key(line)))
+    else {
+        return own.to_owned();
+    };
+    let blank = |line: &&str| line.trim().is_empty();
+    let before = &lines[..lines[..at]
+        .iter()
+        .rposition(|line| !blank(line))
+        .map_or(0, |last| last + 1)];
+    let after = without_shared_kept(generated, &lines[at..].concat());
+    let after = after
+        .split_inclusive('\n')
+        .skip_while(|line| line.trim().is_empty())
+        .collect::<String>();
+    match (before.is_empty(), after.is_empty()) {
+        (true, _) => after,
+        (false, true) => before.concat(),
+        (false, false) => before.concat() + "\n" + &after,
     }
 }
 
@@ -2983,25 +3009,31 @@ mod tests {
     }
 
     #[test]
-    fn kept_own_lines_leave_out_the_written_part_and_a_repeated_heading() {
-        let shared = "# Shared\n\nOne rule.\n";
+    fn kept_own_lines_leave_out_the_written_part_only_where_it_is_anchored() {
         let generated = "\n## My rules\n\n- Page rule.\n";
-        // The part Wenlan writes after the own lines, still in the kept file.
+        // Copied as one block.
         let own = "Claude only.\n\n\n## My rules\n\n- Page rule.\n- Claude mine.\n";
         assert_eq!(
-            kept_own_lines(shared, generated, own),
+            kept_own_lines(generated, own),
             "Claude only.\n\n- Claude mine.\n"
         );
-        // A heading repeating the one right above the own lines.
-        let own = "# Shared\n\nClaude mine.\n\n## Mine\n\n- Mine too.\n";
+        // A page rule changed since the file was kept: the part goes from
+        // its heading on. The person's line above it that reads like a page
+        // rule stays, and so does the old page rule, which Wenlan cannot tell
+        // from a line of the person's own.
+        let generated = "\n## My rules\n\n- Page rule.\n- New page rule.\n";
+        let own = "- Page rule.\n\n## My rules\n\n- Old page rule.\n- Page rule.\n";
         assert_eq!(
-            kept_own_lines(shared, generated, own),
-            "Claude mine.\n\n## Mine\n\n- Mine too.\n"
+            kept_own_lines(generated, own),
+            "- Page rule.\n\n- Old page rule.\n"
         );
-        // The person's own heading, found nowhere else, stays.
+        // None of its headings: nothing is taken out.
+        let own = "- Page rule.\n- Mine.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
+        // The person's own heading stays.
         let own = "## Mine\n\n- Mine too.\n";
-        assert_eq!(kept_own_lines(shared, generated, own), own);
-        assert_eq!(kept_own_lines(shared, "", own), own);
+        assert_eq!(kept_own_lines(generated, own), own);
+        assert_eq!(kept_own_lines("", own), own);
     }
 
     #[test]

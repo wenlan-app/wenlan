@@ -4158,13 +4158,15 @@ fn ux_skill_37_using_the_shared_rules_again_writes_what_a_sync_writes() {
 /// A tool kept its file while it still held the part Wenlan writes under
 /// "My rules", and the person typed a line under it. Using the shared rules
 /// again writes that part once: the person's line stays, the copied heading
-/// and rules are not taken as the tool's own. A heading of the person's own
-/// stays, and one repeating the heading right above their lines does not.
+/// and rules are not taken as the tool's own. A line of theirs above the part
+/// that reads like a page rule stays too, when a page rule changed since.
 #[test]
 fn ux_skill_37_using_the_shared_rules_again_writes_my_rules_once() {
     use super::super::tests::CLAUDE;
-    let lines = crate::skill_grow::tfl(&["Page rule.".to_string()]);
+    let page_rules = ["Page rule.".to_string()];
+    let lines = crate::skill_grow::tfl(&page_rules);
     let use_again = |fixture: &Fixture| {
+        let before = fixture.text(CLAUDE);
         let plan = fixture
             .setup
             .preview_adoption_of(
@@ -4173,12 +4175,12 @@ fn ux_skill_37_using_the_shared_rules_again_writes_my_rules_once() {
                 fixture_skill_renderer,
             )
             .unwrap();
-        let preview = plan
+        let change = plan
             .files
             .iter()
             .find(|file| file.path == CLAUDE)
-            .map(|file| file.diff.clone())
-            .unwrap_or_else(|| panic!("{plan:?}"));
+            .unwrap_or_else(|| panic!("{plan:?}"))
+            .clone();
         let used = fixture
             .setup
             .adopt_of(
@@ -4189,7 +4191,14 @@ fn ux_skill_37_using_the_shared_rules_again_writes_my_rules_once() {
             )
             .unwrap();
         assert!(used.blocked.is_empty(), "{used:?}");
-        (preview, fixture.text(CLAUDE))
+        let written = fixture.text(CLAUDE);
+        let (_, _, diff) =
+            wenlan_core::rulesync_personal::describe_change(&change.path, &before, &written);
+        assert_eq!(change.diff, diff, "the preview is the whole change");
+        // The next round changes nothing more.
+        fixture.sync_generated(&page_rules);
+        assert_eq!(fixture.text(CLAUDE), written);
+        written
     };
     let count = |text: &str, line: &str| text.lines().filter(|l| *l == line).count();
 
@@ -4198,29 +4207,32 @@ fn ux_skill_37_using_the_shared_rules_again_writes_my_rules_once() {
         &fixture,
         "# Shared\n\nOne rule.\nClaude only.\n\n\n## My rules\n\n- Page rule.\n- Claude mine.\n",
     );
-    let (preview, written) = use_again(&fixture);
-    // The preview shows the file the apply writes: no second heading.
-    assert_eq!(
-        count(&preview, "+## My rules"),
-        count(&preview, "-## My rules"),
-        "{preview}"
-    );
+    let written = use_again(&fixture);
     assert_eq!(count(&written, "## My rules"), 1, "{written}");
     assert_eq!(count(&written, "- Page rule."), 1, "{written}");
     assert_eq!(count(&written, "- Claude mine."), 1, "{written}");
     assert_eq!(count(&written, "Claude only."), 1, "{written}");
     assert!(!written.contains("\n\n\n"), "{written:?}");
 
+    // A page rule changed since the file was kept.
     let fixture = adopted_fixture();
     keep_and_edit(
         &fixture,
-        "# Shared\n\nOne rule.\nSecond rule.\n\n# Shared\n\nClaude mine.\n\n## Mine\n\n- Mine too.\n",
+        "# Shared\n\nOne rule.\n- Page rule.\n\n## My rules\n\n- Old page rule.\n- Page rule.\n",
     );
-    let (_, written) = use_again(&fixture);
-    assert_eq!(count(&written, "# Shared"), 1, "{written}");
-    assert_eq!(count(&written, "## Mine"), 1, "{written}");
-    assert_eq!(count(&written, "Claude mine."), 1, "{written}");
+    let written = use_again(&fixture);
     assert_eq!(count(&written, "## My rules"), 1, "{written}");
+    // The person's line and the page rule Wenlan writes.
+    assert_eq!(count(&written, "- Page rule."), 2, "{written}");
+    // Kept: Wenlan cannot tell an old page rule from a line of the person's.
+    assert_eq!(count(&written, "- Old page rule."), 1, "{written}");
+
+    // No "My rules" part in the kept file: a line that reads like a page rule
+    // is the person's.
+    let fixture = adopted_fixture();
+    keep_and_edit(&fixture, "# Shared\n\nOne rule.\n- Page rule.\n");
+    let written = use_again(&fixture);
+    assert_eq!(count(&written, "- Page rule."), 2, "{written}");
 }
 
 /// The original was a link, and the person typed a line in the kept file.
