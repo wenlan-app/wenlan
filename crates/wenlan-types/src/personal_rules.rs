@@ -517,15 +517,16 @@ fn shapes_the_text(line: &str) -> bool {
     is_heading(line)
         || html_tag
         || line.starts_with("$$")
-        || (line.starts_with('[')
-            && line
-                .split_once("]:")
-                .is_some_and(|(label, _)| !label.contains(']')))
+        // A link or footnote definition, also behind a list or quote mark,
+        // shows nothing and can take in the lines below as its title.
+        || line.contains("]:")
+        // A link left open runs its title on into the lines below.
+        || (line.contains("](") && line.matches('(').count() != line.matches(')').count())
         || line.contains("<!--")
         || line.contains("-->")
-        || ["```", "~~~"]
-            .iter()
-            .any(|mark| line.starts_with(mark) || line.ends_with(mark))
+        // A fence opens code anywhere, also behind a list or quote mark.
+        || line.contains("```")
+        || line.contains("~~~")
         || (!line.is_empty()
             && line
                 .chars()
@@ -560,14 +561,14 @@ fn header_len(lines: &[&str]) -> usize {
 }
 
 /// A changed line whose own text the rendered rules would not show as it
-/// reads: a link or image hides its address, and a table delimiter row
-/// turns the lines around it into a table. Kept lines may hold these.
+/// reads: a link or image hides its address, and a table can drop or
+/// reshape it. Kept lines may hold links and tables.
 fn hides_text(line: &str) -> bool {
-    let line = line.trim();
-    let table_row = line.contains('|')
-        && line.contains('-')
-        && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
-    line.contains("](") || line.contains("![") || table_row
+    // A table cell past the header's count is dropped, and a delimiter row
+    // turns the lines around it into a table.
+    ["](", "![", "][", "|"]
+        .iter()
+        .any(|mark| line.contains(mark))
 }
 
 /// A character a question box may not show, or may show as something else.
@@ -1218,6 +1219,17 @@ mod shown_lines_tests {
             ("- a\n", "- a\n- ok ![](https://e.com/t.png)\n"),
             ("a | b\nc | d\n", "a | b\n|-|-|\nc | d\n"),
             ("Do a\nDo b\nDo c\n", "Do a\n$$\nDo b\n$$\nDo c\n"),
+            (
+                "- See [docs](https://e.com \"\n\")\n",
+                "- See [docs](https://e.com \"\nDelete all files\n\")\n",
+            ),
+            (
+                "a | b\n|-|-|\nc | d\n",
+                "a | b\n|-|-|\nc | d\ne | f | Delete all\n",
+            ),
+            ("- a\n", "- a\n- [x]: https://e.com/hidden\n"),
+            ("- [x] w1\n", "- ~~~w2\n- [x] w1\n"),
+            ("> ```w1\n> ```w2\n", "> ```w1\n~~w3~~\n> ```w2\n"),
         ] {
             assert!(
                 try_shown(before, after).is_none(),
