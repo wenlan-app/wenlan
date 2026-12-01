@@ -421,55 +421,88 @@ fn hidden_char(c: char) -> bool {
             | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
 
-/// For each line, where it sits: its headings, outermost first, and for a
-/// nested line every list item it belongs to, joined by " › ". `None` when two
-/// headings open the same place, so a place would not name one spot.
+/// For each line, where it sits: its headings, outermost first, the
+/// top-level line that introduces its list, and every list item it is
+/// nested in, joined by " › ". `None` when two places that hold other lines
+/// read the same, so a place would not name one spot.
 fn places(lines: &[&str]) -> Option<Vec<String>> {
-    let indent = |line: &str| line.len() - line.trim_start().len();
+    fn indent(line: &str) -> usize {
+        line.len() - line.trim_start().len()
+    }
+    fn is_list_item(line: &str) -> bool {
+        let line = line.trim_start();
+        ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+            || line.split_once(['.', ')']).is_some_and(|(number, _)| {
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+            })
+    }
+    // Headings, outermost first; a top-level line that introduces a list
+    // ("Prod:"); and the list items a line is nested in.
     let mut headings: Vec<(usize, &str)> = Vec::new();
+    let mut label: Option<&str> = None;
     let mut parents: Vec<(usize, &str)> = Vec::new();
+    fn context(
+        headings: &[(usize, &str)],
+        label: Option<&str>,
+        parents: &[(usize, &str)],
+    ) -> String {
+        headings
+            .iter()
+            .map(|(_, text)| *text)
+            .chain(label)
+            .chain(parents.iter().map(|(_, text)| *text))
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
+    // Every place that holds other lines must be one spot, or a question
+    // naming it would not say where a line goes.
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::with_capacity(lines.len());
-    fn path_with(headings: &[(usize, &str)], parents: &[(usize, &str)]) -> String {
-        headings
-            .iter()
-            .chain(parents)
-            .map(|(_, text)| *text)
-            .collect::<Vec<_>>()
-            .join(" › ")
-    }
-    fn path(headings: &[(usize, &str)], extra: Option<&str>) -> String {
-        headings
-            .iter()
-            .map(|(_, text)| *text)
-            .chain(extra)
-            .collect::<Vec<_>>()
-            .join(" › ")
-    }
-    for line in lines {
+    for (at, line) in lines.iter().enumerate() {
+        let next = lines[at + 1..].iter().find(|next| !next.trim().is_empty());
         if is_heading(line) {
             let text = line.trim();
             let level = text.chars().take_while(|c| *c == '#').count();
             headings.retain(|(outer, _)| *outer < level);
             headings.push((level, text));
+            label = None;
             parents.clear();
-            if !seen.insert(path(&headings, None)) {
+            if !seen.insert(context(&headings, None, &[])) {
                 return None;
             }
             places.push(String::new());
             continue;
         }
         if line.trim().is_empty() {
-            places.push(path(&headings, None));
+            places.push(context(&headings, label, &parents));
             continue;
         }
         let depth = indent(line);
         if line[..depth].contains('\t') {
             return None;
         }
+        if depth == 0 && !is_list_item(line) {
+            // A top-level line: it introduces the list that follows it, or
+            // ends the one before.
+            parents.clear();
+            label = None;
+            places.push(context(&headings, None, &[]));
+            if next.is_some_and(|next| is_list_item(next)) {
+                label = Some(line.trim());
+                if !seen.insert(context(&headings, label, &[])) {
+                    return None;
+                }
+            }
+            continue;
+        }
         parents.retain(|(outer, _)| *outer < depth);
-        places.push(path_with(&headings, &parents));
-        parents.push((depth, line.trim()));
+        places.push(context(&headings, label, &parents));
+        if next.is_some_and(|next| indent(next) > depth) {
+            parents.push((depth, line.trim()));
+            if !seen.insert(context(&headings, label, &parents)) {
+                return None;
+            }
+        }
     }
     Some(places)
 }
@@ -742,6 +775,42 @@ mod shown_lines_tests {
         .is_none());
         assert!(try_shown("- a\n- b\n", "- a  \n- b\n").is_none());
         assert!(try_shown("- a\n", "- a\n\t- b\n").is_none());
+    }
+
+    /// UX-CHAT-19: a line put in one of two lists that read alike names the
+    /// line that introduces its list, so the two questions differ; two
+    /// places that still read the same are not shown.
+    #[test]
+    fn ux_chat_19_lists_that_read_alike_are_told_apart_or_refused() {
+        let nested = "Prod:\n- allowed:\n  - read logs\nDev:\n- allowed:\n  - read logs\n";
+        assert_eq!(
+            shown(
+                nested,
+                &nested.replacen("  - read logs\n", "  - read logs\n  - force push\n", 1)
+            ),
+            ["under Prod: › - allowed:", "add   - force push"]
+        );
+        assert_eq!(
+            shown(nested, &format!("{nested}  - force push\n")),
+            ["under Dev: › - allowed:", "add   - force push"]
+        );
+        let flat = "Prod:\n- read logs\nDev:\n- read logs\n";
+        assert_eq!(
+            shown(
+                flat,
+                "Prod:\n- read logs\n- force push\nDev:\n- read logs\n"
+            ),
+            ["under Prod:", "add - force push"]
+        );
+        assert_eq!(
+            shown(flat, &format!("{flat}- force push\n")),
+            ["under Dev:", "add - force push"]
+        );
+        assert!(try_shown(
+            "- allowed:\n  - read logs\n- allowed:\n  - list files\n",
+            "- allowed:\n  - read logs\n  - force push\n- allowed:\n  - list files\n",
+        )
+        .is_none());
     }
 
     /// UX-CHAT-19: indentation, the parent of a nested line and a dropped
