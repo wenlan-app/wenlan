@@ -4676,12 +4676,19 @@ impl Setup {
                 }
             }
             // A file brought in that already held Wenlan's part keeps only
-            // its own lines; the part is written once, after them.
+            // its own lines; the part is written once, after them. It is
+            // settled against the master as the file renders it, as
+            // using the shared rules again does.
             let target = target.clone();
-            manifest
-                .master
-                .settle_written_part(&target, generated, &self.home);
-            let master = read_when_needed::pointing_to_bodies(&manifest.master, held);
+            let mut master =
+                read_when_needed::pointing_to_bodies(&manifest.master, held).into_owned();
+            if master.settle_written_part(&target, generated, &self.home) {
+                manifest
+                    .master
+                    .overlays
+                    .insert(target.clone(), master.overlays[&target].clone());
+            }
+            let master = master;
             let source = match master.rule_text(&target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {

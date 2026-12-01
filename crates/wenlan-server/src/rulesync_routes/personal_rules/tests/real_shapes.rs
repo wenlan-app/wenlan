@@ -125,6 +125,13 @@ pub(super) fn run_journey(shape: &Shape) {
     let fixture = real_shape_home(shape);
     let delivered = fixture.text(CLAUDE);
     assert_each_line_once(shape.first, shape.page_rules, &delivered, "brought in", 1);
+    let synced = fixture.sync_generated(&lines(shape.page_rules));
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert_eq!(
+        fixture.text(CLAUDE),
+        delivered,
+        "the sync after bringing in"
+    );
 
     // The person keeps Claude's own version.
     let own = (shape.keep)(&delivered);
@@ -463,4 +470,59 @@ fn real_shapes_a_linked_skill_folder_with_files_the_person_added() {
     };
     assert!(find("mine.md", "Mine.\n"), "mine.md");
     assert!(find("deep/mine.md", "Deep mine.\n"), "deep/mine.md");
+}
+
+#[test]
+fn real_shapes_an_at_line_that_loads_a_file_with_lines_of_its_own() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\n@~/notes/extra.md\nClaude only.\n",
+        files: &[("notes/extra.md", "Extra one.\nExtra two.\n")],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
+        page_rules_again: &["Page rule."],
+        first: &[
+            ("Claude only.", 1),
+            ("Extra one.", 1),
+            ("Extra two.", 1),
+            ("@~/notes/extra.md", 0),
+        ],
+        own: &[
+            ("Claude only.", 1),
+            ("Mine.", 1),
+            ("Extra one.", 1),
+            ("Extra two.", 1),
+        ],
+    });
+}
+
+#[test]
+fn real_shapes_own_sections_under_wenlans_headings_stay_with_no_card() {
+    for claude in [
+        "@~/.agents/AGENTS.md\nClaude only.\n\n## How I work\n\n- I pair on Fridays.\n",
+        "@~/.agents/AGENTS.md\nClaude only.\n\n## My rules\n\n- I pair on Fridays.\n",
+    ] {
+        let fixture = real_shape_home(&Shape {
+            claude,
+            files: &[],
+            linked_from: None,
+            page_rules: &["Page rule."],
+            keep: |delivered| delivered.to_owned(),
+            page_rules_again: &[],
+            first: &[],
+            own: &[],
+        });
+        let delivered = fixture.text(CLAUDE);
+        assert_eq!(count(&delivered, "- I pair on Fridays."), 1, "{delivered}");
+        let heading = claude.lines().find(|line| line.starts_with("## ")).unwrap();
+        assert!(count(&delivered, heading) >= 1, "{delivered}");
+        for _ in 0..2 {
+            let synced = fixture.sync_generated(&lines(&["Page rule."]));
+            assert!(
+                synced.blocked.is_empty() && synced.proposals.is_empty(),
+                "{synced:?}"
+            );
+            assert_eq!(fixture.text(CLAUDE), delivered, "a sync");
+        }
+    }
 }
