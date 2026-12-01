@@ -805,7 +805,7 @@ async fn execute(
                 setup.adopt_then_sync(
                     has_db,
                     || {
-                        let report = setup.adopt(&request)?;
+                        let report = setup.adopt(&request, &generated)?;
                         if empty_page_rules {
                             setup.mark_empty_page_rules()?;
                         }
@@ -1851,6 +1851,12 @@ struct Manifest<Content = Vec<u8>> {
     /// out of discovery when enrolling tools again.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     imported_rule_paths: BTreeSet<PathBuf>,
+    /// For each tool that keeps its own rule file, the part Wenlan had
+    /// written after the own lines when it was kept. Using the shared rules
+    /// again takes that part out of the own lines, even where the page rules
+    /// changed since.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    kept_written_parts: BTreeMap<String, String>,
     /// Every destination's original bytes, mode or exact link value. This
     /// whole map reaches disk before the first tool file changes.
     backup: BTreeMap<PathBuf, Snapshot<Content>>,
@@ -1964,6 +1970,7 @@ impl Manifest {
             key_blobs_to_remove: Vec::new(),
             key_skills_dropped: false,
             imported_rule_paths: BTreeSet::new(),
+            kept_written_parts: BTreeMap::new(),
             backup,
             authored_rules: BTreeMap::new(),
             rule_origins_tracked: true,
@@ -2418,18 +2425,27 @@ impl Setup {
         Ok(plan)
     }
 
-    fn adopt(&self, request: &AdoptRequest) -> Result<RulesSyncReport> {
+    /// `generated` are the lines the sync right after writes into each rule
+    /// file: a file brought in already holding them keeps only its own lines.
+    fn adopt(
+        &self,
+        request: &AdoptRequest,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> Result<RulesSyncReport> {
         if let Some(home) = &request.home {
             self.check_adoption_home(home)?;
         }
         let session = RenderSession::new(&self.binary);
-        self.adopt_using(
+        self.adopt_into(
+            None,
+            generated,
             &request.token,
             |target, source| self.render_rule(&session, target, source),
             |renderer, skills| self.render_skills(&session, renderer, skills),
         )
     }
 
+    #[cfg(test)]
     fn adopt_using(
         &self,
         token: &str,
@@ -2446,16 +2462,31 @@ impl Setup {
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
+        let nothing = crate::skill_grow::ToolFileLines::nothing_generated();
+        let (tool, generated) = match only_tool {
+            Some((tool, generated)) => (Some(tool), generated),
+            None => (None, &nothing),
+        };
+        self.adopt_into(tool, generated, token, render_rule, render_skills)
+    }
+
+    fn adopt_into(
+        &self,
+        only_tool: Option<&str>,
+        generated: &crate::skill_grow::ToolFileLines,
+        token: &str,
+        render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let manifest = self.adoptable_manifest()?;
-        let (only_tool, one_tool) = (only_tool.map(|(tool, _)| tool), only_tool);
         let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
         let sources = adoption_token(&adoption)?;
         self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
         // The one tool's file as previewed, generated part included. The
         // token check below refuses it if that changed since the preview.
         let mut rule_kinds = BTreeMap::new();
-        if let Some((tool, generated)) = one_tool {
+        if let Some(tool) = only_tool {
             let manifest = manifest
                 .as_ref()
                 .context("Bring in your setup before using the shared rules again in one tool.")?;
@@ -2514,7 +2545,7 @@ impl Setup {
             )
             .context("the source changed during rendering")?;
             let master = PersonalMaster::new(&adoption);
-            self.apply_adoption(&root, adoption, master, rule_kinds)?
+            self.apply_adoption(&root, adoption, master, rule_kinds, generated)?
         };
         result.kept_in_place = kept_in_place;
         if let Some(settings) = settings.filter(|_| result.blocked.is_empty()) {
@@ -2606,13 +2637,13 @@ impl Setup {
             read_when_needed::plan(&self.home_files()?, manifest, &master, None)?.refused_names();
         let mut master = read_when_needed::pointing_to_bodies(&master, &held).into_owned();
         // The kept file still holds the part Wenlan writes after the own
-        // lines; it is written once, after them.
+        // lines, as it was when kept and as it is now; it is written once,
+        // after them.
         if let Some(own) = adoption.overlays.get_mut(tool) {
-            *own = wenlan_core::rulesync_adopt::kept_own_lines(
-                &master.with_generated(tool, "", &generated, &self.home),
-                own,
-            );
             master.overlays.insert(tool.to_owned(), own.clone());
+            let written_before = manifest.kept_written_parts.get(tool).map(String::as_str);
+            master.settle_written_part(tool, &generated, written_before, &self.home);
+            own.clone_from(&master.overlays[tool]);
         }
         let source = master.rule_text(tool, &generated, &self.home)?;
         let bytes = render_rule(tool, &source)?
@@ -2629,6 +2660,51 @@ impl Setup {
         *after = bytes;
         let kind = Kind::rule(&master, tool, &generated, source, &self.home);
         Ok((path, kind))
+    }
+
+    /// A file brought in that already holds the part Wenlan writes after the
+    /// own lines (synced from another computer, or brought in again) keeps
+    /// only its own lines; the part is written once, after them. It is
+    /// settled here, against the master as the file renders it, so the
+    /// history checkpoint and the delivery record start from the same lines.
+    /// Later syncs never move the person's lines. Returns the settled master
+    /// and the view the files render from (with the read-when-needed
+    /// pointers of the setup it extends).
+    fn settle_brought_in(
+        &self,
+        root: &FileRoot,
+        existing: Option<&Manifest>,
+        mut master: PersonalMaster,
+        generated: &[String],
+        settled: &BTreeSet<&str>,
+    ) -> Result<(PersonalMaster, PersonalMaster)> {
+        let tools: Vec<String> = master
+            .overlays
+            .keys()
+            .filter(|tool| !settled.contains(tool.as_str()))
+            .cloned()
+            .collect();
+        let extended = existing.filter(|manifest| {
+            !manifest.settings_only || !manifest.personal_rule_history.is_empty()
+        });
+        let mut view = match extended {
+            Some(manifest) => {
+                let mut view = manifest.master.clone();
+                extend_personal_master(&mut view, master.clone());
+                let held = read_when_needed::plan(root, manifest, &view, None)?.refused_names();
+                read_when_needed::pointing_to_bodies(&view, &held).into_owned()
+            }
+            None => master.clone(),
+        };
+        for tool in tools {
+            view.overlays
+                .insert(tool.clone(), master.overlays[&tool].clone());
+            view.settle_written_part(&tool, generated, None, &self.home);
+            master
+                .overlays
+                .insert(tool.clone(), view.overlays[&tool].clone());
+        }
+        Ok((master, view))
     }
 
     fn stage_adoption(
@@ -2671,12 +2747,27 @@ impl Setup {
         adoption: Adoption,
         master: PersonalMaster,
         mut rule_kinds: BTreeMap<PathBuf, Kind>,
+        generated: &crate::skill_grow::ToolFileLines,
     ) -> Result<RulesSyncReport> {
         let mut operations = Vec::new();
         let rules: BTreeMap<_, _> = PERSONAL_TARGETS
             .iter()
             .map(|target| (Path::new(target.rules.destination), target.id))
             .collect();
+        let existing = self.adoptable_manifest()?;
+        let generated = existing
+            .as_ref()
+            .map(|manifest| manifest.page_rules)
+            .unwrap_or_default()
+            .legacy_rules(&master.shared, generated);
+        // A tool delivered here with its generated part is settled already.
+        let settled: BTreeSet<&str> = rules
+            .iter()
+            .filter(|(path, _)| rule_kinds.contains_key(**path))
+            .map(|(_, id)| *id)
+            .collect();
+        let (master, view) =
+            self.settle_brought_in(root, existing.as_ref(), master, &generated, &settled)?;
         let links = adoption.links;
         for (path, change) in adoption.files {
             let personal_file = adoption.personal_files.contains_key(&path);
@@ -2743,17 +2834,24 @@ impl Setup {
                 Some(_) if rule_kinds.contains_key(&path) => {
                     rule_kinds.remove(&path).expect("checked")
                 }
-                // The adoption writes the previewed bytes exactly; the sync
-                // that follows it in the same request adds the generated lines.
+                // The adoption writes the previewed bytes exactly, and the
+                // record says what they hold: the generated part (and the
+                // pointers) only when the file already holds them, else the
+                // lines alone; the sync in the same request adds the rest.
                 Some(tool) => {
-                    let previewed = crate::skill_grow::ToolFileLines::nothing_generated();
-                    Kind::rule(
-                        &master,
-                        tool,
-                        &previewed,
-                        master.rule_text(tool, &previewed, &self.home)?,
-                        &self.home,
-                    )
+                    let whole = view.rule_text(tool, &generated, &self.home)?;
+                    if text(&desired).is_ok_and(|bytes| same_rule_lines(bytes, &whole)) {
+                        Kind::rule(&view, tool, &generated, whole, &self.home)
+                    } else {
+                        let previewed = crate::skill_grow::ToolFileLines::nothing_generated();
+                        Kind::rule(
+                            &master,
+                            tool,
+                            &previewed,
+                            master.rule_text(tool, &previewed, &self.home)?,
+                            &self.home,
+                        )
+                    }
                 }
                 None if personal_file => Kind::PersonalFile,
                 None => match pointed_item {
@@ -2775,7 +2873,7 @@ impl Setup {
         operations.sort_by_key(|op| {
             std::cmp::Reverse(links.get(&op.path).map_or(0, |link| link.symlink_hops()))
         });
-        let (mut manifest, extension) = if let Some(mut manifest) = self.adoptable_manifest()? {
+        let (mut manifest, extension) = if let Some(mut manifest) = existing {
             self.recover(root, &mut manifest)?;
             for op in &operations {
                 ensure!(
@@ -2788,6 +2886,7 @@ impl Setup {
             }
             if manifest.settings_only && manifest.personal_rule_history.is_empty() {
                 manifest.master = master;
+                manifest.kept_written_parts.clear();
                 (manifest, None)
             } else {
                 (manifest, Some(master))
@@ -2795,6 +2894,11 @@ impl Setup {
         } else {
             (Manifest::new(master, BTreeMap::new()), None)
         };
+        if let Some(master) = &extension {
+            for tool in master.overlays.keys() {
+                manifest.kept_written_parts.remove(tool);
+            }
+        }
         let extending = extension.is_some();
         if !extending {
             manifest.credentials = adoption.credentials.clone();
@@ -3597,6 +3701,7 @@ impl Setup {
             manifest.extension_paths.clear();
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             manifest.master.kept_own_rule_files.clear();
+            manifest.kept_written_parts.clear();
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -4686,8 +4791,9 @@ impl Setup {
                     seen = actual;
                 }
             }
+            let target = target.clone();
             let master = read_when_needed::pointing_to_bodies(&manifest.master, held);
-            let source = match master.rule_text(target, generated, &self.home) {
+            let source = match master.rule_text(&target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {
                     manifest
@@ -4702,7 +4808,7 @@ impl Setup {
                     continue;
                 }
             };
-            let output = match render_rule(target, &source) {
+            let output = match render_rule(&target, &source) {
                 Ok(output) => output,
                 Err(error) => {
                     manifest
@@ -4762,7 +4868,7 @@ impl Setup {
                 path,
                 seen,
                 desired,
-                kind: Some(Kind::rule(&master, target, generated, source, &self.home)),
+                kind: Some(Kind::rule(&master, &target, generated, source, &self.home)),
                 allow_link: false,
             });
         }
@@ -7862,6 +7968,20 @@ fn release_kept_versions(manifest: &mut Manifest) {
         manifest.master.overrides.remove(&tool);
         manifest.master.overlays.remove(&tool);
         manifest.master.unenrolled_overlays.remove(&tool);
+        manifest.kept_written_parts.remove(&tool);
+        if let Some(part) = paths
+            .iter()
+            .find_map(|path| match &manifest.delivered[path].kind {
+                Kind::Rule {
+                    base,
+                    authored_ends: Some([_, end]),
+                    ..
+                } => base.get(*end..).map(str::to_owned),
+                _ => None,
+            })
+        {
+            manifest.kept_written_parts.insert(tool.clone(), part);
+        }
         manifest.master.kept_own_rule_files.insert(tool);
         for path in paths {
             manifest.delivered.remove(&path);
@@ -8487,13 +8607,20 @@ mod tests {
         }
 
         pub(super) fn adopt_from_plan(&self) -> RulesSyncReport {
+            self.adopt_from_plan_with(&[])
+        }
+
+        /// Bring in the setup as the route does, where `generated` are the
+        /// page rules the sync after it writes.
+        pub(super) fn adopt_from_plan_with(&self, generated: &[String]) -> RulesSyncReport {
+            let generated = crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
             let _lock = self.setup.lock().unwrap();
             let existing = self.setup.adoptable_manifest().unwrap();
             let adoption = self.setup.discover_for_adoption(existing.as_ref()).unwrap();
             let master = PersonalMaster::new(&adoption);
             let root = self.setup.home_files().unwrap();
             self.setup
-                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .apply_adoption(&root, adoption, master, BTreeMap::new(), &generated)
                 .unwrap()
         }
 
@@ -13192,7 +13319,13 @@ mod tests {
         {
             let _lock = f.setup.lock().unwrap();
             f.setup
-                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .apply_adoption(
+                    &root,
+                    adoption,
+                    master,
+                    BTreeMap::new(),
+                    &crate::skill_grow::ToolFileLines::nothing_generated(),
+                )
                 .unwrap();
         }
         for (path, bytes) in files {
@@ -16463,7 +16596,13 @@ mod tests {
                 let _lock = f.setup.lock().unwrap();
                 assert!(
                     f.setup
-                        .apply_adoption(&root, adoption, master, BTreeMap::new())
+                        .apply_adoption(
+                            &root,
+                            adoption,
+                            master,
+                            BTreeMap::new(),
+                            &crate::skill_grow::ToolFileLines::nothing_generated(),
+                        )
                         .is_err(),
                     "adopted a stale referent: {changed}, mode only: {change_mode}"
                 );
@@ -16520,7 +16659,13 @@ mod tests {
             let _lock = f.setup.lock().unwrap();
             // The last discovery before applying may have seen older spellings.
             f.setup
-                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .apply_adoption(
+                    &root,
+                    adoption,
+                    master,
+                    BTreeMap::new(),
+                    &crate::skill_grow::ToolFileLines::nothing_generated(),
+                )
                 .unwrap();
         }
         assert_eq!(
@@ -16621,12 +16766,15 @@ mod tests {
         assert!(error.to_string().contains("different tool homes"));
         let error = fixture
             .setup
-            .adopt(&AdoptRequest {
-                confirmed_plan_id: None,
-                token: String::new(),
-                home: Some(other),
-                include_keys: false,
-            })
+            .adopt(
+                &AdoptRequest {
+                    confirmed_plan_id: None,
+                    token: String::new(),
+                    home: Some(other),
+                    include_keys: false,
+                },
+                &crate::skill_grow::ToolFileLines::nothing_generated(),
+            )
             .unwrap_err();
         assert!(error.to_string().contains("different tool homes"));
         assert!(!fixture.setup.data.join("personal.lock").exists());
@@ -17073,7 +17221,13 @@ mod tests {
         let home = FileRoot::open_home(&setup.home).unwrap();
         let _lock = setup.lock().unwrap();
         setup
-            .apply_adoption(&home, adoption, master, BTreeMap::new())
+            .apply_adoption(
+                &home,
+                adoption,
+                master,
+                BTreeMap::new(),
+                &crate::skill_grow::ToolFileLines::nothing_generated(),
+            )
             .unwrap();
         panic!("the injected process exit was not reached");
     }
