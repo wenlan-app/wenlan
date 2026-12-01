@@ -175,7 +175,7 @@ impl AuthoredRules {
         }
         previous.lines = reconciled;
         let local = local.into_values().collect();
-        let lines = keep_shared_in_order(previous.lines, local)?;
+        let lines = without_orphan_blanks(keep_shared_in_order(previous.lines, local)?);
         Ok(Self {
             lines,
             original_edited: previous.original_edited,
@@ -370,6 +370,29 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         "{CREDENTIAL_FILE_REASON}"
     );
     Ok(restored)
+}
+
+/// A shared blank line is saved only for the spacing above the shared rule
+/// after it. Once that rule leaves the shared rules, its blank lines go too,
+/// so restoring writes no stray blank line.
+fn without_orphan_blanks(lines: Vec<AuthoredLine>) -> Vec<AuthoredLine> {
+    let mut before_shared_rule = false;
+    let mut kept: Vec<_> = lines
+        .into_iter()
+        .rev()
+        .filter(|line| {
+            if line.shared_rule() {
+                before_shared_rule = true;
+            } else if line.shared {
+                return before_shared_rule;
+            } else {
+                before_shared_rule = false;
+            }
+            true
+        })
+        .collect();
+    kept.reverse();
+    kept
 }
 
 fn is_blank(raw: &str) -> bool {
