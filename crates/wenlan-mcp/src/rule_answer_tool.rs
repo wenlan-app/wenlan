@@ -189,7 +189,7 @@ pub(crate) fn skill_question(skill: &AiToolWaitingSkill) -> Option<String> {
     }];
     for file in &skill.files {
         lines.push(String::new());
-        lines.push(file.path.clone());
+        lines.push(file.title());
         lines.extend(file.shown_lines()?);
     }
     (!skill.tools.is_empty() && !skill.files.is_empty()).then(|| lines.join("\n"))

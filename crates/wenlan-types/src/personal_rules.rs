@@ -510,7 +510,7 @@ fn is_heading(line: &str) -> bool {
 
 /// A line that changes how the lines around it read: a heading, a code
 /// fence, a comment, front matter or an underline or rule line.
-fn shapes_the_text(line: &str) -> bool {
+pub(crate) fn shapes_the_text(line: &str) -> bool {
     // A `#` line that is not a real heading (`#tag`, seven `#`, indented
     // into code) reads as text, not as the heading a question names.
     let marks = line.trim_start_matches(' ');
@@ -586,7 +586,7 @@ fn header_len(lines: &[&str]) -> usize {
 /// A changed line whose own text the rendered rules would not show as it
 /// reads: a link or image hides its address, and a table can drop or
 /// reshape it. Kept lines may hold links and tables.
-fn hides_text(line: &str) -> bool {
+pub(crate) fn hides_text(line: &str) -> bool {
     // A table cell past the header's count is dropped, and a delimiter row
     // turns the lines around it into a table.
     ["](", "![", "][", "|"]
@@ -600,7 +600,7 @@ fn hides_text(line: &str) -> bool {
 /// common punctuation and symbol blocks. Every control, format, combining or
 /// blank character, every space other than the plain one, and text in other
 /// scripts (which a question box may shape) is refused.
-fn hidden_char(c: char) -> bool {
+pub(crate) fn hidden_char(c: char) -> bool {
     !matches!(c as u32,
         0x0020..=0x007E
         | 0x00A1..=0x00AC | 0x00AE..=0x024F

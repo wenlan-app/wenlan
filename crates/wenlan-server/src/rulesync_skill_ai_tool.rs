@@ -208,7 +208,7 @@ fn askable(
             return Ok(None);
         };
         text += SHOWN_LAYER_WORDS
-            + path.chars().count()
+            + change.title().chars().count()
             + lines
                 .iter()
                 .map(|line| SHOWN_LINE_WORDS + line.chars().count())

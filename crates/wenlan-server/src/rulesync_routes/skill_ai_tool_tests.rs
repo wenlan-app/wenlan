@@ -12,7 +12,10 @@ use wenlan_types::rulesync_skill::{
 };
 
 const NAME: &str = "run-tests";
-const BODY: &str = "Run cargo test before you push.\n- Fix what fails first.\n";
+/// A realistic new skill: a heading, blank lines and a code block.
+const BODY: &str = "# Run tests\n\nBefore you push:\n\n```sh\ncargo test --workspace\n```\n";
+/// A skill a change can be shown in place for: no heading, blank line or fence.
+const PLAIN: &str = "Run cargo test before you push.\n- Fix what fails first.\n";
 
 /// An adopted setup whose tools take skills.
 fn skill_fixture() -> Fixture {
@@ -236,9 +239,16 @@ fn ux_chat_20_ai_tool_cannot_answer_a_script_a_long_or_unshowable_skill() {
     .is_some());
     in_wenlan_only(&long, &proposal);
 
-    let heading = skill_fixture();
-    let proposal = propose(&heading, &request("# Run tests\n\nRun cargo test.\n", &[]));
-    in_wenlan_only(&heading, &proposal);
+    let tag = skill_fixture();
+    let proposal = propose(
+        &tag,
+        &request("<details>\nRun cargo test.\n</details>\n", &[]),
+    );
+    in_wenlan_only(&tag, &proposal);
+
+    let open_fence = skill_fixture();
+    let proposal = propose(&open_fence, &request("```sh\ncargo test\n", &[]));
+    in_wenlan_only(&open_fence, &proposal);
 
     let removed = skill_fixture();
     keep_for_test(
@@ -246,12 +256,12 @@ fn ux_chat_20_ai_tool_cannot_answer_a_script_a_long_or_unshowable_skill() {
         NAME,
         SavedSkillScope::Shared,
         BTreeMap::from([
-            (PathBuf::from("SKILL.md"), skill_md(BODY).into_bytes()),
+            (PathBuf::from("SKILL.md"), skill_md(PLAIN).into_bytes()),
             (PathBuf::from("notes.md"), b"Old notes.\n".to_vec()),
         ]),
     )
     .unwrap();
-    let proposal = propose(&removed, &request("Run cargo test.\n", &[]));
+    let proposal = propose(&removed, &request(PLAIN, &[]));
     in_wenlan_only(&removed, &proposal);
 }
 
@@ -263,7 +273,7 @@ fn ux_chat_20_ai_tool_cannot_answer_a_permission_change() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = skill_fixture();
-    let first = propose(&fixture, &request(BODY, &[]));
+    let first = propose(&fixture, &request(PLAIN, &[]));
     let token = listed(&fixture)[0].token.clone();
     answer(&fixture, &first.id, &token, AiToolAnswerSource::HostPrompt).unwrap();
     let delivered: Vec<PathBuf> = super::tests::tree(&fixture.setup.home)
@@ -278,7 +288,15 @@ fn ux_chat_20_ai_tool_cannot_answer_a_permission_change() {
         )
         .unwrap();
     }
-    let second = propose(&fixture, &request("Run cargo test --all.\n", &[]));
+    let second = propose(&fixture, &request(&format!("{PLAIN}- Then push.\n"), &[]));
+    // Shown in place it could be asked; only the permission change stops it.
+    assert!(SkillTextChange {
+        path: "SKILL.md".into(),
+        before: skill_md(PLAIN),
+        after: skill_md(&format!("{PLAIN}- Then push.\n")),
+    }
+    .shown_lines()
+    .is_some());
     in_wenlan_only(&fixture, &second);
 }
 

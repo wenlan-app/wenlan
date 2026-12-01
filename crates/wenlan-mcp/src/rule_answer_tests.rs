@@ -722,7 +722,7 @@ fn waiting_skill() -> Value {
         "files": [{
             "path": "SKILL.md",
             "before": "",
-            "after": "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test before you push.\n",
+            "after": "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\n# Run tests\n\nBefore you push:\n\n```sh\ncargo test --workspace\n```\n",
         }],
     })
 }
@@ -807,7 +807,7 @@ async fn ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes
     let (reply, shown) = save_skill_answering(&daemon, Some("accept")).await;
     assert_eq!(
         shown["message"],
-        "Add the skill run-tests to Claude Code and Codex?\n\nSKILL.md\n  at the very top:\n  add: name: run-tests\n  add: description: \"Run the tests.\"\n  add: Run cargo test before you push.\nOnly you can answer this."
+        "Add the skill run-tests to Claude Code and Codex?\n\nSKILL.md (new):\n  | ---\n  | name: run-tests\n  | description: \"Run the tests.\"\n  | ---\n  | # Run tests\n  |\n  | Before you push:\n  |\n  | ```sh\n  | cargo test --workspace\n  | ```\nOnly you can answer this."
     );
     assert!(!is_error(&reply), "{reply}");
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::SKILL_SAVED));
@@ -853,6 +853,12 @@ fn ux_chat_20_a_skill_the_question_cannot_show_is_not_asked() {
     let mut script = listed();
     script.files[0].path = "run.sh".into();
     assert_eq!(skill_question(&script), None);
+    for refused in ["```sh\ncargo test\n", "<details>\nHidden.\n</details>\n"] {
+        let mut unshowable = listed();
+        unshowable.files[0].after =
+            format!("---\nname: run-tests\ndescription: \"Run the tests.\"\n---\n{refused}");
+        assert_eq!(skill_question(&unshowable), None, "{refused}");
+    }
     let mut nowhere = listed();
     nowhere.tools.clear();
     assert_eq!(skill_question(&nowhere), None);
