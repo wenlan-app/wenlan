@@ -8656,7 +8656,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Nothing changes until the person says yes: in this app's own question box, which only they can answer and which may open right after you call this, or with `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move. You cannot apply it.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Only the person applies it: yes in this app's question box, or `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,

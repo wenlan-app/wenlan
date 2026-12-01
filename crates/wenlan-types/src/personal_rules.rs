@@ -309,7 +309,8 @@ impl PersonalRulePlanChange {
     /// trailing spaces are taken out or put in, a kept line would sit
     /// somewhere else, the texts hold a fence, a comment or an underline or
     /// rule line, two places that hold other lines read the same, a line is
-    /// indented with a tab, or a line holds a control or invisible character.
+    /// indented with a tab, or a line holds a character a question box may
+    /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
         let before: Vec<&str> = self.before.lines().collect();
         let after: Vec<&str> = self.after.lines().collect();
@@ -478,19 +479,26 @@ fn shapes_the_text(line: &str) -> bool {
 }
 
 /// A character a question box may not show, or may show as something else.
-/// Only characters known to show as themselves pass: printable ASCII, letters
-/// and digits of any script, and common punctuation and symbol blocks. Every
-/// control, format, combining or blank character, and every space other
-/// than the plain one, is refused.
+/// Only characters known to show as themselves pass: printable ASCII, the
+/// letters of Latin, Greek, Cyrillic, Chinese, Japanese and Korean text, and
+/// common punctuation and symbol blocks. Every control, format, combining or
+/// blank character, every space other than the plain one, and text in other
+/// scripts (which a question box may shape) is refused.
 fn hidden_char(c: char) -> bool {
-    !(matches!(c, ' '..='~')
-        || (c.is_alphanumeric() && !matches!(c as u32, 0x3164 | 0xFFA0 | 0x115F | 0x1160))
-        || matches!(c as u32,
-            0x00A1..=0x00AC | 0x00AE..=0x00BF | 0x00D7 | 0x00F7
-            | 0x2010..=0x2027 | 0x2030..=0x205E | 0x20A0..=0x20C0
-            | 0x2100..=0x214F | 0x2190..=0x23FF | 0x2460..=0x27BF
-            | 0x3001..=0x303F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFEE
-            | 0x1F300..=0x1FAFF))
+    !matches!(c as u32,
+        0x0020..=0x007E
+        | 0x00A1..=0x00AC | 0x00AE..=0x024F
+        | 0x0370..=0x0377 | 0x037A..=0x037F | 0x0384..=0x038A | 0x038C
+        | 0x038E..=0x03A1 | 0x03A3..=0x03FF
+        | 0x0400..=0x0482 | 0x048A..=0x04FF
+        | 0x1E00..=0x1EFF
+        | 0x2010..=0x2027 | 0x2030..=0x205E | 0x20A0..=0x20C0
+        | 0x2100..=0x214F | 0x2190..=0x23FF | 0x2460..=0x27BF
+        | 0x3001..=0x3029 | 0x3030..=0x303F
+        | 0x3041..=0x3096 | 0x309B..=0x30FF | 0x3105..=0x312F
+        | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3
+        | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 | 0xFFE8..=0xFFEE
+        | 0x1F300..=0x1FAFF)
 }
 
 /// For each line, where it sits: its headings, outermost first, the
@@ -1017,6 +1025,11 @@ mod shown_lines_tests {
                 "{hidden:?}"
             );
         }
+        // Chinese, accented Latin and symbols show as themselves.
+        assert_eq!(
+            shown("- a\n", "- a\n- 回覆用繁體中文，café → ok\n"),
+            ["after - a", "add - 回覆用繁體中文，café → ok"]
+        );
         // A CRLF file still shows; a change of line endings or of the last
         // newline, which a question cannot show, does not.
         assert!(try_shown("a\nb\n", "a\nb\nc").is_none());
