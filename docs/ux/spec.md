@@ -807,6 +807,36 @@ and wait for evidence that people need them.
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）。
+- **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
+  the person (`save_skill`) and that AI tool has its own question box, the box
+  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  skill … in …?") and shows each file it adds or changes by name, then every
+  line it removes and adds, in place as UX-CHAT-19 shows a rule change
+  (SKILL.md's `name:` and `description:` lines included), with "Only you can
+  answer this." A yes saves it exactly as accepting it in Wenlan would; no, a
+  closed box or no box leaves it waiting to be answered in Wenlan, and the AI
+  tool says so. The model cannot answer it: the daemon accepts a yes only
+  from the question box, only for the skill and delivery that were shown.
+  Answered in Wenlan only: a file that is not Markdown (a script or any
+  other file), a file taken out, a permission change, a delivery with a
+  blocked path or one that would remove a tool's own version, a skill saved
+  again since it was proposed, a change too long to read whole (about 4,000
+  characters), a skill from a tool's folder or a web app, and anything
+  UX-CHAT-19 cannot show safely (a heading or blank line added, among
+  others). Tests
+  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
+  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
+  `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
+  `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
+  `ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown`,
+  `ux_chat_20_ai_tool_cannot_answer_a_script_a_long_or_unshowable_skill`,
+  `ux_chat_20_ai_tool_cannot_answer_a_permission_change`,
+  `ux_chat_20_router_lists_skills_only_on_request_and_only_to_the_local_mcp_server`,
+  `ux_chat_20_a_new_skill_md_is_shown_with_its_front_matter_lines` and
+  `ux_chat_20_what_a_skill_question_cannot_show_is_refused`.
+  原文：2026-12-01 task brief (UX-CHAT-19 follow-up: the same in-tool OK for
+  a waiting skill proposal)。
 
 ## The big map
 
