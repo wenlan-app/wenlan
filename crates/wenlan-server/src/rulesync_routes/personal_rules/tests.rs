@@ -4847,7 +4847,8 @@ fn ux_skill_37_restore_leaves_a_kept_file_as_it_is_and_completes() {
 fn ux_skill_37_keep_in_that_tool_only_never_drops_a_heading_or_spacing_edit() {
     use super::super::tests::{pullback_file, review_file, CLAUDE};
     use wenlan_types::rulesync::PullbackAction;
-    let edits: [(&str, fn(&str) -> String, &str); 2] = [
+    type Edit = (&'static str, fn(&str) -> String, &'static str);
+    let edits: [Edit; 2] = [
         (
             "a new heading",
             |text| format!("# My heading\n{text}"),
