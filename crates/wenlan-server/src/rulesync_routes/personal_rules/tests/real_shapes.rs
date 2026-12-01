@@ -1103,3 +1103,39 @@ fn real_shapes_a_shared_hand_note_deleted_later_restores_the_original() {
     assert!(restored.blocked.is_empty(), "{restored:?}");
     assert_eq!(fixture.text(CLAUDE), original);
 }
+
+/// The note shared with every tool, then moved by a plan to Claude Code's
+/// own rules: it is still the person's line in that file, so restoring keeps
+/// it with the blank line above it.
+#[test]
+fn real_shapes_a_shared_hand_note_moved_to_one_tool_keeps_its_spacing() {
+    let fixture = Fixture::new();
+    let original = keep_a_hand_note_under_a_blank_line(&fixture, PullbackAction::AllTools);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let without = master.shared.replacen(&format!("\n{HAND_NOTE}\n"), "", 1);
+    assert_ne!(without, master.shared);
+    let plan = propose(
+        &fixture,
+        vec![
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Shared,
+                text: without,
+                remove: false,
+            },
+            PersonalRuleEdit {
+                layer: PersonalRuleLayer::Tool {
+                    tool: CLAUDE_RULES.into(),
+                },
+                text: format!("{}{HAND_NOTE}\n", claude_overlay(&fixture)),
+                remove: false,
+            },
+        ],
+    );
+    apply(&fixture, &plan).expect("moving the note goes through");
+    assert_eq!(count(&fixture.text(CLAUDE), HAND_NOTE), 1);
+    assert_eq!(count(&fixture.text(CODEX), HAND_NOTE), 0);
+
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CLAUDE), format!("{original}\n{HAND_NOTE}\n"));
+}

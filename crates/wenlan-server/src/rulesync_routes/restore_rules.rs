@@ -148,6 +148,14 @@ impl AuthoredRules {
                     new_overlay == 0,
                     "A shared rule and a tool rule have an unclear origin. The rules were left unchanged."
                 );
+                // The blank lines saved directly above it were only its
+                // spacing, so they go with it.
+                while reconciled
+                    .last()
+                    .is_some_and(|above: &AuthoredLine| above.shared && is_blank(&above.text))
+                {
+                    reconciled.pop();
+                }
                 continue;
             }
             let positions: Vec<_> = source
@@ -175,7 +183,7 @@ impl AuthoredRules {
         }
         previous.lines = reconciled;
         let local = local.into_values().collect();
-        let lines = without_orphan_blanks(keep_shared_in_order(previous.lines, local)?);
+        let lines = keep_shared_in_order(previous.lines, local)?;
         Ok(Self {
             lines,
             original_edited: previous.original_edited,
@@ -370,29 +378,6 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         "{CREDENTIAL_FILE_REASON}"
     );
     Ok(restored)
-}
-
-/// A shared blank line is saved only for the spacing above the shared rule
-/// after it. Once that rule leaves the shared rules, its blank lines go too,
-/// so restoring writes no stray blank line.
-fn without_orphan_blanks(lines: Vec<AuthoredLine>) -> Vec<AuthoredLine> {
-    let mut before_shared_rule = false;
-    let mut kept: Vec<_> = lines
-        .into_iter()
-        .rev()
-        .filter(|line| {
-            if line.shared_rule() {
-                before_shared_rule = true;
-            } else if line.shared {
-                return before_shared_rule;
-            } else {
-                before_shared_rule = false;
-            }
-            true
-        })
-        .collect();
-    kept.reverse();
-    kept
 }
 
 fn is_blank(raw: &str) -> bool {
