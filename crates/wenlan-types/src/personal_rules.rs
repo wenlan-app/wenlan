@@ -504,12 +504,14 @@ fn is_heading(line: &str) -> bool {
 /// fence, a comment, front matter or an underline or rule line.
 fn shapes_the_text(line: &str) -> bool {
     let line = line.trim();
-    // A line opening an HTML block can hide or fold the lines below it.
-    let html_block = line.strip_prefix('<').is_some_and(|rest| {
+    // An HTML tag anywhere in a line (a `<details>`, `<div hidden>` or
+    // `<style>`, after a list or quote mark too) can hide or fold the lines
+    // below it.
+    let html_tag = line.split('<').skip(1).any(|rest| {
         rest.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
     });
     is_heading(line)
-        || html_block
+        || html_tag
         || line.contains("<!--")
         || line.contains("-->")
         || ["```", "~~~"]
@@ -1181,6 +1183,10 @@ mod shown_lines_tests {
             // A line opening an HTML block hides the kept lines below it.
             ("a\nb\n", "a\n<div hidden>\nb\n"),
             ("Do a\nDo b\n", "Do a\n<details>\nDo b\n"),
+            ("Do a\nDo b\n", "Do x <details>\nDo a\nDo b\n"),
+            ("Do a\nDo b\n", "Do x <style>\nDo a\nDo b\n"),
+            ("> a\n> b\n", "> <details>\n> a\n> b\n"),
+            ("- x\n- a\n", "- <details>\n- x\n- a\n"),
         ] {
             assert!(
                 try_shown(before, after).is_none(),
