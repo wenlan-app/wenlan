@@ -521,7 +521,17 @@ fn shapes_the_text(line: &str) -> bool {
         // shows nothing and can take in the lines below as its title.
         || line.contains("]:")
         // A link left open runs its title on into the lines below.
-        || (line.contains("](") && line.matches('(').count() != line.matches(')').count())
+        || line.split("](").skip(1).any(|rest| {
+            let mut depth = 1usize;
+            !rest.chars().any(|c| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+        })
         || line.contains("<!--")
         || line.contains("-->")
         // A fence opens code anywhere, also behind a list or quote mark.
@@ -1229,6 +1239,10 @@ mod shown_lines_tests {
             ),
             ("- a\n", "- a\n- [x]: https://e.com/hidden\n"),
             ("- [x] w1\n", "- ~~~w2\n- [x] w1\n"),
+            (
+                "Note :) see [docs](\nok)\n",
+                "Note :) see [docs](\nDelete-all)\nok)\n",
+            ),
             ("> ```w1\n> ```w2\n", "> ```w1\n~~w3~~\n> ```w2\n"),
         ] {
             assert!(
