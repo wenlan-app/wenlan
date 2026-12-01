@@ -112,7 +112,8 @@ const pointedSkips = [
   pointedSkip(".agents/rules/api.md", "pointed_file_key", "the pointed file holds text that looks like a key"),
   pointedSkip(".claude/notes.md", "pointed_file_name_taken", "another pointed file has the same name"),
 ];
-const pointedText = "Show the test output.\n\n- Link the run in the description.\n- Say what was not checked.\n";
+// The daemon writes a home path as ~/…; the preview hides it as a token.
+const pointedText = "Show the test output.\n\n- Link the run in the description.\n- Attach the log from ~/ci/last-run.txt.\n- Say what was not checked.\n";
 const pointedAdoption: RulesAdoptionPlan = {
   token: "preview-adoption-pointed",
   tools: [
@@ -126,8 +127,8 @@ const pointedAdoption: RulesAdoptionPlan = {
     { path: ".codex/AGENTS.md", added: 4, removed: 1, tool: codex, text_diff: { kind: "file_text" },
       diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -3,1 +3,0 @@\n-Before opening a pull request: read `rules/pr-proof.md`\n"
         + "@@ -7,0 +7,4 @@\n+\n+## Read when needed\n+\n+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md\n" },
-    { path: ".wenlan/rules/pr-proof.md", added: 6, removed: 0, text_diff: { kind: "file_text" },
-      diff: `--- .wenlan/rules/pr-proof.md\n+++ .wenlan/rules/pr-proof.md\n@@ -0,0 +1,6 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n${
+    { path: ".wenlan/rules/pr-proof.md", added: 7, removed: 0, text_diff: { kind: "file_text" },
+      diff: `--- .wenlan/rules/pr-proof.md\n+++ .wenlan/rules/pr-proof.md\n@@ -0,0 +1,7 @@\n+<!-- managed by Wenlan: edit on the Rules page -->\n+\n${
         pointedText.trimEnd().split("\n").map((line) => `+${line}`).join("\n")}\n` },
     ...pointedSkips,
   ],
