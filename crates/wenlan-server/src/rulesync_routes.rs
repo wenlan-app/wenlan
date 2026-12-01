@@ -3901,7 +3901,14 @@ impl Setup {
                 {
                     // Relinquish the directory while keeping the person's
                     // unrecorded contents in place.
-                    kept_child.insert(op.path.clone(), unplanned[0].clone());
+                    // Prefer the person's own entry over one restore keeps.
+                    let own = unplanned
+                        .iter()
+                        .find(|child| {
+                            !retained.contains(**child) || kept_child.contains_key(**child)
+                        })
+                        .unwrap_or(&unplanned[0]);
+                    kept_child.insert(op.path.clone(), (*own).clone());
                     retained.insert(op.path.clone());
                     kept_directories.insert(op.path.clone());
                     op.desired = op.seen.clone();
