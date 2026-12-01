@@ -876,7 +876,10 @@ pub(super) async fn suggest(
 ) -> Result<Json<WebSuggestResponse>, ServerError> {
     let app = web_app(&headers)?;
     let generated = match &request {
-        WebSuggestRequest::Rules { .. } => crate::skill_grow::general_tool_rules(&state).await?,
+        WebSuggestRequest::Rules { .. } => {
+            super::personal_rules::tool_lines_within(&state, super::personal_rules::LIBRARY_WAIT)
+                .await?
+        }
         WebSuggestRequest::Skill { .. } if !rulesync_personal::enabled() => {
             return Err(route_error(WebRefusal::SKILLS_OFF.into()));
         }

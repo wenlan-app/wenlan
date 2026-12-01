@@ -555,14 +555,7 @@ pub(super) async fn save_rule_in(
             })
             .await?;
             let outcome = if let Some(before) = before_rules {
-                let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
-                page_rules::apply_delta(
-                    super::ToolFileLines::read(&db, page_root).await?,
-                    headers,
-                    before,
-                    after,
-                )
-                .await?
+                page_rules::after_page_write(&db, page_root, &written.id, headers, before).await?
             } else {
                 Default::default()
             };
@@ -776,14 +769,7 @@ pub(super) async fn remove_rule_in(
         }),
         Landed::Wrote(written) => {
             let outcome = if let Some(before) = before_rules {
-                let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
-                page_rules::apply_delta(
-                    super::ToolFileLines::read(&db, page_root).await?,
-                    headers,
-                    before,
-                    after,
-                )
-                .await?
+                page_rules::after_page_write(&db, page_root, &written.id, headers, before).await?
             } else {
                 Default::default()
             };

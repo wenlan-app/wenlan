@@ -525,13 +525,19 @@ async fn space_scope(
     Ok(wenlan_core::shared_space::Scope::Space(space))
 }
 
-fn shared_status(
-    scope: &wenlan_core::shared_space::Scope,
+/// Off the async runtime: it reads the folder's `space.json`, which can take
+/// up to the folder read wait on a cloud drive.
+async fn shared_status(
+    scope: wenlan_core::shared_space::Scope,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
-    wenlan_core::shared_space::share_status_at(&settings, scope)?
-        .map(Json)
-        .ok_or_else(|| ServerError::NotFound("not shared from here".into()))
+    tokio::task::spawn_blocking(move || {
+        wenlan_core::shared_space::share_status_at(&settings, &scope)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??
+    .map(Json)
+    .ok_or_else(|| ServerError::NotFound("not shared from here".into()))
 }
 
 fn shared_leave(
@@ -579,7 +585,7 @@ pub async fn handle_shared_status(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
-    shared_status(&space_scope(&state, &name).await?)
+    shared_status(space_scope(&state, &name).await?).await
 }
 
 /// DELETE /api/spaces/{name}/shared — stops sharing the Space from here.
@@ -606,7 +612,7 @@ pub async fn handle_page_shared_sync(
 pub async fn handle_page_shared_status(
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
-    shared_status(&wenlan_core::shared_space::Scope::Page(id))
+    shared_status(wenlan_core::shared_space::Scope::Page(id)).await
 }
 
 /// DELETE /api/pages/{id}/shared — stops sharing one page from here.
@@ -631,7 +637,7 @@ pub async fn handle_library_shared_sync(
 /// GET /api/library/shared — how this Wenlan shares the library.
 pub async fn handle_library_shared_status(
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
-    shared_status(&wenlan_core::shared_space::Scope::Library)
+    shared_status(wenlan_core::shared_space::Scope::Library).await
 }
 
 /// POST /api/library/shared/main — makes one of the library's computers the
@@ -650,7 +656,7 @@ pub async fn handle_library_shared_main(
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
-    shared_status(&Scope::Library)
+    shared_status(Scope::Library).await
 }
 
 /// DELETE /api/library/shared — stops sharing the library from here; the
@@ -665,8 +671,14 @@ pub async fn handle_library_shared_leave(
 pub async fn handle_shared_list(
 ) -> Result<Json<wenlan_types::shared_space::SharedListResponse>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
+    // Off the async runtime: each share's `space.json` is read.
+    let shares = tokio::task::spawn_blocking(move || {
+        wenlan_core::shared_space::share_statuses_at(&settings)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(Json(wenlan_types::shared_space::SharedListResponse {
-        shares: wenlan_core::shared_space::share_statuses_at(&settings)?,
+        shares,
     }))
 }
 

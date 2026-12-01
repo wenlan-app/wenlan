@@ -80,7 +80,7 @@ async fn execute<T: Send + 'static>(
     .map_err(|_| ServerError::Internal("settings task failed".into()))?;
     result
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(crate::rulesync_routes::personal_rules::server_error)
 }
 
 #[derive(Serialize)]

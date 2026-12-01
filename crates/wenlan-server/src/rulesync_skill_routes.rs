@@ -261,7 +261,7 @@ pub(crate) fn propose_web_skill(
     check: impl FnOnce(WebSkillBase<'_>) -> Result<WebSkillCheck>,
 ) -> Result<String> {
     use crate::rulesync_routes::web_suggestions::WebRefusal;
-    let _lock = setup.lock()?;
+    let _lock = setup.lock_quick()?;
     if adopted.contains(name) || skill_registry::read_record(registry_root, name).is_some() {
         return Err(WebRefusal::NOT_SAVED.into());
     }
@@ -615,6 +615,11 @@ fn conflict(error: anyhow::Error) -> ServerError {
 fn failed_store(error: anyhow::Error) -> ServerError {
     if error.is::<UnsupportedRulesyncState>() {
         return ServerError::Conflict(UnsupportedRulesyncState.to_string());
+    }
+    // The rules lock is the first step, so a wait that ran out changed
+    // nothing: say so instead of calling the store unavailable.
+    if error.is::<crate::rulesync_routes::RulesBusy>() {
+        return ServerError::Conflict(wenlan_types::personal_rules::refusal::RULES_BUSY.to_owned());
     }
     tracing::warn!(%error, "[skills] personal skill store unavailable");
     ServerError::Internal("the personal skill store is unavailable".into())

@@ -601,7 +601,14 @@ impl Setup {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error).context("check for a local setup backup"),
         }
-        let _lock = self.lock()?;
+        // Every rules step begins here, so this never waits: when another
+        // step holds the rules, that step began with this same cleanup, and
+        // this one goes on to its own wait (short or long) for the rules.
+        let _lock = match self.lock_for(std::time::Duration::ZERO) {
+            Ok(lock) => lock,
+            Err(error) if error.is::<super::RulesBusy>() => return Ok(()),
+            Err(error) => return Err(error),
+        };
         let Some(manifest) = self.load_if_present()? else {
             return Ok(());
         };

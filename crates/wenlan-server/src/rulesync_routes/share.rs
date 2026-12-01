@@ -194,7 +194,7 @@ impl Setup {
         key_consent: bool,
     ) -> Result<SharingPlan> {
         self.check_adoption_home(expected_home)?;
-        let _lock = self.lock()?;
+        let _lock = self.lock_quick()?;
         let session = RenderSession::new(&self.binary);
         self.build_share_preview(keep_rule, key_consent, |renderer, skills| {
             self.render_skills(&session, renderer, skills)

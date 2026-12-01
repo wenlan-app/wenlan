@@ -3875,3 +3875,47 @@ async fn a_shared_space_reading_is_offered_no_unkept_map_points() {
         .unwrap();
     assert!(personal.contains("secret personal plan"), "{personal}");
 }
+
+/// A shared Space folder on a drive that never answers (a FIFO with no
+/// writer blocks `open` the same way) does not hold the night: the facts
+/// answer within the read bound, count the Space as shared so its writes
+/// stay personal, and asking again starts no second blocked read.
+#[cfg(unix)]
+#[test]
+fn space_facts_answer_when_a_shared_folder_never_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("shared-spaces.json");
+    let scope = Scope::Space("drive".into());
+    let folder = dir.path().join("drive");
+    shared_space::join_at(&settings, &scope, &folder, "me").unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(folder.join("space.json"))
+        .status()
+        .unwrap()
+        .success());
+
+    let bound = wenlan_core::folder_read::FOLDER_READ_WAIT + std::time::Duration::from_secs(2);
+    let started = std::time::Instant::now();
+    let facts = facts_in(dir.path(), &settings);
+    assert!(started.elapsed() < bound, "{:?}", started.elapsed());
+    assert_eq!(facts.is_shared("drive"), Some(true));
+
+    let again = std::time::Instant::now();
+    for _ in 0..10 {
+        assert_eq!(
+            facts_in(dir.path(), &settings).is_shared("drive"),
+            Some(true)
+        );
+    }
+    assert!(
+        again.elapsed() < std::time::Duration::from_millis(500),
+        "{:?}",
+        again.elapsed()
+    );
+
+    // Free the blocked reader so the test leaves no thread behind.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .open(folder.join("space.json"));
+}

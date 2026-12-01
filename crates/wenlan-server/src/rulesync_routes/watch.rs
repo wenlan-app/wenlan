@@ -56,7 +56,12 @@ impl RulesWatch {
         {
             return Self::default();
         }
-        let generated = match crate::skill_grow::general_tool_rules(state).await {
+        let generated = match super::personal_rules::tool_lines_within(
+            state,
+            super::personal_rules::LIBRARY_WAIT,
+        )
+        .await
+        {
             Ok(rules) => Some(rules),
             Err(_) => {
                 tracing::warn!("rules watch could not read approved rules; will retry");
@@ -487,6 +492,41 @@ mod tests {
         )
         .unwrap();
         assert!(proposals.iter().any(|proposal| proposal.name == "fresh"));
+    }
+
+    /// A page save whose delivery was skipped (the rules were busy, or the
+    /// renderer too slow) leaves its lines for the next watch round, which
+    /// delivers the library's lines as they are then.
+    #[test]
+    fn rulesync_watch_delivers_page_lines_a_skipped_save_left() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let line = "A rule saved on a page while the rules were busy.".to_owned();
+        assert!(!f.text(CLAUDE).contains(&line));
+        let generated = crate::skill_grow::tfl(std::slice::from_ref(&line));
+        let mut watch = RulesWatch::default();
+        watch
+            .round(
+                true,
+                &f.setup.data,
+                || Ok(f.setup.home.clone()),
+                |setup, root, manifest| {
+                    setup.watch_delivery(
+                        root,
+                        manifest,
+                        &generated,
+                        fixture_rule_renderer,
+                        fixture_skill_renderer,
+                    )
+                },
+            )
+            .unwrap();
+        for path in [CLAUDE, CODEX] {
+            assert!(
+                f.text(path).contains(&line),
+                "round did not deliver to {path}"
+            );
+        }
     }
 
     #[test]

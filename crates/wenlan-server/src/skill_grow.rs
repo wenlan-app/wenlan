@@ -3943,11 +3943,17 @@ pub async fn handle_accept_space_rules(
     }
     if moved && crate::rulesync_routes::require_local_person(&headers).is_err() {
         let snapshot = page_rules::pending_space_rules(&db, &space, &rules).await?;
+        let generated = crate::rulesync_routes::personal_rules::library_within(
+            crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
+            ToolFileLines::read(&db, page_root.as_deref()),
+        )
+        .await?;
         let plan = crate::rulesync_routes::personal_rules::page_change(
             &headers,
-            ToolFileLines::read(&db, page_root.as_deref()).await?,
+            generated,
             snapshot,
             Default::default(),
+            None,
         )
         .await?;
         return Ok(Json(SpaceRulesActionResponse {
@@ -3969,12 +3975,23 @@ pub async fn handle_accept_space_rules(
         record_library_answer(true)?;
     }
     if moved {
-        let snapshot = page_rules::snapshot(&db, page_root.as_deref(), Some(&page_id)).await?;
+        const ACCEPTED: &str = "The Space rules were accepted, but shared rules did not change";
+        let saved = |error| crate::rulesync_routes::personal_rules::after_write(error, ACCEPTED);
+        let snapshot = page_rules::snapshot(&db, page_root.as_deref(), Some(&page_id))
+            .await
+            .map_err(saved)?;
+        let generated = crate::rulesync_routes::personal_rules::library_within(
+            crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
+            ToolFileLines::read(&db, page_root.as_deref()),
+        )
+        .await
+        .map_err(saved)?;
         crate::rulesync_routes::personal_rules::page_change(
             &headers,
-            ToolFileLines::read(&db, page_root.as_deref()).await?,
+            generated,
             snapshot,
             Default::default(),
+            Some(ACCEPTED),
         )
         .await?;
     }

@@ -40,11 +40,17 @@ async fn checkout(
             wenlan_core::rulesync_personal::SYNC_OFF.into(),
         ));
     }
-    let personal = crate::skill_grow::general_tool_rules(&state).await?;
+    let personal = crate::rulesync_routes::personal_rules::tool_lines_within(
+        &state,
+        crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
+    )
+    .await?;
     tokio::task::spawn_blocking(move || Setup::system()?.checkout(&request.repo, &personal))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
+        // Kept as written: a checkout saves before its last steps, so a
+        // wait that ran out here must not read as "nothing changed".
         .map_err(|error| ServerError::Conflict(format!("{error:#}")))
 }
 

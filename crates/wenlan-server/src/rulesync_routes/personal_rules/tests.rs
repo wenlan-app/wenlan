@@ -1597,8 +1597,15 @@ fn a_full_proposal_queue_does_not_stop_the_persons_own_edit() {
             &fixture_rule_renderer,
         )
         .unwrap();
-    for _ in 0..MAX_PLANS {
-        propose(&fixture, shared_and_claude_edits(&fixture).0);
+    // Distinct proposers, so each is its own plan (the same one again is
+    // given the plan it already has).
+    for tool in 0..MAX_PLANS {
+        propose_with_origin(
+            &fixture,
+            shared_and_claude_edits(&fixture).0,
+            Some(format!("tool-{tool}")),
+            None,
+        );
     }
     let text = "Keep the person's confirmed edit.";
     let confirmed = fixture.setup.change_page_rules(
@@ -2022,7 +2029,9 @@ fn personal_plan_store_refuses_a_concurrent_write() {
     let (edits, _, _) = shared_and_claude_edits(&fixture);
     let first = propose(&fixture, edits.clone());
     let (old_plans, old_file) = load_plans(&fixture.setup).unwrap();
-    let second = propose(&fixture, edits);
+    // Another proposer, so the second is a plan of its own and not the
+    // held one returned again.
+    let second = propose_with_origin(&fixture, edits, Some("codex".into()), None);
     assert!(save_plans(&fixture.setup, &old_plans, &old_file).is_err());
     assert!(find_plan(&fixture.setup, &first.id, false).is_ok());
     assert!(find_plan(&fixture.setup, &second.id, false).is_ok());
@@ -5497,9 +5506,12 @@ fn a_confirmed_page_change_that_fails_leaves_no_plan_behind() {
             },
             &fails_at_commit,
         );
+        // What was already written ("The page was saved") is put in front
+        // by the route (see ran_out_errors_keep_what_was_already_written);
+        // here the reason itself comes back, never "nothing changed".
         let error = confirmed.unwrap_err();
         assert!(
-            format!("{error:#}").contains("shared rules did not change"),
+            !format!("{error:#}").contains("nothing changed"),
             "{error:#}"
         );
         let (plans, _) = load_plans(&fixture.setup).unwrap();
@@ -6182,4 +6194,138 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
     assert!(
         serde_json::from_slice::<Vec<OlderPlan>>(&serde_json::to_vec(&newer).unwrap()).is_err()
     );
+}
+
+/// A rules step held by another one refuses with a clear reason once the
+/// wait has passed, instead of waiting on with no answer.
+#[test]
+fn a_rules_step_refuses_when_another_one_holds_the_lock() {
+    let fixture = adopted_fixture();
+    let _held = fixture.setup.lock().unwrap();
+    let second = fixture
+        .setup
+        .data_files()
+        .unwrap()
+        .open_private_lock()
+        .unwrap();
+    let started = std::time::Instant::now();
+    // The cleanup every rules step begins with never waits for the rules,
+    // so a proposal reaches its own short wait and not a long one.
+    fixture.setup.cleanup_key_temps_on_entry().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let error = super::super::lock_within(&second, Duration::from_millis(200)).unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    match server_error(error) {
+        ServerError::Conflict(reason) => assert_eq!(reason, refusal::RULES_BUSY),
+        other => panic!("{other:?}"),
+    }
+    drop(_held);
+    super::super::lock_within(&second, Duration::from_millis(200)).unwrap();
+}
+
+/// A propose whose library read cannot start (here the state is held for
+/// writing) refuses within the wait instead of holding the call open.
+#[tokio::test]
+async fn a_propose_refuses_when_the_library_cannot_be_read_in_time() {
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    ));
+    let _busy = state.write().await;
+    let started = std::time::Instant::now();
+    let refused = tool_lines_within(&state, Duration::from_millis(200)).await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    match refused {
+        Err(ServerError::Conflict(reason)) => assert_eq!(reason, refusal::RULES_BUSY),
+        other => panic!("{other:?}"),
+    }
+    assert!(refusal::is_fixed(refusal::RULES_BUSY));
+    assert!(refusal::is_fixed(refusal::RENDER_TOO_SLOW));
+}
+
+/// A wait or render that ran out reads "nothing changed" only when nothing
+/// had been written: with a step's context in front (a saved page), the
+/// error keeps that context and never claims nothing changed. A propose
+/// or preview, which writes no rule, always gets the fixed words.
+#[test]
+fn ran_out_errors_keep_what_was_already_written() {
+    use wenlan_core::rulesync_renderer::RenderTooSlow;
+    let conflict = |error: ServerError| match error {
+        ServerError::Conflict(reason) => reason,
+        other => panic!("{other:?}"),
+    };
+
+    assert_eq!(
+        conflict(server_error(RenderTooSlow.into())),
+        refusal::RENDER_TOO_SLOW
+    );
+    assert_eq!(
+        conflict(server_error(super::super::RulesBusy.into())),
+        refusal::RULES_BUSY
+    );
+
+    for error in [
+        anyhow::Error::new(RenderTooSlow).context(PAGE_SAVED),
+        anyhow::Error::new(super::super::RulesBusy).context(PAGE_SAVED),
+    ] {
+        let reason = conflict(server_error(error));
+        assert!(reason.starts_with(PAGE_SAVED), "{reason}");
+        assert!(!reason.contains("nothing changed"), "{reason}");
+    }
+
+    let deep = anyhow::Error::new(RenderTooSlow).context("render the Claude rules");
+    assert_eq!(conflict(preview_error(deep)), refusal::RENDER_TOO_SLOW);
+
+    let reason = conflict(after_write(
+        ServerError::Conflict(refusal::RULES_BUSY.to_owned()),
+        PAGE_SAVED,
+    ));
+    assert!(reason.starts_with(PAGE_SAVED), "{reason}");
+    assert!(!reason.contains("nothing changed"), "{reason}");
+}
+
+/// A tool that asks again for the same change on the same rules (a retry
+/// after its call stopped waiting) gets the plan it already has.
+#[test]
+fn the_same_proposal_again_returns_the_held_plan() {
+    let fixture = adopted_fixture();
+    let first = propose(&fixture, shared_and_claude_edits(&fixture).0);
+    let again = propose(&fixture, shared_and_claude_edits(&fixture).0);
+    assert_eq!(first.id, again.id);
+    let other = propose_with_origin(
+        &fixture,
+        shared_and_claude_edits(&fixture).0,
+        Some("codex".into()),
+        None,
+    );
+    assert_ne!(first.id, other.id);
+    // The same changes as a restore are a different request: never the
+    // edit's plan, whose confirm would not record the restore.
+    let restore = wenlan_types::personal_rules::PersonalRuleVersion {
+        summary: wenlan_types::personal_rules::PersonalRuleVersionSummary {
+            id: "v1".into(),
+            time: None,
+            cause: "edit".into(),
+            description: None,
+            author: None,
+            proposer: None,
+            confirmer: None,
+            answered_via: None,
+            layers: Vec::new(),
+        },
+        rules: Vec::new(),
+    };
+    let restored = propose_with_origin(
+        &fixture,
+        shared_and_claude_edits(&fixture).0,
+        Some("claude-code".into()),
+        Some(restore.clone()),
+    );
+    assert_ne!(first.id, restored.id);
+    let restored_again = propose_with_origin(
+        &fixture,
+        shared_and_claude_edits(&fixture).0,
+        Some("claude-code".into()),
+        Some(restore),
+    );
+    assert_eq!(restored.id, restored_again.id);
 }

@@ -139,14 +139,50 @@ fn credential_message(reason: &str) -> Option<String> {
     ))
 }
 
+/// Longest a plan call waits for the daemon, which refuses well before this
+/// when it is busy. Past it the call says so instead of waiting on silently.
+pub(crate) const PLAN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// What a plan call says when the daemon gave no answer by [`PLAN_DEADLINE`].
+pub(crate) const PLAN_NO_ANSWER: &str =
+    "Wenlan did not answer in time. No rule changed. A plan may still appear in Wenlan to review; \
+     asking again for the same change returns that plan instead of making a second one.";
+
+/// `call`, or [`WenlanError::NoAnswer`] once [`PLAN_DEADLINE`] has passed.
+async fn within_plan_deadline<R>(
+    call: impl std::future::Future<Output = Result<R, WenlanError>>,
+) -> Result<R, WenlanError> {
+    within(PLAN_DEADLINE, call).await
+}
+
+async fn within<R>(
+    deadline: std::time::Duration,
+    call: impl std::future::Future<Output = Result<R, WenlanError>>,
+) -> Result<R, WenlanError> {
+    tokio::time::timeout(deadline, call)
+        .await
+        .unwrap_or(Err(WenlanError::NoAnswer))
+}
+
+/// [`safe_daemon_error`] for a plan call, which also says when no answer came.
+fn plan_error(error: WenlanError, fallback: &str) -> String {
+    match error {
+        WenlanError::NoAnswer => PLAN_NO_ANSWER.to_owned(),
+        error => safe_daemon_error(error, fallback),
+    }
+}
+
 fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
     match error {
         WenlanError::Api {
             reason: Some(reason),
             ..
         } => credential_message(&reason).or_else(|| {
-            // A refused change says nothing was applied; a refused read doesn't.
-            let applied = if fallback.contains("No rule change was applied") {
+            // A refused change says nothing was applied; a refused read
+            // doesn't, and neither does a reason that already says so.
+            let applied = if fallback.contains("No rule change was applied")
+                && !reason.ends_with("nothing changed.")
+            {
                 " No rule change was applied."
             } else {
                 ""
@@ -287,15 +323,16 @@ impl WenlanMcpServer {
                     None,
                 ));
             }
-            return match self
-                .client
-                .get::<Option<PersonalRulePlan>>("/api/rules/personal/merge-pages")
-                .await
+            return match within_plan_deadline(
+                self.client
+                    .get::<Option<PersonalRulePlan>>("/api/rules/personal/merge-pages"),
+            )
+            .await
             {
                 Ok(Some(plan)) => query_success(plan),
                 Ok(None) => query_success(serde_json::json!({"page_merge_pending": false})),
                 Err(error) => Ok(CallToolResult::error(vec![
-                    rmcp::model::ContentBlock::text(safe_daemon_error(
+                    rmcp::model::ContentBlock::text(plan_error(
                         error,
                         "Wenlan could not preview the move. No rules changed.",
                     )),
@@ -338,16 +375,17 @@ impl WenlanMcpServer {
             ));
         }
         let request = PersonalRuleProposeRequest { edits };
-        match self
-            .client
-            .post::<_, PersonalRulePlan>("/api/rules/personal/propose", &request)
-            .await
+        match within_plan_deadline(
+            self.client
+                .post::<_, PersonalRulePlan>("/api/rules/personal/propose", &request),
+        )
+        .await
         {
             Ok(value) => query_success(value),
             // Never echo the submitted text or arbitrary daemon errors. The
             // daemon validates proposals, including credential-shaped lines.
             Err(error) => Ok(CallToolResult::error(vec![rmcp::model::ContentBlock::text(
-                safe_daemon_error(error, "Wenlan did not return a personal-rules plan. No rule change was applied; retry after checking the daemon.")
+                plan_error(error, "Wenlan did not return a personal-rules plan. No rule change was applied; retry after checking the daemon.")
             )])),
         }
     }
@@ -413,6 +451,29 @@ mod tests {
         matchers::{body_json, header, method, path},
         Mock, MockServer, ResponseTemplate,
     };
+
+    /// A plan call the daemon never answers ends at the deadline with a
+    /// clear sentence, instead of waiting on with nothing shown.
+    #[tokio::test]
+    async fn a_plan_call_with_no_answer_ends_with_a_clear_sentence() {
+        let result = within(
+            std::time::Duration::from_millis(50),
+            std::future::pending::<Result<(), WenlanError>>(),
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(matches!(error, WenlanError::NoAnswer));
+        assert_eq!(plan_error(error, "fallback"), PLAN_NO_ANSWER);
+        let busy = WenlanError::Api {
+            status: 409,
+            reason: Some(wenlan_types::personal_rules::refusal::RULES_BUSY.to_owned()),
+        };
+        // The busy sentence already ends "nothing changed": said once.
+        assert_eq!(
+            plan_error(busy, "No rule change was applied."),
+            wenlan_types::personal_rules::refusal::RULES_BUSY
+        );
+    }
 
     /// A tool that needs review first: the AI tool is told which tool and
     /// that the person answers it, never the file path or its reason.

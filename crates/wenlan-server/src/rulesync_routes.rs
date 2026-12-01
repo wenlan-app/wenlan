@@ -207,7 +207,7 @@ async fn status(headers: HeaderMap) -> Result<Json<RulesSetupStatus>, ServerErro
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 fn setup_status(
@@ -260,7 +260,7 @@ async fn adopt_preview(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(personal_rules::preview_error)
 }
 
 /// Only a person, never an AI tool, puts the shared rules back into a tool
@@ -285,7 +285,7 @@ async fn use_shared_again_preview(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 async fn use_shared_again(
@@ -309,7 +309,7 @@ async fn use_shared_again(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 /// The lines Wenlan generates into a tool file now, and whether there is a
@@ -319,7 +319,7 @@ async fn one_tool_generated(
 ) -> Result<(crate::skill_grow::ToolFileLines, bool), ServerError> {
     let has_db = state.read().await.db.is_some();
     let generated = if has_db {
-        crate::skill_grow::general_tool_rules(state).await?
+        personal_rules::tool_lines_within(state, personal_rules::LIBRARY_WAIT).await?
     } else {
         crate::skill_grow::ToolFileLines::nothing_generated()
     };
@@ -365,7 +365,7 @@ async fn share_preview(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 fn validate_confirmed_share(request: &AdoptRequest, plan: &SharingPlan) -> Result<()> {
@@ -422,7 +422,7 @@ pub(crate) async fn shared_edits(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    .map_err(personal_rules::server_error)?;
     Ok(Json(
         waiting
             .waiting
@@ -443,11 +443,9 @@ pub(crate) fn decide_shared_edit_at(
     settings: &Path,
     request: wenlan_types::rulesync::SharedEditDecisionRequest,
 ) -> Result<wenlan_types::rulesync::SharedEditDecision, ServerError> {
-    let _lock = setup
-        .lock()
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
-    let mut answers = rulesync_shared_answers::read(&setup.data)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    let _lock = setup.lock().map_err(personal_rules::server_error)?;
+    let mut answers =
+        rulesync_shared_answers::read(&setup.data).map_err(personal_rules::server_error)?;
     if answers.answers.contains_key(&request.id) {
         return Err(ServerError::Conflict("shared edit already answered".into()));
     }
@@ -495,7 +493,7 @@ pub(crate) fn decide_shared_edit_at(
             if layer.markdown.lines().any(|line| line == bullet) {
                 answers.waiting.remove(&request.id);
                 rulesync_shared_answers::save(&setup.data, &answers)
-                    .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+                    .map_err(personal_rules::server_error)?;
                 return Err(ServerError::Conflict(
                     "This rule is already in the team rules, so nothing was sent.".into(),
                 ));
@@ -518,7 +516,7 @@ pub(crate) fn decide_shared_edit_at(
     {
         answers.waiting.remove(&request.id);
         rulesync_shared_answers::save(&setup.data, &answers)
-            .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+            .map_err(personal_rules::server_error)?;
         return Err(ServerError::Conflict(
             "This edit is no longer in the file, so nothing was sent.".into(),
         ));
@@ -574,8 +572,7 @@ pub(crate) fn decide_shared_edit_at(
             received: Vec::new(),
         },
     );
-    rulesync_shared_answers::save(&setup.data, &answers)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    rulesync_shared_answers::save(&setup.data, &answers).map_err(personal_rules::server_error)?;
     Ok(response)
 }
 
@@ -685,7 +682,7 @@ async fn decide_shared_edit(
     require_personal_rules_writer(&headers)?;
     tokio::task::spawn_blocking(move || {
         decide_shared_edit_at(
-            &Setup::system().map_err(|error| ServerError::Conflict(format!("{error:#}")))?,
+            &Setup::system().map_err(personal_rules::server_error)?,
             &wenlan_core::shared_space::settings_path(),
             request,
         )
@@ -712,7 +709,7 @@ async fn review_preview(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(personal_rules::preview_error)
 }
 
 const HOOK_REVIEW_PERSON_ONLY: &str = "Only the person can review a hook change, by running `wenlan rules review` in their own terminal.";
@@ -770,7 +767,7 @@ async fn execute(
     // which puts back files as they were, and a setup with no library on
     // this computer have none.
     let generated = if has_db && !matches!(operation, Operation::Restore(_)) {
-        crate::skill_grow::general_tool_rules(&state).await?
+        personal_rules::tool_lines_within(&state, personal_rules::LIBRARY_WAIT).await?
     } else {
         crate::skill_grow::ToolFileLines::nothing_generated()
     };
@@ -778,7 +775,7 @@ async fn execute(
         && generated.page_lines_empty()
         && has_db
         && personal_rules::page_rules_unanswered()?
-        && !crate::skill_grow::page_rules::merge_snapshot(&state)
+        && !personal_rules::merge_snapshot_within(&state)
             .await?
             .has_candidates();
     let result = tokio::task::spawn_blocking(move || {
@@ -807,7 +804,7 @@ async fn execute(
                     || {
                         let report = setup.adopt(&request, &generated)?;
                         if empty_page_rules {
-                            setup.mark_empty_page_rules()?;
+                            setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
                         }
                         Ok(report)
                     },
@@ -842,7 +839,7 @@ async fn execute(
                     },
                 )?;
                 if empty_page_rules {
-                    setup.mark_empty_page_rules()?;
+                    setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
                 }
                 Ok(report)
             }
@@ -856,10 +853,13 @@ async fn execute(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
-    result
-        .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    result.map(Json).map_err(personal_rules::server_error)
 }
+
+/// What a sync's last step says when it fails after the tool files were
+/// written.
+const TOOLS_SYNCED: &str =
+    "The tool files were updated, but Wenlan could not record that there are no page rules yet";
 
 /// What [`sync_from_pages`] did for the tool files.
 pub(crate) enum PageDelivery {
@@ -1053,7 +1053,7 @@ impl Setup {
         if self.load_if_present()?.is_none() {
             return Ok(status);
         }
-        let _lock = self.lock()?;
+        let _lock = self.lock_quick()?;
         let Some(mut manifest) = self.load_if_present()? else {
             return Ok(status);
         };
@@ -2178,6 +2178,58 @@ fn preview_path(path: &Path) -> String {
         .join("/")
 }
 
+/// How long a proposal, a preview or a status read waits for another rules
+/// step before it refuses ([`Setup::lock_quick`]). Nothing is written by
+/// those, so refusing early costs only a retry; waiting without a bound
+/// turned one stuck step into calls that never answered.
+pub(crate) const RULES_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a person's answer (apply, review, restore, sync) and a step that
+/// follows a write wait ([`Setup::lock`]). Longer than one render
+/// ([`rulesync_renderer::RENDER_DEADLINE`]), so a watch round that renders
+/// under the lock does not turn the person's answer away. An adoption takes
+/// minutes; an answer that comes meanwhile is refused, with a reason.
+pub(crate) const RULES_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Another rules step still held the lock after the wait.
+#[derive(Debug)]
+pub(crate) struct RulesBusy;
+
+impl std::fmt::Display for RulesBusy {
+    // Says only what happened: whether anything changed depends on the
+    // step, so [`personal_rules::server_error`] picks the sentence.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("another rules step was still running, so this one stopped waiting")
+    }
+}
+
+impl std::error::Error for RulesBusy {}
+
+/// Take the rules lock, or refuse with [`RulesBusy`] once `wait` has passed.
+/// Nothing has been read or written when it refuses.
+pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<()> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match FileExt::try_lock_exclusive(lock) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if wait.is_zero() {
+                    return Err(RulesBusy.into());
+                }
+                if std::time::Instant::now() >= deadline {
+                    tracing::warn!(
+                        wait_ms = wait.as_millis() as u64,
+                        "[rules] refused: another rules step still holds the lock"
+                    );
+                    return Err(RulesBusy.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 pub(crate) struct Setup {
     pub(crate) home: PathBuf,
     pub(crate) data: PathBuf,
@@ -2248,7 +2300,19 @@ impl Setup {
         Ok(FileRoot::open_home(&self.home)?)
     }
 
+    /// The rules lock for a person's answer or a step that follows a write:
+    /// waits up to [`RULES_ANSWER_WAIT`].
     pub(crate) fn lock(&self) -> Result<fs::File> {
+        self.lock_for(RULES_ANSWER_WAIT)
+    }
+
+    /// The rules lock for a proposal, a preview or a status read: waits up to
+    /// [`RULES_LOCK_WAIT`].
+    pub(crate) fn lock_quick(&self) -> Result<fs::File> {
+        self.lock_for(RULES_LOCK_WAIT)
+    }
+
+    fn lock_for(&self, wait: std::time::Duration) -> Result<fs::File> {
         if !self.data.try_exists()? {
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -2267,7 +2331,7 @@ impl Setup {
             }
         }
         let lock = self.data_files()?.open_private_lock()?;
-        FileExt::lock_exclusive(&lock)?;
+        lock_within(&lock, wait)?;
         Ok(lock)
     }
 
@@ -2297,7 +2361,7 @@ impl Setup {
 
     fn preview_adoption(&self, expected_home: &Path) -> Result<AdoptionPlan> {
         self.check_adoption_home(expected_home)?;
-        let _lock = self.lock()?;
+        let _lock = self.lock_quick()?;
         let session = RenderSession::new(&self.binary);
         self.preview_adoption_using(
             |target, source| self.render_rule(&session, target, source),
@@ -2313,7 +2377,7 @@ impl Setup {
     ) -> Result<AdoptionPlan> {
         self.check_adoption_home(expected_home)?;
         let tool = kept_tool_id(agent)?;
-        let _lock = self.lock()?;
+        let _lock = self.lock_quick()?;
         let session = RenderSession::new(&self.binary);
         self.preview_adoption_of(
             Some((tool, generated)),
