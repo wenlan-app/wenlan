@@ -489,7 +489,7 @@ async fn dream_once(
         language,
         writer,
         Some(pages_folder),
-        &SpaceFacts::here(),
+        &space_facts_off_runtime().await,
     )
     .await
     {
@@ -1603,9 +1603,19 @@ pub async fn run_old_memory_pass(
             plan.updated.push((old.id.clone(), id));
         }
     }
-    db.apply_backlog(&plan, &SpaceFacts::here())
+    db.apply_backlog(&plan, &space_facts_off_runtime().await)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Which Spaces are shared, read off the async runtime: it reads each shared
+/// folder's `space.json`, which can be slow on a cloud drive (each read gives
+/// up after a short wait, [`wenlan_core::folder_read`]). Facts that cannot be
+/// read at all are unknown, so what a night writes stays personal.
+async fn space_facts_off_runtime() -> SpaceFacts {
+    tokio::task::spawn_blocking(SpaceFacts::here)
+        .await
+        .unwrap_or_default()
 }
 
 /// One look over conversations already found: label what is new or went on,

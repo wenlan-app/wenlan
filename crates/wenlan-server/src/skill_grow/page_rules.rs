@@ -216,6 +216,7 @@ pub(super) async fn apply_delta(
     headers: &HeaderMap,
     before: PageRuleSnapshot,
     mut after: PageRuleSnapshot,
+    written: Option<&'static str>,
 ) -> Result<crate::rulesync_routes::personal_rules::PageRuleOutcome, ServerError> {
     let unchanged = |left: &PageRule, right: &PageRule| {
         left.rule_id == right.rule_id && left.text == right.text
@@ -229,7 +230,30 @@ pub(super) async fn apply_delta(
     after
         .rules
         .retain(|new| !before.rules.iter().any(|old| unchanged(old, new)));
-    crate::rulesync_routes::personal_rules::page_change(headers, generated, after, removed).await
+    crate::rulesync_routes::personal_rules::page_change(headers, generated, after, removed, written)
+        .await
+}
+
+/// Shared rules follow a rules page that was just saved: the lines it gained
+/// or lost since `before`. The page is saved by then, so every error (each
+/// read bounded) says so instead of reading as if nothing changed.
+pub(super) async fn after_page_write(
+    db: &MemoryDB,
+    root: Option<&Path>,
+    id: &str,
+    headers: &HeaderMap,
+    before: PageRuleSnapshot,
+) -> Result<crate::rulesync_routes::personal_rules::PageRuleOutcome, ServerError> {
+    use crate::rulesync_routes::personal_rules::{
+        after_write, library_within, LIBRARY_WAIT, PAGE_SAVED,
+    };
+    let after = library_within(LIBRARY_WAIT, snapshot(db, root, Some(id)))
+        .await
+        .map_err(|error| after_write(error, PAGE_SAVED))?;
+    let generated = library_within(LIBRARY_WAIT, super::ToolFileLines::read(db, root))
+        .await
+        .map_err(|error| after_write(error, PAGE_SAVED))?;
+    apply_delta(generated, headers, before, after, Some(PAGE_SAVED)).await
 }
 
 pub(crate) struct PageEdit {
@@ -286,10 +310,8 @@ impl PageEdit {
         let Some(before) = self.before else {
             return Ok(Vec::new());
         };
-        let after = snapshot(db, root, Some(id)).await?;
-        let generated = super::ToolFileLines::read(db, root).await?;
         // The tools this edit left as they are, so the editor can name them.
-        Ok(apply_delta(generated, headers, before, after)
+        Ok(after_page_write(db, root, id, headers, before)
             .await?
             .skipped_tools)
     }

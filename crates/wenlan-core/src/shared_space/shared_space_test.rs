@@ -836,3 +836,102 @@ fn spaces_shared_with_other_people_are_told_from_the_ones_only_this_person_is_in
         .unwrap()
         .is_empty());
 }
+
+/// A shared folder whose `space.json` never answers (a cloud drive that does
+/// not answer the daemon; a FIFO with no writer stands in) no longer holds
+/// the call: it answers within the bound, counts as shared as an unplugged
+/// drive does, says the folder is not reachable, and a second call starts no
+/// second read and answers at once.
+#[cfg(unix)]
+#[test]
+fn a_shared_folder_that_never_answers_counts_as_shared_within_the_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("shared-spaces.json");
+    let scope = Scope::Space("drive".into());
+    let folder = dir.path().join("drive");
+    join_at(&settings, &scope, &folder, "me").unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(folder.join("space.json"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let started = std::time::Instant::now();
+    let shared: Vec<String> = spaces_shared_with_others(&settings)
+        .unwrap()
+        .into_keys()
+        .collect();
+    assert_eq!(shared, ["drive"]);
+    let bound = crate::folder_read::FOLDER_READ_WAIT + std::time::Duration::from_secs(2);
+    assert!(started.elapsed() < bound, "{:?}", started.elapsed());
+
+    let again = std::time::Instant::now();
+    let statuses = share_statuses_at(&settings).unwrap();
+    assert!(again.elapsed() < std::time::Duration::from_millis(500));
+    assert!(statuses[0].folder_not_reachable);
+    assert_eq!(statuses[0].members.len(), 1);
+
+    // Free the blocked reader so the test leaves no thread behind.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .open(folder.join("space.json"));
+}
+
+/// A folder read once as only this person's, whose `space.json` then stops
+/// answering: saying whether it is shared uses the copy last read, but
+/// nothing that writes the file back or checks the folder gets that copy.
+/// Adding a member refuses and writes nothing, so a member another computer
+/// added meanwhile can never be lost.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_stops_answering_never_gives_its_last_copy_to_a_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("shared-spaces.json");
+    let scope = Scope::Space("mine".into());
+    let folder = dir.path().join("mine");
+    let share = join_at(&settings, &scope, &folder, "me").unwrap();
+    let me = SpaceMember {
+        id: share.member_id.clone(),
+        name: "Me".into(),
+    };
+    ensure_space_file(&folder, &scope, "mine", &me).unwrap();
+    assert!(spaces_shared_with_others(&settings).unwrap().is_empty());
+
+    let space_json = folder.join("space.json");
+    std::fs::remove_file(&space_json).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&space_json)
+        .status()
+        .unwrap()
+        .success());
+
+    // Shared or not, and who is in it: the copy last read.
+    assert!(spaces_shared_with_others(&settings).unwrap().is_empty());
+    let statuses = share_statuses_at(&settings).unwrap();
+    assert!(statuses[0].folder_not_reachable);
+
+    // A writer and a check get no copy.
+    let other = SpaceMember {
+        id: "someone-else".into(),
+        name: "Someone".into(),
+    };
+    let started = std::time::Instant::now();
+    let error = add_space_members(&folder, std::slice::from_ref(&other)).unwrap_err();
+    assert!(
+        matches!(&error, WenlanError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut),
+        "{error:?}"
+    );
+    assert!(ensure_space_file(&folder, &scope, "mine", &other).is_err());
+    assert!(folder_ready(&folder).is_err());
+    let bound = crate::folder_read::FOLDER_READ_WAIT + std::time::Duration::from_secs(2);
+    assert!(started.elapsed() < bound, "{:?}", started.elapsed());
+    use std::os::unix::fs::FileTypeExt;
+    assert!(std::fs::symlink_metadata(&space_json)
+        .unwrap()
+        .file_type()
+        .is_fifo());
+
+    // Free the blocked reader so the test leaves no thread behind.
+    let _ = std::fs::OpenOptions::new().write(true).open(&space_json);
+}

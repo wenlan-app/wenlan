@@ -629,7 +629,9 @@ pub fn team_names_by_space(path: &Path) -> Result<BTreeMap<String, Option<String
 /// team, and a Space shared by folder whose `space.json` lists a member other
 /// than this person (their own other computers share their id). A folder
 /// whose `space.json` is missing or cannot be read counts as shared: nothing
-/// says it is not. A folder only this person is in does not.
+/// says it is not. A folder only this person is in does not. When the folder
+/// does not answer in time, the copy this daemon last read stands in for a
+/// while ([`crate::folder_read::read_or_last`]).
 pub fn spaces_shared_with_others(path: &Path) -> Result<BTreeMap<String, PathBuf>, WenlanError> {
     let store = read_settings(path)?;
     let mut out = BTreeMap::new();
@@ -637,7 +639,7 @@ pub fn spaces_shared_with_others(path: &Path) -> Result<BTreeMap<String, PathBuf
         let folder = PathBuf::from(&settings.folder);
         let shared = settings.host.is_some()
             || settings.hosted
-            || match read_space_file(&folder) {
+            || match read_space_file_or_last(&folder) {
                 Ok(Some(file)) => file
                     .members
                     .iter()
@@ -1028,9 +1030,36 @@ impl SpaceFile {
 
 /// `space.json` of `folder`: `None` when the folder has none. A file this
 /// code cannot read is an error.
+///
+/// The folder may be on a cloud drive whose `open` never returns, so the read
+/// gives up after [`crate::folder_read::FOLDER_READ_WAIT`] with a `TimedOut`
+/// error ([`crate::folder_read`]): a caller treats that as it treats any file
+/// it cannot read. It is always what the folder answered, never an earlier
+/// copy, so a caller may write it back.
 pub fn read_space_file(folder: &Path) -> Result<Option<SpaceFile>, WenlanError> {
     let path = folder.join(SPACE_FILE);
-    let file = match std::fs::read(&path) {
+    parse_space_file(
+        &path,
+        crate::folder_read::read(&path, crate::folder_read::FOLDER_READ_WAIT),
+    )
+}
+
+/// [`read_space_file`], or the copy this daemon last read when the folder
+/// does not answer in time ([`crate::folder_read::read_or_last`]). Only for
+/// saying whether a Space is shared and who is in it; never written back.
+fn read_space_file_or_last(folder: &Path) -> Result<Option<SpaceFile>, WenlanError> {
+    let path = folder.join(SPACE_FILE);
+    parse_space_file(
+        &path,
+        crate::folder_read::read_or_last(&path, crate::folder_read::FOLDER_READ_WAIT),
+    )
+}
+
+fn parse_space_file(
+    path: &Path,
+    read: std::io::Result<Vec<u8>>,
+) -> Result<Option<SpaceFile>, WenlanError> {
+    let file = match read {
         Ok(bytes) => serde_json::from_slice::<SpaceFile>(&bytes).map_err(|error| {
             WenlanError::Validation(format!("{} is not a shared Space: {error}", path.display()))
         })?,
@@ -1473,9 +1502,9 @@ fn status_of(
         .progress
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let space_file = read_space_file(&folder_for(scope, &settings.folder))
-        .ok()
-        .flatten();
+    let space_folder = folder_for(scope, &settings.folder);
+    let space_file = read_space_file_or_last(&space_folder).ok().flatten();
+    let folder_not_reachable = crate::folder_read::not_reachable(&space_folder.join(SPACE_FILE));
     let library = matches!(scope, Scope::Library);
     let (devices, main_device) = match (&space_file, library) {
         (Some(file), true) => (
@@ -1534,6 +1563,7 @@ fn status_of(
             None
         },
         progress,
+        folder_not_reachable,
     }
 }
 
@@ -2046,12 +2076,17 @@ fn folder_ready(folder: &Path) -> Result<(), String> {
         std::io::ErrorKind::NotFound => format!("{} is not there", what.display()),
         _ => format!("{} cannot be read: {error}", what.display()),
     };
-    let meta = std::fs::metadata(folder).map_err(|error| not_readable(folder, error))?;
-    if !meta.is_dir() {
+    // Both bounded: a cloud drive that never answers refuses here instead of
+    // holding a thread for good. The file is what the folder answered now,
+    // never an earlier copy.
+    let is_dir = crate::folder_read::is_dir(folder, crate::folder_read::FOLDER_READ_WAIT)
+        .map_err(|error| not_readable(folder, error))?;
+    if !is_dir {
         return Err(format!("{} is not a folder", folder.display()));
     }
     let space_file = folder.join(SPACE_FILE);
-    let bytes = std::fs::read(&space_file).map_err(|error| not_readable(&space_file, error))?;
+    let bytes = crate::folder_read::read(&space_file, crate::folder_read::FOLDER_READ_WAIT)
+        .map_err(|error| not_readable(&space_file, error))?;
     let file: SpaceFile = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} cannot be read: {error}", space_file.display()))?;
     if file.format != FORMAT {

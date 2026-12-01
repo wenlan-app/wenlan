@@ -187,6 +187,13 @@ pub struct SharedSyncStatus {
     /// How far a pass that is running now has come; `None` between passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<SharedSyncProgress>,
+    /// The folder's `space.json` did not answer in time (a cloud drive that
+    /// is not reachable now). Members shown are then the ones this computer
+    /// last read there, if it read them in the last few minutes; otherwise
+    /// only this person, and the Space counts as shared until the folder
+    /// answers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_not_reachable: bool,
 }
 
 /// Pages a running pass has gone through, of all it goes through.

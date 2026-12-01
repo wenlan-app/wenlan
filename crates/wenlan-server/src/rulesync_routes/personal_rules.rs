@@ -972,7 +972,40 @@ pub(super) fn server_error(error: anyhow::Error) -> ServerError {
             credential.line
         ));
     }
+    // A bounded wait or render that ran out with nothing around it was
+    // refused before anything was written: the fixed words say so. One
+    // with context (a step that already saved a page, say) keeps that
+    // context, which tells what did and did not change.
+    if error.chain().count() == 1 {
+        if let Some(fixed) = ran_out(&error) {
+            return ServerError::Conflict(fixed.to_owned());
+        }
+    }
     ServerError::Conflict(format!("{error:#}"))
+}
+
+/// The fixed reason for a bounded wait or render that ran out anywhere in
+/// `error`, if one did.
+fn ran_out(error: &anyhow::Error) -> Option<&'static str> {
+    if error.downcast_ref::<super::RulesBusy>().is_some() {
+        Some(refusal::RULES_BUSY)
+    } else if error
+        .downcast_ref::<wenlan_core::rulesync_renderer::RenderTooSlow>()
+        .is_some()
+    {
+        Some(refusal::RENDER_TOO_SLOW)
+    } else {
+        None
+    }
+}
+
+/// [`server_error`] for a step that writes no rule (a propose, a preview):
+/// a wait or render that ran out is the fixed reason, however deep.
+pub(super) fn preview_error(error: anyhow::Error) -> ServerError {
+    match ran_out(&error) {
+        Some(fixed) => ServerError::Conflict(fixed.to_owned()),
+        None => server_error(error),
+    }
 }
 
 pub(super) async fn show(
@@ -1066,7 +1099,7 @@ pub(super) fn web_rule_plan(
     generated: &crate::skill_grow::ToolFileLines,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRulePlan> {
-    let _lock = setup.lock()?;
+    let _lock = setup.lock_quick()?;
     // The text the suggestion was checked against must still be today's.
     if shared_rules_now(setup)?.1 != base.ours_version {
         return Err(super::web_suggestions::WebRefusal::CHANGED_MEANWHILE.into());
@@ -1160,21 +1193,109 @@ pub(super) async fn propose(
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
-    let generated = crate::skill_grow::general_tool_rules(&state).await?;
+    let started = std::time::Instant::now();
+    tracing::info!(edits = request.edits.len(), "[rules] propose started");
+    let generated = match tool_lines_within(&state, LIBRARY_WAIT).await {
+        Ok(generated) => generated,
+        Err(error) => {
+            log_propose_end(started, &Err(error.to_string()));
+            return Err(error);
+        }
+    };
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "[rules] propose read the library"
+    );
+    // The end is logged in here: when the caller has stopped waiting, the
+    // step still finishes (and may still hold a plan for review).
     tokio::task::spawn_blocking(move || {
-        let setup = rendering_setup()?;
-        build_plan(
-            &setup,
-            canonical_edits(request.edits)?,
-            &generated,
-            tool,
-            None,
-        )
+        let result = rendering_setup()
+            .and_then(|setup| {
+                build_plan(
+                    &setup,
+                    canonical_edits(request.edits)?,
+                    &generated,
+                    tool,
+                    None,
+                )
+            })
+            .map_err(preview_error);
+        log_propose_end(
+            started,
+            &result
+                .as_ref()
+                .map(|plan| plan.changes.len())
+                .map_err(ToString::to_string),
+        );
+        result
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(server_error)
+}
+
+/// One line when a propose ends. A refusal's words are logged only when
+/// they are one of the fixed reasons, which carry no rule text or path.
+fn log_propose_end(started: std::time::Instant, result: &Result<usize, String>) {
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match result {
+        Ok(changes) => tracing::info!(elapsed_ms, changes, "[rules] propose finished"),
+        Err(reason) => {
+            let reason = reason
+                .strip_prefix("Conflict: ")
+                .unwrap_or(reason)
+                .to_owned();
+            let reason = if refusal::is_fixed(&reason) {
+                reason
+            } else {
+                "other".to_owned()
+            };
+            tracing::info!(elapsed_ms, reason, "[rules] propose refused");
+        }
+    }
+}
+
+/// How long a rules step waits to read the library (the rules Wenlan writes
+/// into tool files come from it) before it refuses instead of waiting on.
+pub(crate) const LIBRARY_WAIT: Duration = Duration::from_secs(30);
+
+/// One read of the library for a rules step, or [`refusal::RULES_BUSY`] once
+/// `wait` has passed, so a busy library never holds a call open. Every such
+/// read runs before the step writes anything; a step that already wrote
+/// says so in its own context around this one.
+pub(crate) async fn library_within<T>(
+    wait: Duration,
+    read: impl std::future::Future<Output = Result<T, ServerError>>,
+) -> Result<T, ServerError> {
+    match tokio::time::timeout(wait, read).await {
+        Ok(read) => read,
+        Err(_) => {
+            tracing::warn!(
+                wait_ms = wait.as_millis() as u64,
+                "[rules] refused: reading the library took too long"
+            );
+            Err(ServerError::Conflict(refusal::RULES_BUSY.to_owned()))
+        }
+    }
+}
+
+/// [`crate::skill_grow::general_tool_rules`] within `wait`.
+pub(crate) async fn tool_lines_within(
+    state: &SharedState,
+    wait: Duration,
+) -> Result<crate::skill_grow::ToolFileLines, ServerError> {
+    library_within(wait, crate::skill_grow::general_tool_rules(state)).await
+}
+
+/// [`crate::skill_grow::page_rules::merge_snapshot`] within [`LIBRARY_WAIT`].
+pub(crate) async fn merge_snapshot_within(
+    state: &SharedState,
+) -> Result<PageRuleSnapshot, ServerError> {
+    library_within(
+        LIBRARY_WAIT,
+        crate::skill_grow::page_rules::merge_snapshot(state),
+    )
+    .await
 }
 
 pub(super) async fn plan(
@@ -1220,11 +1341,14 @@ async fn apply_waiting(
         None
     };
     let merge = match &held.pages {
-        Some(PagePlan::Merge(_)) => {
-            Some(crate::skill_grow::page_rules::merge_snapshot(state).await?)
-        }
+        Some(PagePlan::Merge(_)) => Some(merge_snapshot_within(state).await?),
         Some(PagePlan::Change { snapshot, .. }) => {
-            if !crate::skill_grow::page_rules::revisions_match(state, &snapshot.revisions).await? {
+            if !library_within(
+                LIBRARY_WAIT,
+                crate::skill_grow::page_rules::revisions_match(state, &snapshot.revisions),
+            )
+            .await?
+            {
                 // This plan can never apply as shown, so it leaves too.
                 let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
                 let _ = setup.settle_plan::<()>(&plan_id, true, Err(changed.into()));
@@ -1234,7 +1358,7 @@ async fn apply_waiting(
         }
         None => None,
     };
-    let generated = crate::skill_grow::general_tool_rules(state).await?;
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
     tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
@@ -1317,14 +1441,14 @@ pub(super) async fn merge_preview(
     if !pages::merge_offered(&manifest) {
         return Ok(None);
     }
-    let snapshot = crate::skill_grow::page_rules::merge_snapshot(state).await?;
+    let snapshot = merge_snapshot_within(state).await?;
     if !snapshot.has_candidates() {
         return Ok(None);
     }
     // Bound to the same lines the apply reads before the move.
-    let generated = crate::skill_grow::general_tool_rules(state).await?;
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
     tokio::task::spawn_blocking(move || {
-        let _lock = setup.lock()?;
+        let _lock = setup.lock_quick()?;
         let page_plan = PagePlan::Merge(snapshot);
         let session = RenderSession::new(&setup.binary);
         let prepared = setup.prepare_page_plan(
@@ -1345,7 +1469,7 @@ pub(super) async fn merge_preview(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)
+    .map_err(preview_error)
 }
 
 /// The card that only takes the older "How I work" heading out of shared
@@ -1360,9 +1484,9 @@ pub(super) async fn heading_drop_preview(
     if !pages::heading_drop_offered(&manifest) {
         return Ok(None);
     }
-    let generated = crate::skill_grow::general_tool_rules(state).await?;
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
     tokio::task::spawn_blocking(move || {
-        let _lock = setup.lock()?;
+        let _lock = setup.lock_quick()?;
         let page_plan = PagePlan::heading_drop();
         let session = RenderSession::new(&setup.binary);
         let prepared = setup.prepare_page_plan(
@@ -1383,7 +1507,7 @@ pub(super) async fn heading_drop_preview(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)
+    .map_err(preview_error)
 }
 
 pub(super) async fn decline_merge_pages(
@@ -1412,7 +1536,7 @@ pub(super) async fn decline_merge_pages(
             .map_err(server_error)?;
         return Ok(Json(()));
     }
-    let snapshot = crate::skill_grow::page_rules::merge_snapshot(&state).await?;
+    let snapshot = merge_snapshot_within(&state).await?;
     tokio::task::spawn_blocking(move || {
         let setup = pages_setup()?;
         setup.decline_page_plan(&request.plan_id, &snapshot)
@@ -1591,10 +1715,33 @@ pub(crate) async fn page_change(
     generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
+    written: Option<&'static str>,
 ) -> Result<PageRuleOutcome, ServerError> {
     let proposer = Some(PAGES_PROPOSER.into());
-    change_shared_lines(headers, generated, snapshot, remove, proposer).await
+    change_shared_lines(headers, generated, snapshot, remove, proposer, written).await
 }
+
+/// `error` from a step that runs after `written` already happened (a page
+/// save, say): it keeps `written` in front, so it never reads as if nothing
+/// changed.
+pub(crate) fn after_write(error: ServerError, written: &str) -> ServerError {
+    let reason = match error {
+        ServerError::Conflict(reason) if reason == refusal::RULES_BUSY => {
+            "Wenlan was busy and stopped waiting. Try again in a minute.".to_owned()
+        }
+        ServerError::Conflict(reason) if reason == refusal::RENDER_TOO_SLOW => {
+            "preparing the tool files took too long. Try again in a minute.".to_owned()
+        }
+        ServerError::Conflict(reason) => reason,
+        other => other.to_string(),
+    };
+    ServerError::Conflict(format!("{written}: {reason}"))
+}
+
+/// What a caller of [`page_change`] already wrote when it runs after a page
+/// save: an error then says the page was saved and shared rules did not
+/// change, never that nothing changed.
+pub(crate) const PAGE_SAVED: &str = "The page was saved, but shared rules did not change";
 
 /// After the move, a confirmed preference becomes one shared line. The
 /// person's own confirm applies it at once; a tool's becomes a plan for the
@@ -1615,7 +1762,15 @@ pub(crate) async fn preference_change(
     for rule in &mut snapshot.rules {
         rule.proposer.clone_from(&proposer);
     }
-    change_shared_lines(headers, generated, snapshot, BTreeSet::new(), proposer).await
+    change_shared_lines(
+        headers,
+        generated,
+        snapshot,
+        BTreeSet::new(),
+        proposer,
+        Some("The preference was confirmed, but shared rules did not change"),
+    )
+    .await
 }
 
 async fn change_shared_lines(
@@ -1624,6 +1779,7 @@ async fn change_shared_lines(
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
     proposer: Option<String>,
+    written: Option<&'static str>,
 ) -> Result<PageRuleOutcome, ServerError> {
     require_local_reader(headers)?;
     let confirmed = require_local_person(headers).is_ok();
@@ -1645,7 +1801,10 @@ async fn change_shared_lines(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)
+    .map_err(|error| match written {
+        Some(written) => server_error(error.context(written)),
+        None => server_error(error),
+    })
 }
 
 /// One change to the page-backed shared lines, and whether the local person
@@ -1681,8 +1840,7 @@ impl Setup {
         if confirmed {
             let held = find_plan(self, &plan.id, false)?;
             let result = self.commit_rule_plan(&held, generated, None, render);
-            self.settle_plan(&plan.id, false, result)
-                .context("The page was saved, but shared rules did not change")?;
+            self.settle_plan(&plan.id, false, result)?;
             // Applied at once: the tools it left as they are still need saying.
             Ok(PageRuleOutcome {
                 plan_id: None,
@@ -1739,7 +1897,7 @@ pub(super) async fn propose_restore(
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
-    let generated = crate::skill_grow::general_tool_rules(&state).await?;
+    let generated = tool_lines_within(&state, LIBRARY_WAIT).await?;
     tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
@@ -1840,6 +1998,22 @@ fn remember_plan(
                 .is_some_and(|held| offer(held) && Some(held.is_merge()) == kind)
         });
     }
+    // A restore and an edit with the same changes stay two plans.
+    let same_restore = |held: &Option<PersonalRuleVersion>| {
+        serde_json::to_value(held).ok() == serde_json::to_value(&restore).ok()
+    };
+    // A tool that asks again for the same change on the same rules (a retry
+    // after its call gave up waiting) gets the plan it already has, not a
+    // second one to review.
+    if !confirmed && pages.is_none() {
+        if let Some(plan) = plans.values().find(|plan| {
+            plan.pages.is_none()
+                && plan.signature == prepared.signature
+                && same_restore(&plan.restore)
+        }) {
+            return Ok(plan.response.clone());
+        }
+    }
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.
     ensure!(
@@ -1884,7 +2058,7 @@ fn build_plan(
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
 ) -> Result<PersonalRulePlan> {
-    let _lock = setup.lock()?;
+    let _lock = setup.lock_quick()?;
     let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
     let session = RenderSession::new(&setup.binary);
     let prepared = setup.prepare_plan(

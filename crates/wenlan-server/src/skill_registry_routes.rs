@@ -434,7 +434,24 @@ async fn remove_in(
                     Err(error) => return Err(remove_error(error)),
                 };
                 let authored_removed = home.is_some()
-                    && rulesync_registry::remove_saved_source(&name).map_err(internal)?;
+                    && rulesync_registry::remove_saved_source(&name).map_err(|error| {
+                        if legacy_removed {
+                            ServerError::Conflict(format!(
+                                "Removed the older copy of {name}, but its saved source \
+                                 is still there: {error:#}"
+                            ))
+                        } else if error.chain().count() == 1
+                            && error
+                                .downcast_ref::<crate::rulesync_routes::RulesBusy>()
+                                .is_some()
+                        {
+                            ServerError::Conflict(
+                                wenlan_types::personal_rules::refusal::RULES_BUSY.to_owned(),
+                            )
+                        } else {
+                            internal(error)
+                        }
+                    })?;
                 if !legacy_removed && !authored_removed {
                     return Err(remove_error(RegistryError::NotFound));
                 }
