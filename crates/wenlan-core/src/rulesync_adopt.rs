@@ -3027,6 +3027,12 @@ mod tests {
             kept_own_lines(generated, own),
             "- Page rule.\n\n- Old page rule.\n"
         );
+        // Lines above the heading that read like page rules are the
+        // person's, however many match.
+        let generated = "\n## My rules\n\n- A.\n- B.\n- New.\n";
+        let own = "- A.\n- B.\n\n## My rules\n\n- Old.\n";
+        assert_eq!(kept_own_lines(generated, own), "- A.\n- B.\n\n- Old.\n");
+        let generated = "\n## My rules\n\n- Page rule.\n- New page rule.\n";
         // None of its headings: nothing is taken out.
         let own = "- Page rule.\n- Mine.\n";
         assert_eq!(kept_own_lines(generated, own), own);
