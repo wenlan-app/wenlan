@@ -864,6 +864,24 @@ impl GlobalOutput {
     }
 }
 
+/// The one sentence that says tools were left out of a rules change because
+/// each has something to review, and that the other tools get the change
+/// (UX-SKILL-39). The app, the AI tools and the CLI all say it this way.
+pub fn skipped_tools_sentence(names: &[&str]) -> Option<String> {
+    let (tools, verb, pronoun) = match names {
+        [] => return None,
+        [one] => ((*one).to_owned(), "is", "it has"),
+        [rest @ .., last] => (
+            format!("{} and {last}", rest.join(", ")),
+            "are",
+            "they have",
+        ),
+    };
+    Some(format!(
+        "{tools} {verb} not changed by this: {pronoun} something to review. Your other tools get the change."
+    ))
+}
+
 pub struct PersonalTarget {
     /// Stable key in the adoption master and delivery manifest.
     pub id: &'static str,

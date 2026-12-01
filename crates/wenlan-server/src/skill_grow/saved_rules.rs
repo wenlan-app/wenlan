@@ -10,10 +10,12 @@
 //! day; removal in one step. The rules live on an ordinary page per scope,
 //! "Rules I saved", whose id the skills ledger keeps.
 
+use std::collections::BTreeMap;
 use wenlan_core::db::revision_cards::PageCardState;
 use wenlan_core::db::skill_grow::{SavedRule, SavedRulesPage};
 use wenlan_core::post_write::{PageWrite, WriteOutcome};
 use wenlan_core::saved_rules::{self as decide, SaveScope, Saver};
+use wenlan_types::personal_rules::SkippedTool;
 use wenlan_types::{
     RemoveRuleRequest, RemoveRuleResponse, SaveRuleRequest, SaveRuleResponse, SavedRuleStatus,
     SkillLineKind,
@@ -564,8 +566,6 @@ pub(super) async fn save_rule_in(
             } else {
                 Default::default()
             };
-            let skipped =
-                crate::rulesync_routes::personal_rules::skipped_tools_note(&outcome.skipped_tools);
             let pending = outcome.plan_id;
             let reached = sync_rules_files_naming_tools(
                 &db,
@@ -576,6 +576,7 @@ pub(super) async fn save_rule_in(
                 false,
             )
             .await;
+            let skipped = skipped_note(outcome.skipped_tools, &reached).await;
             let rule_id = skill_grow::line_id(kind, &written.id, 0, &text);
             let silenced = skill_grow::page_is_not_for_ai_tools(&written.content);
             let message = if let Some(plan) = &pending {
@@ -786,8 +787,6 @@ pub(super) async fn remove_rule_in(
             } else {
                 Default::default()
             };
-            let skipped =
-                crate::rulesync_routes::personal_rules::skipped_tools_note(&outcome.skipped_tools);
             let pending = outcome.plan_id;
             let reached = sync_rules_files_naming_tools(
                 &db,
@@ -798,6 +797,7 @@ pub(super) async fn remove_rule_in(
                 true,
             )
             .await;
+            let skipped = skipped_note(outcome.skipped_tools, &reached).await;
             let sent_to = if pending.is_none() {
                 reached
             } else {
@@ -860,6 +860,57 @@ pub async fn handle_remove_rule(
     .map(Json)
 }
 
+/// The skip sentence with each tool's reason and step (UX-SKILL-39), for the
+/// tools the rules plan left out and the tools the answer names as needing
+/// review.
+async fn skipped_note(
+    skipped: Vec<SkippedTool>,
+    reached: &[wenlan_types::RuleToolReached],
+) -> Option<String> {
+    let stuck = if reached.iter().any(|tool| tool.needs_review) {
+        tokio::task::spawn_blocking(crate::rulesync_routes::stuck_tools_now)
+            .await
+            .unwrap_or_default()
+    } else {
+        BTreeMap::new()
+    };
+    crate::rulesync_routes::personal_rules::skipped_tools_message(&with_held_tools(
+        skipped, reached, stuck,
+    ))
+}
+
+/// `skipped` plus each tool `reached` names as needing review, with the
+/// reason and step its Rules page row shows (`stuck`, by tool id), or the
+/// generic one when the inspection gave none.
+fn with_held_tools(
+    mut skipped: Vec<SkippedTool>,
+    reached: &[wenlan_types::RuleToolReached],
+    mut stuck: BTreeMap<&'static str, SkippedTool>,
+) -> Vec<SkippedTool> {
+    let held: Vec<&'static str> = reached
+        .iter()
+        .filter(|tool| tool.needs_review)
+        .filter_map(|tool| {
+            wenlan_core::rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.tool.display_name() == tool.tool)
+        })
+        .map(|target| target.id)
+        .filter(|id| !skipped.iter().any(|known| known.tool == *id))
+        .collect();
+    for id in held {
+        skipped.push(stuck.remove(id).unwrap_or_else(|| SkippedTool {
+            tool: id.into(),
+            reason: format!(
+                "It has a change waiting for review. Answer it with `{}`.",
+                wenlan_types::rulesync::TO_REVIEW_COMMAND
+            ),
+            reason_code: None,
+        }));
+    }
+    skipped
+}
+
 /// What a removal says. A tool that needs review is left as it is
 /// (UX-SKILL-39), so it is still told the rule until then.
 fn removed_message(title: &str, pending: Option<&str>, skipped: Option<String>) -> String {
@@ -880,6 +931,83 @@ fn removed_message(title: &str, pending: Option<&str>, skipped: Option<String>) 
         .flatten()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod held_tools_tests {
+    use super::*;
+
+    fn reached(tool: &str, needs_review: bool) -> wenlan_types::RuleToolReached {
+        wenlan_types::RuleToolReached {
+            tool: tool.into(),
+            needs_review,
+        }
+    }
+
+    /// UX-SKILL-39: `wenlan rules add` or `remove` while Codex needs review
+    /// says the same sentence as a rules plan, then Codex's reason and step.
+    #[test]
+    fn ux_skill_39_a_saved_rule_names_a_tool_held_for_review_with_its_reason() {
+        let stuck = BTreeMap::from([(
+            "codexcli",
+            SkippedTool {
+                tool: "codexcli".into(),
+                reason: "These changes do not have a verified author. Answer it with `wenlan rules review`.".into(),
+                reason_code: None,
+            },
+        )]);
+        let tools = with_held_tools(
+            Vec::new(),
+            &[reached("Cursor", false), reached("Codex", true)],
+            stuck,
+        );
+        assert_eq!(
+            crate::rulesync_routes::personal_rules::skipped_tools_message(&tools).as_deref(),
+            Some(
+                "Codex is not changed by this: it has something to review. Your other tools \
+                 get the change. Codex: These changes do not have a verified author. Answer \
+                 it with `wenlan rules review`."
+            )
+        );
+        let message = removed_message(
+            "Rules I saved",
+            None,
+            crate::rulesync_routes::personal_rules::skipped_tools_message(&tools),
+        );
+        assert!(
+            message.contains("Codex is not changed by this") && message.contains("Answer it with"),
+            "{message}"
+        );
+    }
+
+    /// A tool the plan already listed is said once; one the inspection can't
+    /// explain gets the generic reason and step.
+    #[test]
+    fn ux_skill_39_a_held_tool_is_listed_once_with_a_step_even_unexplained() {
+        let listed = SkippedTool {
+            tool: "codexcli".into(),
+            reason: "Plan reason.".into(),
+            reason_code: None,
+        };
+        let tools = with_held_tools(
+            vec![listed.clone()],
+            &[
+                reached("Codex", true),
+                reached("Cursor", true),
+                reached("Gemini CLI", false),
+            ],
+            BTreeMap::new(),
+        );
+        assert_eq!(tools.len(), 2, "{tools:?}");
+        assert_eq!(tools[0], listed);
+        assert_eq!(tools[1].tool, "cursor");
+        assert!(tools[1]
+            .reason
+            .ends_with("Answer it with `wenlan rules review`."));
+        assert!(
+            with_held_tools(Vec::new(), &[reached("Cursor", false)], BTreeMap::new()).is_empty()
+        );
+    }
 }
 
 #[cfg(test)]

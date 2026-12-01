@@ -821,10 +821,9 @@ impl Setup {
                     skipped[0].reason
                 ),
                 [rest @ .., last] => {
-                    let reasons = names
+                    let reasons = skipped
                         .iter()
-                        .zip(&skipped)
-                        .map(|(name, skipped)| format!("{name}: {}", skipped.reason))
+                        .map(skipped_tool_reason)
                         .collect::<Vec<_>>()
                         .join(" ");
                     format!(
@@ -1550,18 +1549,39 @@ pub(crate) fn skipped_tools_note(skipped: &[SkippedTool]) -> Option<String> {
                 .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
         })
         .collect();
-    let (tools, verb, pronoun) = match names.as_slice() {
-        [] => return None,
-        [one] => ((*one).to_owned(), "is", "it has"),
-        [rest @ .., last] => (
-            format!("{} and {last}", rest.join(", ")),
-            "are",
-            "they have",
-        ),
-    };
-    Some(format!(
-        "{tools} {verb} not changed by this: {pronoun} something to review. Your other tools get the change."
-    ))
+    wenlan_core::rulesync_personal::skipped_tools_sentence(&names)
+}
+
+/// One skipped tool's reason and step, named once: a reason that opens with
+/// the tool's rule file already names it.
+pub(crate) fn skipped_tool_reason(skipped: &SkippedTool) -> String {
+    let target = personal_target(&skipped.tool);
+    let names_its_file = skipped
+        .reason
+        .split_whitespace()
+        .next()
+        .zip(target)
+        .is_some_and(|(first, target)| {
+            Path::new(first.trim_end_matches(':')) == Path::new(target.rules.destination)
+        });
+    if names_its_file {
+        skipped.reason.clone()
+    } else {
+        let name = target.map_or(skipped.tool.as_str(), |target| target.tool.display_name());
+        format!("{name}: {}", skipped.reason)
+    }
+}
+
+/// The skip sentence followed by each tool's reason and step, as a saved or
+/// removed rule's message ends (UX-SKILL-39).
+pub(crate) fn skipped_tools_message(skipped: &[SkippedTool]) -> Option<String> {
+    let note = skipped_tools_note(skipped)?;
+    Some(
+        std::iter::once(note)
+            .chain(skipped.iter().map(skipped_tool_reason))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// Called only by page actions that have already enforced their scope.

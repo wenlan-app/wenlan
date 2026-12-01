@@ -8373,6 +8373,17 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
             ("Codex".to_string(), true)
         ]
     );
+    // A tool held for review is named on a removal even when its file never
+    // took the rule: the save skipped it, and the person is told it still
+    // waits for review (UX-SKILL-39).
+    let claude_only = BTreeSet::from(["claude-code".to_string()]);
+    assert_eq!(
+        named(tools_reached(&status, &holding(&[]), &claude_only, true)),
+        [
+            ("Claude Code".to_string(), false),
+            ("Codex".to_string(), true)
+        ]
+    );
     // A rule never in any tool file (a page not for AI tools) names none.
     assert!(tools_reached(&status, &holding(&[]), &nobody, true).is_empty());
     // Still there after the removal: not named.

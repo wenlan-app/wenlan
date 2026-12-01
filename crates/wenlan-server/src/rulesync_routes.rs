@@ -7227,6 +7227,43 @@ fn credential_reason(manifest: &Manifest, path: &Path) -> String {
     }
 }
 
+/// Each tool with a rule file, as a skipped tool with the reason and step
+/// its Rules page row shows if the file needs review, keyed by the tool's id.
+/// Ask it only for tools known to need review: a file the inspection can't
+/// explain gets the generic reason (UX-SKILL-39).
+pub(crate) fn stuck_tools_now() -> BTreeMap<&'static str, wenlan_types::personal_rules::SkippedTool>
+{
+    let mut stuck = BTreeMap::new();
+    let Ok(setup) = Setup::system_read_only() else {
+        return stuck;
+    };
+    let (Ok(Some(manifest)), Ok(root)) = (setup.load(), setup.home_files()) else {
+        return stuck;
+    };
+    let reasons = stuck_rule_files(&setup.home, &setup.data, &root, &manifest).unwrap_or_default();
+    for (path, receipt) in manifest.active_deliveries() {
+        let Kind::Rule { target, .. } = &receipt.kind else {
+            continue;
+        };
+        let Some(target) = personal_target(target) else {
+            continue;
+        };
+        let (reason_code, reason) = reasons
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| (None, changed_rule_file_note(path)));
+        stuck.insert(
+            target.id,
+            wenlan_types::personal_rules::SkippedTool {
+                tool: target.id.into(),
+                reason,
+                reason_code,
+            },
+        );
+    }
+    stuck
+}
+
 /// A rule file changed since Wenlan last wrote it, with no card yet.
 fn changed_rule_file_note(path: &Path) -> String {
     format!(

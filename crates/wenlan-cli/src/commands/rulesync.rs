@@ -367,12 +367,7 @@ async fn confirm_and_apply_personal_plan(
     }
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
-    if !plan.skipped_tools.is_empty() {
-        println!("Not changed until reviewed:");
-        for skipped in &plan.skipped_tools {
-            println!("  {}", skipped_tool_line(skipped));
-        }
-    }
+    print!("{}", skipped_tools_block(&plan.skipped_tools));
     if !plan.unmanaged_tools.is_empty() {
         println!(
             "Not delivered to unmanaged tools: {}.",
@@ -605,7 +600,7 @@ fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) ->
         if shown.affected_tools.is_empty() {
             "none".into()
         } else {
-            shown.affected_tools.join(", ")
+            kept_tool_names(&shown.affected_tools)
         }
     ));
     for (index, origin) in shown.origins.iter().enumerate() {
@@ -706,7 +701,7 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             if change.affected_tools.is_empty() {
                 "none".into()
             } else {
-                change.affected_tools.join(", ")
+                kept_tool_names(&change.affected_tools)
             }
         ));
         output.push_str(&printable(&change.diff));
@@ -721,10 +716,8 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
         ));
     }
     if !plan.skipped_tools.is_empty() {
-        output.push_str("\nNot changed until reviewed:\n");
-        for skipped in &plan.skipped_tools {
-            output.push_str(&format!("  {}\n", skipped_tool_line(skipped)));
-        }
+        output.push('\n');
+        output.push_str(&skipped_tools_block(&plan.skipped_tools));
     }
     if !plan.unmanaged_tools.is_empty() {
         output.push_str(&format!(
@@ -737,6 +730,26 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             "\nKeeps its own version, not changed: {}\n",
             kept_tool_names(&plan.kept_tools)
         ));
+    }
+    output
+}
+
+/// The tools a plan leaves out: the sentence the app and AI tools say, then
+/// each tool's reason and step on its own line (UX-SKILL-39).
+fn skipped_tools_block(skipped: &[wenlan_types::personal_rules::SkippedTool]) -> String {
+    let names: Vec<&str> = skipped
+        .iter()
+        .map(|skipped| {
+            named_target(&skipped.tool)
+                .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
+        })
+        .collect();
+    let Some(sentence) = rulesync_personal::skipped_tools_sentence(&names) else {
+        return String::new();
+    };
+    let mut output = format!("{sentence}\n");
+    for skipped in skipped {
+        writeln!(output, "  {}", skipped_tool_line(skipped)).unwrap();
     }
     output
 }
@@ -3133,7 +3146,7 @@ mod tests {
         };
         let shown = personal_rule_plan(&plan);
         assert!(
-            shown.contains("Not changed until reviewed:\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
+            shown.contains("Codex is not changed by this: it has something to review. Your other tools get the change.\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
             "{shown}"
         );
         let mut card = plan.clone();
@@ -3142,7 +3155,7 @@ mod tests {
         let shown = personal_rule_plan(&card);
         assert!(
             shown.contains(
-                "Not changed until reviewed:\n  Codex: It has a change waiting for review."
+                "Your other tools get the change.\n  Codex: It has a change waiting for review."
             ),
             "{shown}"
         );
