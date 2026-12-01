@@ -3,7 +3,7 @@
 //! The yes counts only from the host's own prompt or the card's button.
 
 use serde_json::{json, Value};
-use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::plan_answer::{AI_TOOL_MARKER, ASK_TOOL_NAME, CARD_ANSWER_TOOL_NAME};
@@ -43,6 +43,7 @@ async fn daemon_with_waiting_plan() -> MockServer {
         .and(path(WAITING))
         // It asks for the skipped tools; an older daemon ignores the query.
         .and(query_param("with_skipped", "true"))
+        .and(query_param("with_changes", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body()))
         .mount(&daemon)
@@ -56,7 +57,7 @@ async fn expect_answer(daemon: &MockServer, expect: u64) {
     Mock::given(method("POST"))
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
-        .and(body_json(
+        .and(body_partial_json(
             json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
@@ -361,6 +362,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         rule_count: 1,
         tools: vec!["claude-code".into()],
         fingerprint: FINGERPRINT.into(),
+        kind: Default::default(),
+        changes: Vec::new(),
         skipped_tools: Vec::new(),
     };
     let question = copy::question(&plan, "Claude Code");
@@ -387,6 +390,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::NO_ANSWER.to_string(),
         copy::TURNED_ON.to_string(),
         copy::ONLY_THE_PERSON.to_string(),
+        copy::CHANGE_APPLIED.to_string(),
+        copy::CHANGE_LEFT_WAITING.to_string(),
     ];
     for literal in [
         "Turn on",
@@ -450,6 +455,168 @@ async fn ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card(
     assert!(ask_tool["_meta"].get("openai/widgetAccessible").is_none());
 }
 
+// ===== UX-CHAT-19: a change an AI tool proposed, asked in the host's box =====
+
+const CHANGE_ID: &str = "plan_change_41";
+
+fn proposed_plan_body() -> Value {
+    json!({
+        "id": CHANGE_ID,
+        "expires_at": 4_102_444_800_i64,
+        "proposer": "claude-code",
+        "changes": [{
+            "layer": {"kind": "shared"},
+            "before": "Keep answers short.\nOld shared rule.",
+            "after": "Keep answers short.\nNew shared rule.",
+            "diff": "-Old\n+New",
+            "affected_tools": ["claude-code", "codex"]
+        }],
+        "blocked_tools": []
+    })
+}
+
+/// A daemon holding the proposed change as a waiting change the AI tool may
+/// ask about, and the sync offer next to it.
+async fn daemon_with_proposed_change(answers: u64) -> MockServer {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/propose"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(proposed_plan_body()))
+        .mount(&daemon)
+        .await;
+    let plan = proposed_plan_body();
+    let mut waiting = waiting_body();
+    waiting.as_array_mut().unwrap().push(json!({
+        "id": CHANGE_ID,
+        "expires_at": 4_102_444_800_i64,
+        "rule_count": 1,
+        "tools": ["Claude Code", "Codex"],
+        "fingerprint": FINGERPRINT,
+        "kind": "change",
+        "changes": plan["changes"],
+    }));
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(waiting))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(ANSWER))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_json(
+            json!({"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT, "source": "host_prompt"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .expect(answers)
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+fn propose_args() -> Value {
+    json!({
+        "name": "propose_personal_rules",
+        "arguments": {"edits": [{"layer": {"kind": "shared"}, "text": "New shared rule."}]}
+    })
+}
+
+/// Propose with a client that offers the host's box, answering it with
+/// `action`. Returns the reply and what the box showed.
+async fn propose_answering(daemon: &MockServer, action: Option<&str>) -> (Value, Value) {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Value::Null;
+    let reply = client
+        .request_answering("tools/call", propose_args(), |request| {
+            assert_eq!(request["method"], "elicitation/create");
+            shown = request["params"].clone();
+            action.map(|action| json!({"action": action}))
+        })
+        .await;
+    (reply, shown)
+}
+
+fn card_waits(reply: &Value) -> bool {
+    let card: crate::updated::UpdatedCard =
+        serde_json::from_value(reply["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
+    card.items.iter().all(|item| item.waiting)
+}
+
+#[tokio::test]
+async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes() {
+    let daemon = daemon_with_proposed_change(1).await;
+    let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
+    assert_eq!(
+        shown["message"],
+        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
+    );
+    assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
+    assert!(
+        !card_waits(&reply),
+        "an applied change is not shown as waiting"
+    );
+}
+
+#[tokio::test]
+async fn ux_chat_19_declining_a_proposed_change_leaves_it_waiting() {
+    for action in ["decline", "cancel"] {
+        let daemon = daemon_with_proposed_change(0).await;
+        let (reply, _) = propose_answering(&daemon, Some(action)).await;
+        assert!(
+            text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING),
+            "{action}: {}",
+            text_of(&reply)
+        );
+        assert!(card_waits(&reply));
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan() {
+    let daemon = daemon_with_proposed_change(0).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.request("tools/call", propose_args()).await;
+    assert!(!is_error(&reply));
+    assert!(card_waits(&reply));
+    assert!(!text_of(&reply).contains("Changed."));
+}
+
+#[tokio::test]
+async fn ux_chat_19_the_card_button_never_answers_a_proposed_change() {
+    let daemon = daemon_with_proposed_change(0).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client
+        .request(
+            "tools/call",
+            json!({
+                "name": CARD_ANSWER_TOOL_NAME,
+                "arguments": {"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT},
+                "_meta": {"openai/action_name": CARD_ANSWER_TOOL_NAME},
+            }),
+        )
+        .await;
+    assert!(is_error(&reply), "{reply}");
+}
+
+#[tokio::test]
+async fn ux_chat_19_the_sync_question_never_picks_a_proposed_change() {
+    // The proposed change expires no later than the offer; the question
+    // asked must still be the sync offer's own.
+    let daemon = daemon_with_proposed_change(0).await;
+    expect_answer(&daemon, 1).await;
+    let (reply, shown) = ask_with_host_prompt(&daemon, Some("accept")).await;
+    assert_eq!(
+        shown["message"],
+        "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
+    );
+    assert!(!is_error(&reply), "{reply}");
+}
+
 /// UX-SKILL-39: the question never claims a tool the change leaves alone,
 /// and names it as not changed.
 #[test]
@@ -462,6 +629,8 @@ fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
         tools: vec!["Claude Code".into()],
         fingerprint: FINGERPRINT.into(),
         skipped_tools: vec!["Codex".into()],
+        kind: Default::default(),
+        changes: Vec::new(),
     };
     assert_eq!(
         copy::question(&plan, "Codex"),
@@ -504,5 +673,34 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
     assert_eq!(
         text_of(&reply),
         "No rule change is waiting for your answer."
+    );
+}
+
+/// UX-CHAT-19 with UX-SKILL-39: a proposed change names a tool it leaves
+/// alone as not changed.
+#[test]
+fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
+    use crate::tools::rule_answer_tool as copy;
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: CHANGE_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["Claude Code".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: vec!["Codex".into()],
+        kind: AiToolPlanKind::Change,
+        changes: vec![PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: "Keep answers short.\n".into(),
+            after: "Keep answers short.\nCite sources.\n".into(),
+            diff: String::new(),
+            affected_tools: vec!["claude-code".into()],
+        }],
+    };
+    assert_eq!(
+        copy::change_question(&plan),
+        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
+         Codex is not changed by this: it has something to review. Your other tools get the change."
     );
 }
