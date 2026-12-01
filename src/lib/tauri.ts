@@ -1698,6 +1698,8 @@ export interface TeamDraft {
   sources: TeamDraftOriginal[];
   omitted_sources: boolean;
   authorship: TeamAuthorship | null;
+  /** Whether this computer's team takes cited memories; absent means no. */
+  memories_shareable?: boolean;
 }
 
 export interface TeamPublication {

@@ -102,6 +102,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
+- **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
 
 ## Handoff between AI sessions
 
@@ -1034,6 +1035,12 @@ and wait for evidence that people need them.
   sent to the team says so quietly in its Info: "Sent to Acme · 5m ago" (or
   "Acme › Space"), with the time the team's copy was sent. A page never sent
   shows nothing. The review lists every cited memory without a hidden scroll.
+- **UX-SHARE-9** `shipped` When the computer running the team does not take
+  memories, the review offers no memory boxes. One line says how many memories
+  the page cites and that teammates see them as "private source"; Publish still
+  works. The memories the review counts are the ones the page's Info lists
+  (less any since removed); ids the page once cited but no longer links are
+  not counted.
 
 - **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
   once for the whole library: the first non-private Space with grounded

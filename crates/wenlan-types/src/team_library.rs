@@ -317,6 +317,11 @@ pub struct TeamDraft {
     pub sources: Vec<TeamDraftOriginal>,
     pub omitted_sources: bool,
     pub authorship: Option<TeamAuthorship>,
+    /// Whether this computer's team takes cited memories. When it does
+    /// not, the review offers none: every cited memory stays private and
+    /// teammates see "private source".
+    #[serde(default)]
+    pub memories_shareable: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
