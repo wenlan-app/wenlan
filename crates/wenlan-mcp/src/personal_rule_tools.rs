@@ -587,6 +587,45 @@ mod tests {
         assert!(output.contains("No rule change was applied"));
     }
 
+    /// The daemon's real refusal body, through the client's reason filter:
+    /// the AI tool learns which tool needs review, never the file.
+    #[tokio::test]
+    async fn a_needs_review_refusal_from_the_daemon_reaches_the_ai_tool() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "error": "Codex needs review first, so this change can't reach it. .codex/AGENTS.md was removed outside Wenlan. Put it back, or keep it removed for this tool. Answer it with `wenlan rules review`."
+            })))
+            .mount(&mock)
+            .await;
+        let result = server(&mock.uri(), TransportMode::Stdio)
+            .propose_personal_rules_impl(ProposePersonalRulesParams {
+                merge_pages: false,
+                rules_block: None,
+                base_version: None,
+                edits: vec![PersonalRuleEditParam {
+                    layer: PersonalRuleLayerParam::Shared,
+                    text: "A rule".into(),
+                    remove: false,
+                }],
+            })
+            .await
+            .unwrap();
+        let output = result
+            .content
+            .iter()
+            .filter_map(|content| match content {
+                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert_eq!(
+            output,
+            "Codex needs review first, so this change can't reach it. Only the person can answer it, with `wenlan rules review` or in the Wenlan app. No rule change was applied."
+        );
+    }
+
     #[tokio::test]
     async fn credential_refusal_reports_only_the_validated_layer_and_line() {
         let mock = MockServer::start().await;
