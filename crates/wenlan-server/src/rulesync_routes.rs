@@ -3854,6 +3854,7 @@ impl Setup {
             .map(|op| op.path.clone())
             .collect();
         let mut kept_directories = BTreeSet::new();
+        let mut kept_child: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
         let mut occupied = Vec::new();
         for op in &mut operations {
             if op.desired != Snapshot::Absent {
@@ -3865,7 +3866,13 @@ impl Setup {
                             .entry_identity(child)?
                             .is_some_and(|id| removing_entries.contains(&id))
                         {
-                            occupied.push((op.path.clone(), child.clone()));
+                            // Name the person's own entry, not a folder
+                            // restore keeps only because it holds one.
+                            let mut child = child.clone();
+                            while let Some(inner) = kept_child.get(&child) {
+                                child = inner.clone();
+                            }
+                            occupied.push((op.path.clone(), child));
                             break;
                         }
                     }
@@ -3894,6 +3901,7 @@ impl Setup {
                 {
                     // Relinquish the directory while keeping the person's
                     // unrecorded contents in place.
+                    kept_child.insert(op.path.clone(), unplanned[0].clone());
                     retained.insert(op.path.clone());
                     kept_directories.insert(op.path.clone());
                     op.desired = op.seen.clone();
@@ -8950,6 +8958,48 @@ mod tests {
             .is_symlink());
         assert_restored_unadopted_store(&f);
         assert_no_fixture_keys(&f.setup.data, &[], &[key]);
+    }
+
+    /// The person's file sits inside a delivered subfolder of a skill whose
+    /// original was a link. Restore names that file, not the subfolder, so
+    /// moving what it names is enough.
+    #[cfg(unix)]
+    #[test]
+    fn rulesync_restore_names_the_persons_file_inside_a_delivered_subfolder() {
+        let f = Fixture::new();
+        let source = ".agents/skills/notes";
+        let installed = ".claude/skills/notes";
+        let mine = ".claude/skills/notes/scripts/mine.txt";
+        fs::create_dir_all(f.setup.home.join(source).join("scripts")).unwrap();
+        fs::create_dir(f.setup.home.join(".claude/skills")).unwrap();
+        f.write(
+            &format!("{source}/SKILL.md"),
+            "---\nname: notes\ndescription: A fixture\n---\nRead the examples.\n",
+        );
+        f.write(&format!("{source}/scripts/a.js"), "run();\n");
+        std::os::unix::fs::symlink("../../.agents/skills/notes", f.setup.home.join(installed))
+            .unwrap();
+        f.adopt_from_plan();
+        f.write(mine, "My notes.\n");
+        let before = tree(&f.setup.home);
+
+        let report = f.setup.restore().unwrap();
+        assert!(
+            report.blocked.iter().any(|reason| reason.contains(&format!(
+                "Move {mine} out of {installed}, then run restore again."
+            ))),
+            "{report:?}"
+        );
+        assert_eq!(tree(&f.setup.home), before);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+
+        fs::rename(f.setup.home.join(mine), f.setup.home.join("mine.txt")).unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert!(fs::symlink_metadata(f.setup.home.join(installed))
+            .unwrap()
+            .is_symlink());
+        assert_restored_unadopted_store(&f);
     }
 
     #[test]
