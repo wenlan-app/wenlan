@@ -44,6 +44,10 @@ pub const FOLDER_READ_WAIT: Duration = Duration::from_secs(2);
 /// for it ([`read_or_last`]).
 pub const LAST_READ_KEEP: Duration = Duration::from_secs(10 * 60);
 
+/// How old a read that never returned may get before the next caller starts
+/// a fresh one in its place.
+const PROBE_AGAIN: Duration = Duration::from_secs(30);
+
 /// What a read returns when the folder did not answer in time.
 pub const NOT_REACHABLE: &str = "the folder did not answer in time";
 
@@ -131,17 +135,31 @@ fn answer(
     remember: bool,
     open: impl FnOnce(&Path) -> io::Result<Vec<u8>> + Send + 'static,
 ) -> io::Result<Vec<u8>> {
-    let slot = {
+    answer_with(path, wait, PROBE_AGAIN, remember, open)
+}
+
+fn answer_with(
+    path: &Path,
+    wait: Duration,
+    probe_again: Duration,
+    remember: bool,
+    open: impl FnOnce(&Path) -> io::Result<Vec<u8>> + Send + 'static,
+) -> io::Result<Vec<u8>> {
+    let (slot, shared) = {
         let mut flights = in_flight().lock().unwrap_or_else(PoisonError::into_inner);
         // Only a read already past its deadline is shared: it is stuck, and
         // its callers return at once. A read still within its deadline may
         // have begun before the file was last written, so a caller that comes
         // then starts its own and always gets what the folder holds now.
-        match flights
-            .get(path)
-            .filter(|slot| slot.started.elapsed() >= wait)
-        {
-            Some(slot) => Arc::clone(slot),
+        // One past [`PROBE_AGAIN`] is replaced by a fresh read: a single
+        // `open` that never returns must not keep the file out of reach once
+        // the folder answers again.
+        let stuck = flights.get(path).filter(|slot| {
+            let age = slot.started.elapsed();
+            age >= wait && age < probe_again
+        });
+        match stuck {
+            Some(slot) => (Arc::clone(slot), true),
             None => {
                 let slot = Arc::new(Slot {
                     started: Instant::now(),
@@ -178,11 +196,15 @@ fn answer(
                         }
                         reader.ready.notify_all();
                     })?;
-                // The oldest read stays the one a stuck file's callers share.
-                flights
-                    .entry(path.to_path_buf())
-                    .or_insert_with(|| Arc::clone(&slot));
-                slot
+                // The oldest read stays the one a stuck file's callers share,
+                // until it is old enough to be tried again.
+                let keep = flights
+                    .get(path)
+                    .is_some_and(|held| held.started.elapsed() < probe_again);
+                if !keep {
+                    flights.insert(path.to_path_buf(), Arc::clone(&slot));
+                }
+                (slot, false)
             }
         }
     };
@@ -192,14 +214,17 @@ fn answer(
         .ready
         .wait_timeout_while(done, left, |done| done.is_none())
         .unwrap_or_else(PoisonError::into_inner);
-    match done.as_ref() {
+    // A shared read began before this caller asked, so its answer is never
+    // this caller's: the next call starts a read of its own.
+    match done.as_ref().filter(|_| !shared) {
         Some(Ok(bytes)) => Ok(bytes.clone()),
         Some(Err((kind, message))) => Err(io::Error::new(*kind, message.clone())),
         None => {
-            if not_answering()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(path.to_path_buf())
+            if done.is_none()
+                && not_answering()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(path.to_path_buf())
             {
                 log::warn!(
                     "[spaces] a shared folder did not answer in {} ms; it counts as not reachable until it does",
@@ -387,6 +412,34 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        drop(_keep);
+    }
+
+    /// One read that never returns does not keep the file out of reach for
+    /// good: once it is old enough, the next caller reads afresh.
+    #[test]
+    fn a_read_stuck_for_long_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("space.json");
+        let started = Arc::new(AtomicUsize::new(0));
+        let (_keep, held) = mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        let wait = Duration::from_millis(100);
+        let error =
+            answer_with(&path, wait, PROBE_AGAIN, true, stuck(&started, &held, b"x")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // Still young: shared, no new read.
+        let error =
+            answer_with(&path, wait, PROBE_AGAIN, true, |_| Ok(b"new".to_vec())).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // Old enough: a fresh read, which answers.
+        let bytes = answer_with(&path, Duration::from_secs(5), wait, true, |_| {
+            Ok(b"new".to_vec())
+        })
+        .unwrap();
+        assert_eq!(bytes, b"new");
+        assert!(!not_reachable(&path));
+        assert_eq!(started.load(Ordering::SeqCst), 1);
         drop(_keep);
     }
 
