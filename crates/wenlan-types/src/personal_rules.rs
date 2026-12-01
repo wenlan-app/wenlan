@@ -395,7 +395,24 @@ impl PersonalRulePlanChange {
         // The question must name exactly one result: rebuilding the rules
         // from what was before and what is shown alone must give what
         // applies. Any spot the shown lines do not pin down is refused here.
-        (rebuild(&before, &shown)? == after).then_some(shown)
+        // Line endings and the last newline are not shown, so the rebuilt
+        // text keeps the old text's own and must match what applies byte for
+        // byte.
+        let ending = if self.before.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let ends_open = self.before.is_empty() || self.before.ends_with('\n');
+        let join = |lines: &[&str]| {
+            let mut text = lines.join(ending);
+            if ends_open && !lines.is_empty() {
+                text.push_str(ending);
+            }
+            text
+        };
+        (join(&before) == self.before && join(&rebuild(&before, &shown)?) == self.after)
+            .then_some(shown)
     }
 }
 
@@ -995,7 +1012,13 @@ mod shown_lines_tests {
                 "{hidden:?}"
             );
         }
-        // A CRLF file still shows.
+        // A CRLF file still shows; a change of line endings or of the last
+        // newline, which a question cannot show, does not.
+        assert!(try_shown("a\nb\n", "a\nb\nc").is_none());
+        assert!(try_shown("a\nb\n", "a\r\nb\r\nc\r\n").is_none());
+        assert!(try_shown("a\r\nb\r\n", "a\r\nb\r\nc\n").is_none());
+        assert!(try_shown("a\nb", "a\nb\nc\n").is_none());
+        assert_eq!(shown("a\nb\n", "a\nb\nc\n"), ["after b", "add c"]);
         assert_eq!(shown("- a\r\n", "- a\r\n- b\r\n"), ["after - a", "add - b"]);
     }
 }
