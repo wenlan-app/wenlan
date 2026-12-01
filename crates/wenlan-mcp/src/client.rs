@@ -707,6 +707,11 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if wenlan_types::personal_rules::refusal::is_fixed(&reason) {
         return Some(reason);
     }
+    // A "needs review first" refusal keeps only its opening: tool names and
+    // fixed words. The file and reason after it stay behind.
+    if let Some(opening) = wenlan_types::personal_rules::refusal::needs_review_first(&reason) {
+        return Some(opening.to_owned());
+    }
     let code = reason
         .split_once(':')
         .map_or(reason.as_str(), |(code, _)| code);
