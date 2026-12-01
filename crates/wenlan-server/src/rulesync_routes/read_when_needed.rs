@@ -383,3 +383,7 @@ pub(super) fn edit_card(
         share_plans: BTreeMap::new(),
     }))
 }
+
+#[cfg(test)]
+#[path = "read_when_needed_import_tests.rs"]
+mod import_tests;

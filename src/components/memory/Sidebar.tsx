@@ -22,6 +22,7 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
+import { shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "./team/joinedLibrary";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -115,6 +116,10 @@ export default function Sidebar({
   const storeRules = storeRuleCount(useRulesOverview(!teamMember).data);
   const counts = sectionCounts(sections);
   if (counts.rules !== undefined) counts.rules += storeRules;
+  // A joined team's pages live on its server; Docs lists them, so count them.
+  const joinedSide = useShownJoinedSide();
+  const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
+  if (counts.docs !== undefined) counts.docs += shownJoinedTeamPages(joinedLibrary.data, joinedSide).length;
   // Skills the person took in or installed live in the skill store, not pages.
   // A held skill that also has a Skills page counts once.
   const exampleWiki = useExampleWikiActive();

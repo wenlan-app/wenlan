@@ -18,6 +18,7 @@ import {
   type Page,
 } from "../../../lib/tauri";
 import { PagesOverview } from "./PagesOverview";
+import { teamJoinedLibrary } from "../../../lib/tauri";
 import { ScopeProvider, type ScopeState } from "../team/scope";
 import { setStartIntent, takeStartIntent } from "../../onboarding/startIntent";
 import { setDaemonStartupPhase } from "../../../lib/daemonStartup";
@@ -38,6 +39,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   listThings: vi.fn().mockResolvedValue([]),
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
   setUiLanguage: vi.fn().mockResolvedValue(undefined),
+  teamJoinedLibrary: vi.fn().mockResolvedValue({ teams: [] }),
 }));
 
 function page(overrides: Partial<Page> = {}): Page {
@@ -409,6 +411,21 @@ describe("PagesOverview reading workspace", () => {
       renderOverview({ scope });
       expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
       expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
+    });
+
+    it("UX-TEAM-MEMBER-6 lists a joined team's pages on its home in place of the open-a-page panel", async () => {
+      vi.mocked(teamJoinedLibrary).mockResolvedValueOnce({ teams: [{
+        team: { id: "t1", name: "Acme" },
+        library: { state: "ready", team_pages: [{ id: "p1", title: "Release process", space: null, published_by: null, published_at: null }], spaces: [] },
+      }] });
+      const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+      const scope: ScopeState = {
+        teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
+        inScope: (name) => name === "Product", teamWritable: [],
+      };
+      const { container } = renderOverview({ scope });
+      expect(await screen.findByText("Release process")).toBeInTheDocument();
+      await waitFor(() => expect(container.querySelector(".wiki-reading-start")).toHaveAttribute("data-lists-pages", "true"));
     });
 
     it("leaves the panel alone when the checklist is not wired", async () => {

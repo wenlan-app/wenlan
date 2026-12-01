@@ -12,8 +12,8 @@ import { Button } from "../settings/primitives";
 import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
-import { RulesSetupDiff } from "./RulesSetupDiff";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupSkillSource } from "./rulesSetupText";
+import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
+import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, refreshRulesSetup, useRulesSetup, useRulesSetupReview } from "./useRulesSetup";
 import "./rulesSetup.css";
 
@@ -267,8 +267,13 @@ function isPageMove(item: RulesReviewItem): boolean {
 function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
   const { t, i18n } = useTranslation();
   const skippedPaths = new Set(plan.skipped_files);
-  const skipped = plan.files.filter((file) => skippedPaths.has(file.path));
+  const skippedRows = plan.files.filter((file) => skippedPaths.has(file.path));
+  const pointed = skippedRows.filter((file) => isPointedFileCode(file.notice_codes?.[0]));
+  const skipped = skippedRows.filter((file) => !isPointedFileCode(file.notice_codes?.[0]));
   const planned = plan.files.filter((file) => !skippedPaths.has(file.path));
+  // A rule read when needed shows its text in its own section above.
+  const readWhenNeededFiles = new Set(plan.read_when_needed?.map((item) => item.path));
+  const changed = planned.filter((file) => !readWhenNeededFiles.has(file.path));
   const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
   const notes = plan.notes?.flatMap((note, index) =>
     plan.skipped_tools?.includes(note) ? [] : [plan.note_codes?.[index]]) ?? [];
@@ -286,6 +291,22 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
             <li key={tool.name}><strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong><span>{counts(tool)}</span></li>
           ))}</ul>
         </section>}
+      {!!plan.read_when_needed?.length &&
+        <section>
+          <h3>{t("rulesSetup.adoptReadWhenNeeded")}</h3>
+          <ul className="rules-setup-plan-list">{plan.read_when_needed.map((item) => (
+            <li key={item.name}>
+              <span><strong>{item.name}</strong> · <RulesSetupPathText text={item.when} /></span>
+              <details className="rules-setup-item-text">
+                <summary>{t("rulesSetup.adoptReadWhenNeededText")}</summary>
+                <div className="rules-setup-diff" dir="auto">{item.text.split("\n").filter((line) => line.trim())
+                  .slice(0, 5).map((line, index) => (
+                    <div key={index} dir="auto"><RulesSetupPathText text={line} /></div>
+                  ))}</div>
+              </details>
+            </li>
+          ))}</ul>
+        </section>}
       {(skipped.length > 0 || !!plan.skipped_tools?.length) &&
         <section>
           <h3>{t("rulesSetup.skipped")}</h3>
@@ -300,16 +321,25 @@ function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {
               </li>
             ))}</ul>
         </section>}
+      {pointed.length > 0 &&
+        <section>
+          <h3>{t("rulesSetup.skippedPointed")}</h3>
+          <p className="rules-setup-section-note">{t("rulesSetup.skippedPointedNote")}</p>
+          <ul className="rules-setup-plan-list">{pointed.map((file) => {
+            const { name, reason } = rulesSetupPointedFile(t, file.notice_codes![0], file.path);
+            return <li key={file.path}><span>{name ? <><strong>{name}</strong> · {reason}</> : reason}</span></li>;
+          })}</ul>
+        </section>}
       {planned.length === 0 && !plan.settings?.files.length && <p>{t("rulesSetup.nothingToAdopt")}</p>}
       {plan.rule_sources?.map((path) => <p className="break-all" key={path}>{t("rulesSetup.sharedUntouched", { path })}</p>)}
-      {planned.length > 0 && <details>
+      {changed.length > 0 && <details>
         <summary>{t("rulesSetup.fileChanges")}</summary>
-        {planned.map((file) => (
+        {changed.map((file) => (
           <section key={file.path}>
             <h3>{rulesSetupFileLabel(t, file.tool, file.path)}</h3>
             {file.text_diff === undefined ? <p>{rulesSetupMessage(t)}</p> :
               <RulesSetupDiff diff={file.text_diff.kind === "extracted" ? file.text_diff.diff : file.diff}
-                codes={file.notice_codes} />}
+                codes={file.notice_codes} fileNames />}
           </section>
         ))}
       </details>}

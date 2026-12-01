@@ -105,6 +105,18 @@ fn answer(question: &str) -> Result<String> {
     Ok(answer.trim().to_owned())
 }
 
+/// Said instead of the memory choice when the team does not take memories.
+fn private_sources_line(count: usize) -> String {
+    let cited = if count == 1 {
+        "one of your memories".to_owned()
+    } else {
+        format!("{count} of your memories")
+    };
+    format!(
+        "This page cites {cited}. This team doesn't take memories, so teammates see them as \"private source\"."
+    )
+}
+
 fn prompt_text(question: &str) -> String {
     format!("{question}\n> ")
 }
@@ -140,7 +152,10 @@ pub(super) async fn publish(client: &WenlanClient, args: PublishArgs) -> Result<
         "The redactions file names an unavailable personal source."
     );
     let mut selected = BTreeSet::new();
-    if !candidate.sources.is_empty() {
+    if !candidate.sources.is_empty() && !candidate.memories_shareable {
+        // This team takes no memories: offering them would only fail later.
+        println!("{}", private_sources_line(candidate.sources.len()));
+    } else if !candidate.sources.is_empty() {
         println!("Personal sources for review");
         for (index, source) in candidate.sources.iter().enumerate() {
             print!("[ ] {}. ", index + 1);
@@ -215,7 +230,16 @@ pub(super) async fn change(client: &WenlanClient, action: TeamTerminalAction) ->
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_text;
+    use super::{private_sources_line, prompt_text};
+
+    #[test]
+    fn a_team_without_memories_says_cited_ones_stay_private() {
+        assert_eq!(
+            private_sources_line(10),
+            "This page cites 10 of your memories. This team doesn't take memories, so teammates see them as \"private source\"."
+        );
+        assert!(private_sources_line(1).starts_with("This page cites one of your memories."));
+    }
 
     #[test]
     fn the_answer_goes_on_its_own_line() {

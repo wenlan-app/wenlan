@@ -102,6 +102,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
+- **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
 
 ## Handoff between AI sessions
 
@@ -618,19 +619,28 @@ and wait for evidence that people need them.
 - **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
   no Space, its receipt says in one line that the preference reaches other AI
   tools only after the person says yes, and names where they say it: on the
-  preference's card in the Wenlan app, which always works. Once their rules
-  live in Wenlan a terminal also works (`wenlan memories confirm <id>` shows a
-  rule plan, then `wenlan rules shared apply <plan id>`), and the receipt says
-  so with that condition; it never offers a command that would be refused. An
-  AI tool can never confirm for the person: the refusal it gets from
-  `confirm_memory` reaches the tool and the terminal in plain words and names
-  the app card. A preference saved with no Space counts as the person's
-  whether it is stored with no Space or in the unfiled one.
+  preference's card in the Wenlan app, or their own terminal: `wenlan memories
+  confirm <id>` shows the memory and takes their typed yes as the card's yes,
+  before and after their rules live in Wenlan. It shows the whole memory, with
+  hidden characters made visible, since the yes covers all of it. Run with an
+  AI tool's name or session, without a terminal to type in, or against a
+  Wenlan on another computer, the same command is an AI tool's confirm and is
+  refused for a preference, tool problem or lesson; with no AI tool named,
+  the refusal says no terminal was found and points to a terminal window or
+  the app card. An AI tool
+  can never confirm for the person: the refusal it gets from `confirm_memory`
+  reaches the tool and the terminal in plain words and names both the app card
+  and the terminal command. A preference saved with no Space counts as the
+  person's whether it is stored with no Space or in the unfiled one.
   Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
   `confirm_memory_of_a_preference_names_the_terminal_step`,
-  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason` and
-  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`.
-  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。
+  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason`,
+  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`,
+  `ux_chat_8_only_the_persons_terminal_confirms_as_the_person`,
+  `ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person`,
+  `ux_chat_8_the_whole_memory_is_shown_with_hidden_characters_visible` and
+  `ux_chat_8_no_terminal_says_what_works_instead`.
+  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。2026-12-01 實機複查（J2）：人在自己終端機執行 `wenlan memories confirm` 仍得到 HTTP 403，因為指令走 AI 工具的路徑；改成人在終端機打 yes 即算數，app 不是唯一途徑（AGENTS.md：CLI 不需要 app）。
 
 - **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
   search asks whether other Spaces hold something. If so, the reply says only
@@ -1025,6 +1035,12 @@ and wait for evidence that people need them.
   sent to the team says so quietly in its Info: "Sent to Acme · 5m ago" (or
   "Acme › Space"), with the time the team's copy was sent. A page never sent
   shows nothing. The review lists every cited memory without a hidden scroll.
+- **UX-SHARE-9** `shipped` When the computer running the team does not take
+  memories, the review offers no memory boxes. One line says how many memories
+  the page cites and that teammates see them as "private source"; Publish still
+  works. The memories the review counts are the ones the page's Info lists
+  (less any since removed); ids the page once cited but no longer links are
+  not counted.
 
 - **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
   once for the whole library: the first non-private Space with grounded
@@ -1663,10 +1679,10 @@ and wait for evidence that people need them.
   the same way: the person's confirm adds it, and an AI tool's confirm
   leaves the memory unconfirmed and proposes the rule as a plan instead.
   The capture receipt for such a preference, and the refused confirm, say the
-  person's yes is still needed and name the terminal step
-  (`wenlan memories confirm <id>`, then `wenlan rules review` and
-  `wenlan rules shared apply <plan id>`) as well as the Wenlan app, which is
-  never required. `wenlan rules review` shows a plan's expiry as a local time,
+  person's yes is still needed and name the terminal step (the person's own
+  `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
+  Wenlan app, which is never required. A plan an AI tool's confirm proposed is
+  applied with `wenlan rules review` and `wenlan rules shared apply <plan id>`. `wenlan rules review` shows a plan's expiry as a local time,
   and `wenlan rules status` lists a waiting plan.
   原文：選擇卡（2026-11-17 08:29Z）：人在 AI 工具或用 `wenlan` 明確說「存成規則」時立即算數；規則清單顯示是從哪個工具存的；一步就能移除；AI 自己整理出來的規則仍要人點頭。App 裡的補充（2026-11-17 交辦）：「a rule saved through an AI tool or the terminal to show where it was saved from and be removable in one click」；這段補充的英文字句待 Qi-Xuan 確認。細節待 Qi-Xuan 確認：每次一條、最多 300 字、純文字句子；每個工具每天十條、全部合計三十條；沒有 Space 也沒說每個 Space 就拒絕；鎖定在一個 Space 的連線只能存在那個 Space；工具名稱是工具自己報的，「終端機」只代表指令沒帶工具名稱；AI 工具只能用 `remove_rule` 移除自己存的；鎖定頁面上的卡片被拒絕就不算；團隊成員暫不開放。
 
@@ -2065,7 +2081,7 @@ and wait for evidence that people need them.
   already names the tool. Skills, commands and subagents add the item name to
   the tool or shared setup label. Previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
-  paths in the changed text. Localized notes explain other changes. The
+  paths in the changed text, except that the Bring in preview shows a Markdown file's name and the rule's Wenlan path (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
 - **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
   Rules view refreshes Status and To review. The round skips a held setup lock.
@@ -2264,7 +2280,9 @@ and wait for evidence that people need them.
   an AI tool may read and propose. History keeps the author, proposing tool,
   confirmer, layer and time when known, and leaves unknown values unknown.
   Restoring a history entry previews its change and creates a new entry.
-  Following referenced files, and changes to page rules, come in later PRs.
+  Bringing rules in follows a line that points to a Markdown file and makes
+  that file a read-when-needed item (UX-SKILL-29). Changes to page rules come
+  in a later PR.
   Tests `ux_skill_28_plan_applies_shared_and_overlay_with_origins`,
   `personal_rule_plan_expiry_requires_a_fresh_preview`, and
   `personal_rule_history_restore_applies_as_one_new_history_entry`.
@@ -2290,8 +2308,43 @@ and wait for evidence that people need them.
   path drops only that item's line, with a notice, and everything else still
   delivers; the next sync tries again. Editing a generated line in a tool's
   rules is refused with "change it on the Rules page"; edits to the person's
-  own lines next to it still work. Team sharing leaves these items out. Following referenced files
-  when bringing rules in comes in a later PR.
+  own lines next to it still work. Team sharing leaves these items out.
+  Bringing rules in for the first time follows a rule line that points to a
+  Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
+  also "see" and a Markdown link, with any words after the path). The path is
+  relative to the folder of the file holding the line, or starts at `~/`.
+  Each pointed file that exists becomes an item: its name comes from the file
+  name, its "when" sentence from the line before the colon, and its text from
+  the file. A home folder at the start of a path is written as `~` when it is
+  the person's own (their home, or the same account name elsewhere, such as
+  `/Users/ada` for `/home/ada`) and as "[another home folder]" when it is
+  anyone else's. The pointing line is dropped, since the item's own pointer
+  replaces it. Only `.md` files inside the folders of the tool rule files and
+  the shared rules are followed; on macOS and Windows two spellings of one
+  file are one file. A web address, a file outside those folders, a rule file
+  or a command or subagent Bring in already takes, a bare file name that is
+  not there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot
+  tell, and another line pointing to a file already brought in with another
+  "when" stay as text with no row. A pointed file's own pointers stay as
+  text, and a tool added later keeps its lines as written, as does a tool
+  that keeps its own version of its rule file (UX-SKILL-37), also when it
+  uses the shared rules again. Each other refusal
+  is a row under "Left as they are: files your rules point to", which says
+  once that the lines pointing to them stay as written. A row is the file name
+  and a short reason, without the file's text: missing, unreadable, a folder,
+  not plain text, a link or linked folder, over 64 KiB, empty, looks like it
+  holds a key, a hidden folder, a skill, a path Wenlan cannot follow (`~` in
+  a part), a name Wenlan cannot use or another item already has, a file
+  already at the item's Wenlan path, a "when" over 200 characters, or a
+  "when" with a tab or other control character. Above those rows the preview
+  lists each item brought in as its name and "when", with the first lines of
+  its text collapsed under it; "File changes" does not list the item's file
+  again. In "File changes" the pointer line each tool gets shows its file as
+  `~/.wenlan/rules/<name>.md`, the only whole path a preview shows; another
+  path to a Markdown file shows its file name alone after "…", so the line it
+  replaces still says which file it read; the header Wenlan writes at the
+  top of a file it manages is left out. All of it is in the one Bring in
+  preview and is written only after the person approves it.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2314,7 +2367,31 @@ and wait for evidence that people need them.
   `read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document`,
   `proposal_sends_read_when_needed_adds_and_removals_as_typed_edits`,
   `credential_refusal_names_a_read_when_needed_rule_without_echoing_text`,
-  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`, and
+  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`,
+  `ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items`,
+  `ux_skill_29_import_flags_a_missing_pointed_file_and_keeps_its_line`,
+  `ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason`,
+  `ux_skill_29_import_leaves_no_home_path_in_item_text`,
+  `ux_skill_29_import_follows_pointed_files_one_level_deep`,
+  `ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text`,
+  `ux_skill_29_import_does_not_open_the_folder_of_a_claude_import`,
+  `ux_skill_29_import_resolves_an_imported_files_pointer_from_that_files_folder`,
+  `ux_skill_29_import_brings_in_a_file_pointed_from_shared_and_a_tool_once`,
+  `ux_skill_29_import_keeps_a_second_pointer_with_a_different_when`,
+  `ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk`,
+  `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
+  `ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers`,
+  `ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers`,
+  `ux_skill_29_import_follows_markdown_links_and_see_lines`,
+  `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
+  `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
+  `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
+  `ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card`,
+  `ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part`,
+  `ux_skill_29_import_treats_two_spellings_of_one_file_as_one` (macOS and Windows),
+  `rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs`,
+  `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
+  `rulesync_scrub_replaces_every_home_path_form`, and
   the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
   `SectionListPage.test.tsx`.
 - **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then

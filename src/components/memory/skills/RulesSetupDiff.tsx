@@ -3,8 +3,10 @@ import { useTranslation } from "react-i18next";
 import { rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
+/** The header Wenlan writes at the top of a file it manages: not the person's text. */
+const managedHeader = /^<!-- managed by Wenlan\b.*-->$/u;
 
-export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false }: {
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false, fileNames = false }: {
   readonly diff: string;
   readonly codes?: string[];
   /** Leave out added or removed lines with no text, which show as a bare + or −. */
@@ -15,6 +17,8 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
   readonly exact?: boolean;
   /** Leave out a line removed in one place and added word for word in another: it moved, it did not change. */
   readonly hideMoved?: boolean;
+  /** Show a Markdown file's name in a masked path (the Bring in preview). */
+  readonly fileNames?: boolean;
 }) {
   const { t } = useTranslation();
   const lines = diff.split("\n");
@@ -34,6 +38,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
 
     let remaining = Number(hunk[1]) + Number(hunk[2]);
     let newlineMarkers = 0;
+    let afterHeader = false;
     const start = rows.length;
     // Use the hunk's line count so authored lines that look like headers stay visible.
     while (index + 1 < lines.length) {
@@ -42,10 +47,15 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
         newlineMarkers++;
       } else if (remaining > 0 && (next.startsWith("+") || next.startsWith("-"))) {
         remaining--;
-        if ((skipBlank && !next.slice(1).trim()) || hide?.test(next.slice(1))) {
+        const blank = !next.slice(1).trim();
+        const header = managedHeader.test(next.slice(1));
+        // The managed header and the blank line Wenlan writes under it.
+        if (header || (afterHeader && blank) || (skipBlank && blank) || hide?.test(next.slice(1))) {
+          afterHeader = header;
           index++;
           continue;
         }
+        afterHeader = false;
         rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed" });
       } else {
         break;
@@ -75,16 +85,23 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
     <div className="rules-setup-diff" dir="auto">
       {rows.map(({ text, change }, index) => (
         <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : rulesSetupDiffParts(withoutBullet(text)).map((part, at) => part.hidden
-            // A path stays private; the token says so instead of reading as broken text.
-            ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
-              title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
-            : part.text)}
+          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text)
+            : <RulesSetupPathText text={withoutBullet(text)} fileNames={fileNames} />}
         </div>
       ))}
       {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
     </div>
   ) : null;
+}
+
+/** Text with each path Wenlan hides drawn as a marked token; see [`rulesSetupDiffParts`] for `fileNames`. */
+export function RulesSetupPathText({ text, fileNames = false }: { readonly text: string; readonly fileNames?: boolean }) {
+  const { t } = useTranslation();
+  return rulesSetupDiffParts(text, fileNames).map((part, at) => part.hidden
+    // A path stays private; the token says so instead of reading as broken text.
+    ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
+      title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
+    : part.text);
 }
 
 /** A rule line's own "- " bullet would sit next to the +/− mark and read as a

@@ -2343,6 +2343,18 @@ fn plan_for_a_person(plan: &AdoptionPlan) -> String {
     for note in &plan.notes {
         writeln!(&mut out, "\n{}", one_line(note)).unwrap();
     }
+    if !plan.read_when_needed.is_empty() {
+        out.push_str("\nBrought in as rules read when needed\n");
+        for item in &plan.read_when_needed {
+            writeln!(
+                &mut out,
+                "  {} · {}",
+                one_line(&item.name),
+                one_line(&item.when)
+            )
+            .unwrap();
+        }
+    }
     if !plan.skills.is_empty() {
         out.push_str("\nSkill folders\n");
         for skill in &plan.skills {
@@ -3882,6 +3894,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("abc123"));
@@ -3911,10 +3924,21 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("Will also write to"));
         assert!(!plan_for_a_person(&plan).contains("Kept "));
+        assert!(!plan_for_a_person(&plan).contains("read when needed"));
+        plan.read_when_needed = vec![wenlan_types::rulesync::AdoptionReadWhenNeeded {
+            name: "pr-proof".into(),
+            when: "Before opening a pull request".into(),
+            text: "Show the test output.\n".into(),
+            path: ".wenlan/rules/pr-proof.md".into(),
+        }];
+        assert!(plan_for_a_person(&plan).contains(
+            "\nBrought in as rules read when needed\n  pr-proof · Before opening a pull request\n"
+        ));
         plan.new_files = vec![
             wenlan_types::rulesync::AdoptionNewFiles {
                 tool: "Cursor".into(),
@@ -3958,6 +3982,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!has_anything_to_adopt(&plan));
@@ -4004,6 +4029,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         let text = plan_for_a_person(&plan);
