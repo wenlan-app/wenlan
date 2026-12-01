@@ -220,3 +220,162 @@ pub enum SkillReviewAction {
     Accept,
     Dismiss,
 }
+
+/// A skill an AI tool proposed, waiting for the person, that their AI tool
+/// may ask about in its own question box on this computer: every file it
+/// adds or changes is a Markdown text file the question can show whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolWaitingSkill {
+    pub id: String,
+    pub name: String,
+    /// No saved skill has this name yet.
+    pub new_skill: bool,
+    /// The tools an accepted skill reaches, by display name.
+    pub tools: Vec<String>,
+    /// The delivery preview's token; the answer must name it.
+    pub token: String,
+    /// Each added or changed file, whole, before and after.
+    pub files: Vec<SkillTextChange>,
+}
+
+/// One Markdown file of a proposed skill, as it is and as it would be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillTextChange {
+    pub path: String,
+    /// Empty for a new file.
+    pub before: String,
+    pub after: String,
+}
+
+impl SkillTextChange {
+    /// The question's lines for this file: each line taken out or put in,
+    /// in its place, as [`crate::personal_rules::shown_text_lines`] shows a
+    /// rule change. `SKILL.md`'s front matter is shown as its `name:` and
+    /// `description:` lines, the shape Wenlan writes; the `---` lines around
+    /// them never change. A new file's last newline is not shown.
+    ///
+    /// `None` when the file is not Markdown, is taken out, its front matter
+    /// has another shape, nothing is taken out or put in, or the change
+    /// cannot be shown whole and safely in a plain question.
+    pub fn shown_lines(&self) -> Option<Vec<String>> {
+        // The path is shown as it is, so it holds only plain path characters.
+        let plain_path = self
+            .path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        if !plain_path || !self.path.ends_with(".md") || self.after.is_empty() {
+            return None;
+        }
+        let before = readable(&self.path, &self.before)?;
+        let mut after = readable(&self.path, &self.after)?;
+        if before.is_empty() && !after.ends_with('\n') {
+            after.push('\n');
+        }
+        let shown = crate::personal_rules::shown_text_lines(&before, &after)?;
+        shown
+            .iter()
+            .any(|line| line.is_change())
+            .then(|| shown.iter().map(|line| line.asked()).collect())
+    }
+}
+
+/// The text the person reads: for `SKILL.md`, its front matter's two lines
+/// followed by the body, without the fixed `---` lines around them.
+fn readable(path: &str, text: &str) -> Option<String> {
+    if path != "SKILL.md" || text.is_empty() {
+        return Some(text.to_owned());
+    }
+    let rest = text.strip_prefix("---\n")?;
+    let (name, rest) = rest.split_once('\n')?;
+    let (description, rest) = rest.split_once('\n')?;
+    let body = rest.strip_prefix("---\n")?;
+    (name.starts_with("name: ") && description.starts_with("description: "))
+        .then(|| format!("{name}\n{description}\n{body}"))
+}
+
+/// The person's yes to a waiting skill, given in their AI tool's own
+/// question box and bound to the delivery they were shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolSkillAnswerRequest {
+    pub id: String,
+    pub token: String,
+    /// Where the yes was given. Only the host's own question box answers a
+    /// skill; left out, it counts as the card's button and is refused.
+    #[serde(default)]
+    pub source: crate::personal_rules::AiToolAnswerSource,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(path: &str, before: &str, after: &str) -> SkillTextChange {
+        SkillTextChange {
+            path: path.into(),
+            before: before.into(),
+            after: after.into(),
+        }
+    }
+
+    #[test]
+    fn ux_chat_20_a_new_skill_md_is_shown_with_its_front_matter_lines() {
+        let new = change(
+            "SKILL.md",
+            "",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test before you push.",
+        );
+        assert_eq!(
+            new.shown_lines().unwrap(),
+            [
+                "  at the very top:",
+                "  add: name: run-tests",
+                "  add: description: \"Run the tests.\"",
+                "  add: Run cargo test before you push.",
+            ]
+        );
+        let changed = change(
+            "SKILL.md",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test.\n",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test --all.\n",
+        );
+        assert_eq!(
+            changed.shown_lines().unwrap(),
+            [
+                "  after: description: \"Run the tests.\"",
+                "  remove: Run cargo test.",
+                "  add: Run cargo test --all.",
+            ]
+        );
+    }
+
+    #[test]
+    fn ux_chat_20_what_a_skill_question_cannot_show_is_refused() {
+        for (path, before, after) in [
+            // Not Markdown.
+            ("run.sh", "", "cargo test\n"),
+            ("notes.txt", "", "Plain words.\n"),
+            // A path the box may not show as itself.
+            ("*notes*.md", "", "Plain words.\n"),
+            // Taken out whole.
+            ("notes.md", "Plain words.\n", ""),
+            // Front matter of another shape.
+            ("SKILL.md", "", "---\nname: x\n---\nBody.\n"),
+            ("SKILL.md", "", "Body without front matter.\n"),
+            // A heading, a blank line or a hidden link.
+            ("notes.md", "", "# Title\n"),
+            ("notes.md", "", "One.\n\nTwo.\n"),
+            ("notes.md", "", "See [here](https://example.com).\n"),
+            // Nothing changes.
+            ("notes.md", "Same.\n", "Same.\n"),
+        ] {
+            assert_eq!(
+                change(path, before, after).shown_lines(),
+                None,
+                "{path}: {after:?}"
+            );
+        }
+    }
+}

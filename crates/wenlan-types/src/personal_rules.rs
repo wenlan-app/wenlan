@@ -339,120 +339,126 @@ impl PersonalRulePlanChange {
     /// indented with a tab, or a line holds a character a question box may
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
-        let all_before: Vec<&str> = self.before.lines().collect();
-        let all_after: Vec<&str> = self.after.lines().collect();
-        // The comment lines a tool's rules file starts with stay as they are
-        // and are not part of the question; the rules the person reads start
-        // after them.
-        let header = header_len(&all_before);
-        if all_after.len() < header || all_after[..header] != all_before[..header] {
-            return None;
+        shown_text_lines(&self.before, &self.after)
+    }
+}
+
+/// [`PersonalRulePlanChange::shown_lines`] for any two texts: every line
+/// taken out or put in, in its place, or `None` when a plain question cannot
+/// show the change whole and safely.
+pub fn shown_text_lines<'a>(
+    before_text: &'a str,
+    after_text: &'a str,
+) -> Option<Vec<ShownRuleLine<'a>>> {
+    let all_before: Vec<&str> = before_text.lines().collect();
+    let all_after: Vec<&str> = after_text.lines().collect();
+    // The comment lines a tool's rules file starts with stay as they are
+    // and are not part of the question; the rules the person reads start
+    // after them.
+    let header = header_len(&all_before);
+    if all_after.len() < header || all_after[..header] != all_before[..header] {
+        return None;
+    }
+    let (head, before) = all_before.split_at(header);
+    let after = &all_after[header..];
+    if [before, after].into_iter().any(|lines| {
+        lines.iter().any(|line| shapes_the_text(line))
+            || lines.iter().any(|line| line.chars().any(hidden_char))
+    }) {
+        return None;
+    }
+    let places_before = places(before)?;
+    let places_after = places(after)?;
+    let (rows, cols) = (before.len() + 1, after.len() + 1);
+    if rows.checked_mul(cols)? > MOST_COMPARED_CELLS {
+        return None;
+    }
+    // Longest common run of whole lines, filled from the end.
+    let mut common = vec![0u32; rows * cols];
+    for i in (0..before.len()).rev() {
+        for j in (0..after.len()).rev() {
+            common[i * cols + j] = if before[i] == after[j] {
+                common[(i + 1) * cols + j + 1] + 1
+            } else {
+                common[(i + 1) * cols + j].max(common[i * cols + j + 1])
+            };
         }
-        let (head, before) = all_before.split_at(header);
-        let after = &all_after[header..];
-        if [before, after].into_iter().any(|lines| {
-            lines.iter().any(|line| shapes_the_text(line))
-                || lines.iter().any(|line| line.chars().any(hidden_char))
-        }) {
-            return None;
-        }
-        let places_before = places(before)?;
-        let places_after = places(after)?;
-        let (rows, cols) = (before.len() + 1, after.len() + 1);
-        if rows.checked_mul(cols)? > MOST_COMPARED_CELLS {
-            return None;
-        }
-        // Longest common run of whole lines, filled from the end.
-        let mut common = vec![0u32; rows * cols];
-        for i in (0..before.len()).rev() {
-            for j in (0..after.len()).rev() {
-                common[i * cols + j] = if before[i] == after[j] {
-                    common[(i + 1) * cols + j + 1] + 1
-                } else {
-                    common[(i + 1) * cols + j].max(common[i * cols + j + 1])
-                };
-            }
-        }
-        let mut shown = Vec::new();
-        let mut place_shown: Option<&str> = None;
-        // Each run of changes is shown after the kept line just above it,
-        // which must be the only line in the rules that reads so, or first.
-        let mut kept_above: Option<&str> = None;
-        let mut in_run = false;
-        let (mut i, mut j) = (0, 0);
-        while i < before.len() || j < after.len() {
-            let (line, place, added) =
-                if i < before.len() && j < after.len() && before[i] == after[j] {
-                    // A kept line that now sits somewhere else changes
-                    // meaning without a line of its own being shown.
-                    if places_before[i] != places_after[j] {
-                        return None;
-                    }
-                    if !before[i].trim().is_empty() {
-                        kept_above = Some(before[i]);
-                    }
-                    in_run = false;
-                    i += 1;
-                    j += 1;
-                    continue;
-                } else if j < after.len()
-                    && (i == before.len() || common[i * cols + j + 1] > common[(i + 1) * cols + j])
-                {
-                    j += 1;
-                    (after[j - 1], places_after[j - 1].as_str(), true)
-                } else {
-                    i += 1;
-                    (before[i - 1], places_before[i - 1].as_str(), false)
-                };
-            // Blank lines and trailing spaces are not shown, so a change to
-            // them would be asked about unseen.
-            if line.trim().is_empty()
-                || is_heading(line)
-                || hides_text(line)
-                || line != line.trim_end()
-            {
+    }
+    let mut shown = Vec::new();
+    let mut place_shown: Option<&str> = None;
+    // Each run of changes is shown after the kept line just above it,
+    // which must be the only line in the rules that reads so, or first.
+    let mut kept_above: Option<&str> = None;
+    let mut in_run = false;
+    let (mut i, mut j) = (0, 0);
+    while i < before.len() || j < after.len() {
+        let (line, place, added) = if i < before.len() && j < after.len() && before[i] == after[j] {
+            // A kept line that now sits somewhere else changes
+            // meaning without a line of its own being shown.
+            if places_before[i] != places_after[j] {
                 return None;
             }
-            // An empty place is the top level, said once something else was.
-            if Some(place) != place_shown && !(place.is_empty() && place_shown.is_none()) {
-                shown.push(ShownRuleLine::Under(place.to_owned()));
+            if !before[i].trim().is_empty() {
+                kept_above = Some(before[i]);
             }
-            place_shown = Some(place);
-            if !in_run {
-                in_run = true;
-                shown.push(match kept_above {
-                    Some(kept) => ShownRuleLine::After(kept.trim()),
-                    None => ShownRuleLine::AtStart,
-                });
-            }
-            shown.push(if added {
-                ShownRuleLine::Added(line)
-            } else {
-                ShownRuleLine::Removed(line)
+            in_run = false;
+            i += 1;
+            j += 1;
+            continue;
+        } else if j < after.len()
+            && (i == before.len() || common[i * cols + j + 1] > common[(i + 1) * cols + j])
+        {
+            j += 1;
+            (after[j - 1], places_after[j - 1].as_str(), true)
+        } else {
+            i += 1;
+            (before[i - 1], places_before[i - 1].as_str(), false)
+        };
+        // Blank lines and trailing spaces are not shown, so a change to
+        // them would be asked about unseen.
+        if line.trim().is_empty() || is_heading(line) || hides_text(line) || line != line.trim_end()
+        {
+            return None;
+        }
+        // An empty place is the top level, said once something else was.
+        if Some(place) != place_shown && !(place.is_empty() && place_shown.is_none()) {
+            shown.push(ShownRuleLine::Under(place.to_owned()));
+        }
+        place_shown = Some(place);
+        if !in_run {
+            in_run = true;
+            shown.push(match kept_above {
+                Some(kept) => ShownRuleLine::After(kept.trim()),
+                None => ShownRuleLine::AtStart,
             });
         }
-        // The question must name exactly one result: rebuilding the rules
-        // from what was before and what is shown alone must give what
-        // applies. Any spot the shown lines do not pin down is refused here.
-        // Line endings and the last newline are not shown, so the rebuilt
-        // text keeps the old text's own and must match what applies byte for
-        // byte.
-        let ending = if self.before.contains("\r\n") {
-            "\r\n"
+        shown.push(if added {
+            ShownRuleLine::Added(line)
         } else {
-            "\n"
-        };
-        let ends_open = self.before.is_empty() || self.before.ends_with('\n');
-        let join = |lines: &[&str]| {
-            let mut text = lines.join(ending);
-            if ends_open && !lines.is_empty() {
-                text.push_str(ending);
-            }
-            text
-        };
-        let rebuilt = [head, &rebuild(before, &shown)?].concat();
-        (join(&all_before) == self.before && join(&rebuilt) == self.after).then_some(shown)
+            ShownRuleLine::Removed(line)
+        });
     }
+    // The question must name exactly one result: rebuilding the rules
+    // from what was before and what is shown alone must give what
+    // applies. Any spot the shown lines do not pin down is refused here.
+    // Line endings and the last newline are not shown, so the rebuilt
+    // text keeps the old text's own and must match what applies byte for
+    // byte.
+    let ending = if before_text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let ends_open = before_text.is_empty() || before_text.ends_with('\n');
+    let join = |lines: &[&str]| {
+        let mut text = lines.join(ending);
+        if ends_open && !lines.is_empty() {
+            text.push_str(ending);
+        }
+        text
+    };
+    let rebuilt = [head, &rebuild(before, &shown)?].concat();
+    (join(&all_before) == before_text && join(&rebuilt) == after_text).then_some(shown)
 }
 
 /// The rules a question describes, read the way the person reads it: from
@@ -719,6 +725,23 @@ impl ShownRuleLine<'_> {
             Self::AtStart => "",
             Self::After(line) | Self::Removed(line) | Self::Added(line) => line,
         }
+    }
+
+    /// The line as the question box shows it.
+    pub fn asked(&self) -> String {
+        match self {
+            Self::Under(place) if place.is_empty() => "  at the top:".to_string(),
+            Self::Under(place) => format!("  under {place}:"),
+            Self::After(kept) => format!("  after: {kept}"),
+            Self::AtStart => "  at the very top:".to_string(),
+            Self::Removed(text) => format!("  remove: {text}"),
+            Self::Added(text) => format!("  add: {text}"),
+        }
+    }
+
+    /// A line taken out or put in, not one that only says where.
+    pub fn is_change(&self) -> bool {
+        matches!(self, Self::Removed(_) | Self::Added(_))
     }
 }
 
