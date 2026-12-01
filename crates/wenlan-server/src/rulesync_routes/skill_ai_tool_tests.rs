@@ -8,7 +8,8 @@ use crate::rulesync_registry::{keep_for_test, propose_for_test, skill_ai_tool};
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::rulesync_skill::{
     AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillRequest, SaveSkillResult,
-    SavedSkillFile, SavedSkillScope, SkillProposal, SkillTextChange,
+    SavedSkillFile, SavedSkillScope, SavedSkillTool, SkillDeliveryChange, SkillDeliveryFile,
+    SkillDeliveryPreview, SkillFileDigest, SkillProposal, SkillTextChange,
 };
 
 const NAME: &str = "run-tests";
@@ -300,11 +301,10 @@ fn ux_chat_20_ai_tool_cannot_answer_a_permission_change() {
     in_wenlan_only(&fixture, &second);
 }
 
-/// UX-CHAT-20: only a caller that asks for skills is listed any, so an
-/// older `wenlan-mcp` never sees one; and only `wenlan-mcp` on this
-/// computer gets past the door, through the daemon's own router.
+/// UX-CHAT-20: only `wenlan-mcp` on this computer gets past the door,
+/// through the daemon's own router.
 #[tokio::test]
-async fn ux_chat_20_router_lists_skills_only_on_request_and_only_to_the_local_mcp_server() {
+async fn ux_chat_20_router_refuses_everyone_but_the_local_mcp_server() {
     use axum::body::Body;
     use axum::extract::connect_info::ConnectInfo;
     use axum::http::Request as HttpRequest;
@@ -348,18 +348,6 @@ async fn ux_chat_20_router_lists_skills_only_on_request_and_only_to_the_local_mc
         }
     };
 
-    // An older `wenlan-mcp` does not ask for skills and is listed none.
-    let (status, listed) = send(
-        "GET",
-        "/api/skills/registry/ai-tool/waiting",
-        MCP_CALLER_VALUE,
-        None,
-        true,
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::OK, "{listed}");
-    assert_eq!(listed, serde_json::json!([]));
-
     let refused = [
         ("GET", MCP_CALLER_VALUE, None, false),
         ("POST", MCP_CALLER_VALUE, None, false),
@@ -372,7 +360,7 @@ async fn ux_chat_20_router_lists_skills_only_on_request_and_only_to_the_local_mc
     ];
     for (method, caller, key, with_peer) in refused {
         let uri = if method == "GET" {
-            "/api/skills/registry/ai-tool/waiting?with_skills=true"
+            "/api/skills/registry/ai-tool/waiting"
         } else {
             "/api/skills/registry/ai-tool/answer"
         };
@@ -386,4 +374,112 @@ async fn ux_chat_20_router_lists_skills_only_on_request_and_only_to_the_local_mc
             "{method} {caller}: {answer}"
         );
     }
+}
+
+/// UX-CHAT-20: one tool's own version of a skill that is shared already
+/// would replace the shared copy in that tool's folder, which a question
+/// showing a new file does not say, so it is answered in Wenlan only.
+#[test]
+fn ux_chat_20_a_tool_version_over_a_shared_skill_is_answered_in_wenlan() {
+    let fixture = skill_fixture();
+    let shared = propose(&fixture, &request("Shared one.\n", &[]));
+    let token = listed(&fixture)[0].token.clone();
+    answer(&fixture, &shared.id, &token, AiToolAnswerSource::HostPrompt).unwrap();
+
+    let mut own = request("Tool one.\n", &[]);
+    own.scope = SavedSkillScope::Tool {
+        tool: SavedSkillTool::ClaudeCode,
+    };
+    let proposal = propose(&fixture, &own);
+    in_wenlan_only(&fixture, &proposal);
+}
+
+fn delivered(path: &str, before: Option<(&str, bool)>, after: (&str, bool)) -> SkillDeliveryChange {
+    let file = |(permissions, directory): (&str, bool)| SkillDeliveryFile {
+        digest: SkillFileDigest {
+            bytes: 1,
+            sha256: "0".repeat(64),
+        },
+        permissions: permissions.into(),
+        directory,
+    };
+    SkillDeliveryChange {
+        path: path.into(),
+        renamed_from: None,
+        before: before.map(file),
+        after: Some(file(after)),
+    }
+}
+
+/// UX-CHAT-20: each delivery guard on its own. A blocked path, a cleared
+/// tool version, no tool reached, a rename, a removal, a runnable file, a
+/// permission change, and an overwrite of a file the question shows as new
+/// or does not show each leave it to Wenlan.
+#[test]
+fn ux_chat_20_each_delivery_guard_leaves_it_to_wenlan() {
+    use skill_ai_tool::plain_delivery;
+
+    let new_md = SkillTextChange {
+        path: "SKILL.md".into(),
+        before: String::new(),
+        after: "x".into(),
+    };
+    let changed_md = SkillTextChange {
+        before: "y".into(),
+        ..new_md.clone()
+    };
+    let skill_md = format!(".claude/skills/{NAME}/SKILL.md");
+    let preview = SkillDeliveryPreview {
+        token: "0".repeat(64),
+        files: vec![
+            delivered(&format!(".claude/skills/{NAME}"), None, ("0755", true)),
+            delivered(&skill_md, None, ("0644", false)),
+        ],
+        blocked: Vec::new(),
+        cleared_overrides: Vec::new(),
+    };
+    let new = std::slice::from_ref(&new_md);
+    assert!(plain_delivery(&preview, 1, NAME, new));
+
+    let mut blocked = preview.clone();
+    blocked.blocked.push(skill_md.clone());
+    assert!(!plain_delivery(&blocked, 1, NAME, new));
+
+    let mut cleared = preview.clone();
+    cleared.cleared_overrides.push(SavedSkillTool::Codex);
+    assert!(!plain_delivery(&cleared, 1, NAME, new));
+
+    assert!(!plain_delivery(&preview, 0, NAME, new));
+
+    let mut renamed = preview.clone();
+    renamed.files[1].renamed_from = Some(format!(".claude/skills/{NAME}/skill.md"));
+    assert!(!plain_delivery(&renamed, 1, NAME, new));
+
+    let mut removed = preview.clone();
+    removed.files[1].after = None;
+    assert!(!plain_delivery(&removed, 1, NAME, new));
+
+    let mut runnable = preview.clone();
+    runnable.files[1] = delivered(&skill_md, None, ("0755", false));
+    assert!(!plain_delivery(&runnable, 1, NAME, new));
+
+    // Overwriting SKILL.md: only when the question shows it as changed, and
+    // with the same permissions.
+    let mut overwrite = preview.clone();
+    overwrite.files[1] = delivered(&skill_md, Some(("0644", false)), ("0644", false));
+    assert!(!plain_delivery(&overwrite, 1, NAME, new));
+    assert!(!plain_delivery(&overwrite, 1, NAME, &[]));
+    assert!(plain_delivery(
+        &overwrite,
+        1,
+        NAME,
+        std::slice::from_ref(&changed_md)
+    ));
+    overwrite.files[1] = delivered(&skill_md, Some(("0600", false)), ("0644", false));
+    assert!(!plain_delivery(
+        &overwrite,
+        1,
+        NAME,
+        std::slice::from_ref(&changed_md)
+    ));
 }

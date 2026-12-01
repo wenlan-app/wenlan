@@ -747,7 +747,6 @@ async fn daemon_with_proposed_skill(answers: u64) -> MockServer {
         .await;
     Mock::given(method("GET"))
         .and(path(SKILL_WAITING))
-        .and(query_param("with_skills", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([waiting_skill()])))
         .mount(&daemon)

@@ -61,9 +61,9 @@ pub(crate) const CHANGE_LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can answer it in Wenlan.";
 const NOT_CHANGED: &str =
     "Wenlan could not make the change, so nothing changed. Please answer it in Wenlan.";
-/// `with_skills` asks for the proposed skills the question box can show; a
-/// daemon from before it has no such route, and nothing is asked.
-const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting?with_skills=true";
+/// The proposed skills the question box can show; a daemon from before it
+/// has no such route, and nothing is asked.
+const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
 const SKILL_NOT_SAVED: &str =

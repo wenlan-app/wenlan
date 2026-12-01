@@ -377,8 +377,12 @@ fn readable(path: &str, text: &str) -> Option<String> {
     let (name, rest) = rest.split_once('\n')?;
     let (description, rest) = rest.split_once('\n')?;
     let body = rest.strip_prefix("---\n")?;
-    (name.starts_with("name: ") && description.starts_with("description: "))
-        .then(|| format!("{name}\n{description}\n{body}"))
+    // A quoted value with an escape is read back decoded, so it would not
+    // say what the question shows.
+    (name.starts_with("name: ")
+        && description.starts_with("description: ")
+        && ![name, description].iter().any(|line| line.contains('\\')))
+    .then(|| format!("{name}\n{description}\n{body}"))
 }
 
 /// The person's yes to a waiting skill, given in their AI tool's own
@@ -459,6 +463,17 @@ mod tests {
             // Front matter of another shape.
             ("SKILL.md", "", "---\nname: x\n---\nBody.\n"),
             ("SKILL.md", "", "Body without front matter.\n"),
+            // A front matter value with an escape, new or changed.
+            (
+                "SKILL.md",
+                "",
+                "---\nname: x\ndescription: \"Say \\\"hi\\\"\\u0021\"\n---\nBody.\n",
+            ),
+            (
+                "SKILL.md",
+                "---\nname: x\ndescription: \"Plain.\"\n---\nBody.\n",
+                "---\nname: x\ndescription: \"Tab\\there.\"\n---\nBody.\n",
+            ),
             // A changed file still may not add a heading or a blank line.
             ("notes.md", "One.\n", "# Title\nOne.\n"),
             ("notes.md", "One.\n", "One.\n\nTwo.\n"),

@@ -8,10 +8,9 @@
 //! (`rulesync_routes::personal_rules::ai_tool`), behind the same door
 //! ([`require_ai_tool`]):
 //!
-//! - `GET /api/skills/registry/ai-tool/waiting?with_skills=true` lists the
-//!   proposals the question box can show whole ([`waiting_skills`]), each
-//!   with every file before and after and its delivery preview's token. A
-//!   caller that does not ask for them gets none.
+//! - `GET /api/skills/registry/ai-tool/waiting` lists the proposals the
+//!   question box can show whole ([`waiting_skills`]), each with every file
+//!   before and after and its delivery preview's token.
 //! - `POST /api/skills/registry/ai-tool/answer` accepts one, named by id and
 //!   token, exactly as the person's own review would ([`answer_shown`]).
 //!
@@ -19,19 +18,22 @@
 //! answered; anything else is answered in Wenlan:
 //!
 //! - an AI tool's own proposal (not a tool's edit, a delivery or a web app's
-//!   suggestion), against the saved skill it was made from, with no
-//!   interrupted review for that name;
+//!   suggestion), against the saved skill it was made from (the review
+//!   refuses any other), with no interrupted review for that name, and not
+//!   one tool's own version over a shared skill, whose files that tool now
+//!   holds;
 //! - every added or changed file a Markdown text file the question shows
 //!   line by line ([`SkillTextChange::shown_lines`]), all of it within the
 //!   rule question's length; no file taken out;
 //! - a delivery that reaches a tool, writes no runnable file, changes no
 //!   permission, removes or renames nothing, clears no tool's own version,
-//!   and has no blocked path.
+//!   has no blocked path, and overwrites only files the question shows as
+//!   changed ([`plain_delivery`]): a file shown as new is new in every
+//!   tool's folder.
 //!
 //! A no, a closed box or no answer leaves the proposal waiting, as the rule
 //! question does: the AI tool never dismisses it for the person.
 
-use axum::extract::Query;
 use axum::http::HeaderMap;
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SkillTextChange};
@@ -42,27 +44,15 @@ use crate::rulesync_routes::personal_rules::ai_tool::{
     SHOWN_LAYER_WORDS, SHOWN_LINE_WORDS,
 };
 
-/// `?with_skills=true` is sent by a `wenlan-mcp` that can ask about a
-/// proposed skill; any other caller is listed none.
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct WaitingQuery {
-    #[serde(default)]
-    with_skills: bool,
-}
-
 pub(crate) async fn waiting(
     peer: Peer,
     headers: HeaderMap,
-    Query(query): Query<WaitingQuery>,
 ) -> Result<Json<Vec<AiToolWaitingSkill>>, ServerError> {
     require_ai_tool(
         &headers,
         peer_address(peer),
         crate::security::bind_scope_from_env(),
     )?;
-    if !query.with_skills {
-        return Ok(Json(Vec::new()));
-    }
     require_personal_scope(&headers)?;
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
@@ -169,19 +159,22 @@ fn askable(
     let (Candidate::Agent { files, .. }, None) = (&draft.source, draft.web) else {
         return Ok(None);
     };
-    if store.state.review_holds.contains_key(&draft.name)
-        || draft.base != store.state.revision(&draft.name)?
-    {
+    if store.state.review_holds.contains_key(&draft.name) {
         return Ok(None);
     }
-    let current = store
-        .state
-        .kept
-        .get(&draft.name)
-        .and_then(|variants| match draft.scope {
-            SavedSkillScope::Shared => variants.shared.as_ref(),
-            SavedSkillScope::Tool { tool } => variants.tools.get(&tool),
-        });
+    let kept = store.state.kept.get(&draft.name);
+    let current = match draft.scope {
+        SavedSkillScope::Shared => kept.and_then(|variants| variants.shared.as_ref()),
+        SavedSkillScope::Tool { tool } => {
+            let own = kept.and_then(|variants| variants.tools.get(&tool));
+            // The tool holds the shared skill now: its first own version
+            // would replace those files, which the question does not show.
+            if own.is_none() && kept.is_some_and(|variants| variants.shared.is_some()) {
+                return Ok(None);
+            }
+            own
+        }
+    };
     if current.is_some_and(|current| current.keys().any(|path| !files.contains_key(path))) {
         return Ok(None);
     }
@@ -224,25 +217,12 @@ fn askable(
         return Ok(None);
     };
     let preview = &prepared.preview;
-    let runnable = |file: &SkillDeliveryFile| {
-        !file.directory
-            && u32::from_str_radix(&file.permissions, 8).is_ok_and(|mode| mode & 0o111 != 0)
-    };
-    let plain = preview.files.iter().all(|change| {
-        change.renamed_from.is_none()
-            && change.after.as_ref().is_some_and(|after| {
-                !runnable(after)
-                    && change
-                        .before
-                        .as_ref()
-                        .is_none_or(|before| before.permissions == after.permissions)
-            })
-    });
-    if !plain
-        || !preview.blocked.is_empty()
-        || !preview.cleared_overrides.is_empty()
-        || prepared.delivery.tools.is_empty()
-    {
+    if !plain_delivery(
+        preview,
+        prepared.delivery.tools.len(),
+        &prepared.proposal.name,
+        &changes,
+    ) {
         return Ok(None);
     }
     let skill = AiToolWaitingSkill {
@@ -259,4 +239,54 @@ fn askable(
         files: changes,
     };
     Ok(Some((skill, prepared)))
+}
+
+/// Whether the delivery writes only what the question shows: it reaches a
+/// tool, has no blocked path, clears no tool's own version, removes and
+/// renames nothing, writes no runnable file, changes no permission, and
+/// overwrites a file in a tool's folder only where the question shows that
+/// file's lines as changed. A file the question shows as new, or does not
+/// show, must not be there yet.
+pub(crate) fn plain_delivery(
+    preview: &SkillDeliveryPreview,
+    tools_reached: usize,
+    name: &str,
+    shown: &[SkillTextChange],
+) -> bool {
+    let runnable = |file: &SkillDeliveryFile| {
+        !file.directory
+            && u32::from_str_radix(&file.permissions, 8).is_ok_and(|mode| mode & 0o111 != 0)
+    };
+    // The file's path inside the skill's folder in a tool's folder.
+    let in_skill = |path: &str| {
+        path.split_once(&format!("/{name}/"))
+            .map(|(_, rest)| rest.to_owned())
+    };
+    let shown_changed = |path: &str| {
+        in_skill(path).is_some_and(|inside| {
+            shown
+                .iter()
+                .any(|file| file.path == inside && !file.before.is_empty())
+        })
+    };
+    tools_reached > 0
+        && preview.blocked.is_empty()
+        && preview.cleared_overrides.is_empty()
+        && preview.files.iter().all(|change| {
+            change.renamed_from.is_none()
+                && change.after.as_ref().is_some_and(|after| {
+                    !runnable(after)
+                        && match &change.before {
+                            None => true,
+                            Some(before) if before.directory => {
+                                after.directory && before.permissions == after.permissions
+                            }
+                            Some(before) => {
+                                !after.directory
+                                    && before.permissions == after.permissions
+                                    && shown_changed(&change.path)
+                            }
+                        }
+                })
+        })
 }
