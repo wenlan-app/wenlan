@@ -335,10 +335,16 @@ impl PersonalRulePlanChange {
         }
         let mut shown = Vec::new();
         let mut place_shown: Option<&str> = None;
+        let mut shown_at = Vec::new();
         let (mut i, mut j) = (0, 0);
         while i < before.len() || j < after.len() {
             let (line, place, added) =
                 if i < before.len() && j < after.len() && before[i] == after[j] {
+                    // A kept line that now sits somewhere else changes
+                    // meaning without a line of its own being shown.
+                    if places_before[i] != places_after[j] {
+                        return None;
+                    }
                     i += 1;
                     j += 1;
                     continue;
@@ -359,11 +365,24 @@ impl PersonalRulePlanChange {
                 shown.push(ShownRuleLine::Under(place.to_owned()));
             }
             place_shown = Some(place);
-            shown.push(if added {
+            let line = if added {
                 ShownRuleLine::Added(line.trim_end())
             } else {
                 ShownRuleLine::Removed(line.trim_end())
-            });
+            };
+            shown_at.push((place, line.clone()));
+            shown.push(line);
+        }
+        // A line taken out and put back in the same place, differing only in
+        // trailing spaces, would read as the same line twice.
+        if shown_at.iter().any(|(place, line)| {
+            matches!(line, ShownRuleLine::Added(_))
+                && shown_at.iter().any(|(other, removed)| {
+                    other == place
+                        && matches!(removed, ShownRuleLine::Removed(text) if *text == line.text())
+                })
+        }) {
+            return None;
         }
         Some(shown)
     }
@@ -403,7 +422,7 @@ fn hidden_char(c: char) -> bool {
 }
 
 /// For each line, where it sits: its headings, outermost first, and for a
-/// nested line the list item it belongs to, joined by " › ". `None` when two
+/// nested line every list item it belongs to, joined by " › ". `None` when two
 /// headings open the same place, so a place would not name one spot.
 fn places(lines: &[&str]) -> Option<Vec<String>> {
     let indent = |line: &str| line.len() - line.trim_start().len();
@@ -411,6 +430,14 @@ fn places(lines: &[&str]) -> Option<Vec<String>> {
     let mut parents: Vec<(usize, &str)> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::with_capacity(lines.len());
+    fn path_with(headings: &[(usize, &str)], parents: &[(usize, &str)]) -> String {
+        headings
+            .iter()
+            .chain(parents)
+            .map(|(_, text)| *text)
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
     fn path(headings: &[(usize, &str)], extra: Option<&str>) -> String {
         headings
             .iter()
@@ -437,8 +464,11 @@ fn places(lines: &[&str]) -> Option<Vec<String>> {
             continue;
         }
         let depth = indent(line);
+        if line[..depth].contains('\t') {
+            return None;
+        }
         parents.retain(|(outer, _)| *outer < depth);
-        places.push(path(&headings, parents.last().map(|(_, text)| *text)));
+        places.push(path_with(&headings, &parents));
         parents.push((depth, line.trim()));
     }
     Some(places)
@@ -657,15 +687,61 @@ mod shown_lines_tests {
     /// headings do not each name one place, is not shown in the AI tool.
     #[test]
     fn ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown() {
-        assert!(try_shown(
-            "## Always\n- ask before pushing\n## Never\n- force push\n",
-            "## Always\n- force push\n## Never\n- ask before pushing\n- be concise\n",
-        )
-        .is_none_or(|lines| lines.contains(&"under ## Always".to_string())
-            && lines.contains(&"add - force push".to_string())));
         assert!(try_shown("- a\n", "## New\n- a\n").is_none());
         assert!(try_shown("## Old\n- a\n", "- a\n").is_none());
         assert!(try_shown("## Never\n- a\n## Never\n", "## Never\n## Never\n- a\n").is_none());
+    }
+
+    /// UX-CHAT-19: a rule turned around between two headings is either shown
+    /// moved, under each heading, or not shown at all.
+    #[test]
+    fn ux_chat_19_a_rule_turned_around_is_shown_moved_or_not_at_all() {
+        let shown = try_shown(
+            "## Always\n- ask before pushing\n## Never\n- force push\n",
+            "## Always\n- force push\n## Never\n- ask before pushing\n- be concise\n",
+        );
+        if let Some(lines) = shown {
+            for line in [
+                "under ## Always",
+                "add - force push",
+                "under ## Never",
+                "remove - force push",
+            ] {
+                assert!(lines.iter().any(|shown| shown == line), "{line}: {lines:?}");
+            }
+        }
+    }
+
+    /// UX-CHAT-19: every list item a nested line belongs to is shown, and a
+    /// kept line that would sit somewhere else, a line put back differing
+    /// only in trailing spaces, or a tab in indentation is not shown.
+    #[test]
+    fn ux_chat_19_nested_places_are_shown_whole_or_refused() {
+        assert_eq!(
+            shown(
+                "- Work repos:\n  - Never:\n    - force push\n- Personal repos:\n  - Never:\n",
+                "- Work repos:\n  - Never:\n- Personal repos:\n  - Never:\n    - force push\n",
+            ),
+            [
+                "under - Work repos: › - Never:",
+                "remove     - force push",
+                "under - Personal repos: › - Never:",
+                "add     - force push",
+            ]
+        );
+        // "deploy any time" would move from dev to prod.
+        assert!(try_shown(
+            "- In prod:\n  - never deploy on Friday\n- In dev:\n  - deploy any time\n",
+            "- In prod:\n  - never deploy on Friday\n  - deploy any time\n",
+        )
+        .is_none());
+        assert!(try_shown(
+            "- Allowed:\n  - git push --force\n",
+            "- Forbidden:\n  - git push --force\n"
+        )
+        .is_none());
+        assert!(try_shown("- a\n- b\n", "- a  \n- b\n").is_none());
+        assert!(try_shown("- a\n", "- a\n\t- b\n").is_none());
     }
 
     /// UX-CHAT-19: indentation, the parent of a nested line and a dropped

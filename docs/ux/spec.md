@@ -762,7 +762,8 @@ and wait for evidence that people need them.
   to the person's own rules (`propose_personal_rules`) and that AI tool has
   its own question box, the box asks "Change your rules?" and shows every
   line the change removes and adds, in place under its full heading path
-  (and, for a nested line, its parent item), for each rules it touches, with
+  (and, for a nested line, every list item it belongs to), for each rules it
+  touches, with
   "Only you can answer this." A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -771,9 +772,11 @@ and wait for evidence that people need them.
   from the question box. Answered in Wenlan only: a restore, a change that
   would replace newer lines, an edit to page rules, a change too long to read
   whole in one box (about 4,000 characters), and a change a plain question
-  cannot show safely: one that adds or removes a heading or a blank line, text
-  holding a code fence, comment or underline line, two headings naming the
-  same place, or a control or invisible character.
+  cannot show safely: one that adds or removes a heading or a blank line,
+  moves a kept line under another item, puts a line back differing only in
+  trailing spaces, text holding a code fence, comment or underline line, tab
+  indentation, two headings naming the same place, or a control or invisible
+  character.
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
@@ -783,7 +786,9 @@ and wait for evidence that people need them.
   `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
   `ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown`,
-  `ux_chat_19_indentation_parents_and_duplicates_are_shown` and
+  `ux_chat_19_indentation_parents_and_duplicates_are_shown`,
+  `ux_chat_19_a_rule_turned_around_is_shown_moved_or_not_at_all`,
+  `ux_chat_19_nested_places_are_shown_whole_or_refused` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）。
