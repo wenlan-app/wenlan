@@ -1633,6 +1633,48 @@ fn a_new_page_move_replaces_the_older_one() {
     assert_eq!(plans.keys().collect::<Vec<_>>(), vec![&second.id]);
 }
 
+/// Two page moves held at once (as a file saved before only the newest was
+/// kept holds them): offering the same move again keeps that one alone, and
+/// applying a move takes the other with it, so one offer is ever listed.
+#[test]
+fn ux_skill_two_held_page_moves_leave_one_when_offered_again_or_applied() {
+    let fixture = adopted_fixture();
+    let snapshot = PageRuleSnapshot {
+        rules: vec![page_rule("Read the decision log.", "page", 2)],
+        ..Default::default()
+    };
+    let hold_an_older_copy = |of: &PersonalRulePlan| {
+        let (mut plans, seen) = load_plans(&fixture.setup).unwrap();
+        let mut older = plans[&of.id].clone();
+        let id = Uuid::new_v4().simple().to_string();
+        older.response.id.clone_from(&id);
+        older.signature = format!("{}-older", older.signature);
+        plans.insert(id.clone(), older);
+        save_plans(&fixture.setup, &plans, &seen).unwrap();
+        id
+    };
+    let plan = preview_page_move(&fixture, snapshot.clone(), &[]);
+    let older = hold_an_older_copy(&plan);
+    let again = preview_page_move(&fixture, snapshot.clone(), &[]);
+    assert_eq!(again.id, plan.id);
+    let (plans, _) = load_plans(&fixture.setup).unwrap();
+    assert_eq!(plans.keys().collect::<Vec<_>>(), vec![&plan.id], "{older}");
+
+    let older = hold_an_older_copy(&plan);
+    fixture
+        .setup
+        .apply_plan(
+            &plan.id,
+            None,
+            &crate::skill_grow::tfl(&[]),
+            Some(snapshot),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let (plans, _) = load_plans(&fixture.setup).unwrap();
+    assert!(plans.is_empty(), "{older} in {:?}", plans.keys());
+}
+
 #[test]
 fn ux_skill_28_plan_applies_shared_and_overlay_with_origins() {
     let fixture = adopted_fixture();
@@ -2705,7 +2747,11 @@ fn read_when_needed_never_replaces_a_file_wenlan_did_not_deliver() {
             .any(|reason| reason.contains("pr-proof.md") && reason.contains("did not deliver")),
         "{plan:?}"
     );
-    assert!(apply(&fixture, &plan).is_err());
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(
+        error.contains(&plan.blocked_tools[0]),
+        "the refusal says what is held and why: {error}"
+    );
     assert_eq!(std::fs::read_to_string(&body).unwrap(), "Not Wenlan's.\n");
     assert_eq!(fixture.text(CLAUDE), claude_before);
     assert!(fixture

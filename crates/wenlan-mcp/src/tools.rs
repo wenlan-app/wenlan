@@ -8707,7 +8707,7 @@ impl WenlanMcpServer {
             if !items.is_empty() {
                 crate::updated::attach_updated(
                     &mut result,
-                    &crate::updated::UpdatedCard::new(items),
+                    &crate::updated::UpdatedCard::one_plan(items),
                 )?;
             }
             // The AI reads only the text: say which tools this plan leaves alone.

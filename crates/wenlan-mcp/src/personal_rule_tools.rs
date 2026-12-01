@@ -151,6 +151,15 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
             } else {
                 ""
             };
+            // A tool that needs review first: which tool, and that the
+            // person answers it; the file and reason stay with the person.
+            if let Some(opening) =
+                wenlan_types::personal_rules::refusal::needs_review_first(&reason)
+            {
+                return Some(format!(
+                    "{opening} Only the person can answer it, with `wenlan rules review` or in the Wenlan app.{applied}"
+                ));
+            }
             wenlan_types::personal_rules::refusal::is_fixed(&reason)
                 .then(|| format!("{reason}{applied}"))
         }),
@@ -405,6 +414,30 @@ mod tests {
         Mock, MockServer, ResponseTemplate,
     };
 
+    /// A tool that needs review first: the AI tool is told which tool and
+    /// that the person answers it, never the file path or its reason.
+    #[test]
+    fn a_needs_review_refusal_reaches_the_ai_tool_without_the_file() {
+        let refused = WenlanError::Api {
+            status: 409,
+            reason: Some(
+                "Codex needs review first, so this change can't reach it. .codex/AGENTS.md was removed outside Wenlan. Put it back, or keep it removed for this tool. Answer it with `wenlan rules review`."
+                    .to_owned(),
+            ),
+        };
+        assert_eq!(
+            safe_daemon_error(refused, "No plan. No rule change was applied; retry."),
+            "Codex needs review first, so this change can't reach it. Only the person can answer it, with `wenlan rules review` or in the Wenlan app. No rule change was applied."
+        );
+        let other = WenlanError::Api {
+            status: 409,
+            reason: Some(
+                "/secret/path needs review first, so this change can't reach it.".to_owned(),
+            ),
+        };
+        assert_eq!(safe_daemon_error(other, "fallback"), "fallback");
+    }
+
     #[tokio::test]
     async fn personal_rules_page_merge_preview_only_calls_the_read_endpoint() {
         let mock = MockServer::start().await;
@@ -552,6 +585,45 @@ mod tests {
             .collect::<String>();
         assert!(!output.contains("sk-live-this-must-not-escape"));
         assert!(output.contains("No rule change was applied"));
+    }
+
+    /// The daemon's real refusal body, through the client's reason filter:
+    /// the AI tool learns which tool needs review, never the file.
+    #[tokio::test]
+    async fn a_needs_review_refusal_from_the_daemon_reaches_the_ai_tool() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "error": "Codex needs review first, so this change can't reach it. .codex/AGENTS.md was removed outside Wenlan. Put it back, or keep it removed for this tool. Answer it with `wenlan rules review`."
+            })))
+            .mount(&mock)
+            .await;
+        let result = server(&mock.uri(), TransportMode::Stdio)
+            .propose_personal_rules_impl(ProposePersonalRulesParams {
+                merge_pages: false,
+                rules_block: None,
+                base_version: None,
+                edits: vec![PersonalRuleEditParam {
+                    layer: PersonalRuleLayerParam::Shared,
+                    text: "A rule".into(),
+                    remove: false,
+                }],
+            })
+            .await
+            .unwrap();
+        let output = result
+            .content
+            .iter()
+            .filter_map(|content| match content {
+                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert_eq!(
+            output,
+            "Codex needs review first, so this change can't reach it. Only the person can answer it, with `wenlan rules review` or in the Wenlan app. No rule change was applied."
+        );
     }
 
     #[tokio::test]

@@ -845,6 +845,25 @@ pub mod refusal {
         )
     }
 
+    /// The opening of a "needs review first" refusal (UX-SKILL-39), when
+    /// `reason` opens with one: only tool names and fixed words, never the
+    /// file path or reason that follows it. An AI tool is given this much.
+    pub fn needs_review_first(reason: &str) -> Option<&str> {
+        const ENDS: [&str; 3] = [
+            " needs review first, so this change can't reach it.",
+            " needs review first, so this change can't reach any tool.",
+            " need review first, so this change can't reach any tool.",
+        ];
+        ENDS.iter().find_map(|end| {
+            let at = reason.find(end)?;
+            let named = reason[..at]
+                .split(", ")
+                .flat_map(|part| part.split(" and "))
+                .all(|name| TOOLS.iter().any(|tool| tool.display_name() == name));
+            named.then(|| &reason[..at + end.len()])
+        })
+    }
+
     /// Whether `reason` is exactly one of the fixed reasons above.
     pub fn is_fixed(reason: &str) -> bool {
         // Every set of tools, named in their fixed order.
