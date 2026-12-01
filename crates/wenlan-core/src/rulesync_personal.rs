@@ -1965,14 +1965,26 @@ impl PersonalMaster {
     /// Take out of `target`'s own lines the part Wenlan writes after them,
     /// which a file kept, or brought in, may already hold under "My rules"
     /// (or the older "How I work"): that part is written once, after them.
-    /// Says whether the own lines changed.
-    pub fn settle_written_part(&mut self, target: &str, generated: &[String], home: &Path) -> bool {
+    /// `written_before` is the part Wenlan had written into the file when it
+    /// was kept, which marks that part even where no line of it is written
+    /// any more. Says whether the own lines changed.
+    pub fn settle_written_part(
+        &mut self,
+        target: &str,
+        generated: &[String],
+        written_before: Option<&str>,
+        home: &Path,
+    ) -> bool {
         let Some(own) = self.overlays.get(target) else {
             return false;
         };
+        let own = match written_before {
+            Some(part) => rulesync_adopt::kept_own_lines(part, own),
+            None => own.clone(),
+        };
         let settled =
-            rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), own);
-        if settled == *own {
+            rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), &own);
+        if self.overlays.get(target) == Some(&settled) {
             return false;
         }
         self.overlays.insert(target.to_owned(), settled);

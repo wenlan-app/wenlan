@@ -1851,6 +1851,17 @@ struct Manifest<Content = Vec<u8>> {
     /// out of discovery when enrolling tools again.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     imported_rule_paths: BTreeSet<PathBuf>,
+    /// Tools just brought in whose own lines may still hold the part Wenlan
+    /// writes after them. Their next delivery takes it out, once; an
+    /// ordinary sync never moves the person's lines.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    brought_in_unsettled: BTreeSet<String>,
+    /// For each tool that keeps its own rule file, the part Wenlan had
+    /// written after the own lines when it was kept. Using the shared rules
+    /// again takes that part out of the own lines, even where the page rules
+    /// changed since.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    kept_written_parts: BTreeMap<String, String>,
     /// Every destination's original bytes, mode or exact link value. This
     /// whole map reaches disk before the first tool file changes.
     backup: BTreeMap<PathBuf, Snapshot<Content>>,
@@ -1964,6 +1975,8 @@ impl Manifest {
             key_blobs_to_remove: Vec::new(),
             key_skills_dropped: false,
             imported_rule_paths: BTreeSet::new(),
+            brought_in_unsettled: BTreeSet::new(),
+            kept_written_parts: BTreeMap::new(),
             backup,
             authored_rules: BTreeMap::new(),
             rule_origins_tracked: true,
@@ -2605,10 +2618,12 @@ impl Setup {
             read_when_needed::plan(&self.home_files()?, manifest, &master, None)?.refused_names();
         let mut master = read_when_needed::pointing_to_bodies(&master, &held).into_owned();
         // The kept file still holds the part Wenlan writes after the own
-        // lines; it is written once, after them.
+        // lines, as it was when kept and as it is now; it is written once,
+        // after them.
         if let Some(own) = adoption.overlays.get_mut(tool) {
             master.overlays.insert(tool.to_owned(), own.clone());
-            master.settle_written_part(tool, &generated, &self.home);
+            let written_before = manifest.kept_written_parts.get(tool).map(String::as_str);
+            master.settle_written_part(tool, &generated, written_before, &self.home);
             own.clone_from(&master.overlays[tool]);
         }
         let source = master.rule_text(tool, &generated, &self.home)?;
@@ -2673,6 +2688,18 @@ impl Setup {
         let rules: BTreeMap<_, _> = PERSONAL_TARGETS
             .iter()
             .map(|target| (Path::new(target.rules.destination), target.id))
+            .collect();
+        // A tool's own lines delivered here with their generated part are
+        // settled already; the others are on their first sync.
+        let brought_in: BTreeSet<String> = master
+            .overlays
+            .keys()
+            .filter(|tool| {
+                !rules
+                    .iter()
+                    .any(|(path, id)| id == tool && rule_kinds.contains_key(*path))
+            })
+            .cloned()
             .collect();
         let links = adoption.links;
         for (path, change) in adoption.files {
@@ -2784,6 +2811,12 @@ impl Setup {
         } else {
             (Manifest::new(master, BTreeMap::new()), None)
         };
+        if let Some(master) = &extension {
+            for tool in master.overlays.keys() {
+                manifest.kept_written_parts.remove(tool);
+            }
+        }
+        manifest.brought_in_unsettled.extend(brought_in);
         let extending = extension.is_some();
         if !extending {
             manifest.credentials = adoption.credentials.clone();
@@ -4651,6 +4684,7 @@ impl Setup {
             .page_rules
             .legacy_rules(&manifest.master.shared, generated);
         let had_issues = !std::mem::take(&mut manifest.delivery_issues).is_empty();
+        let unsettled = manifest.brought_in_unsettled.len();
         let paths: Vec<_> = manifest
             .active_deliveries()
             .map(|(path, _)| path.clone())
@@ -4675,18 +4709,22 @@ impl Setup {
                     seen = actual;
                 }
             }
-            // A file brought in that already held Wenlan's part keeps only
-            // its own lines; the part is written once, after them. It is
-            // settled against the master as the file renders it, as
-            // using the shared rules again does.
+            // A file just brought in that already held Wenlan's part keeps
+            // only its own lines; the part is written once, after them. It
+            // is settled once, against the master as the file renders it,
+            // as using the shared rules again does. Later syncs leave the
+            // own lines as they are.
             let target = target.clone();
-            let mut master =
-                read_when_needed::pointing_to_bodies(&manifest.master, held).into_owned();
-            if master.settle_written_part(&target, generated, &self.home) {
-                manifest
-                    .master
-                    .overlays
-                    .insert(target.clone(), master.overlays[&target].clone());
+            let mut master = read_when_needed::pointing_to_bodies(&manifest.master, held);
+            if manifest.brought_in_unsettled.remove(&target) {
+                let mut settled = master.into_owned();
+                if settled.settle_written_part(&target, generated, None, &self.home) {
+                    manifest
+                        .master
+                        .overlays
+                        .insert(target.clone(), settled.overlays[&target].clone());
+                }
+                master = std::borrow::Cow::Owned(settled);
             }
             let source = match master.rule_text(&target, generated, &self.home) {
                 Ok(text) => text,
@@ -4782,7 +4820,10 @@ impl Setup {
                 );
             }
         }
-        if had_issues || !manifest.delivery_issues.is_empty() {
+        if had_issues
+            || !manifest.delivery_issues.is_empty()
+            || manifest.brought_in_unsettled.len() != unsettled
+        {
             self.save(manifest)?;
         }
         Ok(())
@@ -7863,6 +7904,20 @@ fn release_kept_versions(manifest: &mut Manifest) {
         manifest.master.overrides.remove(&tool);
         manifest.master.overlays.remove(&tool);
         manifest.master.unenrolled_overlays.remove(&tool);
+        manifest.brought_in_unsettled.remove(&tool);
+        if let Some(part) = paths
+            .iter()
+            .find_map(|path| match &manifest.delivered[path].kind {
+                Kind::Rule {
+                    base,
+                    authored_ends: Some([_, end]),
+                    ..
+                } => base.get(*end..).map(str::to_owned),
+                _ => None,
+            })
+        {
+            manifest.kept_written_parts.insert(tool.clone(), part);
+        }
         manifest.master.kept_own_rule_files.insert(tool);
         for path in paths {
             manifest.delivered.remove(&path);

@@ -12,24 +12,24 @@ use wenlan_types::rulesync::PullbackAction;
 const SHARED_LATER: &str = "Shared later.";
 
 /// One shape of a real setup, as the journey meets it.
-pub(super) struct Shape {
+struct Shape {
     /// Claude's rule file before the setup is brought in.
-    pub claude: &'static str,
+    claude: &'static str,
     /// Other files in the home before the setup is brought in.
-    pub files: &'static [(&'static str, &'static str)],
+    files: &'static [(&'static str, &'static str)],
     /// Claude's rule file is a link to this file, which holds `claude`.
-    pub linked_from: Option<&'static str>,
+    linked_from: Option<&'static str>,
     /// The page rules Wenlan writes before the tool keeps its own version.
-    pub page_rules: &'static [&'static str],
+    page_rules: &'static [&'static str],
     /// Claude's own version, made from the file as Wenlan wrote it.
-    pub keep: fn(&str) -> String,
+    keep: fn(&str) -> String,
     /// The page rules when the tool uses the shared rules again.
-    pub page_rules_again: &'static [&'static str],
+    page_rules_again: &'static [&'static str],
     /// The person's lines right after the setup is brought in, each with
     /// how often it is in Claude's file.
-    pub first: &'static [(&'static str, usize)],
+    first: &'static [(&'static str, usize)],
     /// The person's lines once Claude keeps its own version.
-    pub own: &'static [(&'static str, usize)],
+    own: &'static [(&'static str, usize)],
 }
 
 fn lines(rules: &[&str]) -> Vec<String> {
@@ -41,12 +41,12 @@ fn count(text: &str, line: &str) -> usize {
 }
 
 /// The home of `shape`, brought in and synced with its page rules.
-pub(super) fn real_shape_home(shape: &Shape) -> Fixture {
+fn real_shape_home(shape: &Shape) -> Fixture {
     real_shape_home_with(shape, |_| {})
 }
 
 /// The same, with Codex's rule file made by `codex` in the home first.
-pub(super) fn real_shape_home_with(shape: &Shape, codex: fn(&Path)) -> Fixture {
+fn real_shape_home_with(shape: &Shape, codex: fn(&Path)) -> Fixture {
     let fixture = Fixture::new();
     let home = &fixture.setup.home;
     codex(home);
@@ -116,6 +116,20 @@ fn assert_each_line_once(
     );
 }
 
+/// The lines of a file only Claude loads never reach Codex's rule file.
+fn assert_only_claude_loads(shape: &Shape, fixture: &Fixture, step: &str) {
+    let codex = std::fs::read_to_string(fixture.setup.home.join(CODEX)).unwrap_or_default();
+    for (_, text) in shape.files {
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            assert_eq!(
+                count(&codex, line),
+                0,
+                "{step}: {line:?} in Codex:\n{codex}"
+            );
+        }
+    }
+}
+
 /// The most blank lines in a row in `text`.
 fn longest_blank_run(text: &str) -> usize {
     let (mut longest, mut run) = (0, 0);
@@ -127,7 +141,7 @@ fn longest_blank_run(text: &str) -> usize {
 }
 
 /// Runs the whole journey on `shape`.
-pub(super) fn run_journey(shape: &Shape) {
+fn run_journey(shape: &Shape) {
     run_journey_with(shape, |_| {});
 }
 
@@ -135,6 +149,7 @@ fn run_journey_with(shape: &Shape, codex: fn(&Path)) {
     let fixture = real_shape_home_with(shape, codex);
     let delivered = fixture.text(CLAUDE);
     assert_each_line_once(shape.first, shape.page_rules, &delivered, "brought in", 1);
+    assert_only_claude_loads(shape, &fixture, "brought in");
     let synced = fixture.sync_generated(&lines(shape.page_rules));
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert_eq!(
@@ -205,6 +220,7 @@ fn run_journey_with(shape: &Shape, codex: fn(&Path)) {
         longest_blank_run(&before).max(1),
     );
     assert_eq!(count(&written, SHARED_LATER), 1, "{written}");
+    assert_only_claude_loads(shape, &fixture, "used again");
 
     // The next round changes nothing more.
     let synced = fixture.sync_generated(&lines(shape.page_rules_again));
@@ -276,8 +292,21 @@ fn real_shapes_page_rules_changed_since_the_file_was_kept() {
         keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
         page_rules_again: &["Page rule.", "New page rule."],
         first: &[("Claude only.", 1)],
-        // The old page rule stays: it was in the file the person kept.
-        own: &[("Claude only.", 1), ("Mine.", 1), ("- Old page rule.", 1)],
+        // The old page rule was Wenlan's when the file was kept: it goes
+        // with the rest of that part, not into the person's lines.
+        own: &[("Claude only.", 1), ("Mine.", 1), ("- Old page rule.", 0)],
+    });
+    // No page rule survives: what Wenlan wrote into the file when it was
+    // kept still marks its part.
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["A.", "B."],
+        keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
+        page_rules_again: &["C.", "D."],
+        first: &[("Claude only.", 1)],
+        own: &[("Claude only.", 1), ("Mine.", 1), ("- A.", 0), ("- B.", 0)],
     });
 }
 
@@ -551,7 +580,14 @@ fn real_shapes_own_sections_under_wenlans_headings_stay_with_no_card() {
         let delivered = fixture.text(CLAUDE);
         assert_eq!(count(&delivered, "- I pair on Fridays."), 1, "{delivered}");
         let heading = claude.lines().find(|line| line.starts_with("## ")).unwrap();
-        assert!(count(&delivered, heading) >= 1, "{delivered}");
+        // The person's heading stays over their line; "My rules" is also
+        // Wenlan's heading over the page rules, so it is there twice.
+        let times = if heading == "## My rules" { 2 } else { 1 };
+        assert_eq!(count(&delivered, heading), times, "{delivered}");
+        assert!(
+            delivered.contains(&format!("{heading}\n\n- I pair on Fridays.\n")),
+            "{delivered}"
+        );
         for _ in 0..2 {
             let synced = fixture.sync_generated(&lines(&["Page rule."]));
             assert!(
@@ -560,5 +596,48 @@ fn real_shapes_own_sections_under_wenlans_headings_stay_with_no_card() {
             );
             assert_eq!(fixture.text(CLAUDE), delivered, "a sync");
         }
+    }
+}
+
+/// Own lines written under "My rules" (or "How I work") before any page rule
+/// existed stay the person's when a page later yields one of them: an
+/// ordinary sync never takes them out of the own lines.
+#[test]
+fn real_shapes_a_page_rule_that_matches_a_hand_written_line_leaves_it_the_persons() {
+    for (heading, claude) in [
+        (
+            "## My rules",
+            "@~/.agents/AGENTS.md\nClaude only.\n\n## My rules\n\n- Use tabs.\n- Never force-push.\n",
+        ),
+        (
+            "## How I work",
+            "@~/.agents/AGENTS.md\nClaude only.\n\n## How I work\n\n- Use tabs.\n- Never force-push.\n",
+        ),
+    ] {
+        let fixture = real_shape_home(&Shape {
+            claude,
+            files: &[],
+            linked_from: None,
+            page_rules: &[],
+            keep: |delivered| delivered.to_owned(),
+            page_rules_again: &[],
+            first: &[],
+            own: &[],
+        });
+        let overlay = || {
+            fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES].clone()
+        };
+        let before = overlay();
+        assert!(before.contains("- Use tabs.\n- Never force-push.\n"), "{before}");
+        for _ in 0..2 {
+            let synced = fixture.sync_generated(&lines(&["Use tabs."]));
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+            assert_eq!(overlay(), before, "a sync leaves the own lines");
+        }
+        let text = fixture.text(CLAUDE);
+        assert!(
+            text.contains(&format!("{heading}\n\n- Use tabs.\n- Never force-push.\n")),
+            "the line stays where the person put it: {text}"
+        );
     }
 }

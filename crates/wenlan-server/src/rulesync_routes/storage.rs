@@ -667,6 +667,8 @@ fn map_contents<From, To>(
         key_blobs_to_remove: manifest.key_blobs_to_remove.clone(),
         key_skills_dropped: false,
         imported_rule_paths: manifest.imported_rule_paths.clone(),
+        brought_in_unsettled: manifest.brought_in_unsettled.clone(),
+        kept_written_parts: manifest.kept_written_parts.clone(),
         backup: manifest
             .backup
             .iter()

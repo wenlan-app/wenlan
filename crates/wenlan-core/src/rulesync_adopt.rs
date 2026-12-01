@@ -1723,21 +1723,16 @@ fn without_saved_imports(
 /// rules say nothing about which file it is, so they don't count.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
+        let all = text.lines().map(str::trim).collect::<Vec<_>>();
         let mut in_fence = false;
         let mut kept = BTreeSet::new();
-        for line in text.lines().map(str::trim) {
-            if line.starts_with("```") || line.starts_with("~~~") {
+        for (line, heading) in all.iter().zip(markdown_headings(&all)) {
+            if is_fence(line) {
                 in_fence = !in_fence;
                 continue;
             }
-            // A `#` line is a heading only outside a code block, and only
-            // when a space or the line's end follows the `#`s.
-            let after_hashes = line.trim_start_matches('#');
-            let heading = !in_fence
-                && after_hashes.len() < line.len()
-                && (after_hashes.is_empty() || after_hashes.starts_with(' '));
             if !line.is_empty() && !heading && (in_fence || !is_horizontal_rule(line)) {
-                kept.insert(line.to_owned());
+                kept.insert((*line).to_owned());
             }
         }
         kept
@@ -1746,6 +1741,31 @@ fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let held = lines(text);
     let common = shared.intersection(&held).count();
     !shared.is_empty() && common == held.len() && common * 2 >= shared.len()
+}
+
+fn is_fence(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+/// Which of `lines` are Markdown headings: a `#` line is one only outside a
+/// code block, and only when a space or the line's end follows the `#`s.
+fn markdown_headings(lines: &[&str]) -> Vec<bool> {
+    let mut in_fence = false;
+    lines
+        .iter()
+        .map(|line| {
+            let line = line.trim();
+            if is_fence(line) {
+                in_fence = !in_fence;
+                return false;
+            }
+            let after_hashes = line.trim_start_matches('#');
+            !in_fence
+                && after_hashes.len() < line.len()
+                && (after_hashes.is_empty() || after_hashes.starts_with(' '))
+        })
+        .collect()
 }
 
 /// A Markdown horizontal rule: three or more of one of `-`, `*` or `_`,
@@ -1967,6 +1987,8 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
         .chain(&older)
         .collect::<BTreeSet<_>>();
     let lines = own.split_inclusive('\n').collect::<Vec<_>>();
+    // A `#` line inside a code block is a line, not a heading.
+    let heading_at = markdown_headings(&lines);
     // A heading anchors the part only over a line Wenlan writes; one with
     // only the person's lines under it is theirs.
     let written = generated_keys
@@ -1974,13 +1996,11 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
         .filter(|line| !line.trim_start().starts_with('#'))
         .collect::<BTreeSet<_>>();
     let anchors = (0..lines.len())
-        .filter(|at| headings.contains(&kept_key(lines[*at])))
+        .filter(|at| heading_at[*at] && headings.contains(&kept_key(lines[*at])))
         .filter(|at| {
-            lines[at + 1..]
-                .iter()
-                .map(|line| kept_key(line))
-                .take_while(|line| !line.trim_start().starts_with('#'))
-                .any(|line| written.contains(&line))
+            (at + 1..lines.len())
+                .take_while(|line| !heading_at[*line])
+                .any(|line| written.contains(&kept_key(lines[line])))
         })
         .collect::<BTreeSet<_>>();
     let Some(&at) = anchors.first() else {
@@ -1993,14 +2013,12 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
         .map_or(0, |last| last + 1)];
     // Only each anchored section, up to the next heading, holds Wenlan's
     // part; every other section stays as the person wrote it.
-    let is_heading = |line: &&str| kept_key(line).trim_start().starts_with('#');
     let mut after = String::new();
     let mut index = at;
     while index < lines.len() {
-        let end = lines[index + 1..]
-            .iter()
-            .position(is_heading)
-            .map_or(lines.len(), |next| index + 1 + next);
+        let end = (index + 1..lines.len())
+            .find(|line| heading_at[*line])
+            .unwrap_or(lines.len());
         let section = &lines[index..end];
         if anchors.contains(&index) {
             let skip = usize::from(older.contains(&kept_key(section[0])));
@@ -3180,6 +3198,58 @@ mod tests {
         let own = "## Mine\n\n- Mine too.\n";
         assert_eq!(kept_own_lines(generated, own), own);
         assert_eq!(kept_own_lines("", own), own);
+    }
+
+    #[test]
+    fn kept_own_lines_read_a_hash_line_in_a_code_block_as_a_line() {
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        let own = "Mine.\n\n## My rules\n\n```sh\n# install\n```\n- Page rule.\n";
+        let kept = kept_own_lines(generated, own);
+        assert_eq!(kept.matches("## My rules").count(), 0, "{kept}");
+        assert_eq!(kept.matches("- Page rule.").count(), 0, "{kept}");
+        assert!(kept.contains("```sh\n# install\n```\n"), "{kept}");
+    }
+
+    fn rule_input<'a>(tool: &'a str, body: &str, sources: &[(&str, &str)]) -> RuleInput<'a> {
+        RuleInput {
+            tool,
+            path: Path::new(tool),
+            file: None,
+            body: body.to_owned(),
+            sources: sources
+                .iter()
+                .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
+                .collect(),
+            generated: false,
+            skip: None,
+        }
+    }
+
+    #[test]
+    fn shared_source_is_none_when_it_is_not_one_file() {
+        let (one, two) = (PathBuf::from("one.md"), PathBuf::from("two.md"));
+        let (first, second) = ("- First.\n".to_owned(), "- Second.\n".to_owned());
+        let candidates = || BTreeMap::from([(&one, &first), (&two, &second)]);
+        // Both qualify: each is loaded by two tools.
+        let both = [
+            rule_input(
+                "a",
+                "",
+                &[("one.md", "- First.\n"), ("two.md", "- Second.\n")],
+            ),
+            rule_input(
+                "b",
+                "",
+                &[("one.md", "- First.\n"), ("two.md", "- Second.\n")],
+            ),
+        ];
+        assert_eq!(shared_source(candidates(), &both), "");
+        // Neither qualifies: each is loaded by one tool and held by no other.
+        let neither = [
+            rule_input("a", "", &[("one.md", "- First.\n")]),
+            rule_input("b", "- Other.\n", &[("two.md", "- Second.\n")]),
+        ];
+        assert_eq!(shared_source(candidates(), &neither), "");
     }
 
     #[test]
