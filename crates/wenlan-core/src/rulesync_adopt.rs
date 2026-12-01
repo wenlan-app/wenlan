@@ -1839,16 +1839,25 @@ pub fn without_shared_kept(shared: &str, tool: &str) -> String {
         .map(|(at, line)| (at, key(line)))
         .filter(|(_, line)| !line.is_empty())
         .collect::<Vec<_>>();
-    let duplicates = crate::authorship::lcs_pairs(
-        &shared.iter().map(String::as_str).collect::<Vec<_>>(),
-        &nonblank
-            .iter()
-            .map(|(_, line)| line.as_str())
-            .collect::<Vec<_>>(),
-    )
-    .into_iter()
-    .map(|(_, tool_line)| nonblank[tool_line].0)
-    .collect::<BTreeSet<_>>();
+    let shared = shared.iter().map(String::as_str).collect::<Vec<_>>();
+    let tool_keys = nonblank
+        .iter()
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>();
+    // The shared text copied as one block is that block, wherever its lines
+    // also appear elsewhere; otherwise its lines are aligned in order.
+    let duplicates = match tool_keys
+        .windows(shared.len())
+        .position(|block| block == shared.as_slice())
+    {
+        Some(at) => (at..at + shared.len())
+            .map(|line| nonblank[line].0)
+            .collect::<BTreeSet<_>>(),
+        None => crate::authorship::lcs_pairs(&shared, &tool_keys)
+            .into_iter()
+            .map(|(_, tool_line)| nonblank[tool_line].0)
+            .collect(),
+    };
     // Each gap of blank and shared lines around the tool's own lines.
     let mut own = String::new();
     let mut gap: Vec<&str> = Vec::new();
@@ -2943,6 +2952,16 @@ mod tests {
             without_shared_kept(shared, tool),
             "## Mine\n  - Run tests\n"
         );
+    }
+
+    #[test]
+    fn kept_own_lines_take_out_the_shared_block_where_it_was_copied_whole() {
+        let shared = "- X\n- Y\n";
+        let tool = "- X\n# Mine\n- Y\n- X\n- Y\n";
+        assert_eq!(without_shared_kept(shared, tool), "- X\n# Mine\n- Y\n");
+        // A spacing edit inside the copied block still matches it.
+        let spaced = "- X\n# Mine\n- Y\n\n-  X\n- Y\n";
+        assert_eq!(without_shared_kept(shared, spaced), "- X\n# Mine\n- Y\n");
     }
 
     #[test]

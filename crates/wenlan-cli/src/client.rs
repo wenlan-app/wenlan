@@ -2075,10 +2075,10 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
 
 /// What to show for a refusal body. `{"error": "..."}` is the shape every
 /// `ServerError` uses; a rejected save answers `{"reason", "detail"}`; a
-/// body that is neither (a framework's own text) is shown as it is. A
-/// refusal of the request (4xx) is shown whole, since its last step is often
-/// what the person has to do next; a server failure is cut to a line a
-/// terminal can hold.
+/// body that is neither (a framework's own text) is shown as it is. The
+/// daemon's own sentence refusing a request (4xx) is shown whole, since its
+/// last step is often what the person has to do next; a server failure or a
+/// framework's own text is cut to a line a terminal can hold.
 fn daemon_refusal_message(status: reqwest::StatusCode, body: &str) -> String {
     #[derive(Deserialize)]
     struct Rejection {
@@ -2086,25 +2086,33 @@ fn daemon_refusal_message(status: reqwest::StatusCode, body: &str) -> String {
         detail: Option<String>,
     }
     const MAX: usize = 300;
-    let message = match serde_json::from_str::<Rejection>(body) {
+    let (message, sentence) = match serde_json::from_str::<Rejection>(body) {
         Ok(Rejection {
             reason: Some(reason),
             detail,
-        }) => match reason.as_str() {
-            "too_short" => {
-                "Not saved: too short to be useful later. Write a full sentence.".to_string()
-            }
-            "credential_leak" => {
-                "Not saved: this looks like it contains a password or key.".to_string()
-            }
-            _ => match detail {
-                Some(detail) if !detail.is_empty() => format!("Not saved: {detail}"),
-                _ => format!("Not saved ({reason})."),
+        }) => (
+            match reason.as_str() {
+                "too_short" => {
+                    "Not saved: too short to be useful later. Write a full sentence.".to_string()
+                }
+                "credential_leak" => {
+                    "Not saved: this looks like it contains a password or key.".to_string()
+                }
+                _ => match detail {
+                    Some(detail) if !detail.is_empty() => format!("Not saved: {detail}"),
+                    _ => format!("Not saved ({reason})."),
+                },
             },
-        },
-        _ => daemon_error_message(body),
+            true,
+        ),
+        _ => {
+            let message = daemon_error_message(body);
+            // Anything other than the raw text came from an `{"error"}` envelope.
+            let sentence = message != body.trim();
+            (message, sentence)
+        }
     };
-    if !status.is_client_error() && message.chars().count() > MAX {
+    if !(status.is_client_error() && sentence) && message.chars().count() > MAX {
         let cut: String = message.chars().take(MAX).collect();
         return format!("{cut}…");
     }
@@ -2404,6 +2412,9 @@ mod tests {
         assert!(message.ends_with('…'));
         let body = serde_json::json!({ "error": "y".repeat(1000) }).to_string();
         assert_eq!(daemon_refusal_message(status, &body).chars().count(), 301);
+        // A framework's own text refusing a request is cut too.
+        let raw = daemon_refusal_message(reqwest::StatusCode::BAD_REQUEST, &"z".repeat(1000));
+        assert_eq!(raw.chars().count(), 301);
     }
 
     #[test]
