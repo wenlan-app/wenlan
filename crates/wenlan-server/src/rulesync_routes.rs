@@ -2596,12 +2596,24 @@ impl Setup {
                 .rules
                 .destination,
         );
+        let generated = manifest
+            .page_rules
+            .legacy_rules(&manifest.master.shared, generated);
         let mut master = manifest.master.clone();
         extend_personal_master(&mut master, PersonalMaster::new(adoption));
-        let generated = manifest.page_rules.legacy_rules(&master.shared, generated);
         let held =
             read_when_needed::plan(&self.home_files()?, manifest, &master, None)?.refused_names();
-        let master = read_when_needed::pointing_to_bodies(&master, &held);
+        let mut master = read_when_needed::pointing_to_bodies(&master, &held).into_owned();
+        // The kept file still holds the part Wenlan writes after the own
+        // lines; it is written once, after them.
+        if let Some(own) = adoption.overlays.get_mut(tool) {
+            *own = wenlan_core::rulesync_adopt::kept_own_lines(
+                &master.shared_rule_text(tool),
+                &master.with_generated(tool, "", &generated, &self.home),
+                own,
+            );
+            master.overlays.insert(tool.to_owned(), own.clone());
+        }
         let source = master.rule_text(tool, &generated, &self.home)?;
         let bytes = render_rule(tool, &source)?
             .remove(&path)

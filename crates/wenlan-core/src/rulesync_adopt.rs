@@ -1886,6 +1886,34 @@ pub fn without_shared_kept(shared: &str, tool: &str) -> String {
     own
 }
 
+/// A kept file's own lines (found with [`without_shared_kept`]) as they go
+/// between the shared rules and the part Wenlan writes after them. That
+/// part (`generated`, which a kept file still holds from before it was
+/// kept) is not the tool's own, and neither is a heading that repeats the
+/// last heading of the shared rules, right above the own lines.
+pub fn kept_own_lines(shared: &str, generated: &str, own: &str) -> String {
+    let own = without_shared_kept(generated, own);
+    let heading = |line: &str| {
+        let line = line.trim();
+        line.starts_with('#')
+            .then(|| line.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    let Some(above) = shared.lines().rev().find_map(heading) else {
+        return own;
+    };
+    let lines = own.split_inclusive('\n').collect::<Vec<_>>();
+    match lines.iter().position(|line| !line.trim().is_empty()) {
+        Some(at) if heading(lines[at]).as_deref() == Some(above.as_str()) => {
+            let rest = lines[at + 1..]
+                .iter()
+                .position(|line| !line.trim().is_empty())
+                .map_or(lines.len(), |next| at + 1 + next);
+            lines[..at].concat() + &lines[rest..].concat()
+        }
+        _ => own,
+    }
+}
+
 /// The adapter and its tool copy can each have unique edits. Align their
 /// occurrences and join the gaps without turning headings or lines into sets.
 fn merge_variants(adapter: &str, current: &str) -> String {
@@ -2952,6 +2980,28 @@ mod tests {
             without_shared_kept(shared, tool),
             "## Mine\n  - Run tests\n"
         );
+    }
+
+    #[test]
+    fn kept_own_lines_leave_out_the_written_part_and_a_repeated_heading() {
+        let shared = "# Shared\n\nOne rule.\n";
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        // The part Wenlan writes after the own lines, still in the kept file.
+        let own = "Claude only.\n\n\n## My rules\n\n- Page rule.\n- Claude mine.\n";
+        assert_eq!(
+            kept_own_lines(shared, generated, own),
+            "Claude only.\n\n- Claude mine.\n"
+        );
+        // A heading repeating the one right above the own lines.
+        let own = "# Shared\n\nClaude mine.\n\n## Mine\n\n- Mine too.\n";
+        assert_eq!(
+            kept_own_lines(shared, generated, own),
+            "Claude mine.\n\n## Mine\n\n- Mine too.\n"
+        );
+        // The person's own heading, found nowhere else, stays.
+        let own = "## Mine\n\n- Mine too.\n";
+        assert_eq!(kept_own_lines(shared, generated, own), own);
+        assert_eq!(kept_own_lines(shared, "", own), own);
     }
 
     #[test]
