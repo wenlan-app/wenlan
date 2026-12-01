@@ -117,7 +117,7 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
             ShownRuleLine::Under(place) if place.is_empty() => "  at the top:".to_string(),
             ShownRuleLine::Under(place) => format!("  under {place}:"),
             ShownRuleLine::After(kept) => format!("  after: {kept}"),
-            ShownRuleLine::AtStart => "  first:".to_string(),
+            ShownRuleLine::AtStart => "  at the very top:".to_string(),
             ShownRuleLine::Removed(text) => format!("  remove: {text}"),
             ShownRuleLine::Added(text) => format!("  add: {text}"),
         }));

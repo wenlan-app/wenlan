@@ -294,17 +294,22 @@ pub struct AiToolWaitingPlan {
 }
 
 impl PersonalRulePlanChange {
-    /// Every line this change takes out or puts in, in its place, under the
-    /// headings (and, for a nested line, the list item) it sits under, as the
-    /// person is shown it. Lines are compared whole, indentation included,
-    /// so a line moved elsewhere shows as taken out there and put in here.
+    /// Every line this change takes out or puts in, in its place, as the
+    /// person is shown it: each run of changes after the kept line it
+    /// follows (the only line in the rules that reads so) or at the very
+    /// top, and each line under its headings, the line that introduces its
+    /// list and the list items it is nested in. Lines are compared whole,
+    /// indentation included, so a line moved elsewhere shows as taken out
+    /// there and put in here.
     ///
     /// `None` when the change cannot be shown whole and safely in a plain
-    /// question: the texts are too long to compare, a blank line or a line
-    /// that shapes the text around it (a heading, a fence, a comment, a rule
-    /// line) is taken out or put in, the texts hold a fence, a comment or an
-    /// underline that makes the line above it a heading, two places share
-    /// the same headings, or a line holds a control or invisible character.
+    /// question: rebuilding the rules from what was before and what is shown
+    /// alone does not give exactly what applies (so no two changes read the
+    /// same), the texts are too long to compare, a blank line, a heading or
+    /// trailing spaces are taken out or put in, a kept line would sit
+    /// somewhere else, the texts hold a fence, a comment or an underline or
+    /// rule line, two places that hold other lines read the same, a line is
+    /// indented with a tab, or a line holds a control or invisible character.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
         let before: Vec<&str> = self.before.lines().collect();
         let after: Vec<&str> = self.after.lines().collect();
@@ -335,19 +340,10 @@ impl PersonalRulePlanChange {
         }
         let mut shown = Vec::new();
         let mut place_shown: Option<&str> = None;
-        // Each run of changes is shown after the last kept line in the same
-        // place, which must be the only line there that reads so, or at the
-        // start of that place: then the question names one spot.
-        let mut kept_in_place: std::collections::BTreeMap<&str, &str> = Default::default();
-        let mut anchored: Vec<&str> = Vec::new();
-        let once = |lines: &[&str], places: &[String], place: &str, line: &str| {
-            lines
-                .iter()
-                .zip(places)
-                .filter(|(other, at)| at.as_str() == place && other.trim() == line.trim())
-                .count()
-                == 1
-        };
+        // Each run of changes is shown after the kept line just above it,
+        // which must be the only line in the rules that reads so, or first.
+        let mut kept_above: Option<&str> = None;
+        let mut in_run = false;
         let (mut i, mut j) = (0, 0);
         while i < before.len() || j < after.len() {
             let (line, place, added) =
@@ -358,9 +354,9 @@ impl PersonalRulePlanChange {
                         return None;
                     }
                     if !before[i].trim().is_empty() {
-                        kept_in_place.insert(places_before[i].as_str(), before[i]);
+                        kept_above = Some(before[i]);
                     }
-                    anchored.clear();
+                    in_run = false;
                     i += 1;
                     j += 1;
                     continue;
@@ -383,16 +379,10 @@ impl PersonalRulePlanChange {
                 shown.push(ShownRuleLine::Under(place.to_owned()));
             }
             place_shown = Some(place);
-            if !anchored.contains(&place) {
-                anchored.push(place);
-                shown.push(match kept_in_place.get(place) {
-                    Some(kept)
-                        if once(&before, &places_before, place, kept)
-                            && once(&after, &places_after, place, kept) =>
-                    {
-                        ShownRuleLine::After(kept.trim())
-                    }
-                    Some(_) => return None,
+            if !in_run {
+                in_run = true;
+                shown.push(match kept_above {
+                    Some(kept) => ShownRuleLine::After(kept.trim()),
                     None => ShownRuleLine::AtStart,
                 });
             }
@@ -402,8 +392,50 @@ impl PersonalRulePlanChange {
                 ShownRuleLine::Removed(line)
             });
         }
-        Some(shown)
+        // The question must name exactly one result: rebuilding the rules
+        // from what was before and what is shown alone must give what
+        // applies. Any spot the shown lines do not pin down is refused here.
+        (rebuild(&before, &shown)? == after).then_some(shown)
     }
+}
+
+/// The rules a question describes, read the way the person reads it: from
+/// the rules as they are, find each named line (the only one that reads
+/// so), then take out and put in the lines shown, in order.
+fn rebuild<'a>(before: &[&'a str], shown: &[ShownRuleLine<'a>]) -> Option<Vec<&'a str>> {
+    let mut rebuilt = Vec::with_capacity(before.len());
+    let mut next = 0;
+    for line in shown {
+        match line {
+            ShownRuleLine::Under(_) => {}
+            ShownRuleLine::AtStart => {
+                if next != 0 || !rebuilt.is_empty() {
+                    return None;
+                }
+            }
+            ShownRuleLine::After(kept) => {
+                let mut found = before
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| line.trim() == *kept);
+                let (at, _) = found.next()?;
+                if found.next().is_some() || at < next {
+                    return None;
+                }
+                rebuilt.extend_from_slice(&before[next..=at]);
+                next = at + 1;
+            }
+            ShownRuleLine::Removed(text) => {
+                if before.get(next) != Some(text) {
+                    return None;
+                }
+                next += 1;
+            }
+            ShownRuleLine::Added(text) => rebuilt.push(*text),
+        }
+    }
+    rebuilt.extend_from_slice(&before[next..]);
+    Some(rebuilt)
 }
 
 /// The most cells [`PersonalRulePlanChange::shown_lines`] compares: two
@@ -532,9 +564,9 @@ pub enum ShownRuleLine<'a> {
     /// Empty for the top level, outside any heading or list item.
     Under(String),
     /// The changes that follow come right after this kept line, the only
-    /// line in their place that reads so, before and after.
+    /// line in the rules that reads so.
     After(&'a str),
-    /// The changes that follow come first in their place.
+    /// The changes that follow come first in the rules.
     AtStart,
     Removed(&'a str),
     Added(&'a str),
@@ -716,12 +748,12 @@ mod shown_lines_tests {
     }
 
     fn shown(before: &str, after: &str) -> Vec<String> {
-        try_shown(before, after).expect("shown")
+        try_shown(before, after).unwrap_or_else(|| panic!("not shown: {before:?} -> {after:?}"))
     }
 
     /// UX-CHAT-19: a line that moves to another heading is shown taken out
-    /// there and put in here, each under its full heading path, even when
-    /// the nearest headings read the same.
+    /// there and put in here, each under its full heading path, after the
+    /// line it follows; spots no single line names are not shown.
     #[test]
     fn ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places() {
         assert_eq!(
@@ -735,20 +767,13 @@ mod shown_lines_tests {
                 "add - y"
             ]
         );
-        assert_eq!(
-            shown(
-                "# Work\n## Never\n- push to main\n# Personal\n## Never\n",
-                "# Work\n## Never\n# Personal\n## Never\n- push to main\n",
-            ),
-            [
-                "under # Work › ## Never",
-                "at start",
-                "remove - push to main",
-                "under # Personal › ## Never",
-                "at start",
-                "add - push to main",
-            ]
-        );
+        // Two spots the question cannot name apart by a single line are left
+        // for Wenlan.
+        assert!(try_shown(
+            "# Work\n## Never\n- push to main\n# Personal\n## Never\n",
+            "# Work\n## Never\n# Personal\n## Never\n- push to main\n",
+        )
+        .is_none());
     }
 
     /// UX-CHAT-19: a change that adds, removes or moves a heading, or whose
@@ -787,18 +812,23 @@ mod shown_lines_tests {
     fn ux_chat_19_nested_places_are_shown_whole_or_refused() {
         assert_eq!(
             shown(
-                "- Work repos:\n  - Never:\n    - force push\n- Personal repos:\n  - Never:\n",
-                "- Work repos:\n  - Never:\n- Personal repos:\n  - Never:\n    - force push\n",
+                "- Work repos:\n  - Never:\n    - force push\n- Personal repos:\n  - Avoid:\n",
+                "- Work repos:\n  - Never:\n- Personal repos:\n  - Avoid:\n    - force push\n",
             ),
             [
                 "under - Work repos: › - Never:",
-                "at start",
+                "after - Never:",
                 "remove     - force push",
-                "under - Personal repos: › - Never:",
-                "at start",
+                "under - Personal repos: › - Avoid:",
+                "after - Avoid:",
                 "add     - force push",
             ]
         );
+        assert!(try_shown(
+            "- Work repos:\n  - Never:\n    - force push\n- Personal repos:\n  - Never:\n",
+            "- Work repos:\n  - Never:\n- Personal repos:\n  - Never:\n    - force push\n",
+        )
+        .is_none());
         // "deploy any time" would move from dev to prod.
         assert!(try_shown(
             "- In prod:\n  - never deploy on Friday\n- In dev:\n  - deploy any time\n",
@@ -819,37 +849,23 @@ mod shown_lines_tests {
     /// places that still read the same are not shown.
     #[test]
     fn ux_chat_19_lists_that_read_alike_are_told_apart_or_refused() {
+        // Lines that read alike in two lists: no single line names the spot.
         let nested = "Prod:\n- allowed:\n  - read logs\nDev:\n- allowed:\n  - read logs\n";
-        assert_eq!(
-            shown(
-                nested,
-                &nested.replacen("  - read logs\n", "  - read logs\n  - force push\n", 1)
-            ),
-            [
-                "under Prod: › - allowed:",
-                "after - read logs",
-                "add   - force push"
-            ]
-        );
-        assert_eq!(
-            shown(nested, &format!("{nested}  - force push\n")),
-            [
-                "under Dev: › - allowed:",
-                "after - read logs",
-                "add   - force push"
-            ]
-        );
+        assert!(try_shown(
+            nested,
+            &nested.replacen("  - read logs\n", "  - read logs\n  - force push\n", 1)
+        )
+        .is_none());
+        assert!(try_shown(nested, &format!("{nested}  - force push\n")).is_none());
         let flat = "Prod:\n- read logs\nDev:\n- read logs\n";
+        assert!(try_shown(flat, &format!("{flat}- force push\n")).is_none());
+        // The list's own line is named when a line goes in.
         assert_eq!(
             shown(
-                flat,
-                "Prod:\n- read logs\n- force push\nDev:\n- read logs\n"
+                "Prod:\n- read logs\nDev:\n- list files\n",
+                "Prod:\n- read logs\n- force push\nDev:\n- list files\n"
             ),
             ["under Prod:", "after - read logs", "add - force push"]
-        );
-        assert_eq!(
-            shown(flat, &format!("{flat}- force push\n")),
-            ["under Dev:", "after - read logs", "add - force push"]
         );
         assert!(try_shown(
             "- allowed:\n  - read logs\n- allowed:\n  - list files\n",
@@ -887,6 +903,43 @@ mod shown_lines_tests {
         assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
     }
 
+    /// UX-CHAT-19: no two different results read as the same question, over
+    /// every small result built from lines that read alike.
+    #[test]
+    fn ux_chat_19_no_two_results_read_as_the_same_question() {
+        let alphabet = ["- a", "- b", "  - a", "  - b", " - a", "Prod:", "## A"];
+        let befores = [
+            "",
+            "- a\n- b\n",
+            "- a\n  - b\n- b\n",
+            "- X\n  - c\n",
+            "Prod:\n- a\nDev:\n- a\n",
+        ];
+        for before in befores {
+            let mut seen: std::collections::BTreeMap<Vec<String>, String> = Default::default();
+            let mut afters = vec![String::new()];
+            let mut layer = vec![String::new()];
+            for _ in 0..4 {
+                layer = layer
+                    .iter()
+                    .flat_map(|after| alphabet.iter().map(move |line| format!("{after}{line}\n")))
+                    .collect();
+                afters.extend(layer.iter().cloned());
+            }
+            for after in afters {
+                if after == before {
+                    continue;
+                }
+                let Some(question) = try_shown(before, &after) else {
+                    continue;
+                };
+                if let Some(other) = seen.insert(question.clone(), after.clone()) {
+                    panic!("{before:?}: {other:?} and {after:?} both read {question:?}");
+                }
+            }
+        }
+    }
+
     /// UX-CHAT-19: indentation and the parent of a nested line are shown; a
     /// dropped copy of a line whose spot cannot be named is not.
     #[test]
@@ -895,10 +948,9 @@ mod shown_lines_tests {
             shown("- a\n  - b\n", "- a\n- b\n"),
             [
                 "under - a",
-                "at start",
+                "after - a",
                 "remove   - b",
                 "under ",
-                "after - a",
                 "add - b"
             ]
         );
@@ -909,7 +961,7 @@ mod shown_lines_tests {
             ),
             [
                 "under - Never delete data",
-                "at start",
+                "after - Never delete data",
                 "add   - except when asked"
             ]
         );
