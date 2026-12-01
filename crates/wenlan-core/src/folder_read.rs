@@ -24,9 +24,11 @@
 //!
 //! A read past its deadline is shared: a caller that comes while it is still
 //! blocked starts no read of its own and returns at once, so a file that
-//! never answers holds the few threads that began within the first deadline
-//! and no caller longer than the deadline. A read still within its deadline
-//! is not shared, so no caller gets an answer read before it asked. A read that answers after its callers gave up still counts: it
+//! never answers holds no caller longer than the deadline. It is tried
+//! again with one fresh read after 30 s, then after twice as long each time
+//! (up to about an hour), so it holds few threads. A read still within its
+//! deadline, of a folder that answers, is not shared, so no caller gets an
+//! answer read before it asked. A read that answers after its callers gave up still counts: it
 //! updates the last read copy and whether the folder answers. The folder is
 //! logged once when it stops answering and once when it answers again,
 //! without its path.
@@ -72,6 +74,25 @@ fn in_flight() -> &'static Mutex<HashMap<PathBuf, Arc<Slot>>> {
 fn last_read() -> &'static Mutex<HashMap<PathBuf, LastRead>> {
     static LAST_READ: OnceLock<Mutex<HashMap<PathBuf, LastRead>>> = OnceLock::new();
     LAST_READ.get_or_init(Default::default)
+}
+
+/// How many reads of a file in a row were replaced while still stuck.
+fn stuck_probes() -> &'static Mutex<HashMap<PathBuf, u32>> {
+    static STUCK_PROBES: OnceLock<Mutex<HashMap<PathBuf, u32>>> = OnceLock::new();
+    STUCK_PROBES.get_or_init(Default::default)
+}
+
+/// How long a stuck read of `path` stands before the next caller tries a
+/// fresh one: `first`, doubled for each try in a row that got stuck too (up
+/// to 128 times `first`).
+fn probe_interval(path: &Path, first: Duration) -> Duration {
+    let tries = stuck_probes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(path)
+        .copied()
+        .unwrap_or(0);
+    first.saturating_mul(1 << tries.min(7))
 }
 
 fn not_answering() -> &'static Mutex<HashSet<PathBuf>> {
@@ -126,7 +147,8 @@ pub(crate) fn read_with(
     }
 }
 
-/// One answer for `path` within `wait`, sharing a read already in flight.
+/// One answer for `path` within `wait`. A read already in flight is shared
+/// only when it is stuck, and then its answer is not this caller's.
 /// The reading thread records what the folder answered, even when no caller
 /// is still waiting; `remember` keeps the bytes as the last read copy.
 fn answer(
@@ -154,9 +176,15 @@ fn answer_with(
         // One past [`PROBE_AGAIN`] is replaced by a fresh read: a single
         // `open` that never returns must not keep the file out of reach once
         // the folder answers again.
+        // While the folder is known not to answer, even a young read (the
+        // probe) is shared, so each try costs one thread; and each try that
+        // gets stuck doubles the time to the next, so a file that never
+        // answers holds a few dozen threads a day at most.
+        let known_stuck = not_reachable(path);
+        let every = probe_interval(path, probe_again);
         let stuck = flights.get(path).filter(|slot| {
             let age = slot.started.elapsed();
-            age >= wait && age < probe_again
+            age < every && (age >= wait || known_stuck)
         });
         match stuck {
             Some(slot) => (Arc::clone(slot), true),
@@ -200,15 +228,28 @@ fn answer_with(
                 // until it is old enough to be tried again.
                 let keep = flights
                     .get(path)
-                    .is_some_and(|held| held.started.elapsed() < probe_again);
-                if !keep {
-                    flights.insert(path.to_path_buf(), Arc::clone(&slot));
+                    .is_some_and(|held| held.started.elapsed() < every);
+                if !keep
+                    && flights
+                        .insert(path.to_path_buf(), Arc::clone(&slot))
+                        .is_some()
+                {
+                    *stuck_probes()
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .entry(path.to_path_buf())
+                        .or_default() += 1;
                 }
                 (slot, false)
             }
         }
     };
-    let left = wait.saturating_sub(slot.started.elapsed());
+    // A caller that shares a read never waits on it.
+    let left = if shared {
+        Duration::ZERO
+    } else {
+        wait.saturating_sub(slot.started.elapsed())
+    };
     let done = slot.done.lock().unwrap_or_else(PoisonError::into_inner);
     let (done, _) = slot
         .ready
@@ -238,6 +279,10 @@ fn answer_with(
 
 /// What the folder answered, recorded by the thread that read it.
 fn settle(path: &Path, outcome: &Outcome, remember: bool) {
+    stuck_probes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(path);
     if not_answering()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -440,6 +485,23 @@ mod tests {
         assert_eq!(bytes, b"new");
         assert!(!not_reachable(&path));
         assert_eq!(started.load(Ordering::SeqCst), 1);
+        assert_eq!(probe_interval(&path, wait), wait);
+
+        // A try that gets stuck too doubles the time to the next, and while
+        // the folder is known not to answer every caller shares the one try.
+        let error = answer_with(&path, wait, wait, true, stuck(&started, &held, b"x")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        std::thread::sleep(wait);
+        let error = answer_with(&path, wait, wait, true, stuck(&started, &held, b"x")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(started.load(Ordering::SeqCst), 3);
+        assert_eq!(probe_interval(&path, wait), wait * 2);
+        for _ in 0..5 {
+            let error =
+                answer_with(&path, wait, wait, true, stuck(&started, &held, b"x")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        }
+        assert_eq!(started.load(Ordering::SeqCst), 3);
         drop(_keep);
     }
 
