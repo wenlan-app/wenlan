@@ -178,7 +178,12 @@ export function TeamReviewWindow({ pageId, team, spaces = [], initialSpaceId = n
               ) : <span className="share-hint">{t("team.reviewUpdating")}</span>}
             </div>
           </div>
-          {draft.sources.length > 0 ? (
+          {draft.sources.length > 0 && !draft.memories_shareable ? (
+            // This team takes no memories: ticking one would only be refused.
+            <p className="share-hint" data-testid="team-review-memories-private">
+              {t("team.reviewMemoriesPrivate", { count: draft.sources.length })}
+            </p>
+          ) : draft.sources.length > 0 ? (
             <fieldset className="team-review-sources">
               <legend>{t("team.reviewMemories", { count: draft.sources.length })}</legend>
               <div className="team-review-source-list">

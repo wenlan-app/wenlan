@@ -971,3 +971,93 @@ async fn rulesync_router_session_access_matrix() {
         }
     }
 }
+
+/// The share review learns from the draft whether this computer's team takes
+/// cited memories, so it never offers boxes the host would refuse.
+async fn draft_memories_shareable() -> bool {
+    let key = test_key();
+    let root = std::path::PathBuf::from(std::env::var("WENLAN_DATA_DIR").unwrap());
+    let db = Arc::new(
+        MemoryDB::new(&root.join("db"), Arc::new(NoopEmitter))
+            .await
+            .unwrap(),
+    );
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "memory-1".into(),
+        title: "A cited memory".into(),
+        content: "The source text.".into(),
+        confirmed: Some(true),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    let page = wenlan_core::post_write::create_page_with_floor(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "A shareable page".into(),
+            content: "A page body.".into(),
+            summary: None,
+            entity_id: None,
+            space: None.into(),
+            source_memory_ids: vec!["memory-1".into()],
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        },
+        "fixture",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let state = state();
+    state.write().await.db = Some(db);
+    let response = crate::router::build_router(state)
+        .oneshot(
+            HttpRequest::builder()
+                .method("GET")
+                .uri(format!("/api/team/library/draft?kind=page&id={}", page.id))
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, key)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let draft: wenlan_types::team_library::TeamDraft = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(draft.sources.len(), 1);
+    draft.memories_shareable
+}
+
+#[tokio::test]
+async fn team_library_draft_says_memory_sharing_is_off_by_default() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !in_isolated_child(
+        "person_key::person_key_test::team_library_draft_says_memory_sharing_is_off_by_default",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    assert!(!draft_memories_shareable().await);
+}
+
+#[tokio::test]
+async fn team_library_draft_says_memory_sharing_is_on_when_the_team_takes_memories() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !in_isolated_child(
+        "person_key::person_key_test::team_library_draft_says_memory_sharing_is_on_when_the_team_takes_memories",
+        &[
+            ("WENLAN_NO_AUTOSTART", "1"),
+            (wenlan_core::team_library::MEMORIES_ENV, "1"),
+        ],
+        scratch.path(),
+    ) {
+        return;
+    }
+    assert!(draft_memories_shareable().await);
+}

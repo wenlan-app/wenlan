@@ -6,7 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { toast } from "sonner";
-import { getSpaceFolders, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type RulesSetupStatus } from "../../../lib/tauri";
+import { ScopeProvider } from "../team/scope";
+import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type RulesSetupStatus } from "../../../lib/tauri";
 import { readPinnedPages } from "../navigation/pinnedPages";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
@@ -22,6 +23,7 @@ vi.mock("../../../lib/tauri", async (original) => ({
   skillsFromLibraryEnabled: vi.fn(),
   listSpaceRulesSuggestions: vi.fn(),
   listShares: vi.fn().mockResolvedValue([]),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 const DAY = 86_400_000;
@@ -346,6 +348,27 @@ describe("section list page", () => {
     setup({ section: "skills" });
     expect(await screen.findByText("No skills yet")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
+  });
+
+  it("UX-TEAM-MEMBER-6: a joined team's Docs lists the pages on its server instead of saying there are none", async () => {
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [{
+      team: { id: "team-1", name: "Acme" },
+      library: { state: "ready", spaces: [{ space: { id: "s1", name: "Product", restricted: false }, pages: [{ id: "p1", title: "Pricing notes", space: "s1", published_by: null, published_at: "2026-11-30T12:00:00Z" }] }] },
+    }] });
+    const team = { key: "team:team-1", team: { id: "team-1", name: "Acme" }, hosted: false, owner: false, host: "http://100.70.1.2:7879", shares: [] };
+    const onOpenTeamPage = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+    render(
+      <QueryClientProvider client={client}>
+        <ScopeProvider value={{ teams: [team], team, setScope: () => {}, teamSpaces: new Set(["Product"]), inScope: (space) => space === "Product", teamWritable: [] }}>
+          <SectionListPage section="docs" {...handlers} onOpenTeamPage={onOpenTeamPage} />
+        </ScopeProvider>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /Pricing notes/ }));
+    expect(onOpenTeamPage).toHaveBeenCalledWith("team-1", "p1");
+    expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
   });
 
   it("New offers a page or a folder under Docs, and the folder is made where the list is", async () => {

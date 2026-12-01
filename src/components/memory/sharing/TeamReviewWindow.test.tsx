@@ -45,6 +45,7 @@ const draft: TeamDraft = {
   ],
   omitted_sources: false,
   authorship: "human",
+  memories_shareable: true,
 };
 
 function preview(id: string, title = "Server title", body = "Server preview body"): TeamPublicationPreview {
@@ -100,6 +101,25 @@ describe("team page sharing", () => {
     expect(screen.getByText("Server preview body")).toBeInTheDocument();
     expect(screen.getByLabelText("Private memory one")).not.toBeChecked();
     expect(screen.getByLabelText("Private memory two")).not.toBeChecked();
+  });
+
+  it("UX-SHARE-9 offers no memory boxes when this team takes no memories, and says they stay private", async () => {
+    api.teamLibraryDraft.mockResolvedValue({ ...draft, memories_shareable: false });
+    wrap(<ShareDialog kind="page" target="page-1" title="Launch plan" onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /With Acme/ }));
+    expect(await screen.findByText("Server title")).toBeInTheDocument();
+    expect(screen.getByTestId("team-review-memories-private")).toHaveTextContent(
+      'This page cites 2 of your memories. This team doesn\'t take memories, so teammates see them as "private source".',
+    );
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Private memory one")).not.toBeInTheDocument();
+    // What goes to the team marks every cited memory as private.
+    expect(api.teamLibraryPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ memories: [], private_source: true }),
+      [draft.item.original],
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Publish to Acme" }));
+    await waitFor(() => expect(api.teamLibraryPublish).toHaveBeenCalledWith("preview-1"));
   });
 
   it("UX-SHARE-2 renders the preview body as a page without repeating its title heading", async () => {

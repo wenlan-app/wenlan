@@ -314,6 +314,108 @@ async fn team_library_draft_builds_cited_memories_and_marks_omitted_sources() {
 }
 
 #[tokio::test]
+async fn team_library_draft_offers_the_memories_the_page_info_lists() {
+    let (fixture, db) = fixture_with_daemon().await;
+    db.upsert_documents(
+        ["memory-1", "memory-2", "memory-3"]
+            .into_iter()
+            .map(|id| wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: id.into(),
+                title: format!("Memory {id}"),
+                content: format!("Text of {id}"),
+                space: Some("Design".into()),
+                confirmed: Some(true),
+                ..Default::default()
+            })
+            .collect(),
+    )
+    .await
+    .unwrap();
+    let page = wenlan_core::post_write::create_page_with_floor(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Counted page".into(),
+            content: "A page with [1] and [2].".into(),
+            summary: None,
+            entity_id: None,
+            space: Some("Design".into()).into(),
+            source_memory_ids: vec!["memory-1".into(), "memory-2".into(), "memory-3".into()],
+            creation_kind: Some("distilled".into()),
+            workspace: Some("Design".into()),
+        },
+        "fixture",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let citations = serde_json::json!([
+        {"occurrence":1,"marker":1,"source_kind":"memory","locator":"memory-1","score":1.0,"status":"verified","historical":false},
+        {"occurrence":2,"marker":2,"source_kind":"memory","locator":"memory-2","score":1.0,"status":"verified","historical":false}
+    ])
+    .to_string();
+    db.set_page_citations(&page.id, Some(&citations))
+        .await
+        .unwrap();
+
+    // A real library's page kept an id in its older `source_memory_ids`
+    // column after the page stopped citing it (its source link retired).
+    // Its share review counted 10 cited memories while Info said "from 8".
+    let file = fixture
+        .state
+        .team_path
+        .parent()
+        .unwrap()
+        .join("daemon")
+        .join("origin_memory.db");
+    let conn = libsql::Builder::new_local(file)
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    conn.execute(
+        "UPDATE edges SET valid_until = 1 WHERE edge_type = 'cites' AND src_id = ?1 AND dst_id = 'memory-3'",
+        libsql::params![page.id.as_str()],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    assert!(db
+        .get_page(&page.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .source_memory_ids
+        .contains(&"memory-3".to_string()));
+
+    let info: Vec<String> = db
+        .get_page_sources(&page.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|source| source.memory_source_id)
+        .collect();
+    let draft = library::build_draft(
+        &db,
+        wenlan_types::team_library::TeamItemKind::Page,
+        &page.id,
+    )
+    .await
+    .unwrap();
+    let offered: Vec<String> = draft
+        .sources
+        .iter()
+        .map(|source| source.original.id.clone())
+        .collect();
+    assert_eq!(offered, info);
+    assert_eq!(offered, ["memory-1", "memory-2"]);
+    // Sharing memories is off unless this computer's team turned it on.
+    assert!(!draft.memories_shareable);
+}
+
+#[tokio::test]
 async fn team_library_create_space_is_idempotent_for_the_same_group() {
     let (mut fixture, db) = fixture_with_daemon().await;
     fixture.set_hosted_mode(HostedMode::Migrated);

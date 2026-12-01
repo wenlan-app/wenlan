@@ -940,7 +940,12 @@ pub(super) async fn draft(
         let db = shared.read().await.db.clone();
         match db {
             Some(db) => match build_draft(&db, query.kind, &query.id).await {
-                Ok(draft) => Json(draft).into_response(),
+                Ok(mut draft) => {
+                    // The same switch the host's library publishes with, so
+                    // the review never offers memories it would refuse.
+                    draft.memories_shareable = wenlan_core::team_library::memories_enabled();
+                    Json(draft).into_response()
+                }
                 Err(error) => draft_failure(query.kind, error).into_response(),
             },
             None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -1138,6 +1143,7 @@ pub(super) async fn build_draft(
                 sources: Vec::new(),
                 omitted_sources: false,
                 authorship: None,
+                memories_shareable: false,
             })
         }
         TeamItemKind::Page => {
@@ -1145,8 +1151,15 @@ pub(super) async fn build_draft(
             if page.status != "active" {
                 return Err(LibraryError::Invalid("The personal page must be active."));
             }
-            let mut source_ids: BTreeSet<String> = page.source_memory_ids.into_iter().collect();
+            // The memories the page's Info lists: its live `cites` links.
+            // The older `source_memory_ids` column can keep ids a rewrite
+            // dropped, which made the review offer more memories than the
+            // page says it is from.
+            let mut source_ids: BTreeSet<String> = BTreeSet::new();
             let mut omitted_sources = false;
+            for source in db.get_page_sources(&page.id).await? {
+                source_ids.insert(source.memory_source_id);
+            }
             for citation in page
                 .citations
                 .iter()
@@ -1158,7 +1171,9 @@ pub(super) async fn build_draft(
                         .strip_prefix("wenlan:")
                         .unwrap_or(&citation.locator);
                     let source_id = locator.split_once('@').map_or(locator, |(id, _)| id);
-                    source_ids.insert(source_id.to_owned());
+                    if !source_ids.contains(source_id) {
+                        omitted_sources = true;
+                    }
                 } else {
                     omitted_sources = true;
                 }
@@ -1200,6 +1215,7 @@ pub(super) async fn build_draft(
                 sources,
                 omitted_sources,
                 authorship,
+                memories_shareable: false,
             })
         }
     }

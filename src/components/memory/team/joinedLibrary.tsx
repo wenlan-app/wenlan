@@ -2,12 +2,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Stack } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { teamJoinedLibrary, type JoinedTeamLibrary, type TeamLibrarySpace, type TeamPageSummary } from "../../../lib/tauri";
+import { teamJoinedLibrary, type JoinedTeamLibraries, type JoinedTeamLibrary, type TeamLibrarySpace, type TeamPageSummary } from "../../../lib/tauri";
+import { formatTimeAgo } from "../../../lib/dateFormat";
+import { PageIcon } from "../assets/PageIcon";
+import { HOME_RECENT_LISTED } from "../pages/NewPagesList";
+import { useScope } from "./scope";
+import { isWebBuild } from "../../../web/runtime";
+import type { TeamGroup } from "./TeamPage";
 
 export const JOINED_TEAM_LIBRARY_QUERY_KEY = ["team-joined-library"] as const;
 
-export function useJoinedTeamLibrary() {
+export function useJoinedTeamLibrary({ enabled = true }: { readonly enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: JOINED_TEAM_LIBRARY_QUERY_KEY,
     queryFn: async () => {
       if (typeof teamJoinedLibrary !== "function") return { teams: [] };
@@ -123,6 +130,139 @@ function JoinedLibrarySpace({
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** One page of a joined team, with the Space it sits in (null: whole team). */
+export interface ShownTeamPage {
+  readonly page: TeamPageSummary;
+  readonly teamId: string;
+  readonly space: string | null;
+}
+
+/** The pages of the joined team the window shows ("every": all joined
+ *  teams), newest send first. Empty on Private, on the team this computer
+ *  hosts (its pages are local), and while the team's server is out of reach. */
+export function shownJoinedTeamPages(
+  libraries: JoinedTeamLibraries | undefined,
+  team: TeamGroup | "every" | null,
+): ShownTeamPage[] {
+  if (!team || (team !== "every" && team.hosted)) return [];
+  const rows: ShownTeamPage[] = [];
+  for (const joined of libraries?.teams ?? []) {
+    const teamId = joined.team?.id;
+    if (!teamId || joined.library.state !== "ready") continue;
+    if (team !== "every" && team.key !== `team:${teamId}` && team.team?.id !== teamId) continue;
+    rows.push(
+      ...(joined.library.team_pages ?? []).map((page) => ({ page, teamId, space: null })),
+      ...joined.library.spaces.flatMap((space) => space.pages.map((page) => ({ page, teamId, space: space.space.name }))),
+    );
+  }
+  const seen = new Set<string>();
+  return rows
+    .filter((row) => !seen.has(row.page.id) && Boolean(seen.add(row.page.id)))
+    .sort((a, b) => (Date.parse(b.page.published_at ?? "") || 0) - (Date.parse(a.page.published_at ?? "") || 0));
+}
+
+/** Whether the shown team is one this computer joined, and its server is out of reach. */
+function shownTeamUnreachable(libraries: JoinedTeamLibraries | undefined, team: TeamGroup | "every" | null): boolean {
+  if (!team || (team !== "every" && team.hosted)) return false;
+  return (libraries?.teams ?? []).some(({ team: info, library }) =>
+    Boolean(info?.id) && library.state === "unreachable"
+      && (team === "every" || team.key === `team:${info?.id}` || team.team?.id === info?.id));
+}
+
+/** Which joined teams' pages the window's side shows: the shown joined team;
+ *  in a browser, which has no side switch and shows every Space, all of them. */
+export function useShownJoinedSide(): TeamGroup | "every" | null {
+  const scope = useScope();
+  if (scope.team) return scope.team.hosted ? null : scope.team;
+  return isWebBuild() ? "every" : null;
+}
+
+/**
+ * A joined team's pages on its Home and Docs (UX-TEAM-MEMBER-6). They live on
+ * the team's server, not in this library, so the local page lists never hold
+ * them; without this the team's side read empty everywhere but Spaces.
+ * Read-only rows: opening one shows the team's copy.
+ */
+export function JoinedTeamPages({
+  variant,
+  onOpenPage,
+}: {
+  readonly variant: "home" | "docs";
+  readonly onOpenPage?: (teamId: string, pageId: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const side = useShownJoinedSide();
+  const query = useJoinedTeamLibrary({ enabled: side !== null });
+  if (side === null) return null;
+  if (shownTeamUnreachable(query.data, side)) {
+    return (
+      <div className="team-library-unreachable" role="status">
+        <span>{t("team.joinedUnreachable")}</span>
+        <button type="button" className="spaces-quiet-action" onClick={() => void query.refetch()}>{t("team.joinedRetry")}</button>
+      </div>
+    );
+  }
+  const rows = shownJoinedTeamPages(query.data, side);
+  if (rows.length === 0) return null;
+  const meta = (row: ShownTeamPage) => {
+    const at = Math.floor((Date.parse(row.page.published_at ?? "") || 0) / 1000);
+    return [
+      row.space ?? t("team.joinedWholeTeam"),
+      row.page.published_by?.name?.trim() || null,
+      at > 0 ? formatTimeAgo(at, locale) : null,
+    ].filter(Boolean).join(" · ");
+  };
+  if (variant === "docs") {
+    return (
+      <section data-testid="joined-team-pages" aria-labelledby="joined-team-pages-title">
+        <h2 className="section-list-label" id="joined-team-pages-title">{t("team.joinedPagesTitle")}</h2>
+        <ul className="section-list-pages" aria-labelledby="joined-team-pages-title">
+          {rows.map((row) => (
+            <li key={row.page.id}>
+              <button
+                type="button"
+                className="section-list-page"
+                title={row.page.title}
+                disabled={!onOpenPage}
+                onClick={() => onOpenPage?.(row.teamId, row.page.id)}
+              >
+                <span className="section-list-page-title">{row.page.title}</span>
+                <span className="section-list-page-time">{meta(row)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+  return (
+    <section className="wiki-new-pages" data-testid="joined-team-pages" aria-labelledby="joined-team-pages-title">
+      <header className="wiki-new-pages-header">
+        <h2 id="joined-team-pages-title">{t("team.joinedPagesTitle")}</h2>
+      </header>
+      <ul>
+        {rows.slice(0, HOME_RECENT_LISTED).map((row) => (
+          <li key={row.page.id}>
+            <button
+              type="button"
+              className="wiki-new-pages-row"
+              disabled={!onOpenPage}
+              onClick={() => onOpenPage?.(row.teamId, row.page.id)}
+            >
+              <span className="wiki-new-pages-head">
+                <PageIcon className="wiki-new-pages-icon" size={16} />
+                <span className="wiki-new-pages-title" title={row.page.title}>{row.page.title}</span>
+              </span>
+              <span className="wiki-new-pages-by">{meta(row)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -28,6 +28,7 @@ import "./archivedNotes.css";
 import { useShares } from "../sharing/sharing";
 import { useScope } from "../team/scope";
 import { TeamChanges, TeamWaiting } from "../team/TeamPage";
+import { JoinedTeamPages } from "../team/joinedLibrary";
 import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
 import { isTeamMemberMode } from "../../../web/team";
 import { HomeLookView, useHomeLook } from "./HomeLook";
@@ -60,6 +61,8 @@ interface PagesOverviewProps {
   readonly onOpenIntelligence?: () => void;
   /** Open a vault note an AI wants to change, where Accept and Decline are. */
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
+  /** Opens a page of a team this computer joined (it lives on the team's server). */
+  readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
 }
 
 export function PagesOverview({
@@ -76,6 +79,7 @@ export function PagesOverview({
   onImportChatsQuick,
   onOpenIntelligence,
   onOpenNoteSuggestion,
+  onOpenTeamPage,
 }: PagesOverviewProps) {
   const web = isWebBuild();
   const { t } = useTranslation();
@@ -241,6 +245,8 @@ export function PagesOverview({
           ? <WorkingOn onSelectSpace={onSelectSpace} onOpenThing={onOpenThing} onReplayNight={onReplayNight} />
           : <HomeSpaces pages={pages} onSelectSpace={onSelectSpace} onBrowseSpaces={onBrowseSpaces} />}
         {lookShown ? null : newPages}
+        {/* A joined team's pages live on its server, not in this library. */}
+        <JoinedTeamPages variant="home" onOpenPage={onOpenTeamPage} />
         {team ? <TeamChanges group={team} /> : memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} /> : null}
         {/* With no AI tool connected there is nothing to be working on yet:
             the pages lead, and one line says what connecting adds. Only

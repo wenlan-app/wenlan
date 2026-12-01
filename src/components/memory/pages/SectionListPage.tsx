@@ -20,6 +20,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkil
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
 import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
 import { useScope } from "../team/scope";
+import { JoinedTeamPages, shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
 import { archivePageFromList, canArchivePage } from "./archiveWikiPage";
 import { deleteWikiPage } from "./deleteWikiPage";
 import { pageFolderPath } from "./pageInventory";
@@ -47,6 +48,8 @@ export interface SectionListPageProps {
   readonly onFindSkills?: () => void;
   /** Tells the shell which folder a new page lands in (the tab strip's +). */
   readonly onCreationFolderPathChange?: (path: string | null) => void;
+  /** Docs only: opens a page of a team this computer joined. */
+  readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -71,6 +74,7 @@ export function SectionListPage({
   onArchiveOpenPage,
   onFindSkills,
   onCreationFolderPathChange,
+  onOpenTeamPage,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -298,7 +302,12 @@ export function SectionListPage({
   const shownNames = new Set([...pageBackedUpdates, ...localUpdates]);
   const heldRows = (heldSkills.data ?? []).filter((skill) => !shownNames.has(skill.name));
   const localLeft = (localSkills.data ?? []).filter((skill) => !heldNames.has(skill.name));
-  const empty = heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
+  // A joined team's pages live on its server: Docs lists them on its side.
+  const joinedSide = useShownJoinedSide();
+  const teamDocs = section === "docs" && folder === null && joinedSide !== null;
+  const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
+  const teamPagesShown = teamDocs && shownJoinedTeamPages(joinedLibrary.data, joinedSide).length > 0;
+  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -447,6 +456,7 @@ export function SectionListPage({
               </ul>
             </>
           )}
+          {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
         </>
