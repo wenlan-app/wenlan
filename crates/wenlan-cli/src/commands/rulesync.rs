@@ -367,6 +367,12 @@ async fn confirm_and_apply_personal_plan(
     }
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
+    if !plan.skipped_tools.is_empty() {
+        println!("Not changed until reviewed:");
+        for skipped in &plan.skipped_tools {
+            println!("  {}", skipped_tool_line(skipped));
+        }
+    }
     if !plan.unmanaged_tools.is_empty() {
         println!(
             "Not delivered to unmanaged tools: {}.",
@@ -714,6 +720,12 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             plan.blocked_tools.join(", ")
         ));
     }
+    if !plan.skipped_tools.is_empty() {
+        output.push_str("\nNot changed until reviewed:\n");
+        for skipped in &plan.skipped_tools {
+            output.push_str(&format!("  {}\n", skipped_tool_line(skipped)));
+        }
+    }
     if !plan.unmanaged_tools.is_empty() {
         output.push_str(&format!(
             "\nNot delivered to unmanaged tools: {}\n",
@@ -727,6 +739,24 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
         ));
     }
     output
+}
+
+/// One skipped tool: its name and reason, or the reason alone when it already
+/// starts with the tool's file, so the label is never said twice.
+fn skipped_tool_line(skipped: &wenlan_types::personal_rules::SkippedTool) -> String {
+    let reason = printable(&skipped.reason);
+    let names_its_file = reason
+        .split_whitespace()
+        .next()
+        .is_some_and(|first| first.contains('/'));
+    if names_its_file {
+        reason
+    } else {
+        format!(
+            "{}: {reason}",
+            kept_tool_names(std::slice::from_ref(&skipped.tool))
+        )
+    }
 }
 
 fn kept_tool_names(tools: &[String]) -> String {
@@ -3044,6 +3074,7 @@ mod tests {
             proposer: None,
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: vec!["claudecode".into()],
             page_merge: None,
@@ -3054,6 +3085,42 @@ mod tests {
         let shown = personal_rule_plan(&plan);
         assert!(
             shown.contains("Keeps its own version, not changed: Claude Code"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_rule_plan_names_a_stuck_tool_with_its_reason_and_step() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: ".codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.".into(),
+            }],
+            unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.contains("Not changed until reviewed:\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
+            "{shown}"
+        );
+        let mut card = plan.clone();
+        card.skipped_tools[0].reason =
+            "It has a change waiting for review. Answer it with `wenlan rules review`.".into();
+        let shown = personal_rule_plan(&card);
+        assert!(
+            shown.contains(
+                "Not changed until reviewed:\n  Codex: It has a change waiting for review."
+            ),
             "{shown}"
         );
     }
@@ -3081,6 +3148,7 @@ mod tests {
             proposer: Some("Wenlan pages".into()),
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),
             page_merge: None,
@@ -3702,6 +3770,7 @@ mod tests {
             proposer: None,
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),
             page_merge: None,

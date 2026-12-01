@@ -195,6 +195,17 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                 rule_count,
                 tools: tool_names(&held.response),
                 fingerprint: fingerprint(&held.response)?,
+                skipped_tools: held
+                    .response
+                    .skipped_tools
+                    .iter()
+                    .map(|skipped| {
+                        personal_target(&skipped.tool).map_or_else(
+                            || skipped.tool.clone(),
+                            |target| target.tool.display_name().to_owned(),
+                        )
+                    })
+                    .collect(),
             })
         })
         .collect()

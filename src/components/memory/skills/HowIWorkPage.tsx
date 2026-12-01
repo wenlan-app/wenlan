@@ -24,7 +24,8 @@ import {
 import { HowIWorkLines } from "./HowIWorkLines";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { formatTimeAgo } from "../../../lib/dateFormat";
-import { RulesToolsHeader, usePageRules } from "./RulesToolsHeader";
+import { RulesToolsHeader, targetDisplayName, usePageRules } from "./RulesToolsHeader";
+import { toolList } from "./rulesSetupText";
 import {
   HOW_I_WORK_QUERY_KEYS,
   howIWorkSpaceName,
@@ -102,6 +103,8 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
   const delivers = !stopped && pageGivesGeneralRules(rules, page, lines, !spaceName);
   const [writeBusy, setWriteBusy] = useState(false);
   const [writeError, setWriteError] = useState(false);
+  // Tools the last save's rule change left as they are (UX-SKILL-39).
+  const [skippedTools, setSkippedTools] = useState<string[]>([]);
   const [suggestionStates, setSuggestionStates] = useState<Record<string, SuggestionState>>({});
 
   const enabled = useQuery({
@@ -174,6 +177,7 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
     if (writeBusy || nextContent === page.content) return nextContent === page.content;
     setWriteBusy(true);
     setWriteError(false);
+    setSkippedTools([]);
     try {
       const outcome = await updatePage({
         id: page.id,
@@ -183,6 +187,7 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
         operationId: globalThis.crypto.randomUUID(),
       });
       if (outcome.outcome !== "saved") throw new Error(outcome.outcome);
+      setSkippedTools(outcome.skippedTools ?? []);
       await queryClient.invalidateQueries({ queryKey: ["page", page.id] });
       void queryClient.invalidateQueries({ queryKey: ["pages"] });
       readHistoryAgain();
@@ -311,6 +316,7 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
       ) : null}
 
       {actionFailed ? <p className="how-i-work-error" role="alert">{t("howIWork.page.actionFailed")}</p> : null}
+      {skippedTools.length ? <p role="status">{t("rulesSetup.skippedToolsUnchanged", { count: skippedTools.length, tools: toolList(locale, skippedTools.map(targetDisplayName)) })}</p> : null}
     </section>
   );
 }

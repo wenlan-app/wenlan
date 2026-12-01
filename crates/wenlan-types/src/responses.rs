@@ -1296,6 +1296,10 @@ pub struct ManualPageWriteResponse {
     /// was confirmed with the save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis_confirm: Option<crate::page_basis::BasisConfirmOutcome>,
+    /// AI tools whose rule file this save left as it is, because each needs
+    /// review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2282,6 +2286,10 @@ pub struct RevisionAcceptResponse {
     pub target_source_id: String,
     pub revision_source_id: String,
     pub wrote: bool,
+    /// AI tools whose rule file this change left as it is, because each
+    /// needs review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 /// Response returned by `POST /api/memory/revision/{id}/dismiss`.
@@ -2316,11 +2324,33 @@ mod mutation_response_tests {
             target_source_id: "mem_target".into(),
             revision_source_id: "mem_rev".into(),
             wrote: true,
+            skipped_tools: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&r).unwrap(),
             r#"{"target_source_id":"mem_target","revision_source_id":"mem_rev","wrote":true}"#
         );
+    }
+
+    /// A rule change that left a tool as it is names that tool (UX-SKILL-39).
+    #[test]
+    fn revision_accept_response_names_a_skipped_tool() {
+        let r = RevisionAcceptResponse {
+            target_source_id: "mem_target".into(),
+            revision_source_id: "mem_rev".into(),
+            wrote: true,
+            skipped_tools: vec![crate::personal_rules::SkippedTool {
+                tool: "codex".into(),
+                reason: "Review Codex first.".into(),
+            }],
+        };
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(
+            json.ends_with(r#""skipped_tools":[{"tool":"codex","reason":"Review Codex first."}]}"#),
+            "{json}"
+        );
+        let back: RevisionAcceptResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.skipped_tools.len(), 1);
     }
 
     #[test]
@@ -3064,6 +3094,7 @@ mod manual_page_projection_compatibility_tests {
             ok: true,
             projection_status: PageProjectionStatus::Pending,
             projection_error: Some("external edit preserved".into()),
+            skipped_tools: Vec::new(),
         };
         let json = serde_json::to_value(response).unwrap();
         let old: PageWriteResponse = serde_json::from_value(json.clone()).unwrap();

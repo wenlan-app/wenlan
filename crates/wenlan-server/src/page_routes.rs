@@ -2689,9 +2689,10 @@ pub async fn handle_update_page(
     // no-change path. Branching on `wrote` alone answered that routine save with
     // "somebody else edited this," which is both wrong and unactionable.
     use wenlan_core::post_write::WriteOutcome;
+    let mut skipped_tools = Vec::new();
     if result.outcome == WriteOutcome::Wrote {
         if let Some(rule_edit) = rule_edit {
-            rule_edit
+            skipped_tools = rule_edit
                 .finish(&db, page_root.as_deref(), &id, &headers)
                 .await?;
         }
@@ -2744,6 +2745,7 @@ pub async fn handle_update_page(
                     ok: true,
                     projection_status,
                     projection_error,
+                    skipped_tools,
                 },
                 private,
             ))

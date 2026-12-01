@@ -1683,10 +1683,11 @@ pub(crate) async fn preference_rule_on_confirm(
         None
     };
     let generated = ToolFileLines::read(db, page_root).await?;
-    crate::rulesync_routes::personal_rules::preference_change(
+    Ok(crate::rulesync_routes::personal_rules::preference_change(
         headers, generated, snapshot, from_tool,
     )
-    .await
+    .await?
+    .plan_id)
 }
 
 async fn record_general_reads(
@@ -3945,7 +3946,7 @@ pub async fn handle_accept_space_rules(
         .await?;
         return Ok(Json(SpaceRulesActionResponse {
             space_id: id,
-            status: plan.map_or_else(
+            status: plan.plan_id.map_or_else(
                 || "suggested".into(),
                 |id| format!("pending personal-rule plan {id}"),
             ),

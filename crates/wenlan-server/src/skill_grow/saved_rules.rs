@@ -552,7 +552,7 @@ pub(super) async fn save_rule_in(
                 }
             })
             .await?;
-            let pending = if let Some(before) = before_rules {
+            let outcome = if let Some(before) = before_rules {
                 let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
                 page_rules::apply_delta(
                     super::ToolFileLines::read(&db, page_root).await?,
@@ -562,8 +562,11 @@ pub(super) async fn save_rule_in(
                 )
                 .await?
             } else {
-                None
+                Default::default()
             };
+            let skipped =
+                crate::rulesync_routes::personal_rules::skipped_tools_note(&outcome.skipped_tools);
+            let pending = outcome.plan_id;
             let reached = sync_rules_files_naming_tools(
                 &db,
                 page_root,
@@ -590,6 +593,11 @@ pub(super) async fn save_rule_in(
                      remove {rule_id}`.",
                     written.title
                 )
+            };
+            // A tool that needs review is left as it is; say so (UX-SKILL-39).
+            let message = match skipped {
+                Some(note) => format!("{message} {note}"),
+                None => message,
             };
             Ok(SaveRuleResponse {
                 status: if pending.is_some() {
@@ -766,7 +774,7 @@ pub(super) async fn remove_rule_in(
             sent_to: Vec::new(),
         }),
         Landed::Wrote(written) => {
-            let pending = if let Some(before) = before_rules {
+            let outcome = if let Some(before) = before_rules {
                 let after = page_rules::snapshot(&db, page_root, Some(&written.id)).await?;
                 page_rules::apply_delta(
                     super::ToolFileLines::read(&db, page_root).await?,
@@ -776,8 +784,11 @@ pub(super) async fn remove_rule_in(
                 )
                 .await?
             } else {
-                None
+                Default::default()
             };
+            let skipped =
+                crate::rulesync_routes::personal_rules::skipped_tools_note(&outcome.skipped_tools);
+            let pending = outcome.plan_id;
             let reached = sync_rules_files_naming_tools(
                 &db,
                 page_root,
@@ -796,11 +807,19 @@ pub(super) async fn remove_rule_in(
                 status: if pending.is_some() { SavedRuleStatus::Waiting } else { SavedRuleStatus::Removed },
                 id: id.to_string(),
                 page_id: written.id,
-                message: pending.map_or_else(|| format!(
-                    "Removed. AI tools are no longer told this rule; it was taken off the page \
-                     {:?}, whose history keeps it.",
-                    written.title
-                ), |plan| format!("This removal waits for the person to confirm personal-rule plan {plan}.")),
+                message: [
+                    Some(pending.map_or_else(|| format!(
+                        "Removed. AI tools are no longer told this rule; it was taken off the page \
+                         {:?}, whose history keeps it.",
+                        written.title
+                    ), |plan| format!("This removal waits for the person to confirm personal-rule plan {plan}."))),
+                    // A tool that needs review is left as it is (UX-SKILL-39).
+                    skipped,
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
                 page_title: written.title,
                 revision_card_id: None,
                 sent_to,

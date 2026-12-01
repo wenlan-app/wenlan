@@ -359,6 +359,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         rule_count: 1,
         tools: vec!["claude-code".into()],
         fingerprint: FINGERPRINT.into(),
+        skipped_tools: Vec::new(),
     };
     let question = copy::question(&plan, "Claude Code");
     assert_eq!(
@@ -445,4 +446,35 @@ async fn ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card(
         crate::updated::UPDATED_CARD_URI
     );
     assert!(ask_tool["_meta"].get("openai/widgetAccessible").is_none());
+}
+
+/// UX-SKILL-39: the question never claims a tool the change leaves alone,
+/// and names it as not changed.
+#[test]
+fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
+    use crate::tools::rule_answer_tool as copy;
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: PLAN_ID.into(),
+        expires_at: 0,
+        rule_count: 2,
+        tools: vec!["Claude Code".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: vec!["Codex".into()],
+    };
+    assert_eq!(
+        copy::question(&plan, "Codex"),
+        "Send your 2 rules to Claude Code and keep them in sync? \
+         Codex is not changed by this: it has something to review."
+    );
+    plan.skipped_tools.push("Cursor".into());
+    let question = copy::question(&plan, "Cursor");
+    assert!(
+        question
+            .ends_with("Codex and Cursor are not changed by this: they have something to review."),
+        "{question}"
+    );
+    assert!(
+        !question.starts_with("Send your 2 rules to Claude Code and Cursor"),
+        "{question}"
+    );
 }

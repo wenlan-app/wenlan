@@ -1121,14 +1121,15 @@ impl Setup {
         status.notes.extend(
             credentials
                 .keys()
+                .map(|path| credential_reason(&manifest, path))
                 .chain(
                     manifest
                         .credentials
                         .skills
                         .keys()
-                        .filter(|path| kept_skill_asset(&root, path)),
-                )
-                .map(|path| credential_note(path)),
+                        .filter(|path| kept_skill_asset(&root, path))
+                        .map(|path| credential_note(path)),
+                ),
         );
         status.in_sync = manifest.adopted
             && drafts.is_empty()
@@ -1157,11 +1158,18 @@ impl Setup {
                     .iter()
                     .map(|path| (path.clone(), Code::RuleFileRemoved))
             })
+            .chain(blocked.iter().filter_map(|(path, (code, _))| match code {
+                Code::RuleFileLinked => Some((path.clone(), Code::RuleFileLinked)),
+                Code::ReadFailed => Some((path.clone(), Code::RuleFileUnreadable)),
+                // Not UTF-8 is not "can't be read": keep its own reason.
+                Code::RuleEncoding => Some((path.clone(), Code::RuleEncoding)),
+                _ => None,
+            }))
             .chain(
-                blocked
-                    .iter()
-                    .filter(|(_, (code, _))| *code == Code::RuleFileLinked)
-                    .map(|(path, _)| (path.clone(), Code::RuleFileLinked)),
+                credentials
+                    .keys()
+                    .filter(|path| manifest.delivered.contains_key(*path))
+                    .map(|path| (path.clone(), Code::RuleFileCredential)),
             )
             .collect();
         let removed = cards
@@ -1174,14 +1182,11 @@ impl Setup {
                     removed_rule_file_reason(path)
                 )
             });
+        // Every other held file says why in the words a rule plan repeats
+        // when it skips that tool; a key in it has its own note above.
         let unreadable = blocked
             .iter()
-            .filter(|(_, (code, _))| {
-                matches!(
-                    code,
-                    Code::RuleFileLinked | Code::ReadFailed | Code::RuleEncoding
-                )
-            })
+            .filter(|(path, _)| !credentials.contains_key(*path))
             .map(|(path, (_, reason))| format!("{}: {reason}", path.display()));
         for note in removed.chain(unreadable).collect::<Vec<_>>() {
             if !status.notes.contains(&note) {
@@ -2403,6 +2408,9 @@ impl Setup {
                 .context("Bring in your setup before using the shared rules again in one tool.")?;
             self.deliver_one_tool(manifest, &mut adoption, tool, generated, &render_rule)?;
             let mut plan = adoption_plan(&adoption)?;
+            // Its pointers name items already saved, not ones this plan brings in.
+            let saved: Vec<String> = manifest.master.read_when_needed.keys().cloned().collect();
+            wenlan_core::rulesync_personal::shorten_pointers_named(&mut plan, &self.home, &saved);
             plan.token = one_tool_token(&plan.token, tool)?;
             plan.plan_id = wenlan_core::rulesync_personal::adoption_plan_id(&plan.token);
             return Ok(plan);
@@ -4934,7 +4942,15 @@ impl Setup {
             manifest.scope_review_heads.len(),
         );
         if !drafts.is_empty() {
-            let unchanged = |path: &Path| !drafts.iter().any(|draft| draft.path == path);
+            // A newer edit that raises its own card leaves the waiting scope
+            // card in place: the person hasn't answered either yet, and the
+            // tool must not drop out of the shared rules meanwhile.
+            let unchanged = |path: &Path| {
+                !drafts.iter().any(|draft| draft.path == path)
+                    || cards
+                        .iter()
+                        .any(|card| card.paths.iter().any(|card_path| card_path == path))
+            };
             manifest
                 .scope_reviews
                 .retain(|_, review| unchanged(&review.path));
@@ -5760,10 +5776,14 @@ impl Setup {
                 manifest.is_current_scope_review(scope),
                 "the proposal is no longer current"
             );
+            let live = root.read(&scope.path, false)?;
+            // Its file was removed: the removal card is answered first, and
+            // keeping it removed drops this card.
             ensure!(
-                !snapshot_has_credentials(&root.read(&scope.path, false)?),
-                CREDENTIAL_FILE_REASON
+                live != Snapshot::Absent,
+                "This file was removed outside Wenlan. Answer that card first with `{TO_REVIEW_COMMAND}`."
             );
+            ensure!(!snapshot_has_credentials(&live), CREDENTIAL_FILE_REASON);
             let scope = scope.clone();
             if action == PullbackAction::AllTools {
                 let delivery = manifest
@@ -5943,6 +5963,19 @@ impl Setup {
                 .context("file is no longer managed")?;
             delivery.observe(draft.current.clone());
             delivery.reviewed |= all_tools;
+        }
+        // A scope card never outlives what it shows. Keeping the newer edit
+        // in the tool makes its version hold both edits, so the older card
+        // would put the shared rules back over a line it never showed.
+        // Another answer leaves that tool's own version as the card shows it.
+        if action == PullbackAction::ToolOnly {
+            let answered = &card.paths;
+            manifest
+                .scope_reviews
+                .retain(|_, review| !answered.contains(&review.path));
+            manifest
+                .scope_review_heads
+                .retain(|path, _| !answered.contains(path));
         }
         manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
         release_kept_versions(&mut manifest);
@@ -7176,6 +7209,32 @@ fn credential_note(path: &Path) -> String {
     format!("{}: {CREDENTIAL_FILE_REASON}", path.display())
 }
 
+/// A tool's own rule file holding a key: it needs review, and says the step.
+fn credential_rule_note(path: &Path) -> String {
+    format!(
+        "{} Take the key out of it, then sync again.",
+        credential_note(path)
+    )
+}
+
+/// A key in a tool's delivered rule file needs that file reviewed and says
+/// the step; one in an imported rule file only says where it is.
+fn credential_reason(manifest: &Manifest, path: &Path) -> String {
+    if manifest.delivered.contains_key(path) {
+        credential_rule_note(path)
+    } else {
+        credential_note(path)
+    }
+}
+
+/// A rule file changed since Wenlan last wrote it, with no card yet.
+fn changed_rule_file_note(path: &Path) -> String {
+    format!(
+        "{}: changed since Wenlan last wrote it. Run `{SYNC_COMMAND}`, then review it.",
+        path.display()
+    )
+}
+
 fn append_credential_notes(result: &mut RulesSyncReport, credentials: &CredentialLocations) {
     for path in credentials.rules.keys().chain(credentials.skills.keys()) {
         result.message.push('\n');
@@ -7224,6 +7283,44 @@ struct Pullback {
     cards: Vec<Card>,
     blocked: BTreeMap<PathBuf, (Code, String)>,
     credentials: BTreeMap<PathBuf, RuleCredentialLocation>,
+}
+
+/// What the Rules page says about each rule file that needs review: its
+/// reason and the one step, keyed by path. A rule change that leaves such a
+/// tool out names it in the same words.
+fn stuck_rule_files(
+    home: &Path,
+    data: &Path,
+    root: &FileRoot,
+    manifest: &Manifest,
+) -> Result<BTreeMap<PathBuf, String>> {
+    let Pullback {
+        cards,
+        blocked,
+        credentials,
+        ..
+    } = inspect(home, data, root, manifest)?;
+    let mut said: BTreeMap<PathBuf, String> = blocked
+        .into_iter()
+        .map(|(path, (_, reason))| {
+            let note = format!("{}: {reason}", path.display());
+            (path, note)
+        })
+        .collect();
+    // A key in the file is the reason to give, also when the file is held
+    // for another reason: taking it out comes first.
+    for path in credentials.keys() {
+        said.insert(path.clone(), credential_reason(manifest, path));
+    }
+    for card in &cards {
+        let reason = card.wire.reason.trim_end();
+        let stop = if reason.ends_with('.') { "" } else { "." };
+        for path in &card.paths {
+            said.entry(path.clone())
+                .or_insert_with(|| format!("{reason}{stop} Answer it with `{TO_REVIEW_COMMAND}`."));
+        }
+    }
+    Ok(said)
 }
 
 fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Result<Pullback> {
@@ -8913,7 +9010,7 @@ mod tests {
         assert!(status
             .notes
             .iter()
-            .any(|note| note == &credential_note(Path::new(CLAUDE))));
+            .any(|note| note == &credential_rule_note(Path::new(CLAUDE))));
         let report = f.sync_generated(&[]);
         assert!(report
             .blocked

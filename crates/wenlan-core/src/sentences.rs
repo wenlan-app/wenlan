@@ -977,6 +977,7 @@ pub async fn accept_sentence_proposal(
     Ok(SentenceAcceptResponse {
         proposal: find_proposal(db, page_id, proposal_id).await?,
         version,
+        skipped_tools: Vec::new(),
     })
 }
 

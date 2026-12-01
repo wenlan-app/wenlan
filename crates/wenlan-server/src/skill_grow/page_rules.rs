@@ -216,7 +216,7 @@ pub(super) async fn apply_delta(
     headers: &HeaderMap,
     before: PageRuleSnapshot,
     mut after: PageRuleSnapshot,
-) -> Result<Option<String>, ServerError> {
+) -> Result<crate::rulesync_routes::personal_rules::PageRuleOutcome, ServerError> {
     let unchanged = |left: &PageRule, right: &PageRule| {
         left.rule_id == right.rule_id && left.text == right.text
     };
@@ -282,12 +282,15 @@ impl PageEdit {
         root: Option<&Path>,
         id: &str,
         headers: &HeaderMap,
-    ) -> Result<(), ServerError> {
-        if let Some(before) = self.before {
-            let after = snapshot(db, root, Some(id)).await?;
-            let generated = super::ToolFileLines::read(db, root).await?;
-            apply_delta(generated, headers, before, after).await?;
-        }
-        Ok(())
+    ) -> Result<Vec<wenlan_types::personal_rules::SkippedTool>, ServerError> {
+        let Some(before) = self.before else {
+            return Ok(Vec::new());
+        };
+        let after = snapshot(db, root, Some(id)).await?;
+        let generated = super::ToolFileLines::read(db, root).await?;
+        // The tools this edit left as they are, so the editor can name them.
+        Ok(apply_delta(generated, headers, before, after)
+            .await?
+            .skipped_tools)
     }
 }

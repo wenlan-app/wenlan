@@ -2059,7 +2059,7 @@ and wait for evidence that people need them.
   `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,
   `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
   `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
-  `a_newer_hand_edit_after_an_open_card_still_blocks_that_tool`,
+  `a_newer_hand_edit_after_an_open_card_still_leaves_that_tool_alone`,
   `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
   `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
   `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
@@ -2697,6 +2697,13 @@ and wait for evidence that people need them.
   `ux_skill_38_rulesync_home_file_keeps_the_space_part_after_the_move`,
   `ux_skill_38_an_edit_inside_the_space_part_is_refused_not_lost`, and
   `ux_skill_38_space_part_is_plain_text`.
+- **UX-SKILL-39** `shipped` One tool that needs review never holds back the
+  others. A rule change leaves that tool's file as it is, names the tool with
+  its reason and the one step, in the same words its Rules page row or card
+  uses, and reaches every other tool. A change that could only reach that tool
+  is refused with the same reason.
+  Tests named `ux_skill_39_*` (the server's stuck-tool cases) and the app tests
+  named `UX-SKILL-39`.
 
 ## From the terminal
 

@@ -79,13 +79,33 @@ pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
             tools.push(name);
         }
     }
-    if tools.is_empty() {
+    let mut skipped: Vec<String> = Vec::new();
+    for tool in &plan.skipped_tools {
+        let name = display_client_name(tool, None);
+        if !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    tools.retain(|tool| !skipped.contains(tool));
+    if tools.is_empty() && skipped.is_empty() {
         tools.push(this_tool.to_string());
     }
-    format!(
-        "Send your {rules} to {} and keep {them} in sync?",
-        join_names(&tools)
-    )
+    let ask = if tools.is_empty() {
+        format!("Keep your {rules} in sync?")
+    } else {
+        format!(
+            "Send your {rules} to {} and keep {them} in sync?",
+            join_names(&tools)
+        )
+    };
+    match skipped.as_slice() {
+        [] => ask,
+        [one] => format!("{ask} {one} is not changed by this: it has something to review."),
+        _ => format!(
+            "{ask} {} are not changed by this: they have something to review.",
+            join_names(&skipped)
+        ),
+    }
 }
 
 fn join_names(names: &[String]) -> String {

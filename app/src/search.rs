@@ -5918,6 +5918,9 @@ pub enum UpdatePageOutcome {
         /// Present only when the save carried `confirm_basis`.
         #[serde(rename = "basisConfirm", skip_serializing_if = "Option::is_none")]
         basis_confirm: Option<wenlan_types::page_basis::BasisConfirmOutcome>,
+        /// AI tools this save's rule change left as they are (UX-SKILL-39).
+        #[serde(rename = "skippedTools", skip_serializing_if = "Vec::is_empty")]
+        skipped_tools: Vec<String>,
     },
     UpgradeRequired {
         #[serde(rename = "reportedVersion")]
@@ -5977,6 +5980,11 @@ fn map_page_update_result(
     match result {
         Ok(response) if response.ok => Ok(UpdatePageOutcome::Saved {
             basis_confirm: response.basis_confirm,
+            skipped_tools: response
+                .skipped_tools
+                .into_iter()
+                .map(|skipped| skipped.tool)
+                .collect(),
         }),
         Ok(_) => Ok(UpdatePageOutcome::Failure {
             kind: UpdatePageFailureKind::Other,
@@ -6131,12 +6139,14 @@ mod update_page_outcome_tests {
             projection_status: responses::PageProjectionStatus::Synced,
             projection_error: None,
             basis_confirm: None,
+            skipped_tools: Vec::new(),
         }));
 
         assert_eq!(
             result,
             Ok(UpdatePageOutcome::Saved {
-                basis_confirm: None
+                basis_confirm: None,
+                skipped_tools: Vec::new(),
             })
         );
     }
@@ -6154,11 +6164,13 @@ mod update_page_outcome_tests {
                 projection_status: responses::PageProjectionStatus::Synced,
                 projection_error: None,
                 basis_confirm: Some(outcome),
+                skipped_tools: Vec::new(),
             }));
             assert_eq!(
                 result,
                 Ok(UpdatePageOutcome::Saved {
-                    basis_confirm: Some(outcome)
+                    basis_confirm: Some(outcome),
+                    skipped_tools: Vec::new(),
                 })
             );
         }
@@ -6168,16 +6180,27 @@ mod update_page_outcome_tests {
     fn the_saved_outcome_serializes_with_camel_case_basis_confirm_only_when_present() {
         let plain = serde_json::to_value(UpdatePageOutcome::Saved {
             basis_confirm: None,
+            skipped_tools: Vec::new(),
         })
         .unwrap();
         assert_eq!(plain, serde_json::json!({ "outcome": "saved" }));
         let confirmed = serde_json::to_value(UpdatePageOutcome::Saved {
             basis_confirm: Some(wenlan_types::page_basis::BasisConfirmOutcome::MovedOn),
+            skipped_tools: Vec::new(),
         })
         .unwrap();
         assert_eq!(
             confirmed,
             serde_json::json!({ "outcome": "saved", "basisConfirm": "moved_on" })
+        );
+        let skipped = serde_json::to_value(UpdatePageOutcome::Saved {
+            basis_confirm: None,
+            skipped_tools: vec!["codexcli".into()],
+        })
+        .unwrap();
+        assert_eq!(
+            skipped,
+            serde_json::json!({ "outcome": "saved", "skippedTools": ["codexcli"] })
         );
     }
 

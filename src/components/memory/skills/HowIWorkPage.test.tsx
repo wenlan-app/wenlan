@@ -285,6 +285,16 @@ describe("How-I-work page", () => {
     expect(request.content).toContain("<!-- wenlan-rule:rule-1 -->");
   });
 
+  it("UX-SKILL-39: a saved rules page names the tool its change left for review", async () => {
+    api.updatePage.mockResolvedValue({ outcome: "saved", skippedTools: ["codexcli"] });
+    renderPage();
+    const menu = await openMenu();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Stop" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Codex is not changed by this: it has something to review. Your other tools get the change.",
+    );
+  });
+
   it("UX-SKILL-11: each tool chip shows its logo or a short badge, and keyboard focus opens a card with its state, its rules across all Spaces and delivered time", async () => {
     api.delivery.mockResolvedValue([
       tool("claude-code", "Claude Code", { delivered_at: now - 7200, rule_count: 3 }),
