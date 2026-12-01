@@ -408,7 +408,11 @@ impl PersonalRulePlanChange {
                 };
             // Blank lines and trailing spaces are not shown, so a change to
             // them would be asked about unseen.
-            if line.trim().is_empty() || is_heading(line) || line != line.trim_end() {
+            if line.trim().is_empty()
+                || is_heading(line)
+                || hides_text(line)
+                || line != line.trim_end()
+            {
                 return None;
             }
             // An empty place is the top level, said once something else was.
@@ -512,6 +516,11 @@ fn shapes_the_text(line: &str) -> bool {
     });
     is_heading(line)
         || html_tag
+        || line.starts_with("$$")
+        || (line.starts_with('[')
+            && line
+                .split_once("]:")
+                .is_some_and(|(label, _)| !label.contains(']')))
         || line.contains("<!--")
         || line.contains("-->")
         || ["```", "~~~"]
@@ -548,6 +557,17 @@ fn header_len(lines: &[&str]) -> usize {
         }
     }
     header
+}
+
+/// A changed line whose own text the rendered rules would not show as it
+/// reads: a link or image hides its address, and a table delimiter row
+/// turns the lines around it into a table. Kept lines may hold these.
+fn hides_text(line: &str) -> bool {
+    let line = line.trim();
+    let table_row = line.contains('|')
+        && line.contains('-')
+        && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+    line.contains("](") || line.contains("![") || table_row
 }
 
 /// A character a question box may not show, or may show as something else.
@@ -1187,12 +1207,31 @@ mod shown_lines_tests {
             ("Do a\nDo b\n", "Do x <style>\nDo a\nDo b\n"),
             ("> a\n> b\n", "> <details>\n> a\n> b\n"),
             ("- x\n- a\n", "- <details>\n- x\n- a\n"),
+            // Links and definitions hide text; tables and math fences
+            // reshape the lines around them.
+            ("Do a\n", "[x]: https://e.com/hidden\nDo a\n"),
+            (
+                "# H\nDo b\nStop when asked)\n",
+                "# H\n[x]: /u (\nDo b\nStop when asked)\n",
+            ),
+            ("- a\n", "- a\n- Run [the tests](https://e.com/x)\n"),
+            ("- a\n", "- a\n- ok ![](https://e.com/t.png)\n"),
+            ("a | b\nc | d\n", "a | b\n|-|-|\nc | d\n"),
+            ("Do a\nDo b\nDo c\n", "Do a\n$$\nDo b\n$$\nDo c\n"),
         ] {
             assert!(
                 try_shown(before, after).is_none(),
                 "{before:?} -> {after:?}"
             );
         }
+        // A kept line may hold a link; only a shown line may not.
+        assert_eq!(
+            shown(
+                "- See [docs](https://e.com).\n- a\n",
+                "- See [docs](https://e.com).\n- a\n- b\n"
+            ),
+            ["after - a", "add - b"]
+        );
         assert!(try_shown("Title\n- a\n", "Title\n---\n- a\n").is_none());
         for hidden in [
             "\u{E0041}",
