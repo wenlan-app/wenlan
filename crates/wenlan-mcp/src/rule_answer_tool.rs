@@ -19,7 +19,8 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerRequest, AiToolWaitingPlan, PersonalRuleVersionSummary,
+    AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    PersonalRuleVersionSummary, ShownRuleLine,
 };
 
 use super::WenlanMcpServer;
@@ -30,9 +31,10 @@ use crate::plan_answer::{
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
 
-/// `with_skipped` asks for the tools a change leaves alone; a daemon from
-/// before it ignores the query.
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true";
+/// `with_skipped` asks for the tools a change leaves alone, `with_changes`
+/// for changes an AI tool proposed; a daemon from before them ignores them.
+const WAITING_PATH: &str =
+    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -53,6 +55,11 @@ const CHANGED: &str =
 const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Please answer it in Wenlan.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
+pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+pub(crate) const CHANGE_LEFT_WAITING: &str =
+    "Left waiting. Nothing changed, and you can answer it in Wenlan.";
+const NOT_CHANGED: &str =
+    "Wenlan could not make the change, so nothing changed. Please answer it in Wenlan.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +136,46 @@ fn join_names(names: &[String]) -> String {
     }
 }
 
+/// "Change your rules?" with every line the change takes out or puts in, in
+/// place under its headings and parent item, for each rules it changes. The person sees all
+/// of it before answering; the daemon lists only changes it can show whole.
+pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
+    let mut lines = vec!["Change your rules?".to_string()];
+    for change in &plan.changes {
+        lines.push(String::new());
+        lines.push(crate::updated::personal_rule_layer_title(&change.layer));
+        let Some(shown) = change.shown_lines() else {
+            continue;
+        };
+        lines.extend(shown.iter().map(|line| match line {
+            ShownRuleLine::Under(place) if place.is_empty() => "  at the top:".to_string(),
+            ShownRuleLine::Under(place) => format!("  under {place}:"),
+            ShownRuleLine::After(kept) => format!("  after: {kept}"),
+            ShownRuleLine::AtStart => "  at the very top:".to_string(),
+            ShownRuleLine::Removed(text) => format!("  remove: {text}"),
+            ShownRuleLine::Added(text) => format!("  add: {text}"),
+        }));
+    }
+    let mut skipped: Vec<String> = Vec::new();
+    for tool in &plan.skipped_tools {
+        let name = display_client_name(tool, None);
+        if !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    match skipped.as_slice() {
+        [] => {}
+        [one] => lines.push(format!(
+            "{one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
+        )),
+        _ => lines.push(format!(
+            "{} are not changed by this: they have something to review. {OTHERS_GET_IT}",
+            join_names(&skipped)
+        )),
+    }
+    lines.join("\n")
+}
+
 fn text(message: &str) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(message)])
 }
@@ -161,13 +208,18 @@ async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer>
 }
 
 impl WenlanMcpServer {
-    async fn waiting_rule_plan(&self) -> Result<Option<AiToolWaitingPlan>, WenlanError> {
-        let plans: Vec<AiToolWaitingPlan> = self
-            .client
+    async fn waiting_plans(&self) -> Result<Vec<AiToolWaitingPlan>, WenlanError> {
+        self.client
             .get_with_header(WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
-            .await?;
-        Ok(plans
+            .await
+    }
+
+    async fn waiting_rule_plan(&self) -> Result<Option<AiToolWaitingPlan>, WenlanError> {
+        Ok(self
+            .waiting_plans()
+            .await?
             .into_iter()
+            .filter(|plan| plan.kind == AiToolPlanKind::SyncOffer)
             .filter(reaches_a_tool)
             .max_by_key(|plan| plan.expires_at))
     }
@@ -179,7 +231,7 @@ impl WenlanMcpServer {
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> CallToolResult {
+    ) -> Result<(), &'static str> {
         tracing::debug!(
             ?source,
             "Relaying the person's answer to a waiting rule change"
@@ -187,6 +239,10 @@ impl WenlanMcpServer {
         let request = AiToolAnswerRequest {
             plan_id,
             fingerprint,
+            source: match source {
+                AnswerSource::HostPrompt => AiToolAnswerSource::HostPrompt,
+                AnswerSource::CardButton => AiToolAnswerSource::CardButton,
+            },
         };
         match self
             .client
@@ -198,13 +254,53 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(_) => text(TURNED_ON),
+            Ok(_) => Ok(()),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
-            }) => refusal(GONE),
-            Err(WenlanError::Api { status: 409, .. }) => refusal(CHANGED),
-            Err(_) => refusal(NOT_TURNED_ON),
+            }) => Err(GONE),
+            Err(WenlanError::Api { status: 409, .. }) => Err(CHANGED),
+            Err(_) => Err(NOT_TURNED_ON),
         }
+    }
+
+    /// Ask the person, in the host's own question box on this computer,
+    /// about a change an AI tool just proposed, and apply it on their yes.
+    /// `None` when the box does not reach the person or the change is not
+    /// one to ask about here: it waits in Wenlan as before.
+    pub(super) async fn ask_about_proposed_change(
+        &self,
+        peer: &Peer<RoleServer>,
+        plan_id: &str,
+    ) -> Option<Result<&'static str, &'static str>> {
+        if !self.host_prompt_reaches_the_person(peer) {
+            return None;
+        }
+        let plan = self
+            .waiting_plans()
+            .await
+            .ok()?
+            .into_iter()
+            .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
+        let answer = ask_host(peer, &change_question(&plan)).await;
+        let Some(answer) = answer else {
+            return Some(Ok(NO_ANSWER));
+        };
+        Some(
+            match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
+                Ok(source) => self
+                    .relay_answer(source, plan.id, plan.fingerprint)
+                    .await
+                    .map(|()| CHANGE_APPLIED)
+                    .map_err(|refused| {
+                        if refused == NOT_TURNED_ON {
+                            NOT_CHANGED
+                        } else {
+                            refused
+                        }
+                    }),
+                Err(_) => Ok(CHANGE_LEFT_WAITING),
+            },
+        )
     }
 
     fn this_tool_name(&self, peer: &Peer<RoleServer>) -> String {
@@ -256,7 +352,7 @@ impl WenlanMcpServer {
             return Ok(text(NO_ANSWER));
         };
         match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
-            Ok(source) => Ok(self.relay_answer(source, plan.id, plan.fingerprint).await),
+            Ok(source) => Ok(self.answered(source, plan.id, plan.fingerprint).await),
             Err(_) => Ok(text(LEFT_WAITING)),
         }
     }
@@ -267,10 +363,36 @@ impl WenlanMcpServer {
         params: AnswerRulePlanParams,
     ) -> Result<CallToolResult, McpError> {
         match plan_answer_source(CARD_ANSWER_TOOL_NAME, Some(meta), None) {
-            Ok(source @ AnswerSource::CardButton) => Ok(self
-                .relay_answer(source, params.plan_id, params.fingerprint)
-                .await),
+            Ok(source @ AnswerSource::CardButton) => {
+                // The card's button answers Wenlan's sync offer only; a
+                // change an AI tool proposed is asked in the host's own box.
+                match self.waiting_plans().await {
+                    Ok(plans)
+                        if plans.iter().any(|plan| {
+                            plan.id == params.plan_id && plan.kind == AiToolPlanKind::SyncOffer
+                        }) =>
+                    {
+                        Ok(self
+                            .answered(source, params.plan_id, params.fingerprint)
+                            .await)
+                    }
+                    Ok(_) => Ok(refusal(GONE)),
+                    Err(_) => Ok(refusal(NOT_REACHED)),
+                }
+            }
             _ => Ok(refusal(ONLY_THE_PERSON)),
+        }
+    }
+
+    async fn answered(
+        &self,
+        source: AnswerSource,
+        plan_id: String,
+        fingerprint: String,
+    ) -> CallToolResult {
+        match self.relay_answer(source, plan_id, fingerprint).await {
+            Ok(()) => text(TURNED_ON),
+            Err(refused) => refusal(refused),
         }
     }
 }

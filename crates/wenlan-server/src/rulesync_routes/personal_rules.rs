@@ -22,7 +22,9 @@ use wenlan_core::rulesync_rule_plan::{
     preview_personal_rule_edits,
 };
 use wenlan_types::personal_rules::refusal;
-use wenlan_types::personal_rules::{AiToolAnswerRequest, AiToolWaitingPlan, AnsweredVia};
+use wenlan_types::personal_rules::{
+    AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, AnsweredVia,
+};
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
@@ -1980,23 +1982,21 @@ fn remember_plan(
     let (mut plans, seen) = load_plans(setup)?;
     // Wenlan's own offers (the page move, the heading removal) are made each
     // time the review list is read; the same offer keeps one plan.
-    let offer = |pages: &PagePlan| pages.is_merge() || pages.is_heading_drop();
-    if pages.as_ref().is_some_and(offer) {
-        if let Some(plan) = plans
-            .values()
-            .find(|plan| plan.signature == prepared.signature)
-        {
-            return Ok(plan.response.clone());
-        }
+    if let Some(held) = pages.as_ref().filter(|pages| is_offer(pages)) {
+        let same = plans
+            .iter()
+            .find(|(_, plan)| plan.signature == prepared.signature)
+            .map(|(id, plan)| (id.clone(), plan.response.clone()));
         // Only the newest offer can still apply: an older one was made from
         // text that has since changed, so it must not linger.
-        let kind = pages.as_ref().map(PagePlan::is_merge);
-        plans.retain(|_, plan| {
-            !plan
-                .pages
-                .as_ref()
-                .is_some_and(|held| offer(held) && Some(held.is_merge()) == kind)
-        });
+        let before = plans.len();
+        drop_offers_like(&mut plans, held, same.as_ref().map(|(id, _)| id.as_str()));
+        if let Some((_, response)) = same {
+            if plans.len() != before {
+                save_plans(setup, &plans, &seen)?;
+            }
+            return Ok(response);
+        }
     }
     // A restore and an edit with the same changes stay two plans.
     let same_restore = |held: &Option<PersonalRuleVersion>| {
@@ -2049,6 +2049,38 @@ fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {
         save_plans(setup, &plans, &seen)?;
     }
     Ok(held)
+}
+
+/// An applied plan leaves; when it was one of Wenlan's offers, every other
+/// offer of its kind leaves too, as each was made from text that is gone.
+fn consume_applied(setup: &Setup, id: &str) -> Result<()> {
+    let id = fresh_plan_id(id)?.simple().to_string();
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let held = plans
+        .remove(&id)
+        .context("This plan has expired. Propose the change again.")?;
+    if let Some(pages) = held.pages.as_ref().filter(|pages| is_offer(pages)) {
+        drop_offers_like(&mut plans, pages, None);
+    }
+    save_plans(setup, &plans, &seen)
+}
+
+/// Wenlan's own offers: the page move and the heading removal.
+fn is_offer(pages: &PagePlan) -> bool {
+    pages.is_merge() || pages.is_heading_drop()
+}
+
+/// Drop every held offer of the same kind as `pages`, except `keep`.
+fn drop_offers_like(plans: &mut BTreeMap<String, HeldPlan>, pages: &PagePlan, keep: Option<&str>) {
+    let merge = pages.is_merge();
+    plans.retain(|id, plan| {
+        Some(id.as_str()) == keep
+            || !plan
+                .pages
+                .as_ref()
+                .is_some_and(|held| is_offer(held) && held.is_merge() == merge)
+    });
 }
 
 fn build_plan(
@@ -2929,7 +2961,7 @@ impl Setup {
     fn settle_plan<T>(&self, id: &str, waiting: bool, result: Result<T>) -> Result<T> {
         match result {
             Ok(value) => {
-                find_plan(self, id, true)?;
+                consume_applied(self, id)?;
                 Ok(value)
             }
             Err(error) => {
@@ -3020,7 +3052,8 @@ impl Setup {
         }
         ensure!(
             prepared.plan.blocked_tools.is_empty(),
-            "A tool needs review before these rules can be changed. Propose the change again after resolving it."
+            "A tool needs review before these rules can be changed. {} Propose the change again after resolving it.",
+            prepared.plan.blocked_tools.join(" ")
         );
         let at = chrono::Utc::now().timestamp();
         let origins = next_origins(&manifest, held, at, prepared.page_origins)?;

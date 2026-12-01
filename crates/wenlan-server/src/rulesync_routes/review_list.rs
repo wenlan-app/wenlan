@@ -84,6 +84,15 @@ pub(super) async fn list(
     if !enabled() {
         return Ok(Json(RulesReviewList::default()));
     }
+    // Wenlan's own offers are made first: a fresh one replaces an older one
+    // of its kind, so the list read after it never shows both.
+    let offers = match super::require_local_person(&headers) {
+        Ok(_) => Some((
+            super::personal_rules::merge_preview(&state).await,
+            super::personal_rules::heading_drop_preview(&state).await,
+        )),
+        Err(_) => None,
+    };
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
         let queue = local_queue(&setup)?;
@@ -97,20 +106,20 @@ pub(super) async fn list(
     .await?;
     let rows = updates(&home, &skills).await.map_err(conflict)?;
     if super::require_local_person(&headers).is_ok() {
-        match super::personal_rules::merge_preview(&state).await {
-            Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
+        let (merge, heading) = offers.unzip();
+        match merge {
+            Some(Ok(Some(plan))) if !queue.items.iter().any(|item| item.id == plan.id) => {
                 queue.items.insert(0, page_plan_item(plan))
             }
-            Ok(Some(_)) => (),
-            Ok(None) => (),
-            Err(error) => tracing::debug!(%error, "Page-rule move preview is unavailable"),
+            Some(Err(error)) => tracing::debug!(%error, "Page-rule move preview is unavailable"),
+            _ => (),
         }
-        match super::personal_rules::heading_drop_preview(&state).await {
-            Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
+        match heading {
+            Some(Ok(Some(plan))) if !queue.items.iter().any(|item| item.id == plan.id) => {
                 queue.items.insert(0, page_plan_item(plan))
             }
-            Ok(_) => (),
-            Err(error) => tracing::debug!(%error, "Heading removal preview is unavailable"),
+            Some(Err(error)) => tracing::debug!(%error, "Heading removal preview is unavailable"),
+            _ => (),
         }
     }
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {

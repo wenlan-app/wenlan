@@ -14,11 +14,15 @@
 //!
 //! Why this is safe:
 //!
-//! - Only Wenlan's own page-move offer is relayed. Its text is the person's
-//!   own rules from their own pages, so an AI tool can never use this route
-//!   to apply a change it wrote itself; every other plan answers "answer in
-//!   Wenlan". The AI tool cannot make such an offer either: only
-//!   [`merge_preview`] does, from the pages.
+//! - Two kinds of plan are relayed ([`relayable`]). Wenlan's own page-move
+//!   offer, whose text is the person's own rules from their own pages; the
+//!   AI tool cannot make one, only [`merge_preview`] does. And a change an
+//!   AI tool proposed (`propose_personal_rules`), small enough for the person
+//!   to read whole: `wenlan-mcp` asks about it only in the host's own
+//!   question box on this computer, showing every change, never on the web
+//!   card, and the answer is bound to that exact plan by its fingerprint.
+//!   A restore, a change that would replace newer lines, and an edit to page
+//!   rules answer "answer in Wenlan".
 //! - The caller must be this computer: the daemon listens on loopback, the
 //!   connection's peer address is loopback, and the request carries no
 //!   browser (`Origin`, `Sec-Fetch-Site`), proxy or team-gate header.
@@ -41,16 +45,18 @@
 //!   (`relay/src/proxy.ts`, `CARD_BUTTON_TOOL`).
 //!
 //! What it does not stop, said plainly: a program on this computer that
-//! writes the AI-tool marker itself can turn on a waiting page-move offer
-//! without the person. That offer only sends the person's own rules, and
-//! `wenlan-mcp` asks the person before it relays a yes
-//! (`wenlan_mcp::plan_answer::plan_answer_source`).
+//! writes the AI-tool marker itself can apply a waiting relayable plan,
+//! including one it proposed, without the person. Such a program can already
+//! confirm through the CLI, which holds the person's key on this computer, so
+//! this adds no new way in; `wenlan-mcp` itself always asks the person before
+//! it relays a yes (`wenlan_mcp::plan_answer::plan_answer_source`).
 
 use std::net::SocketAddr;
 
 use axum::extract::connect_info::ConnectInfo;
 use axum::Extension;
 use sha2::{Digest, Sha256};
+use wenlan_types::personal_rules::{AiToolAnswerSource, ShownRuleLine};
 
 use super::*;
 
@@ -80,10 +86,16 @@ type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 /// `?with_skipped=true` is sent by a `wenlan-mcp` that knows
 /// `skipped_tools`. An older one refuses an unknown field, so it is left out
 /// for it; its question then names only the tools that get the change.
+///
+/// `?with_changes=true` is sent by a `wenlan-mcp` that can ask about a change
+/// an AI tool proposed. An older one would take any listed plan for the sync
+/// offer, so changes are listed only to a caller that asks for them.
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct WaitingQuery {
     #[serde(default)]
     with_skipped: bool,
+    #[serde(default)]
+    with_changes: bool,
 }
 
 pub(crate) async fn waiting(
@@ -105,7 +117,7 @@ pub(crate) async fn waiting(
     tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, query.with_skipped)))
+        .map(|plans| Json(for_caller(plans, query.with_skipped, query.with_changes)))
         .map_err(server_error)
 }
 
@@ -167,14 +179,54 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(plan)?)))
 }
 
-/// How many rules a plan the AI tool may relay sends, or `None` when the
-/// person must answer it in Wenlan.
-fn relayable(held: &HeldPlan) -> Option<usize> {
-    let merge = held.response.page_merge.as_ref()?;
-    held.pages
-        .as_ref()
-        .is_some_and(PagePlan::is_merge)
-        .then_some(merge.rule_count)
+/// The most characters the question about a proposed change may show:
+/// the person must be able to read all of it in one question box.
+const MOST_ASKED_TEXT: usize = 4_000;
+/// Generous room for the words the question puts around each shown line
+/// ("  remove: ") and each rules' title, counted toward [`MOST_ASKED_TEXT`].
+const SHOWN_LINE_WORDS: usize = 12;
+const SHOWN_LAYER_WORDS: usize = 40;
+
+/// What the AI tool may ask about a plan, or `None` when the person must
+/// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or
+/// a proposed change small enough to read whole. A restore, a change that
+/// would replace newer lines, one that cannot be shown whole and safely in a
+/// plain question ([`PersonalRulePlanChange::shown_lines`]), and an edit to
+/// page rules are answered in Wenlan only.
+fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
+    if let Some(merge) = held.response.page_merge.as_ref() {
+        return held
+            .pages
+            .as_ref()
+            .is_some_and(PagePlan::is_merge)
+            .then_some((AiToolPlanKind::SyncOffer, merge.rule_count));
+    }
+    let plan = &held.response;
+    // What the person is shown, change by change: each must be shown whole
+    // and show at least one line, and all of it, with the words around each
+    // line, must fit in one question box.
+    let mut text = 0;
+    for change in &plan.changes {
+        let lines = change.shown_lines()?;
+        if !lines
+            .iter()
+            .any(|line| !matches!(line, ShownRuleLine::Under(_)))
+        {
+            return None;
+        }
+        text += SHOWN_LAYER_WORDS
+            + lines
+                .iter()
+                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
+                .sum::<usize>();
+    }
+    (held.pages.is_none()
+        && held.restore.is_none()
+        && !plan.base_conflict
+        && !plan.removes_heading
+        && !plan.changes.is_empty()
+        && text <= MOST_ASKED_TEXT)
+        .then_some((AiToolPlanKind::Change, plan.changes.len()))
 }
 
 fn tool_names(plan: &PersonalRulePlan) -> Vec<String> {
@@ -193,15 +245,17 @@ fn tool_names(plan: &PersonalRulePlan) -> Vec<String> {
 }
 
 /// What the AI tool asking may be shown. A plan no tool would get is never
-/// asked about (Apply refuses it). `skipped_tools` goes only to a caller that
-/// asked for it.
+/// asked about (Apply refuses it). `skipped_tools` and proposed changes go
+/// only to a caller that asked for them.
 pub(super) fn for_caller(
     plans: Vec<AiToolWaitingPlan>,
     with_skipped: bool,
+    with_changes: bool,
 ) -> Vec<AiToolWaitingPlan> {
     plans
         .into_iter()
         .filter(|plan| !plan.tools.is_empty() || plan.skipped_tools.is_empty())
+        .filter(|plan| with_changes || plan.kind == AiToolPlanKind::SyncOffer)
         .map(|mut plan| {
             if !with_skipped {
                 plan.skipped_tools.clear();
@@ -217,13 +271,18 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
     plans
         .values()
         .filter_map(|held| Some((held, relayable(held)?)))
-        .map(|(held, rule_count)| {
+        .map(|(held, (kind, rule_count))| {
             Ok(AiToolWaitingPlan {
                 id: held.response.id.clone(),
                 expires_at: held.response.expires_at,
                 rule_count,
                 tools: tool_names(&held.response),
                 fingerprint: fingerprint(&held.response)?,
+                kind,
+                changes: match kind {
+                    AiToolPlanKind::SyncOffer => Vec::new(),
+                    AiToolPlanKind::Change => held.response.changes.clone(),
+                },
                 skipped_tools: held
                     .response
                     .skipped_tools
@@ -248,8 +307,12 @@ pub(super) fn shown_plan(
 ) -> Result<PersonalRulePlan, ServerError> {
     let held = find_plan(setup, &request.plan_id, false)
         .map_err(|_| ServerError::NotFound(ANSWER_IN_WENLAN.into()))?;
-    if relayable(&held).is_none() {
-        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    // The card's button answers only Wenlan's own offer; a change an AI
+    // tool proposed is answered only in the AI tool's own question box.
+    match relayable(&held) {
+        Some((AiToolPlanKind::SyncOffer, _)) => {}
+        Some((AiToolPlanKind::Change, _)) if request.source == AiToolAnswerSource::HostPrompt => {}
+        _ => return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into())),
     }
     if fingerprint(&held.response).map_err(server_error)? != request.fingerprint {
         return Err(ServerError::Conflict(NOT_SHOWN.into()));
