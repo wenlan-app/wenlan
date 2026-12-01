@@ -9767,6 +9767,8 @@ const FLAG_ALLOWLIST: &[&str] = &[
     "WENLAN_TEST_KEY_SETTINGS_REVIEW_ID", // test-only key-copy review subprocess card id
     "WENLAN_TEST_SKILL_REVIEW_ROOT", // test-only skill review subprocess fixture root
     "WENLAN_TEST_SKILL_REVIEW_TOKEN", // test-only skill review subprocess approval token
+    "WENLAN_TEST_USE_AGAIN_ROOT",    // test-only crash-during-use-shared-again child root
+    "WENLAN_TEST_USE_AGAIN_TOKEN",   // test-only use-shared-again subprocess approval token
     "WENLAN_RULESYNC_GUARD_CHILD",   // test-only rulesync guard subprocess marker
     "WENLAN_RULESYNC_ISOLATED_CHILD", // test-only isolated rulesync subprocess marker
 ];

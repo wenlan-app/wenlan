@@ -48,11 +48,24 @@ export function rulesSetupSkillSource(source: string): string {
   return /^@?[\w.-]+(?:\/[\w.-]+)?$/u.test(source) ? source.replace("/", " · ") : "";
 }
 
-export function rulesSetupDiffText(line: string, replacement: string): string {
-  // Mask path tokens in authored lines as well as labels. A space can be
-  // escaped inside a path or included in quotes around the whole path.
-  return line.replace(/"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\S*/gu, (token) =>
-    token === "/" || token === "\\" ? token : replacement);
+// Path tokens in authored lines as well as labels. A space can be
+// escaped inside a path or included in quotes around the whole path.
+const pathToken = /"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\S*/gu;
+const isPath = (token: string) => token !== "/" && token !== "\\";
+
+/** A diff line split into its own text and the paths Wenlan hides, so the
+ *  hidden parts can be drawn as a marked token instead of bracketed text. */
+export function rulesSetupDiffParts(line: string): { text: string; hidden: boolean }[] {
+  const parts: { text: string; hidden: boolean }[] = [];
+  let last = 0;
+  for (const match of line.matchAll(pathToken)) {
+    if (!isPath(match[0])) continue;
+    if (match.index > last) parts.push({ text: line.slice(last, match.index), hidden: false });
+    parts.push({ text: "", hidden: true });
+    last = match.index + match[0].length;
+  }
+  if (last < line.length) parts.push({ text: line.slice(last), hidden: false });
+  return parts;
 }
 
 /** A list of tool names in the person's language. Chinese joins the last two

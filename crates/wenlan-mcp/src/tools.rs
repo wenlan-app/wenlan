@@ -8679,6 +8679,7 @@ impl WenlanMcpServer {
             typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
         {
             let from = self.updated_from(&peer);
+            let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
             let items: Vec<_> = plan
                 .changes
                 .into_iter()
@@ -8699,6 +8700,10 @@ impl WenlanMcpServer {
                     &mut result,
                     &crate::updated::UpdatedCard::new(items),
                 )?;
+            }
+            // The AI reads only the text: say which tools this plan leaves alone.
+            if let Some(kept) = kept {
+                result.content.push(rmcp::model::ContentBlock::text(kept));
             }
         }
         Ok(result)

@@ -212,6 +212,10 @@ pub struct PersonalRulePlan {
     /// Named or previously enrolled tools that will not receive this change.
     #[serde(default)]
     pub unmanaged_tools: Vec<String>,
+    /// Tools that keep their own version of their rule file: this plan
+    /// changes rules they would otherwise get, and leaves them as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_tools: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_merge: Option<PageRuleMergePreview>,
     /// The plan only takes out the older "How I work" heading Wenlan wrote;
@@ -328,37 +332,73 @@ pub mod refusal {
         )
     }
 
-    /// The change edits a line the tool keeps its own version of, or adds a
-    /// line right beside it.
-    pub fn conflicts_with_kept_line(tool: &str) -> String {
+    /// The tool keeps its own version of its rule file, so Wenlan neither
+    /// shows nor changes that tool's own rules. This reaches AI tools as
+    /// written, so it names the person as the only one who can undo it, and
+    /// the exact command with the tool's agent id (`<tool>` when unknown).
+    pub fn tool_keeps_own_version(tool: &str, agent: Option<&str>) -> String {
+        let agent = agent.unwrap_or("<tool>");
         format!(
-            "{tool}: this change touches a line {tool} keeps its own version of. Edit that line in {tool}'s rule file and choose Use in all tools, then propose the change again."
+            "{tool} keeps its own version of its rule file, so Wenlan doesn't change it. Only the person, not an AI tool, can use the shared rules again in {tool}: in the Wenlan app, or with `wenlan rules use-shared-again {agent}` in their own terminal."
         )
     }
 
-    /// A tool that keeps its own version of a shared line can't show its own
-    /// layer apart from that version.
-    pub fn tool_layer_unreadable(tool: &str) -> String {
+    /// The change edits shared lines that a tool's own edit, kept in its
+    /// rule file, also changed, so Wenlan can't place the change there. It
+    /// names every such tool, in a fixed order, and the step that clears it.
+    /// This reaches AI tools as written, so it names the person as the only
+    /// one who can take that step.
+    pub fn same_lines_as_tool_edit(tools: &[&str]) -> String {
+        let mut tools = tools.to_vec();
+        tools.sort_by_key(|name| {
+            TOOLS
+                .iter()
+                .position(|tool| tool.display_name() == *name)
+                .unwrap_or(TOOLS.len())
+        });
+        tools.dedup();
+        let names = match tools.as_slice() {
+            [] => String::new(),
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        let (file, them) = if tools.len() == 1 {
+            ("that tool's rule file", "it")
+        } else {
+            ("each of those rule files", "each")
+        };
         format!(
-            "{tool} keeps its own version of a shared rule, so its own rules can't be shown apart yet. Edit that line in {tool}'s rule file and choose Use in all tools to share it."
+            "{names}: the person's own edit in {file} changed the same lines this change edits, so the change was not made. Only the person, not an AI tool, can clear this: in {file}, put those lines back as the shared rules have them and answer the card Wenlan shows for {them}. Then the change can be proposed again."
         )
     }
 
-    /// The change edits the own layer of a tool that keeps its own version.
-    pub fn tool_layer_kept(tool: &str) -> String {
+    /// Using a tool's rule file in all tools would empty the shared rules.
+    pub fn all_tools_would_empty(tool: &str) -> String {
         format!(
-            "{tool} keeps its own version of a shared rule, so its own rules can't be changed here yet. Change the shared rules instead, or edit {tool}'s rule file and choose Use in all tools."
+            "{tool}'s rule file holds no shared rules, so using it in all tools would remove every shared rule from all your tools. Choose Keep {tool}'s own version, or put the shared rules back."
         )
     }
 
     /// Whether `reason` is exactly one of the fixed reasons above.
     pub fn is_fixed(reason: &str) -> bool {
+        // Every set of tools, named in their fixed order.
+        let tool_sets = (1..1usize << TOOLS.len()).map(|set| {
+            TOOLS
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| set & (1 << at) != 0)
+                .map(|(_, tool)| tool.display_name())
+                .collect::<Vec<_>>()
+        });
         reason == SETUP_WRITE_PENDING
-            || TOOLS.iter().map(|tool| tool.display_name()).any(|tool| {
-                reason == conflicts_with_open_card(tool)
-                    || reason == conflicts_with_kept_line(tool)
-                    || reason == tool_layer_kept(tool)
-                    || reason == tool_layer_unreadable(tool)
+            || tool_sets
+                .into_iter()
+                .any(|names| reason == same_lines_as_tool_edit(&names))
+            || TOOLS.iter().any(|tool| {
+                let name = tool.display_name();
+                reason == conflicts_with_open_card(name)
+                    || reason == tool_keeps_own_version(name, Some(tool.agent_id()))
+                    || reason == all_tools_would_empty(name)
             })
     }
 
@@ -386,12 +426,34 @@ pub mod refusal {
                 assert_eq!(position(*tool), index);
                 let name = tool.display_name();
                 assert!(is_fixed(&conflicts_with_open_card(name)));
-                assert!(is_fixed(&conflicts_with_kept_line(name)));
-                assert!(is_fixed(&tool_layer_kept(name)));
-                assert!(is_fixed(&tool_layer_unreadable(name)));
+                let same_lines = same_lines_as_tool_edit(&[name]);
+                assert!(is_fixed(&same_lines));
+                // It reaches AI tools too: only the person takes its step.
+                assert!(same_lines.contains("Only the person, not an AI tool"));
+                assert!(same_lines.starts_with(&format!("{name}: ")));
+                let kept = tool_keeps_own_version(name, Some(tool.agent_id()));
+                assert!(is_fixed(&kept));
+                // It reaches AI tools: it must not tell them to do what only
+                // the person can, and it gives the whole command.
+                assert!(kept.contains("Only the person, not an AI tool"));
+                assert!(kept.contains(&format!(
+                    "`wenlan rules use-shared-again {}`",
+                    tool.agent_id()
+                )));
+                assert!(is_fixed(&all_tools_would_empty(name)));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
-            assert!(!is_fixed(&conflicts_with_kept_line("/Users/someone")));
+            // Several tools are all named, in the fixed order.
+            let several = same_lines_as_tool_edit(&["Cursor", "Claude Code", "Codex"]);
+            assert!(
+                several.starts_with("Claude Code, Codex and Cursor: "),
+                "{several}"
+            );
+            assert!(is_fixed(&several));
+            assert!(!is_fixed(&same_lines_as_tool_edit(&["/Users/someone"])));
+            assert!(!is_fixed(&tool_keeps_own_version("/Users/someone", None)));
+            assert!(tool_keeps_own_version("Codex", None)
+                .contains("`wenlan rules use-shared-again <tool>`"));
             assert!(!is_fixed(&format!("{SETUP_WRITE_PENDING} extra")));
         }
     }

@@ -1225,6 +1225,14 @@ export interface PullbackCard {
   reason: string;
   reason_code?: string;
   diff_codes?: string[];
+  /** Files that leave Wenlan's care if the change is kept in their tool: they
+   *  no longer hold the shared rules (UX-SKILL-37). */
+  leaves_shared?: string[];
+  /** Files whose change, used in all tools, would remove every shared rule. */
+  empties_shared?: string[];
+  /** Files whose change edits a shared rule and the tool's own lines at once;
+   *  their card offers no "Use in all tools". */
+  changes_own_lines?: string[];
 }
 
 export interface PullbackDecision {
@@ -1263,7 +1271,8 @@ export interface RulesSetupStatus {
 export interface RulesToolStatus extends RulesSetupTool {
   state: "up_to_date" | "needs_review" | "not_managed";
   counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
-  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30). */
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30), or
+   *  `rule_file_own_version` for a tool that keeps its own file (UX-SKILL-37). */
   reason_code?: string;
 }
 
@@ -1349,6 +1358,8 @@ export interface PersonalRulePlan {
     affected_tools?: string[];
   }[];
   blocked_tools: string[];
+  /** Tools that keep their own version of their rule file: the plan doesn't change them (UX-SKILL-37). */
+  kept_tools?: string[];
   page_merge?: {
     rule_count: number;
     excludes_space_only: boolean;
@@ -1450,6 +1461,8 @@ export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("ru
 export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
 export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
 export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
+export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });
+export const applySharedRulesAgain = (tool: string, token: string) => invoke<RulesSyncReport>("rules_setup_use_shared_again", { tool, token });
 export const restoreRulesSetup = () => invoke<RulesSyncReport>("rules_setup_restore");
 export const syncRulesSetup = () => invoke<RulesSyncReport>("rules_setup_sync");
 export const getRulesSkillUpdates = () => invoke<AdoptedSkillUpdate[]>("rules_setup_skill_updates");

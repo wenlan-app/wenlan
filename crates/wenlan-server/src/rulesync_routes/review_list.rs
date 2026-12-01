@@ -133,10 +133,21 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved) {
                 // Keep it removed for this tool; `revert` below puts it back.
                 vec![PullbackAction::ToolOnly]
+            } else if !card.changes_own_lines.is_empty()
+                || !card.files.is_empty()
+                    && card
+                        .files
+                        .iter()
+                        .all(|file| card.empties_shared.contains(file))
+            {
+                // Using it in all tools would share a tool's own lines or
+                // remove every shared rule.
+                vec![PullbackAction::ToolOnly]
             } else {
                 vec![PullbackAction::ToolOnly, PullbackAction::AllTools]
             };
-            if card.kind == PullbackKind::Conflict {
+            // A file that would leave Wenlan can also take the shared rules back.
+            if card.kind == PullbackKind::Conflict || !card.leaves_shared.is_empty() {
                 answers.push(PullbackAction::Revert);
             }
             RulesReviewItem {
@@ -341,9 +352,14 @@ mod tests {
                 matches!(&item.content, RulesReviewContent::ToolEdit { card } if card.kind == kind)
             }).unwrap()
         });
+        // The Codex edit changed a shared line, so it can put them back.
         assert_eq!(
             scope.answers,
-            [PullbackAction::ToolOnly, PullbackAction::AllTools]
+            [
+                PullbackAction::ToolOnly,
+                PullbackAction::AllTools,
+                PullbackAction::Revert
+            ]
         );
         assert_eq!(
             conflict.answers,

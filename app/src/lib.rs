@@ -1737,6 +1737,8 @@ pub fn run() {
             search::rules_setup_status,
             search::rules_setup_adopt_preview,
             search::rules_setup_adopt,
+            search::rules_setup_use_shared_again_preview,
+            search::rules_setup_use_shared_again,
             search::rules_setup_restore,
             search::rules_setup_sync,
             search::rules_setup_skill_updates,

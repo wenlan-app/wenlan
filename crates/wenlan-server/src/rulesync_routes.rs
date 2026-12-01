@@ -86,6 +86,11 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/rules/setup/status", get(status))
         .route("/api/rules/setup/adopt", post(adopt))
         .route("/api/rules/setup/adopt/preview", post(adopt_preview))
+        .route(
+            "/api/rules/setup/use-shared-again/preview",
+            post(use_shared_again_preview),
+        )
+        .route("/api/rules/setup/use-shared-again", post(use_shared_again))
         .route("/api/rules/setup/share", post(share_items))
         .route("/api/rules/setup/share/preview", post(share_preview))
         .route("/api/rules/setup/restore", post(restore))
@@ -256,6 +261,69 @@ async fn adopt_preview(
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
         .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+/// Only a person, never an AI tool, puts the shared rules back into a tool
+/// that keeps its own version.
+async fn use_shared_again_preview(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::rulesync::UseSharedAgainPreviewRequest>,
+) -> Result<Json<AdoptionPlan>, ServerError> {
+    require_local_person(&headers)?;
+    if !wenlan_core::rulesync_personal::enabled() {
+        return Err(ServerError::ValidationError(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
+    }
+    // The preview shows the file as the next sync leaves it, with the
+    // generated part (UX-SKILL-37).
+    let (generated, _) = one_tool_generated(&state).await?;
+    tokio::task::spawn_blocking(move || {
+        Setup::system_ready()?.preview_use_shared_again(&request.home, &request.tool, &generated)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+async fn use_shared_again(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<wenlan_types::rulesync::UseSharedAgainRequest>,
+) -> Result<Json<RulesSyncReport>, ServerError> {
+    require_local_person(&headers)?;
+    if !wenlan_core::rulesync_personal::enabled() {
+        return Err(ServerError::ValidationError(
+            wenlan_core::rulesync_personal::SYNC_OFF.into(),
+        ));
+    }
+    let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
+    // The file is written once, with its generated part, as previewed. No
+    // other file is written: this is one tool's action (UX-SKILL-37).
+    let (generated, _) = one_tool_generated(&state).await?;
+    tokio::task::spawn_blocking(move || {
+        Setup::system_ready()?.use_shared_again(&request, &generated)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+}
+
+/// The lines Wenlan generates into a tool file now, and whether there is a
+/// library to take them from.
+async fn one_tool_generated(
+    state: &SharedState,
+) -> Result<(crate::skill_grow::ToolFileLines, bool), ServerError> {
+    let has_db = state.read().await.db.is_some();
+    let generated = if has_db {
+        crate::skill_grow::general_tool_rules(state).await?
+    } else {
+        crate::skill_grow::ToolFileLines::nothing_generated()
+    };
+    Ok((generated, has_db))
 }
 
 fn validate_confirmed_adoption(request: &AdoptRequest, plan: &AdoptionPlan) -> Result<()> {
@@ -892,6 +960,20 @@ fn adoption_with_settings_token(adoption: &str, settings: &str) -> Result<String
     fingerprint(&(adoption, settings))
 }
 
+/// The personal tool id for an agent id (`claude-code`) or a tool id.
+fn kept_tool_id(name: &str) -> Result<&'static str> {
+    PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == name || target.id == name)
+        .map(|target| target.id)
+        .with_context(|| format!("{name} is not a tool Wenlan sets up"))
+}
+
+/// A one-tool plan's token never passes for a full Bring in, or the reverse.
+fn one_tool_token(adoption: &str, tool: &str) -> Result<String> {
+    fingerprint(&("one tool", adoption, tool))
+}
+
 fn agent_for_target(target: &str) -> &str {
     personal_target(target).map_or(target, |tool| tool.agent)
 }
@@ -1117,7 +1199,7 @@ impl Setup {
                         && !blocked.contains_key(&review.path)
                         && !drafts.iter().any(|draft| draft.path == review.path)
                 })
-                .map(ScopeReview::wire),
+                .map(|review| scope_card(&manifest, &self.home, review)),
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
@@ -1244,6 +1326,23 @@ impl Setup {
                 .find(|row| row.tool.id == target.agent)
             {
                 row.state = RulesToolState::NeedsReview;
+            }
+        }
+        // A tool that keeps its own rule file is still managed: it needs no
+        // attention, and its row says Wenlan doesn't update that file.
+        for tool in &manifest.master.kept_own_rule_files {
+            let Some(target) = personal_target(tool) else {
+                continue;
+            };
+            if let Some(row) = status
+                .tools
+                .iter_mut()
+                .find(|row| row.tool.id == target.agent)
+            {
+                if row.state == RulesToolState::NotManaged {
+                    row.state = RulesToolState::UpToDate;
+                }
+                row.reason_code = Some(Code::RuleFileOwnVersion);
             }
         }
         for (path, code) in reasons {
@@ -1940,6 +2039,11 @@ struct ScopeReview {
     before: String,
     after: String,
     card: PullbackCard,
+    /// Set by this build: the card asks whether the tool keeps its version.
+    /// A card saved by 0.22.10 has none; that build had already kept the
+    /// edit for the tool and only offered to share it.
+    #[serde(default)]
+    asks_to_keep: bool,
 }
 
 impl ScopeReview {
@@ -2189,7 +2293,62 @@ impl Setup {
         )
     }
 
+    fn preview_use_shared_again(
+        &self,
+        expected_home: &Path,
+        agent: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> Result<AdoptionPlan> {
+        self.check_adoption_home(expected_home)?;
+        let tool = kept_tool_id(agent)?;
+        let _lock = self.lock()?;
+        let session = RenderSession::new(&self.binary);
+        self.preview_adoption_of(
+            Some((tool, generated)),
+            |target, source| self.render_rule(&session, target, source),
+            |renderer, skills| self.render_skills(&session, renderer, skills),
+        )
+    }
+
+    fn use_shared_again(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainRequest,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> Result<RulesSyncReport> {
+        self.check_adoption_home(&request.home)?;
+        let tool = kept_tool_id(&request.tool)?;
+        let session = RenderSession::new(&self.binary);
+        self.adopt_of(
+            Some((tool, generated)),
+            &request.token,
+            |target, source| self.render_rule(&session, target, source),
+            |renderer, skills| self.render_skills(&session, renderer, skills),
+        )
+    }
+
+    #[cfg(test)]
     fn discover_for_adoption(&self, manifest: Option<&Manifest>) -> Result<Adoption> {
+        self.discover_adoption_of(manifest, None)
+    }
+
+    /// With `only_tool`, discover just that tool's rule file, for a tool that
+    /// keeps its own version and takes the shared rules again.
+    fn discover_adoption_of(
+        &self,
+        manifest: Option<&Manifest>,
+        only_tool: Option<&str>,
+    ) -> Result<Adoption> {
+        if let Some(tool) = only_tool {
+            let manifest = manifest
+                .filter(|manifest| manifest.adopted)
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            return wenlan_core::rulesync_personal::discover_kept_rule_file(
+                &self.home,
+                &manifest.master,
+                tool,
+                &manifest.imported_rule_paths,
+            );
+        }
         let mut adoption = if let Some(manifest) = manifest.filter(|manifest| {
             !manifest.settings_only || !manifest.personal_rule_history.is_empty()
         }) {
@@ -2213,9 +2372,34 @@ impl Setup {
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<AdoptionPlan> {
+        self.preview_adoption_of(None, render_rule, render_skills)
+    }
+
+    /// With `only_tool`, also the lines Wenlan generates into that tool's
+    /// rule file: the preview adds them, as the sync after the apply does.
+    fn preview_adoption_of(
+        &self,
+        only_tool: Option<(&str, &crate::skill_grow::ToolFileLines)>,
+        render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<AdoptionPlan> {
         let manifest = self.adoptable_manifest()?;
-        let mut adoption = self.discover_for_adoption(manifest.as_ref())?;
-        self.stage_adoption(&mut adoption, render_rule, render_skills)?;
+        let mut adoption =
+            self.discover_adoption_of(manifest.as_ref(), only_tool.map(|(tool, _)| tool))?;
+        self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
+        if let Some((tool, generated)) = only_tool {
+            // The plan shows, and its approval binds, the file exactly as the
+            // apply writes it: generated part included, rendered as a sync
+            // renders it.
+            let manifest = manifest
+                .as_ref()
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            self.deliver_one_tool(manifest, &mut adoption, tool, generated, &render_rule)?;
+            let mut plan = adoption_plan(&adoption)?;
+            plan.token = one_tool_token(&plan.token, tool)?;
+            plan.plan_id = wenlan_core::rulesync_personal::adoption_plan_id(&plan.token);
+            return Ok(plan);
+        }
         let mut plan = adoption_plan(&adoption)?;
         if adoption.overlays.is_empty()
             && plan.files.is_empty()
@@ -2251,14 +2435,45 @@ impl Setup {
         render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
         render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<RulesSyncReport> {
+        self.adopt_of(None, token, render_rule, render_skills)
+    }
+
+    fn adopt_of(
+        &self,
+        only_tool: Option<(&str, &crate::skill_grow::ToolFileLines)>,
+        token: &str,
+        render_rule: impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<RulesSyncReport> {
         let _lock = self.lock()?;
         let manifest = self.adoptable_manifest()?;
-        let mut adoption = self.discover_for_adoption(manifest.as_ref())?;
+        let (only_tool, one_tool) = (only_tool.map(|(tool, _)| tool), only_tool);
+        let mut adoption = self.discover_adoption_of(manifest.as_ref(), only_tool)?;
         let sources = adoption_token(&adoption)?;
-        self.stage_adoption(&mut adoption, render_rule, render_skills)?;
+        self.stage_adoption(&mut adoption, &render_rule, render_skills)?;
+        // The one tool's file as previewed, generated part included. The
+        // token check below refuses it if that changed since the preview.
+        let mut rule_kinds = BTreeMap::new();
+        if let Some((tool, generated)) = one_tool {
+            let manifest = manifest
+                .as_ref()
+                .context("Bring in your setup before using the shared rules again in one tool.")?;
+            let (path, kind) =
+                self.deliver_one_tool(manifest, &mut adoption, tool, generated, &render_rule)?;
+            rule_kinds.insert(path, kind);
+        }
         let root = self.home_files()?;
-        let settings = crate::rulesync_settings_routes::plan_local(self, &root)?;
-        if let Some(settings) = &settings {
+        let settings = if only_tool.is_some() {
+            None
+        } else {
+            crate::rulesync_settings_routes::plan_local(self, &root)?
+        };
+        if let Some(tool) = only_tool {
+            ensure!(
+                one_tool_token(&adoption_token(&adoption)?, tool)? == token,
+                "The setup changed since preview. Show the preview again."
+            );
+        } else if let Some(settings) = &settings {
             ensure!(
                 adoption_with_settings_token(
                     &adoption_token(&adoption)?,
@@ -2292,10 +2507,13 @@ impl Setup {
             append_skipped_tools(&mut result, &adoption.skipped_tools);
             result
         } else {
-            verify_adoption_token(&self.discover_for_adoption(manifest.as_ref())?, &sources)
-                .context("the source changed during rendering")?;
+            verify_adoption_token(
+                &self.discover_adoption_of(manifest.as_ref(), only_tool)?,
+                &sources,
+            )
+            .context("the source changed during rendering")?;
             let master = PersonalMaster::new(&adoption);
-            self.apply_adoption(&root, adoption, master)?
+            self.apply_adoption(&root, adoption, master, rule_kinds)?
         };
         result.kept_in_place = kept_in_place;
         if let Some(settings) = settings.filter(|_| result.blocked.is_empty()) {
@@ -2360,6 +2578,58 @@ impl Setup {
         Ok(report)
     }
 
+    /// Put into the adoption the bytes a sync would write to `tool`'s rule
+    /// file once the adoption is applied: the rule text with its generated
+    /// part, rendered as the sync renders it. Returns the file and the
+    /// delivery record the sync would make, so the next round leaves it.
+    fn deliver_one_tool(
+        &self,
+        manifest: &Manifest,
+        adoption: &mut Adoption,
+        tool: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+        render_rule: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<(PathBuf, Kind)> {
+        let path = PathBuf::from(
+            personal_target(tool)
+                .context("unknown tool")?
+                .rules
+                .destination,
+        );
+        let generated = manifest
+            .page_rules
+            .legacy_rules(&manifest.master.shared, generated);
+        let mut master = manifest.master.clone();
+        extend_personal_master(&mut master, PersonalMaster::new(adoption));
+        let held =
+            read_when_needed::plan(&self.home_files()?, manifest, &master, None)?.refused_names();
+        let mut master = read_when_needed::pointing_to_bodies(&master, &held).into_owned();
+        // The kept file still holds the part Wenlan writes after the own
+        // lines; it is written once, after them.
+        if let Some(own) = adoption.overlays.get_mut(tool) {
+            *own = wenlan_core::rulesync_adopt::kept_own_lines(
+                &master.with_generated(tool, "", &generated, &self.home),
+                own,
+            );
+            master.overlays.insert(tool.to_owned(), own.clone());
+        }
+        let source = master.rule_text(tool, &generated, &self.home)?;
+        let bytes = render_rule(tool, &source)?
+            .remove(&path)
+            .context("rulesync did not render this tool's rule file")?;
+        let Some(AdoptionEntry::File(after)) =
+            adoption.files.get_mut(&path).map(|file| &mut file.after)
+        else {
+            bail!(
+                "Wenlan can't write {} now. Nothing was changed.",
+                path.display()
+            );
+        };
+        *after = bytes;
+        let kind = Kind::rule(&master, tool, &generated, source, &self.home);
+        Ok((path, kind))
+    }
+
     fn stage_adoption(
         &self,
         adoption: &mut Adoption,
@@ -2399,6 +2669,7 @@ impl Setup {
         root: &FileRoot,
         adoption: Adoption,
         master: PersonalMaster,
+        mut rule_kinds: BTreeMap<PathBuf, Kind>,
     ) -> Result<RulesSyncReport> {
         let mut operations = Vec::new();
         let rules: BTreeMap<_, _> = PERSONAL_TARGETS
@@ -2462,6 +2733,10 @@ impl Setup {
                 _ => bail!("unexpected adoption output at {}", path.display()),
             };
             let kind = match rules.get(path.as_path()) {
+                // Bytes already rendered with their generated part.
+                Some(_) if rule_kinds.contains_key(&path) => {
+                    rule_kinds.remove(&path).expect("checked")
+                }
                 // The adoption writes the previewed bytes exactly; the sync
                 // that follows it in the same request adds the generated lines.
                 Some(tool) => {
@@ -2496,7 +2771,8 @@ impl Setup {
             for op in &operations {
                 ensure!(
                     !manifest.backup.contains_key(&op.path)
-                        || unclaimed_original(&manifest, &op.path),
+                        || unclaimed_original(&manifest, &op.path)
+                        || kept_own_rule_file(&manifest, &op.path),
                     "{} already belongs to the local setup backup",
                     op.path.display()
                 );
@@ -2660,7 +2936,7 @@ impl Setup {
         }
         let mut result =
             report("Rolled back the interrupted tool addition. Earlier tools are still managed");
-        self.restore_deliveries(root, manifest, &mut result, true, &BTreeSet::new())?;
+        self.restore_deliveries(root, manifest, &mut result, true, &BTreeSet::new(), false)?;
         let pending: BTreeSet<_> = manifest.pending.iter().map(|op| &op.path).collect();
         manifest.extension_paths.retain(|path| {
             if pending.contains(path) || manifest.delivered.contains_key(path) {
@@ -3225,11 +3501,24 @@ impl Setup {
             manifest.current_scope_reviews().next().is_none(),
             "A tool rule edit is waiting for review. Resolve it before restoring the local setup."
         );
+        // A setup brought in before Wenlan recorded where each shared rule
+        // came from: restore still puts every file back, and those rules
+        // stay in the saved shared rules.
+        let unknown_origins = restore_rules::unknown_shared_origins(&manifest);
+        // Restore plans every path before it writes anything, and writes
+        // only when nothing in the plan is refused: a refused restore leaves
+        // every file and the setup as they were.
+        let planned = self.plan_restore(&root, &manifest)?;
+        if !planned.0.blocked.is_empty() {
+            return self.refuse_restore(&mut manifest, planned);
+        }
         manifest.adopted = false;
         manifest.settings_batch = None;
         let mut result = report("Restored the managed files from the local setup backup");
         let (in_place, kept) = self.restore_key_files(&root, &mut manifest, &mut result)?;
-        if !manifest.settings_only {
+        // Project checkouts are not part of this backup: what stops one is
+        // reported, and does not keep the backup.
+        let checkouts = (!manifest.settings_only).then(|| {
             let checkouts = crate::rulesync_checkout::refresh(
                 self,
                 &RenderSession::new(&self.binary),
@@ -3238,72 +3527,32 @@ impl Setup {
                 &crate::skill_grow::ToolFileLines::nothing_generated(),
                 false,
             );
-            result.written.extend(checkouts.written);
+            result.written.extend(checkouts.written.iter().cloned());
+            checkouts
+        });
+        self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place, false)?;
+        // A file a tool keeps as its own version is the person's, not
+        // Wenlan's to restore: it stays as it is, and restore says so.
+        let mut kept = kept;
+        for tool in &manifest.master.kept_own_rule_files {
+            if let Some(target) = personal_target(tool) {
+                kept.push(format!(
+                    "{}: {} keeps its own version, so restore left it as it is.",
+                    target.rules.destination,
+                    target.tool.display_name()
+                ));
+            }
+        }
+        if unknown_origins {
+            kept.push(UNKNOWN_ORIGINS_NOTE.into());
+        }
+        check_settled_originals(&root, &manifest, &mut result, &BTreeSet::new());
+        let restored = result.blocked.is_empty();
+        if let Some(checkouts) = checkouts {
             result.blocked.extend(checkouts.blocked);
             result.blocked_codes.extend(checkouts.blocked_codes);
         }
-        self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
-        for (path, original) in &manifest.backup {
-            let original = manifest.restored_rules.get(path).unwrap_or(original);
-            if *original == Snapshot::Absent
-                || manifest.delivered.contains_key(path)
-                || manifest.pending.iter().any(|op| op.path == *path)
-            {
-                continue;
-            }
-            let current = if crate::rulesync_apply::is_personal_entry(path) {
-                root.read_personal_file(path, true)
-            } else {
-                root.read(path, true)
-            };
-            let settled_rule = manifest.restored_rules.contains_key(path);
-            match current {
-                Ok(snapshot) if *original == snapshot => (),
-                Ok(Snapshot::Absent) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalMissing,
-                    if settled_rule {
-                        format!(
-                            "{}: The rule file with your additions is missing after restore.",
-                            path.display()
-                        )
-                    } else {
-                        format!(
-                            "{}: The recorded original is missing after restore.",
-                            path.display()
-                        )
-                    },
-                ),
-                Ok(_) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalChanged,
-                    if settled_rule {
-                        format!(
-                            "{}: The rule file with your additions changed after restore.",
-                            path.display()
-                        )
-                    } else {
-                        format!(
-                            "{}: The restored path no longer matches the saved original.",
-                            path.display()
-                        )
-                    },
-                ),
-                Err(error) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalUnverified,
-                    format!(
-                        "{}: Could not verify the recorded original after restore ({error}).",
-                        path.display()
-                    ),
-                ),
-            }
-        }
-        if manifest.delivered.is_empty() && manifest.pending.is_empty() && result.blocked.is_empty()
-        {
+        if manifest.delivered.is_empty() && manifest.pending.is_empty() && restored {
             let before_cleanup = manifest.clone();
             let mut restored_tool_file_fingerprints = BTreeMap::new();
             for target in PERSONAL_TARGETS {
@@ -3338,6 +3587,7 @@ impl Setup {
             manifest.rule_share = None;
             manifest.extension_paths.clear();
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+            manifest.master.kept_own_rule_files.clear();
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -3355,6 +3605,48 @@ impl Setup {
         Ok(result)
     }
 
+    /// Everything restore would refuse, found without writing anything.
+    /// The key copies it would keep are named too, since a refusal can ask
+    /// the person to remove one.
+    fn plan_restore(
+        &self,
+        root: &FileRoot,
+        manifest: &Manifest,
+    ) -> Result<(RulesSyncReport, Vec<String>)> {
+        let mut plan = report("Restore changed nothing");
+        let (in_place, kept) = self.plan_key_files(root, manifest, &mut plan)?;
+        check_settled_originals(root, manifest, &mut plan, &in_place);
+        let mut scratch = manifest.clone();
+        self.restore_deliveries(root, &mut scratch, &mut plan, false, &in_place, true)?;
+        Ok((plan, kept))
+    }
+
+    /// A refused restore writes nothing. A setup that is off with its backup
+    /// kept (an earlier release's part restore, or an adoption that stopped
+    /// early; the two look the same) is turned back on when a refusal needs
+    /// a card, so sync raises it and review answers it.
+    fn refuse_restore(
+        &self,
+        manifest: &mut Manifest,
+        (mut refused, kept): (RulesSyncReport, Vec<String>),
+    ) -> Result<RulesSyncReport> {
+        // Only a waiting change needs the setup on; every other step works
+        // with it off.
+        let needs_card = refused
+            .blocked
+            .iter()
+            .any(|block| block.contains(TO_REVIEW_COMMAND));
+        if needs_card && !manifest.adopted && !manifest.backup.is_empty() {
+            manifest.adopted = true;
+            self.save(manifest)?;
+            refused.message.push_str(". Your setup was off with its backup kept, so Wenlan turned it back on: sync and review work again");
+        }
+        if !kept.is_empty() {
+            refused.message = format!("{}.\n{}", refused.message, kept.join("\n"));
+        }
+        Ok(refused)
+    }
+
     fn restore_deliveries(
         &self,
         root: &FileRoot,
@@ -3362,9 +3654,8 @@ impl Setup {
         result: &mut RulesSyncReport,
         extension_only: bool,
         in_place: &BTreeSet<PathBuf>,
+        plan_only: bool,
     ) -> Result<()> {
-        let unknown_rule_origins =
-            !extension_only && restore_rules::unknown_shared_origins(manifest);
         let selected = |manifest: &Manifest, path: &Path| {
             (!extension_only || manifest.extension_paths.contains(path)) && !in_place.contains(path)
         };
@@ -3430,18 +3721,6 @@ impl Setup {
                 continue;
             };
             let restore_rule = !extension_only && matches!(delivered.kind, Kind::Rule { .. });
-            if unknown_rule_origins && restore_rule {
-                block_path(
-                    result,
-                    &path,
-                    Code::RestoreBlocked,
-                    format!(
-                        "{}: The backup does not say which tool added the shared rules. The current file has been left in place.",
-                        path.display()
-                    ),
-                );
-                continue;
-            }
             let original = manifest.backup[&path].clone();
             if matches!(delivered.kind, Kind::PersonalSettings { .. }) {
                 match personal_settings::restore_operation(
@@ -3526,12 +3805,13 @@ impl Setup {
                     );
                     continue;
                 }
-                _ => {
+                Ok(current) => {
+                    let step = restore_step(root, manifest, &path, current == Snapshot::Absent);
                     block_path(
                         result,
                         &path,
                         Code::ChangedSinceDelivery,
-                        format!("{} changed since delivery", path.display()),
+                        format!("{} changed since delivery. {step}", path.display()),
                     );
                     continue;
                 }
@@ -3546,7 +3826,10 @@ impl Setup {
                             result,
                             &path,
                             Code::RestoreBlocked,
-                            format!("{} could not be restored. {error}", path.display()),
+                            format!(
+                                "{} could not be restored. {error} {PUT_BACK_STEP}",
+                                path.display()
+                            ),
                         );
                         continue;
                     }
@@ -3582,8 +3865,29 @@ impl Setup {
             .map(|op| op.path.clone())
             .collect();
         let mut kept_directories = BTreeSet::new();
+        let mut kept_child: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+        let mut occupied = Vec::new();
         for op in &mut operations {
             if op.desired != Snapshot::Absent {
+                // A folder that goes back to a file or a link must be empty
+                // once restore has taken out what it removes.
+                if op.seen.is_directory() && !op.desired.is_directory() {
+                    for child in root.children(&op.path)?.difference(&removing) {
+                        if !root
+                            .entry_identity(child)?
+                            .is_some_and(|id| removing_entries.contains(&id))
+                        {
+                            // Name the person's own entry, not a folder
+                            // restore keeps only because it holds one.
+                            let mut child = child.clone();
+                            while let Some(inner) = kept_child.get(&child) {
+                                child = inner.clone();
+                            }
+                            occupied.push((op.path.clone(), child));
+                            break;
+                        }
+                    }
+                }
                 continue;
             }
             if op.seen.is_directory() {
@@ -3608,6 +3912,14 @@ impl Setup {
                 {
                     // Relinquish the directory while keeping the person's
                     // unrecorded contents in place.
+                    // Prefer the person's own entry over one restore keeps.
+                    let own = unplanned
+                        .iter()
+                        .find(|child| {
+                            !retained.contains(**child) || kept_child.contains_key(**child)
+                        })
+                        .unwrap_or(&unplanned[0]);
+                    kept_child.insert(op.path.clone(), (*own).clone());
                     retained.insert(op.path.clone());
                     kept_directories.insert(op.path.clone());
                     op.desired = op.seen.clone();
@@ -3628,7 +3940,7 @@ impl Setup {
                 path,
                 Code::ChangedSinceDelivery,
                 format!(
-                    "{} changed since delivery. The current spelling is {}.",
+                    "{} changed since delivery. The current spelling is {}. Rename it back to the spelling Wenlan delivered, then run restore again.",
                     path.display(),
                     alias.display()
                 ),
@@ -3636,6 +3948,23 @@ impl Setup {
             blocked.insert(path.to_owned());
             Ok(())
         })?;
+        for (path, child) in occupied {
+            block_path(
+                result,
+                &path,
+                Code::RestoreBlocked,
+                format!(
+                    "{} could not be restored. Move {} out of {}, then run restore again.",
+                    path.display(),
+                    child.display(),
+                    path.display()
+                ),
+            );
+            blocked.insert(path);
+        }
+        if plan_only {
+            return Ok(());
+        }
         operations.retain(|op| !path_blocked(&blocked, &op.path));
         moves.retain(|path, _| !path_blocked(&blocked, path));
         let move_out = take_case_sources(&moves, &mut operations);
@@ -4543,7 +4872,7 @@ impl Setup {
             manifest
                 .current_scope_reviews()
                 .filter(|review| !blocked.contains_key(&review.path))
-                .map(ScopeReview::wire),
+                .map(|review| scope_card(manifest, &self.home, review)),
         );
         for (path, (code, reason)) in &blocked {
             block_path(result, path, *code, format!("{}: {reason}", path.display()));
@@ -5222,8 +5551,27 @@ impl Setup {
                 !snapshot_has_credentials(&root.read(&scope.path, false)?),
                 CREDENTIAL_FILE_REASON
             );
+            let diff = if action == PullbackAction::Revert {
+                // Putting the shared rules back drops the tool's whole
+                // version, earlier edits included, so show all of it.
+                let Some(Kind::Rule { base, .. }) = manifest
+                    .delivered
+                    .get(&scope.path)
+                    .map(|delivery| &delivery.kind)
+                else {
+                    bail!("the proposal no longer belongs to a managed rule");
+                };
+                describe_change(
+                    &scope.path.display().to_string(),
+                    &scope.after,
+                    &rulesync_layers::only_personal(base)?,
+                )
+                .2
+            } else {
+                scope.card.diff.clone()
+            };
             return Ok(PullbackPreview {
-                diff: scope.card.diff.clone(),
+                diff,
                 plan: scope.card.reason.clone(),
                 plan_codes: vec![rule_review_code(action).into()],
                 diff_codes: scope.card.diff_codes.clone(),
@@ -5328,9 +5676,7 @@ impl Setup {
                     &scope.before,
                     &scope.after,
                 )?;
-                manifest
-                    .master
-                    .promote_tool_edit(target, &scope.before, &scope.after)?;
+                promote_keeping_rules(&mut manifest.master, target, &scope.before, &scope.after)?;
                 // Pullback kept the reviewed edit locally. Once it is
                 // shared, remove only that edit from the local override.
                 let local = current_rule_source(&manifest.master, target, base, source)?;
@@ -5356,12 +5702,39 @@ impl Setup {
                 if let Some(authored) = authored {
                     manifest.authored_rules.insert(scope.path.clone(), authored);
                 }
+            } else if action == PullbackAction::Revert {
+                // Put the shared rules back: drop the tool's version, and the
+                // next sync writes the file from the shared rules again.
+                let delivery = manifest
+                    .delivered
+                    .get(&scope.path)
+                    .context("file is no longer managed")?;
+                let expected = delivery
+                    .observed
+                    .as_ref()
+                    .unwrap_or(&delivery.delivered)
+                    .clone();
+                ensure!(
+                    root.read(&scope.path, false)? == expected,
+                    "the tool edited this file again. Run {SYNC_COMMAND}"
+                );
+                let Kind::Rule { target, .. } = &delivery.kind else {
+                    bail!("the proposal no longer belongs to a managed rule");
+                };
+                let target = target.clone();
+                manifest.master.overrides.remove(&target);
+                manifest
+                    .delivered
+                    .get_mut(&scope.path)
+                    .expect("managed rule")
+                    .observe(expected);
             }
             manifest
                 .scope_reviews
                 .retain(|_, review| review.path != scope.path);
             manifest.scope_review_heads.remove(&scope.path);
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+            release_kept_versions(&mut manifest);
             personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
             return sync(&root, &mut manifest);
         }
@@ -5419,6 +5792,11 @@ impl Setup {
                 }
                 PullbackAction::AllTools if selected => {
                     let delivery = &manifest.delivered[&draft.path];
+                    ensure!(
+                        !rule_line_layers::mixed_edit(delivery, &draft.current),
+                        "This save changes a shared rule and {}'s own lines, so using it in all tools would share its own lines. Keep its own version, or put the shared rules back.",
+                        tool_for_path(&draft.path).map_or("the tool", |target| target.tool.display_name())
+                    );
                     match &delivery.kind {
                         Kind::Rule { target, .. } => {
                             let before = rulesync_layers::only_personal(text(
@@ -5432,7 +5810,7 @@ impl Setup {
                                 &before,
                                 &after,
                             )?;
-                            manifest.master.promote_tool_edit(target, &before, &after)?;
+                            promote_keeping_rules(&mut manifest.master, target, &before, &after)?;
                             if let Some(authored) = authored {
                                 manifest.authored_rules.insert(draft.path.clone(), authored);
                             }
@@ -5452,6 +5830,7 @@ impl Setup {
             delivery.reviewed |= all_tools;
         }
         manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        release_kept_versions(&mut manifest);
         personal_rules::checkpoint_master_change(self, &mut manifest, before_review, true)?;
         sync(&root, &mut manifest)
     }
@@ -5918,6 +6297,7 @@ fn registry_removals(
 fn extend_personal_master(master: &mut PersonalMaster, added: PersonalMaster) {
     for tool in added.overlays.keys() {
         master.unenrolled_overlays.remove(tool);
+        master.kept_own_rule_files.remove(tool);
     }
     master.overlays.extend(added.overlays);
     if added.claude_imported_rules.is_some() {
@@ -6329,6 +6709,21 @@ fn with_missing_parents(
     Ok(batch)
 }
 
+/// The rule file of a tool that keeps its own version. It is the person's:
+/// restore leaves it as it is. Using the shared rules again in that tool
+/// takes it back, and its backup becomes the file as it stood right before;
+/// a full Bring in skips it.
+fn kept_own_rule_file(manifest: &Manifest, path: &Path) -> bool {
+    !manifest.delivered.contains_key(path)
+        && manifest.master.kept_own_rule_files.iter().any(|tool| {
+            personal_target(tool).is_some_and(|target| Path::new(target.rules.destination) == path)
+        })
+}
+
+/// Restore of a setup brought in before Wenlan recorded where shared rules
+/// came from.
+const UNKNOWN_ORIGINS_NOTE: &str = "Rules you shared after Bring in stay in your shared rules: this setup doesn't record which tool file each came from, so restore put the files back as they were before Wenlan.";
+
 fn unclaimed_original(manifest: &Manifest, path: &Path) -> bool {
     !manifest.delivered.contains_key(path) && manifest.backup.get(path) == Some(&Snapshot::Absent)
 }
@@ -6351,7 +6746,12 @@ fn record_originals(
         if matches!(kind, Kind::SettingsParent) {
             continue;
         }
-        if manifest.backup.contains_key(&op.path)
+        // A tool that keeps its own version and takes the shared rules
+        // again: its file is the person's, so the file as it stands now is
+        // what restore gives back.
+        let kept = adopting && kept_own_rule_file(manifest, &op.path);
+        if !kept
+            && manifest.backup.contains_key(&op.path)
             && !(adopting && unclaimed_original(manifest, &op.path))
         {
             continue;
@@ -6488,6 +6888,137 @@ pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
         Snapshot::Absent => Ok(""),
         Snapshot::File { bytes, .. } => Ok(std::str::from_utf8(bytes)?),
         _ => bail!("this file has no text to pull back"),
+    }
+}
+
+/// The step for a change sync raises no card for.
+const PUT_BACK_STEP: &str = "Put it back as Wenlan delivered it, then run restore again.";
+
+/// What lets restore go ahead for a delivery the person changed: answering
+/// the card sync raises for it, or, where sync raises none, putting it back
+/// as delivered.
+fn restore_step(root: &FileRoot, manifest: &Manifest, path: &Path, removed: bool) -> String {
+    let answer = || {
+        format!(
+            "Answer its waiting change with `{TO_REVIEW_COMMAND}` (if none is listed, run `{SYNC_COMMAND}` to raise it), then run restore again."
+        )
+    };
+    let delivery = manifest.delivered.get(path);
+    let kind = |path: &Path| manifest.delivered.get(path).map(|entry| &entry.kind);
+    // Sync proposes a change inside a delivered skill folder, but a skill
+    // whose SKILL.md is gone only asks for it back.
+    let skill = path.ancestors().find(|folder| {
+        matches!(
+            kind(&folder.join("SKILL.md")),
+            Some(Kind::Skill | Kind::RegistrySkill { .. })
+        ) || matches!(kind(folder), Some(Kind::RegistryDirectory { .. }))
+    });
+    match kind(path) {
+        Some(Kind::PersonalFile) => answer(),
+        // Sync raises a card only while the rule is still saved and its
+        // text was edited.
+        Some(Kind::ReadWhenNeeded { name }) => match delivery {
+            Some(delivery)
+                if !removed
+                    && read_when_needed::edit_card(root, manifest, path, name, delivery)
+                        .is_ok_and(|card| card.is_some()) =>
+            {
+                answer()
+            }
+            _ => PUT_BACK_STEP.into(),
+        },
+        Some(Kind::Settings | Kind::Rule { .. }) => PUT_BACK_STEP.into(),
+        _ => match skill {
+            Some(folder)
+                if !matches!(
+                    root.read(&folder.join("SKILL.md"), false),
+                    Ok(Snapshot::Absent)
+                ) =>
+            {
+                answer()
+            }
+            _ => PUT_BACK_STEP.into(),
+        },
+    }
+}
+
+/// The step for a backed-up path that no longer matches what restore
+/// would leave there.
+const ORIGINAL_STEP: &str = "Put it back as it was before Wenlan, then run restore again.";
+const RESTORED_RULE_STEP: &str = "Put it back as restore left it, then run restore again.";
+
+/// Backed-up paths restore already put back, or never delivered over,
+/// that no longer match their original.
+fn check_settled_originals(
+    root: &FileRoot,
+    manifest: &Manifest,
+    result: &mut RulesSyncReport,
+    skip: &BTreeSet<PathBuf>,
+) {
+    for (path, original) in &manifest.backup {
+        if skip.contains(path) {
+            continue;
+        }
+        let original = manifest.restored_rules.get(path).unwrap_or(original);
+        if kept_own_rule_file(manifest, path) {
+            continue;
+        }
+        if *original == Snapshot::Absent
+            || manifest.delivered.contains_key(path)
+            || manifest.pending.iter().any(|op| op.path == *path)
+        {
+            continue;
+        }
+        let current = if crate::rulesync_apply::is_personal_entry(path) {
+            root.read_personal_file(path, true)
+        } else {
+            root.read(path, true)
+        };
+        let settled_rule = manifest.restored_rules.contains_key(path);
+        match current {
+            Ok(snapshot) if *original == snapshot => (),
+            Ok(Snapshot::Absent) => block_path(
+                result,
+                path,
+                Code::OriginalMissing,
+                if settled_rule {
+                    format!(
+                        "{}: The rule file restore put back with your additions is missing. {RESTORED_RULE_STEP}",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{}: The saved original is missing. {ORIGINAL_STEP}",
+                        path.display()
+                    )
+                },
+            ),
+            Ok(_) => block_path(
+                result,
+                path,
+                Code::OriginalChanged,
+                if settled_rule {
+                    format!(
+                        "{}: The rule file restore put back with your additions has changed. {RESTORED_RULE_STEP}",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{}: It no longer matches the saved original. {ORIGINAL_STEP}",
+                        path.display()
+                    )
+                },
+            ),
+            Err(error) => block_path(
+                result,
+                path,
+                Code::OriginalUnverified,
+                format!(
+                    "{}: Could not check it against the saved original ({error}). {ORIGINAL_STEP}",
+                    path.display()
+                ),
+            ),
+        }
     }
 }
 
@@ -6773,10 +7304,35 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 reason_code: Some(reason_code),
                 diff_codes,
                 kind: PullbackKind::Conflict,
+                leaves_shared: Vec::new(),
+                empties_shared: Vec::new(),
+                changes_own_lines: Vec::new(),
             },
             paths,
             share_plans,
         });
+        if reason_code != Code::RuleFileRemoved {
+            let card = cards.last_mut().expect("just pushed");
+            for path in &card.paths {
+                let Some(draft) = drafts.iter().find(|draft| draft.path == *path) else {
+                    continue;
+                };
+                if let Some((leaves, empties)) = draft_outcome(manifest, home, draft) {
+                    let file = draft.path.display().to_string();
+                    if manifest.delivered.get(&draft.path).is_some_and(|delivery| {
+                        rule_line_layers::mixed_edit(delivery, &draft.current)
+                    }) {
+                        card.wire.changes_own_lines.push(file.clone());
+                    }
+                    if leaves {
+                        card.wire.leaves_shared.push(file.clone());
+                    }
+                    if empties {
+                        card.wire.empties_shared.push(file);
+                    }
+                }
+            }
+        }
     }
     Ok(Pullback {
         drafts,
@@ -6870,16 +7426,27 @@ fn inspect_rule(
             return Ok(None);
         }
     }
+    let mut mixed = false;
     let scope = match rule_line_layers::overlay_edit(delivery, &before, &after, &changes) {
         Some(rule_line_layers::OverlayEdit::ToolOnly(overlay)) => DraftScope::Overlay(overlay),
+        // A file that drops or changes a shared rule gets the card to keep
+        // the tool's own version or put the shared rules back, whatever
+        // happened to the tool's own lines.
+        Some(rule_line_layers::OverlayEdit::Mixed)
+            if rule_line_layers::drops_shared_line(delivery, &before, &after) =>
+        {
+            mixed = true;
+            DraftScope::Rule(changes)
+        }
         Some(rule_line_layers::OverlayEdit::Mixed) => {
             blocked.insert(path.to_owned(), (Code::MixedRuleLayers, "This save changes both tool-only and other rules. Your edits are still in the file. Sync each layer separately to keep tool-only rules private.".into()));
             return Ok(None);
         }
         None => DraftScope::Rule(changes),
     };
-    let needs_review = matches!(&scope, DraftScope::Rule(changes)
-        if delivery.reviewed || changes.iter().any(|change| change.removed.is_empty()));
+    let needs_review = mixed
+        || matches!(&scope, DraftScope::Rule(changes)
+            if delivery.reviewed || changes.iter().any(|change| change.removed.is_empty()));
     let (_, _, diff) = describe_change(&path.display().to_string(), &before, &after);
     Ok(Some(Draft {
         path: path.to_owned(),
@@ -6932,9 +7499,6 @@ fn needs_conflict_card(drafts: &[Draft], group: &[usize]) -> bool {
 fn rule_answer(kind: PullbackKind, action: PullbackAction) -> Result<PullbackAction> {
     match (kind, action) {
         (PullbackKind::Scope, PullbackAction::Dismiss) => Ok(PullbackAction::ToolOnly),
-        (PullbackKind::Scope, PullbackAction::Revert) => {
-            bail!("This rule-line review has nothing to put back. Use `tool-only`.")
-        }
         (PullbackKind::Conflict, PullbackAction::Dismiss) => {
             bail!("This review puts the tool back to the earlier version. Use `revert`.")
         }
@@ -6998,6 +7562,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
             path: draft.path.clone(),
             before,
             after,
+            asks_to_keep: true,
             card: PullbackCard {
                 id,
                 files: vec![draft.path.display().to_string()],
@@ -7006,6 +7571,9 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 kind: PullbackKind::Scope,
                 reason_code: Some(Code::ScopeEdit),
                 diff_codes: Vec::new(),
+                leaves_shared: Vec::new(),
+                empties_shared: Vec::new(),
+                changes_own_lines: Vec::new(),
             },
         });
     Ok(())
@@ -7087,6 +7655,9 @@ fn tool_only_moves_lines(manifest: &Manifest, draft: &Draft, home: &Path) -> boo
 /// after the shared ones. An override that changes or drops a shared line
 /// cannot be a layer and stays intact.
 fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalMaster {
+    // Every saved line, headings and spacing included, must survive the fold:
+    // the person's edit is never thrown away. Whether spacing or a heading
+    // leaves the shared rules is decided apart, in `leaves_shared_rules`.
     fn sorted_lines(text: &str) -> Vec<&str> {
         let mut lines: Vec<_> = text
             .lines()
@@ -7131,6 +7702,245 @@ fn materialize_confirmed_tool_overrides(manifest: &Manifest, home: &Path) -> Per
     let mut normalized = materialize_tool_overrides(&master, home);
     normalized.overrides.extend(pending);
     normalized
+}
+
+/// Share a tool's edit with every tool, unless that would empty the shared
+/// rules that still hold some.
+fn promote_keeping_rules(
+    master: &mut PersonalMaster,
+    target: &str,
+    before: &str,
+    after: &str,
+) -> Result<()> {
+    let mut promoted = master.clone();
+    promoted.promote_tool_edit(target, before, after)?;
+    ensure!(
+        holds_rules(&promoted.shared) || !holds_rules(&master.shared),
+        "{}",
+        wenlan_types::personal_rules::refusal::all_tools_would_empty(
+            personal_target(target).map_or(target, |item| item.tool.display_name())
+        )
+    );
+    *master = promoted;
+    Ok(())
+}
+
+/// Whether the text holds a line other than blanks and bare headings.
+fn holds_rules(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        let rest = line.trim_start_matches('#');
+        !line.is_empty()
+            && !(rest.len() < line.len()
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+    })
+}
+
+/// What each answer to a rule edit would do: whether keeping it in its tool
+/// releases the file, and whether using it in all tools empties the shared
+/// rules. `None` when the edit isn't a managed rule file's.
+fn rule_outcome(
+    manifest: &Manifest,
+    home: &Path,
+    path: &Path,
+    keep: impl FnOnce(&mut Manifest) -> Result<()>,
+    before: &str,
+    after: &str,
+) -> Option<(bool, bool)> {
+    if !manifest.adopted {
+        return None;
+    }
+    let Some(Kind::Rule { target, .. }) = manifest.delivered.get(path).map(|d| &d.kind) else {
+        return None;
+    };
+    let mut kept = manifest.clone();
+    keep(&mut kept).ok()?;
+    // An override that only differs in spacing or headings stays an override
+    // without leaving the shared rules.
+    let leaves = materialize_confirmed_tool_overrides(&kept, home)
+        .overrides
+        .get(target)
+        .is_some_and(|local| leaves_shared_rules(&kept.master.shared, local));
+    let mut promoted = manifest.master.clone();
+    let empties = promoted.promote_tool_edit(target, before, after).is_ok()
+        && holds_rules(&manifest.master.shared)
+        && !holds_rules(&promoted.shared);
+    Some((leaves, empties))
+}
+
+fn draft_outcome(manifest: &Manifest, home: &Path, draft: &Draft) -> Option<(bool, bool)> {
+    let delivery = manifest.delivered.get(&draft.path)?;
+    let before = rulesync_layers::only_personal(
+        text(delivery.observed.as_ref().unwrap_or(&delivery.delivered)).ok()?,
+    )
+    .ok()?;
+    let after = rulesync_layers::only_personal(text(&draft.current).ok()?).ok()?;
+    rule_outcome(
+        manifest,
+        home,
+        &draft.path,
+        |kept| accept_tool_edit(kept, draft),
+        &before,
+        &after,
+    )
+}
+
+/// A scope card as the person sees it, with what its answers would do.
+fn scope_card(manifest: &Manifest, home: &Path, review: &ScopeReview) -> PullbackCard {
+    let mut card = review.wire();
+    let outcome = rule_outcome(
+        manifest,
+        home,
+        &review.path,
+        |kept| {
+            kept.scope_reviews
+                .retain(|_, other| other.path != review.path);
+            kept.scope_review_heads.remove(&review.path);
+            Ok(())
+        },
+        &review.before,
+        &review.after,
+    );
+    if let Some((leaves, empties)) = outcome {
+        let file = review.path.display().to_string();
+        if leaves {
+            card.leaves_shared.push(file.clone());
+        }
+        if empties {
+            card.empties_shared.push(file);
+        }
+    }
+    card
+}
+
+/// A tool's own version that drops or changes a shared rule can't be a layer
+/// on top of the shared rules, so that tool keeps its own rule file: Wenlan
+/// stops writing it, shared changes still reach every other tool, and a card
+/// open on the file goes with it. Using the shared rules again in that tool
+/// takes the file back; a full Bring in skips it. A version
+/// whose scope card is still waiting stays until that card is answered. A
+/// card saved by 0.22.10 doesn't hold it: that build had already kept the
+/// edit for the tool, so the tool keeps its own rule file and the card goes.
+fn release_kept_versions(manifest: &mut Manifest) {
+    if !manifest.adopted {
+        return;
+    }
+    let waiting: BTreeSet<PathBuf> = manifest
+        .current_scope_reviews()
+        .filter(|review| review.asks_to_keep)
+        .map(|review| review.path.clone())
+        .collect();
+    // A version that differs only in spacing or headings stays the tool's
+    // override, as saved; it doesn't leave the shared rules.
+    let kept: Vec<String> = manifest
+        .master
+        .overrides
+        .iter()
+        .filter(|(_, local)| leaves_shared_rules(&manifest.master.shared, local))
+        .map(|(tool, _)| tool.clone())
+        .collect();
+    for tool in kept {
+        let paths: Vec<PathBuf> = manifest
+            .delivered
+            .iter()
+            .filter(|(_, delivery)| {
+                matches!(&delivery.kind, Kind::Rule { target, .. } if *target == tool)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if paths.iter().any(|path| waiting.contains(path)) {
+            continue;
+        }
+        manifest.master.overrides.remove(&tool);
+        manifest.master.overlays.remove(&tool);
+        manifest.master.unenrolled_overlays.remove(&tool);
+        manifest.master.kept_own_rule_files.insert(tool);
+        for path in paths {
+            manifest.delivered.remove(&path);
+            manifest.authored_rules.remove(&path);
+            manifest.shared_rule_proposals.remove(&path);
+            manifest.delivery_issues.remove(&path);
+            manifest.scope_review_heads.remove(&path);
+            manifest
+                .scope_reviews
+                .retain(|_, review| review.path != path);
+        }
+    }
+}
+
+/// Whether a tool's own version drops or changes a shared rule line it was
+/// edited from. Spacing and bare headings alone do not count.
+fn leaves_shared_rules(shared: &str, local: &LocalText) -> bool {
+    let line_set = |text: &str| -> BTreeSet<String> {
+        text.lines()
+            .filter_map(rule_line_layers::rule_line)
+            .map(str::to_owned)
+            .collect()
+    };
+    let base = line_set(&local.base);
+    let edited = line_set(&local.edited);
+    line_set(shared)
+        .iter()
+        .any(|line| base.contains(line) && !edited.contains(line))
+}
+
+/// A tool's own version that differs from what it was edited from only in
+/// spacing never blocks a rule change. When a change edits or removes the
+/// line it sits on, the tool gets the new shared text instead. A version that
+/// also adds, drops or changes a rule line is never dropped here: its text is
+/// the person's. A tool whose card is still waiting keeps its edit; that card
+/// names the clash.
+fn drop_spacing_overrides_in_the_way(
+    master: &mut PersonalMaster,
+    home: &Path,
+    waiting: &BTreeSet<&str>,
+) {
+    // Headings and the order of lines are the person's text too, so only
+    // spacing around a line and blank lines are ignored.
+    fn lines(text: &str) -> Vec<&str> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+    let in_the_way: Vec<String> = master
+        .overrides
+        .iter()
+        .filter(|(tool, local)| {
+            !waiting.contains(tool.as_str())
+                && lines(&local.base) == lines(&local.edited)
+                && master
+                    .rule_text(tool, crate::skill_grow::AUTHORED_ONLY, home)
+                    .is_err()
+        })
+        .map(|(tool, _)| tool.clone())
+        .collect();
+    for tool in in_the_way {
+        master.overrides.remove(&tool);
+    }
+}
+
+/// An older version (0.22.10) kept a tool's own version of a shared rule as
+/// an override that blocked every later shared change. On load, such a tool
+/// keeps its own rule file as it would now. An override that still folds into
+/// a layer is left for the next review, as before.
+fn release_saved_kept_versions(manifest: &mut Manifest, home: &Path) {
+    if manifest.master.overrides.is_empty() {
+        return;
+    }
+    let folded = materialize_confirmed_tool_overrides(manifest, home);
+    let foldable: BTreeMap<String, LocalText> = manifest
+        .master
+        .overrides
+        .iter()
+        .filter(|(tool, _)| !folded.overrides.contains_key(*tool))
+        .map(|(tool, local)| (tool.clone(), local.clone()))
+        .collect();
+    manifest
+        .master
+        .overrides
+        .retain(|tool, _| !foldable.contains_key(tool));
+    release_kept_versions(manifest);
+    manifest.master.overrides.extend(foldable);
 }
 
 fn accept_tool_edit(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
@@ -7673,7 +8483,9 @@ mod tests {
             let adoption = self.setup.discover_for_adoption(existing.as_ref()).unwrap();
             let master = PersonalMaster::new(&adoption);
             let root = self.setup.home_files().unwrap();
-            self.setup.apply_adoption(&root, adoption, master).unwrap()
+            self.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap()
         }
 
         pub(super) fn sync_with(&self, pin_banner: &str) -> RulesSyncReport {
@@ -8140,11 +8952,72 @@ mod tests {
 
         let (contents, key) = RULE_CREDENTIALS[1];
         f.write(asset, contents);
+        let before = tree(&f.setup.home);
         let report = f.setup.restore().unwrap();
-        assert!(!report.blocked.is_empty());
+        assert!(
+            report.blocked.iter().any(|reason| reason.contains(&format!(
+                "Move {asset} out of {installed}, then run restore again."
+            ))),
+            "{report:?}"
+        );
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(tree(&f.setup.home), before);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
         assert_eq!(f.text(asset), contents);
         assert_no_fixture_keys(&f.setup.data, &[], &[key]);
         assert_no_fixture_keys(&f.setup.home, &[asset], &[key]);
+
+        // Following the step finishes the restore.
+        fs::rename(f.setup.home.join(asset), f.setup.home.join("local.txt")).unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert!(fs::symlink_metadata(f.setup.home.join(installed))
+            .unwrap()
+            .is_symlink());
+        assert_restored_unadopted_store(&f);
+        assert_no_fixture_keys(&f.setup.data, &[], &[key]);
+    }
+
+    /// The person's file sits inside a delivered subfolder of a skill whose
+    /// original was a link. Restore names that file, not the subfolder, so
+    /// moving what it names is enough.
+    #[cfg(unix)]
+    #[test]
+    fn rulesync_restore_names_the_persons_file_inside_a_delivered_subfolder() {
+        let f = Fixture::new();
+        let source = ".agents/skills/notes";
+        let installed = ".claude/skills/notes";
+        let mine = ".claude/skills/notes/scripts/mine.txt";
+        fs::create_dir_all(f.setup.home.join(source).join("scripts")).unwrap();
+        fs::create_dir(f.setup.home.join(".claude/skills")).unwrap();
+        f.write(
+            &format!("{source}/SKILL.md"),
+            "---\nname: notes\ndescription: A fixture\n---\nRead the examples.\n",
+        );
+        f.write(&format!("{source}/scripts/a.js"), "run();\n");
+        std::os::unix::fs::symlink("../../.agents/skills/notes", f.setup.home.join(installed))
+            .unwrap();
+        f.adopt_from_plan();
+        f.write(mine, "My notes.\n");
+        let before = tree(&f.setup.home);
+
+        let report = f.setup.restore().unwrap();
+        assert!(
+            report.blocked.iter().any(|reason| reason.contains(&format!(
+                "Move {mine} out of {installed}, then run restore again."
+            ))),
+            "{report:?}"
+        );
+        assert_eq!(tree(&f.setup.home), before);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+
+        fs::rename(f.setup.home.join(mine), f.setup.home.join("mine.txt")).unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert!(fs::symlink_metadata(f.setup.home.join(installed))
+            .unwrap()
+            .is_symlink());
+        assert_restored_unadopted_store(&f);
     }
 
     #[test]
@@ -9846,8 +10719,10 @@ mod tests {
         assert!(!f.text(CLAUDE).contains("Legacy local change."));
     }
 
+    /// A save that changes a shared rule and the tool's own line waits on a
+    /// card that never shares the tool's own line with the other tools.
     #[test]
-    fn rulesync_leaves_a_mixed_overlay_and_shared_save_in_place() {
+    fn rulesync_a_mixed_overlay_and_shared_save_waits_and_keeps_its_own_line_private() {
         let f = Fixture::new();
         f.adopt_from_plan();
         let state = f.setup.load().unwrap().unwrap();
@@ -9858,57 +10733,31 @@ mod tests {
         f.write(CODEX, &edited);
 
         let result = f.sync_with("");
-        assert!(result.proposals.is_empty(), "{result:?}");
-        assert_eq!(result.blocked_codes.len(), 1);
-        assert_eq!(result.blocked_codes[0].code, Code::MixedRuleLayers);
-        assert!(result
-            .blocked
-            .iter()
-            .any(|text| text.contains("Sync each layer separately")));
+        let card = pullback_file(&result, CODEX);
+        assert_eq!(card.leaves_shared, [CODEX], "{card:?}");
         assert_eq!(f.text(CODEX), edited);
         assert!(!f.text(CLAUDE).contains("Private Codex advice."));
         let after = f.setup.load().unwrap().unwrap();
         assert_eq!(after.master.shared, state.master.shared);
         assert_eq!(after.master.overlays, state.master.overlays);
         assert_eq!(after.personal_rule_history, state.personal_rule_history);
-    }
 
-    #[test]
-    fn rulesync_scope_review_refuses_revert_and_suggests_tool_only() {
-        let f = Fixture::new();
-        f.adopt_from_plan();
-        let changed = f.text(CODEX).replace("Second rule.", "Edited in Codex.");
-        f.write(CODEX, &changed);
-        let card = pullback_file(&f.sync_with(""), CODEX);
-        assert_eq!(card.kind, PullbackKind::Scope);
+        assert_eq!(card.changes_own_lines, [CODEX], "{card:?}");
+        let queue = review_list::local_queue(&f.setup).unwrap();
+        let item = queue.items.iter().find(|item| item.id == card.id).unwrap();
         assert_eq!(
-            f.sync_with("").proposals.as_slice(),
-            std::slice::from_ref(&card)
+            item.answers,
+            [PullbackAction::ToolOnly, PullbackAction::Revert]
         );
-        let decision = PullbackDecision {
-            id: card.id,
-            action: PullbackAction::Revert,
-            file: None,
-        };
-        let manifest = fs::read(f.setup.data.join(storage::MANIFEST)).unwrap();
-        assert!(f
-            .setup
-            .preview_review(&decision)
-            .unwrap_err()
-            .to_string()
-            .contains("`tool-only`"));
-        assert!(f
-            .setup
-            .review_using(&decision, |_, _| panic!("revert called Sync"))
-            .unwrap_err()
-            .to_string()
-            .contains("`tool-only`"));
-        assert_eq!(f.text(CODEX), changed);
-        assert_eq!(
-            fs::read(f.setup.data.join(storage::MANIFEST)).unwrap(),
-            manifest
+        let refused = review_file(&f, &card, PullbackAction::AllTools, None).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("would share its own lines"),
+            "{refused:#}"
         );
-        assert_eq!(f.setup.status().unwrap().proposals.len(), 1);
+        let after = f.setup.load().unwrap().unwrap();
+        assert!(!after.master.shared.contains("Private Codex advice."));
+        assert!(!f.text(CLAUDE).contains("Private Codex advice."));
+        assert_eq!(f.text(CODEX), edited);
     }
 
     #[test]
@@ -10059,7 +10908,7 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_restore_rechecks_rule_additions_on_retry() {
+    fn rulesync_restore_refused_by_one_rule_file_writes_no_other_file() {
         let f = Fixture::new();
         let original = f.text(CODEX);
         let addition = "Remember this on the next run.\n";
@@ -10070,26 +10919,23 @@ mod tests {
             CLAUDE,
             &claude_delivered.replace("Claude only.", "The person rewrote this."),
         );
+        let before = tree(&f.setup.home);
 
-        let partial = f.setup.restore().unwrap();
-        assert_block(&partial, "original rule", Code::RestoreBlocked);
-        let merged = format!("{original}{addition}");
-        assert_eq!(f.text(CODEX), merged);
-        fs::remove_file(f.setup.home.join(CODEX)).unwrap();
-        f.write(CLAUDE, &claude_delivered);
-
-        let retry = f.setup.restore().unwrap();
-        assert_block(
-            &retry,
-            "rule file with your additions is missing",
-            Code::OriginalMissing,
+        let refused = f.setup.restore().unwrap();
+        assert_block(&refused, "original rule", Code::RestoreBlocked);
+        assert!(
+            refused.message.starts_with("Restore changed nothing"),
+            "{refused:?}"
         );
-        assert!(f.setup.load().unwrap().is_some());
+        assert!(refused.blocked[0].ends_with(PUT_BACK_STEP), "{refused:?}");
+        assert!(refused.written.is_empty(), "{refused:?}");
+        assert_eq!(tree(&f.setup.home), before);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
 
-        f.write(CODEX, &merged);
+        f.write(CLAUDE, &claude_delivered);
         let completed = f.setup.restore().unwrap();
         assert!(completed.blocked.is_empty(), "{completed:?}");
-        assert_eq!(f.text(CODEX), merged);
+        assert_eq!(f.text(CODEX), format!("{original}{addition}"));
         assert_restored_unadopted_store(&f);
     }
 
@@ -10652,8 +11498,9 @@ mod tests {
                 "{restored:?}"
             );
             assert_eq!(f.text(renamed), "An edited command.\n");
-            assert_eq!(f.text(command), "An original command.\n");
-            assert!(f.setup.load().unwrap().is_some());
+            // The refusal writes nothing, so the reviewed command stays too.
+            assert_eq!(f.text(command), "An edited command.\n");
+            assert!(f.setup.load().unwrap().unwrap().adopted);
         }
     }
 
@@ -10828,31 +11675,17 @@ mod tests {
             f.write(path, "Original command.\n");
         }
         f.adopt_from_plan();
-        f.write(first, "Approved edit.\n");
-        let card = pullback_file(&f.sync_with(""), first);
-        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
-        f.write(second, "Unapproved edit.\n");
-
-        let result = f.setup.restore().unwrap();
-        assert_block(
-            &result,
-            "changed since delivery",
-            Code::ChangedSinceDelivery,
-        );
-        assert!(result.blocked.iter().any(|reason| reason.contains(second)));
-        assert_eq!(f.text(first), "Original command.\n");
-        assert!(!f
-            .setup
-            .load()
-            .unwrap()
-            .unwrap()
-            .delivered
-            .contains_key(Path::new(first)));
+        // A restore that stopped part way, as 0.22.10 left it: the first
+        // file is back to its original and no longer delivered, and the
+        // setup is no longer adopted while its backup is kept.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.delivered.remove(Path::new(first));
+        manifest.adopted = false;
+        f.setup.save(&manifest).unwrap();
 
         let path = f.setup.home.join(first);
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        f.write(second, "Original command.\n");
         let retry = f.setup.restore().unwrap();
         assert_block(
             &retry,
@@ -10875,6 +11708,161 @@ mod tests {
         fs::remove_dir(path).unwrap();
         f.write(first, "Original command.\n");
         assert!(f.setup.restore().unwrap().blocked.is_empty());
+        assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn rulesync_restore_refuses_a_changed_delivery_and_changes_nothing() {
+        let f = Fixture::new();
+        let first = ".claude/commands/a.md";
+        let second = ".claude/commands/b.md";
+        fs::create_dir_all(f.setup.home.join(".claude/commands")).unwrap();
+        for path in [first, second] {
+            f.write(path, "Original command.\n");
+        }
+        f.adopt_from_plan();
+        f.write(first, "Approved edit.\n");
+        let card = pullback_file(&f.sync_with(""), first);
+        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        f.write(second, "Unapproved edit.\n");
+        let home = tree(&f.setup.home);
+        let data = tree(&f.setup.data);
+
+        let result = f.setup.restore().unwrap();
+        assert_block(
+            &result,
+            "changed since delivery",
+            Code::ChangedSinceDelivery,
+        );
+        assert_eq!(result.blocked.len(), 1, "{result:?}");
+        let reason = &result.blocked[0];
+        assert!(reason.starts_with(second), "{reason}");
+        assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
+        assert!(reason.contains(SYNC_COMMAND), "{reason}");
+        assert!(reason.ends_with("then run restore again."), "{reason}");
+        assert!(result.written.is_empty(), "{result:?}");
+        assert_eq!(tree(&f.setup.home), home);
+        assert_eq!(tree(&f.setup.data), data);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+        assert_eq!(f.text(first), "Approved edit.\n");
+        assert_eq!(f.text(second), "Unapproved edit.\n");
+
+        // The setup is still adopted, so the change's card is answered as
+        // usual and restore then completes.
+        let card = pullback_file(&f.sync_with(""), second);
+        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(f.text(first), "Original command.\n");
+        assert_eq!(f.text(second), "Original command.\n");
+        assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn rulesync_a_restore_left_unfinished_turns_the_setup_back_on_to_raise_the_card() {
+        let f = Fixture::new();
+        let changed = ".claude/commands/a.md";
+        let restored_first = ".claude/commands/b.md";
+        fs::create_dir_all(f.setup.home.join(".claude/commands")).unwrap();
+        for path in [changed, restored_first] {
+            f.write(path, "Original command.\n");
+        }
+        f.adopt_from_plan();
+        // The state an earlier release left: restore turned adoption off,
+        // put one file back, and stopped on a change sync never saw, so no
+        // card waits for it.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.adopted = false;
+        manifest.delivered.remove(Path::new(restored_first));
+        f.setup.save(&manifest).unwrap();
+        f.write(changed, "Unapproved edit.\n");
+        let home = tree(&f.setup.home);
+
+        let refused = f.setup.restore().unwrap();
+        assert_block(
+            &refused,
+            "changed since delivery",
+            Code::ChangedSinceDelivery,
+        );
+        let reason = &refused.blocked[0];
+        assert!(reason.starts_with(changed), "{reason}");
+        assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
+        assert!(reason.contains(SYNC_COMMAND), "{reason}");
+        assert!(
+            refused.message.contains("Wenlan turned it back on"),
+            "{refused:?}"
+        );
+        assert!(refused.written.is_empty(), "{refused:?}");
+        assert_eq!(tree(&f.setup.home), home);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+
+        // With the setup on again, sync raises the card, the answer settles
+        // the change, and restore finishes with both originals back.
+        let card = pullback_file(&f.sync_with(""), changed);
+        assert_eq!(f.text(restored_first), "Original command.\n");
+        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        let completed = f.setup.restore().unwrap();
+        assert!(completed.blocked.is_empty(), "{completed:?}");
+        assert_eq!(f.text(changed), "Original command.\n");
+        assert_eq!(f.text(restored_first), "Original command.\n");
+        assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn rulesync_a_restore_left_unfinished_on_a_changed_skill_settles_through_its_card() {
+        let f = Fixture::new();
+        let skill = ".claude/skills/example/SKILL.md";
+        fs::create_dir_all(f.setup.home.join(".claude/skills/example")).unwrap();
+        f.write(
+            skill,
+            "---\nname: example\ndescription: Fixture\n---\nSafe.\n",
+        );
+        f.adopt_from_plan();
+        f.write(
+            skill,
+            "---\nname: example\ndescription: Fixture\n---\nEdited here.\n",
+        );
+        f.sync_with("");
+        // The state an earlier release left: restore turned adoption off
+        // and then stopped on the changed skill, keeping the backup.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.adopted = false;
+        f.setup.save(&manifest).unwrap();
+
+        let refused = f.setup.restore().unwrap();
+        assert_block(
+            &refused,
+            "changed since delivery",
+            Code::ChangedSinceDelivery,
+        );
+        assert!(
+            refused
+                .blocked
+                .iter()
+                .any(|reason| reason.contains(".claude/skills/example")
+                    && reason.ends_with("then run restore again.")),
+            "{refused:?}"
+        );
+        assert!(
+            refused.message.contains("Wenlan turned it back on"),
+            "{refused:?}"
+        );
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+
+        rulesync_registry::accept_only_tool_proposal(
+            &f.setup,
+            Some(wenlan_types::rulesync_skill::SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            }),
+            fixture_skill_renderer,
+        )
+        .unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(
+            f.text(skill),
+            "---\nname: example\ndescription: Fixture\n---\nSafe.\n"
+        );
         assert_restored_unadopted_store(&f);
     }
 
@@ -12194,7 +13182,9 @@ mod tests {
         let master = PersonalMaster::new(&adoption);
         {
             let _lock = f.setup.lock().unwrap();
-            f.setup.apply_adoption(&root, adoption, master).unwrap();
+            f.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap();
         }
         for (path, bytes) in files {
             assert_eq!(f.text(path), bytes);
@@ -13337,6 +14327,7 @@ mod tests {
         share_step1e_skill(&f);
         assert!(docs.is_dir(), "the approval removed the guide only");
         fs::remove_dir(&docs).unwrap();
+        let before = tree(&f.setup.home);
 
         let restored = f.setup.restore().unwrap();
 
@@ -13344,6 +14335,9 @@ mod tests {
             !docs.exists(),
             "restore recreated the directory the person deleted"
         );
+        // The folder the person deleted is named with the step that lets
+        // restore go ahead, the guide it held is named too, and nothing is
+        // written.
         for path in [&docs, &guide] {
             let relative = path.strip_prefix(&f.setup.home).unwrap();
             assert!(
@@ -13354,13 +14348,45 @@ mod tests {
                 "{restored:?}"
             );
         }
+        assert!(
+            restored.blocked.iter().any(|message| message
+                .starts_with(".claude/skills/example/docs changed since delivery")
+                && message.contains(TO_REVIEW_COMMAND)
+                && message.contains(SYNC_COMMAND)),
+            "{restored:?}"
+        );
+        assert!(restored.written.is_empty(), "{restored:?}");
+        assert_eq!(tree(&f.setup.home), before);
         let manifest = f.setup.load().unwrap().expect("backup retained");
+        assert!(
+            manifest.adopted,
+            "a refused restore keeps the setup adopted"
+        );
         assert!(manifest
             .delivered
             .contains_key(Path::new(".claude/skills/example/docs")));
         assert!(manifest
             .delivered
             .contains_key(Path::new(".claude/skills/example/docs/guide.md")));
+
+        // Following the step: sync raises the deletion as a change to the
+        // skill, the person keeps it for this tool, and restore finishes.
+        let synced = f.sync_with("");
+        assert!(
+            synced
+                .blocked
+                .iter()
+                .any(|line| line.contains(TO_REVIEW_COMMAND)),
+            "{synced:?}"
+        );
+        rulesync_registry::accept_only_tool_proposal(&f.setup, None, fixture_skill_renderer)
+            .unwrap();
+        let completed = f.setup.restore().unwrap();
+        assert!(completed.blocked.is_empty(), "{completed:?}");
+        // Restore puts back the person's original folder as it was before
+        // adoption.
+        assert_eq!(fs::read_to_string(&guide).unwrap(), "Original guide\n");
+        assert_restored_unadopted_store(&f);
     }
 
     #[test]
@@ -14156,12 +15182,17 @@ mod tests {
         }
         assert!(!f.setup.home.join(uninstalled).exists());
         let current = f.text(edited);
+        let home = tree(&f.setup.home);
         let restored = f.setup.restore().unwrap();
         assert_eq!(restored.blocked.len(), 1, "{restored:?}");
         assert_block(&restored, "original rule", Code::RestoreBlocked);
+        // One refused file stops the whole restore: no other tool's file
+        // goes back while this one stays.
         assert_eq!(f.text(edited), current);
-        assert_eq!(f.text(CLAUDE), original_claude);
-        assert_eq!(f.text(CODEX), original_codex);
+        assert_eq!(tree(&f.setup.home), home);
+        assert_ne!(f.text(CLAUDE), original_claude);
+        assert_ne!(f.text(CODEX), original_codex);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
     }
 
     #[cfg(unix)]
@@ -15422,7 +16453,9 @@ mod tests {
                 let root = FileRoot::open(home).unwrap();
                 let _lock = f.setup.lock().unwrap();
                 assert!(
-                    f.setup.apply_adoption(&root, adoption, master).is_err(),
+                    f.setup
+                        .apply_adoption(&root, adoption, master, BTreeMap::new())
+                        .is_err(),
                     "adopted a stale referent: {changed}, mode only: {change_mode}"
                 );
                 assert!(fs::symlink_metadata(home.join(CODEX)).unwrap().is_symlink());
@@ -15477,7 +16510,9 @@ mod tests {
             let root = FileRoot::open_home(home).unwrap();
             let _lock = f.setup.lock().unwrap();
             // The last discovery before applying may have seen older spellings.
-            f.setup.apply_adoption(&root, adoption, master).unwrap();
+            f.setup
+                .apply_adoption(&root, adoption, master, BTreeMap::new())
+                .unwrap();
         }
         assert_eq!(
             fs::read(skill.join("nested/asset.txt")).unwrap(),
@@ -16028,7 +17063,9 @@ mod tests {
         let master = PersonalMaster::new(&adoption);
         let home = FileRoot::open_home(&setup.home).unwrap();
         let _lock = setup.lock().unwrap();
-        setup.apply_adoption(&home, adoption, master).unwrap();
+        setup
+            .apply_adoption(&home, adoption, master, BTreeMap::new())
+            .unwrap();
         panic!("the injected process exit was not reached");
     }
 
@@ -16624,7 +17661,7 @@ mod tests {
     }
 
     #[test]
-    fn run9_recovery_reports_one_post_crash_edit_and_restores_the_other_paths() {
+    fn run9_recovery_reports_one_post_crash_edit_and_restore_changes_nothing() {
         let f = Fixture::new();
         let original = f.text(CLAUDE);
         f.adopt_from_plan();
@@ -16647,10 +17684,14 @@ mod tests {
         }
         f.write(CODEX, "editor saved while the daemon was down\n");
         let receipt = f.setup.restore().unwrap();
-        assert_eq!(receipt.written, [CLAUDE]);
+        // Recovery settles the write that landed; restore then refuses as a
+        // whole, so the other path keeps that delivery until the edit is
+        // settled.
+        assert!(receipt.written.is_empty(), "{receipt:?}");
         assert_eq!(receipt.blocked.len(), 1, "{receipt:?}");
         assert!(receipt.blocked[0].starts_with(CODEX));
-        assert_eq!(f.text(CLAUDE), original);
+        assert_eq!(f.text(CLAUDE), "next release\n");
+        assert_ne!(f.text(CLAUDE), original);
         assert_eq!(f.text(CODEX), "editor saved while the daemon was down\n");
         let manifest = f.setup.load().unwrap().unwrap();
         assert_eq!(manifest.pending.len(), 1);
@@ -16936,7 +17977,10 @@ mod tests {
         assert_eq!(f.text(CODEX), codex);
         let state = f.setup.load().unwrap().unwrap();
         assert_eq!(state.master.shared, SHARED);
-        assert_eq!(state.master.overrides.len(), 1);
+        // Claude's file changed a shared line, so it keeps its own version.
+        assert!(state.master.overrides.is_empty());
+        assert!(state.master.kept_own_rule_files.contains("claudecode"));
+        assert!(!state.delivered.contains_key(Path::new(CLAUDE)));
     }
 
     #[test]

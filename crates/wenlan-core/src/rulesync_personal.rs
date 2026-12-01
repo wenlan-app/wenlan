@@ -985,10 +985,57 @@ pub fn additional_targets(
     home: &Path,
     master: &PersonalMaster,
 ) -> Result<Vec<&'static PersonalTarget>> {
-    let candidates = PERSONAL_TARGETS
-        .iter()
-        .filter(|target| !master.enrolls_target(target.id));
+    let candidates = PERSONAL_TARGETS.iter().filter(|target| {
+        !master.delivers_rules(target.id) && !master.kept_own_rule_files.contains(target.id)
+    });
     Ok(installed_targets(home, candidates)?.0)
+}
+
+/// A tool that keeps its own version of its rule file takes the shared rules
+/// again: only that tool's rule file, read through the same import handling
+/// as Bring in. No skills, other tools, personal files or settings.
+pub fn discover_kept_rule_file(
+    home: &Path,
+    master: &PersonalMaster,
+    tool: &str,
+    imported_rule_paths: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    let target = personal_target(tool).context("unknown tool")?;
+    ensure!(
+        master.kept_own_rule_files.contains(target.id),
+        "{} doesn't keep its own version of its rule file.",
+        target.tool.display_name()
+    );
+    let targets = [AdoptionTarget {
+        tool: target.id.into(),
+        rules_path: Some(target.rules.destination.into()),
+        skills_path: None,
+    }];
+    let mut adoption = rulesync_adopt::discover_kept_with_shared(
+        home,
+        &targets,
+        &master.shared,
+        imported_rule_paths,
+    )?;
+    adoption.skills.clear();
+    adoption.skipped.clear();
+    check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
+    delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
+    // Only writing that file brings the tool back. When Wenlan can't write it
+    // (a linked file, say), refuse and leave the setup as it is.
+    let destination = Path::new(target.rules.destination);
+    if !adoption.files.contains_key(destination) {
+        let reason = adoption
+            .skipped_rules
+            .get(destination)
+            .map_or(String::new(), |skip| format!(" {}", skip.reason));
+        bail!(
+            "Wenlan can't write {} for {} now, so it still keeps its own version. Nothing was changed.{reason}",
+            destination.display(),
+            target.tool.display_name()
+        );
+    }
+    Ok(adoption)
 }
 
 pub fn discover_additional_adoption(
@@ -1683,6 +1730,12 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     /// setup is restored. They are not evidence that the tool is enrolled.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unenrolled_overlays: BTreeSet<String>,
+    /// Tools that keep their own version of their rule file: one that drops
+    /// or changes a shared rule. Wenlan doesn't write that file; shared
+    /// changes reach every other tool. Only the person takes it back, with
+    /// "use the shared rules again" for that one tool; a full Bring in skips it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kept_own_rule_files: BTreeSet<String>,
     /// None denotes a setup saved before Claude import provenance was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_imported_rules: Option<BTreeSet<String>>,
@@ -1822,10 +1875,17 @@ pub struct LocalText {
 impl PersonalMaster {
     pub fn enrolls_target(&self, target: &str) -> bool {
         (self.overlays.contains_key(target) && !self.unenrolled_overlays.contains(target))
+            || self.kept_own_rule_files.contains(target)
             || self
                 .skills
                 .iter()
                 .any(|skill| skill.targets.contains(target))
+    }
+
+    /// Whether Wenlan writes this tool's rule file. A tool that keeps its own
+    /// version stays enrolled for its skills but gets no rule changes.
+    pub fn delivers_rules(&self, target: &str) -> bool {
+        self.enrolls_target(target) && !self.kept_own_rule_files.contains(target)
     }
 
     pub fn new(adoption: &Adoption) -> Self {
@@ -1834,6 +1894,7 @@ impl PersonalMaster {
             overlays: adoption.overlays.clone(),
             read_when_needed: BTreeMap::new(),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: adoption.claude_imported_rules.clone(),
             codex_sync_replaced: adoption.codex_sync_replaced,
             skills: adoption.skills.clone(),
@@ -1862,8 +1923,21 @@ impl PersonalMaster {
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
     /// only ever read, never written).
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        self.with_generated(target, &self.authored_rule_text(target), generated, home)
+    }
+
+    /// `authored` followed by the generated sections this tool gets, as
+    /// [`Self::base_rule_text`] adds them. A preview of one tool's rule file
+    /// shows it this way, so it equals the file after the next sync.
+    pub fn with_generated(
+        &self,
+        target: &str,
+        authored: &str,
+        generated: &[String],
+        home: &Path,
+    ) -> String {
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
-        let mut base = self.authored_rule_text(target);
+        let mut base = authored.to_owned();
         let pointers = self.read_when_needed_pointers(target, home);
         if !pointers.is_empty() {
             let mut addition = String::from("\n## Read when needed\n\n");
@@ -2241,6 +2315,15 @@ pub mod sharing;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Refusals name a tool by its agent id from wenlan-types; it must be
+    /// the id `wenlan rules use-shared-again` accepts.
+    #[test]
+    fn every_personal_target_agent_id_matches_its_tool() {
+        for target in PERSONAL_TARGETS {
+            assert_eq!(target.tool.agent_id(), target.agent, "{}", target.id);
+        }
+    }
 
     #[test]
     fn rulesync_read_when_needed_defaults_and_round_trips() {
@@ -2635,6 +2718,7 @@ mod tests {
             shared: "Repeated rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Repeated rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
@@ -2656,6 +2740,7 @@ mod tests {
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: true,
             skills: Vec::new(),
@@ -2678,6 +2763,7 @@ mod tests {
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Cursor rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
@@ -2712,6 +2798,7 @@ mod tests {
                 "First rule.\nMiddle rule.\nLast rule.\n".into(),
             )]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),

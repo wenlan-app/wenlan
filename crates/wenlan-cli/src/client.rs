@@ -948,6 +948,22 @@ impl WenlanClient {
             .await
     }
 
+    pub(crate) async fn preview_use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainPreviewRequest,
+    ) -> Result<AdoptionPlan> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again/preview", request)
+            .await
+    }
+
+    pub(crate) async fn use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again", request)
+            .await
+    }
+
     pub(crate) async fn preview_share_as_person(
         &self,
         request: &wenlan_types::rulesync::SharePreviewRequest,
@@ -2052,41 +2068,51 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
     Err(DaemonRefusal {
         status,
         url: url.to_owned(),
-        message: daemon_refusal_message(&body),
+        message: daemon_refusal_message(status, &body),
     }
     .into())
 }
 
 /// What to show for a refusal body. `{"error": "..."}` is the shape every
 /// `ServerError` uses; a rejected save answers `{"reason", "detail"}`; a
-/// body that is neither (a framework's own text) is shown as it is, cut to
-/// a line a terminal can hold.
-fn daemon_refusal_message(body: &str) -> String {
+/// body that is neither (a framework's own text) is shown as it is. The
+/// daemon's own sentence refusing a request (4xx) is shown whole, since its
+/// last step is often what the person has to do next; a server failure or a
+/// framework's own text is cut to a line a terminal can hold.
+fn daemon_refusal_message(status: reqwest::StatusCode, body: &str) -> String {
     #[derive(Deserialize)]
     struct Rejection {
         reason: Option<String>,
         detail: Option<String>,
     }
     const MAX: usize = 300;
-    let message = match serde_json::from_str::<Rejection>(body) {
+    let (message, sentence) = match serde_json::from_str::<Rejection>(body) {
         Ok(Rejection {
             reason: Some(reason),
             detail,
-        }) => match reason.as_str() {
-            "too_short" => {
-                "Not saved: too short to be useful later. Write a full sentence.".to_string()
-            }
-            "credential_leak" => {
-                "Not saved: this looks like it contains a password or key.".to_string()
-            }
-            _ => match detail {
-                Some(detail) if !detail.is_empty() => format!("Not saved: {detail}"),
-                _ => format!("Not saved ({reason})."),
+        }) => (
+            match reason.as_str() {
+                "too_short" => {
+                    "Not saved: too short to be useful later. Write a full sentence.".to_string()
+                }
+                "credential_leak" => {
+                    "Not saved: this looks like it contains a password or key.".to_string()
+                }
+                _ => match detail {
+                    Some(detail) if !detail.is_empty() => format!("Not saved: {detail}"),
+                    _ => format!("Not saved ({reason})."),
+                },
             },
-        },
-        _ => daemon_error_message(body),
+            true,
+        ),
+        _ => {
+            let message = daemon_error_message(body);
+            // Anything other than the raw text came from an `{"error"}` envelope.
+            let sentence = message != body.trim();
+            (message, sentence)
+        }
     };
-    if message.chars().count() > MAX {
+    if !(status.is_client_error() && sentence) && message.chars().count() > MAX {
         let cut: String = message.chars().take(MAX).collect();
         return format!("{cut}…");
     }
@@ -2333,12 +2359,12 @@ mod tests {
     fn a_refused_save_says_why_in_plain_words() {
         let body = r#"{"detail":"Only 1 meaningful words (below minimum)","reason":"too_short","status":"rejected"}"#;
         assert_eq!(
-            daemon_refusal_message(body),
+            daemon_refusal_message(reqwest::StatusCode::UNPROCESSABLE_ENTITY, body),
             "Not saved: too short to be useful later. Write a full sentence."
         );
         let other = r#"{"detail":"matched system_prompt_markers","reason":"noise_pattern"}"#;
         assert_eq!(
-            daemon_refusal_message(other),
+            daemon_refusal_message(reqwest::StatusCode::UNPROCESSABLE_ENTITY, other),
             "Not saved: matched system_prompt_markers"
         );
     }
@@ -2348,7 +2374,10 @@ mod tests {
         let refusal = DaemonRefusal {
             status: reqwest::StatusCode::NOT_FOUND,
             url: "http://127.0.0.1:7878/api/pages/x".into(),
-            message: daemon_refusal_message(r#"{"error":"page not found"}"#),
+            message: daemon_refusal_message(
+                reqwest::StatusCode::NOT_FOUND,
+                r#"{"error":"page not found"}"#,
+            ),
         };
         assert_eq!(refusal.to_string(), "page not found");
     }
@@ -2376,10 +2405,28 @@ mod tests {
     }
 
     #[test]
-    fn a_long_refusal_body_is_cut_to_one_line_worth() {
-        let message = daemon_refusal_message(&"x".repeat(1000));
+    fn a_long_server_error_is_cut_to_one_line_worth() {
+        let status = reqwest::StatusCode::INTERNAL_SERVER_ERROR;
+        let message = daemon_refusal_message(status, &"x".repeat(1000));
         assert_eq!(message.chars().count(), 301);
         assert!(message.ends_with('…'));
+        let body = serde_json::json!({ "error": "y".repeat(1000) }).to_string();
+        assert_eq!(daemon_refusal_message(status, &body).chars().count(), 301);
+        // A framework's own text refusing a request is cut too.
+        let raw = daemon_refusal_message(reqwest::StatusCode::BAD_REQUEST, &"z".repeat(1000));
+        assert_eq!(raw.chars().count(), 301);
+    }
+
+    #[test]
+    fn a_long_daemon_refusal_is_shown_whole_with_its_last_step() {
+        let sentence = format!(
+            "{} answer the card in that tool, then propose the change again.",
+            "Only the person can clear this. ".repeat(12)
+        );
+        let body = serde_json::json!({ "error": sentence }).to_string();
+        let message = daemon_refusal_message(reqwest::StatusCode::CONFLICT, &body);
+        assert_eq!(message, sentence);
+        assert!(message.ends_with("then propose the change again."));
     }
 
     #[test]

@@ -90,15 +90,15 @@ fn affected_tools(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Vec<Str
     match layer {
         PersonalRuleLayer::Shared => PERSONAL_TARGETS
             .iter()
-            .filter(|target| master.enrolls_target(target.id))
+            .filter(|target| master.delivers_rules(target.id))
             .map(|target| target.id.to_owned())
             .collect(),
-        PersonalRuleLayer::Tool { tool } if master.enrolls_target(tool) => vec![tool.clone()],
+        PersonalRuleLayer::Tool { tool } if master.delivers_rules(tool) => vec![tool.clone()],
         PersonalRuleLayer::Tool { .. } => Vec::new(),
         PersonalRuleLayer::ReadWhenNeeded { name } => PERSONAL_TARGETS
             .iter()
             .filter(|target| {
-                master.enrolls_target(target.id)
+                master.delivers_rules(target.id)
                     && master
                         .read_when_needed
                         .get(name)
@@ -244,6 +244,7 @@ mod tests {
                 ("codexcli".into(), "Codex rule.\n".into()),
             ]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),

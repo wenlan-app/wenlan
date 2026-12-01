@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useTranslation } from "react-i18next";
-import { rulesSetupDiffText, rulesSetupMessage } from "./rulesSetupText";
+import { rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 
@@ -75,7 +75,11 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
     <div className="rules-setup-diff" dir="auto">
       {rows.map(({ text, change }, index) => (
         <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : rulesSetupDiffText(withoutBullet(text), t("rulesSetup.hiddenPath"))}
+          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text) : rulesSetupDiffParts(withoutBullet(text)).map((part, at) => part.hidden
+            // A path stays private; the token says so instead of reading as broken text.
+            ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
+              title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
+            : part.text)}
         </div>
       ))}
       {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -24,8 +24,10 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ decision: PullbackDecision; result: PullbackPreview; label: string } | null>(null);
+  const [preview, setPreview] = useState<{ decision: PullbackDecision; result: PullbackPreview; label: string; done?: string } | null>(null);
   const [feedback, setFeedback] = useState<{ failed: boolean; message: string } | null>(null);
+  // What an answer did, shown where its card was, since the card itself goes away.
+  const [answered, setAnswered] = useState<{ index: number; message: string } | null>(null);
 
   const [otherPreview, setOtherPreview] = useState<{
     id: string; label: string; details?: React.ReactNode; apply: () => Promise<unknown>;
@@ -34,6 +36,7 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
   async function prepareOther(item: OtherReviewItem, action: PullbackAction, label: string) {
     setBusy(item.id);
     setFeedback(null);
+    setAnswered(null);
     try {
       if (item.kind === "settings") {
         setOtherPreview({ id: item.id, label, details: <SettingsChanges plan={item.plan} />,
@@ -93,11 +96,12 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
     }
   }
 
-  async function prepare(decision: PullbackDecision, label: string) {
+  async function prepare(decision: PullbackDecision, label: string, done?: string) {
     setBusy(decision.id);
     setFeedback(null);
+    setAnswered(null);
     try {
-      setPreview({ decision, result: await previewRulesReview(decision), label });
+      setPreview({ decision, result: await previewRulesReview(decision), label, done });
     } catch {
       setFeedback({ failed: true, message: t("rulesSetup.previewFailed") });
       await refreshRulesSetup(client);
@@ -108,34 +112,43 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
 
   async function confirm() {
     if (!preview) return;
-    const { decision } = preview;
+    const { decision, done } = preview;
+    const index = review.items.findIndex((item) => item.id === decision.id);
     setBusy(decision.id);
     setPreview(null);
+    let confirmation: string | undefined;
     try {
       const result = await applyRulesReview(decision);
       if (result.blocked.length) setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
+      else confirmation = done;
     } catch {
       setFeedback({ failed: true, message: t("rulesSetup.changeFailed") });
     } finally {
       await refreshRulesSetup(client);
       setBusy(null);
     }
+    if (confirmation) setAnswered({ index, message: confirmation });
   }
 
   const currentItem = preview && review.items.find((item) => item.id === preview.decision.id);
   const currentReview = currentItem?.kind === "tool_edit" ? currentItem.card : null;
   const currentOther = otherPreview && review.items.some((item) => item.id === otherPreview.id);
+  const confirmation = answered && <p className="rules-setup-note" role="status">{answered.message}</p>;
   return (
     <>
-      {review.items.map((item) => item.kind === "personal_plan" ? (
-        <PersonalRuleReview key={item.id} plan={item.plan} />
-      ) : item.kind === "tool_edit" ? (
-        <ReviewCard key={item.id} card={item.card} answers={item.answers} tools={review.review_tools}
-          busy={busy !== null || !!currentReview || !!currentOther} onChoice={(decision, label) => void prepare(decision, label)} />
-      ) : (
-        <OtherReviewCard key={item.id} item={item} toolName={review.review_tools[item.id]?.name} busy={busy !== null || !!currentReview || !!currentOther}
-          onChoice={(action, label) => void prepareOther(item, action, label)} />
-      ))}
+      {review.items.map((item, index) => <Fragment key={item.id}>
+        {answered?.index === index && confirmation}
+        {item.kind === "personal_plan" ? (
+          <PersonalRuleReview plan={item.plan} />
+        ) : item.kind === "tool_edit" ? (
+          <ReviewCard card={item.card} answers={item.answers} tools={review.review_tools} toolIds={reviewItemTools(item, review)}
+            busy={busy !== null || !!currentReview || !!currentOther} onChoice={(decision, label, done) => void prepare(decision, label, done)} />
+        ) : (
+          <OtherReviewCard item={item} toolName={review.review_tools[item.id]?.name} toolIds={reviewItemTools(item, review)} busy={busy !== null || !!currentReview || !!currentOther}
+            onChoice={(action, label) => void prepareOther(item, action, label)} />
+        )}
+      </Fragment>)}
+      {answered && answered.index >= review.items.length && confirmation}
       {currentOther && otherPreview && createPortal(
         <ConfirmDialog tone="neutral" message={t("rulesSetup.reviewTitle")} details={otherPreview.details}
           confirmLabel={otherPreview.label} cancelLabel={t("rulesSetup.cancel")}
@@ -167,7 +180,7 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
 }
 
 export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const heading = useId();
   const [busy, setBusy] = useState(false);
@@ -178,6 +191,12 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const singleWhen = single ? readWhenNeededWhen(single === "remove" ? plan.changes[0].before : plan.changes[0].after) : "";
   // How many AI tools the change reaches: the union of what each change says it affects.
   const reach = new Set(plan.changes.flatMap((change) => change.affected_tools ?? [])).size;
+  // Tools that keep their own version get no shared change; the card names them
+  // and never claims every tool (UX-SKILL-37).
+  const kept = plan.kept_tools ?? [];
+  const effect = onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect"
+    : !kept.length ? "rulesSetup.personalRuleEffect"
+    : reach > 0 ? "rulesSetup.personalRuleEffectOthers" : "rulesSetup.personalRuleEffectNone";
 
   async function answer(apply: boolean) {
     setBusy(true);
@@ -211,7 +230,8 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!move && !plan.removes_heading && <p>{t(onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect" : "rulesSetup.personalRuleEffect")}</p>}
+    {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
+    {!move && !plan.removes_heading && <p>{t(effect)}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
@@ -261,12 +281,13 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false }: { read
   </section>;
 }
 
-function ReviewCard({ card, answers, tools, busy, onChoice }: {
+function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
   readonly card: PullbackCard;
   readonly answers: PullbackAction[];
   readonly tools: RulesSetupStatus["review_tools"];
+  readonly toolIds: string[];
   readonly busy: boolean;
-  readonly onChoice: (decision: PullbackDecision, label: string) => void;
+  readonly onChoice: (decision: PullbackDecision, label: string, done?: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const headingId = useId();
@@ -279,21 +300,28 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
   const edited = card.reason_code === "read_when_needed_edit";
   // A delivered rules file deleted by hand: put it back, or keep it removed (UX-SKILL-30).
   const removed = card.reason_code === "rule_file_removed";
+  // Kept in its tool, this file would no longer hold the shared rules, so Wenlan
+  // stops updating it; the card says so and offers the shared rules back (UX-SKILL-37).
+  const leaving = !removed && !!card.leaves_shared?.includes(source);
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
-  const only = removed ? t("rulesSetup.keepRemoved") : t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : t("rulesSetup.no");
+  const only = removed ? t("rulesSetup.keepRemoved") : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
+  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
+  // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
+  const done = (action: PullbackAction) => action !== "tool_only" || removed ? undefined
+    : t(leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
-    onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label);
+    onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
 
   return (
-    <article className="rules-setup-review" aria-labelledby={headingId}>
+    <article className="rules-setup-review" aria-labelledby={headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
       <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
         ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
+      {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
         <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : card.files.length > 1 ? (
@@ -310,9 +338,9 @@ function ReviewCard({ card, answers, tools, busy, onChoice }: {
         {answers.includes("all_tools") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("all_tools", all)}>{all}</Button>}
         {removed && answers.includes("revert") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
-        {!removed && !scope && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
+        {!removed && (!scope || leaving) && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !removed && !scope && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>
@@ -333,9 +361,10 @@ export function SettingsChanges({ plan }: { readonly plan: RulesSettingsPlan }) 
   </>;
 }
 
-function OtherReviewCard({ item, toolName, busy, onChoice }: {
+function OtherReviewCard({ item, toolName, toolIds, busy, onChoice }: {
   readonly item: OtherReviewItem;
   readonly toolName?: string;
+  readonly toolIds: string[];
   readonly busy: boolean;
   readonly onChoice: (action: PullbackAction, label: string) => void;
 }) {
@@ -349,7 +378,7 @@ function OtherReviewCard({ item, toolName, busy, onChoice }: {
     return t("rulesSetup.dismiss");
   };
   return (
-    <article className="rules-setup-review" aria-labelledby={heading}>
+    <article className="rules-setup-review" aria-labelledby={heading} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
       <h2 id={heading}>{item.kind === "settings" ? t("rulesSetup.settingsChanges")
         : item.kind === "skill_update" ? t("rulesSetup.updateFor", { name: item.update.name })
         : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>
@@ -371,6 +400,15 @@ function OtherReviewCard({ item, toolName, busy, onChoice }: {
       </div>
     </article>
   );
+}
+
+/** The tools a waiting item belongs to, so a tool's Review can open at its card. */
+export function reviewItemTools(item: RulesReviewItem, review: RulesReviewList): string[] {
+  const ids = item.kind === "tool_edit" ? item.card.files.map((file) => review.review_tools[file]?.id)
+    : item.kind === "settings" ? item.plan.files.map((file) => file.tool?.id)
+    : item.kind === "personal_plan" ? []
+    : [review.review_tools[item.id]?.id];
+  return [...new Set(ids.filter((id): id is string => !!id))];
 }
 
 function addedTextDiff(lines: string[]): string {

@@ -268,6 +268,200 @@ it.each([
 });
 
 it.each([
+  ["en", "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again", "Use the shared rules again"],
+  ["zh-Hant", "保留自己的版本 · Wenlan 不更新這個檔案 · 重新使用共享規則", "重新使用共享規則"],
+  ["zh-Hans", "保留自己的版本 · Wenlan 不更新这个文件 · 重新使用共享规则", "重新使用共享规则"],
+])("UX-SKILL-37: a tool that keeps its own version says so in its row and offers the shared rules again in %s", async (locale, row, again) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    // Wenlan no longer delivers to it, so delivery leaves it out: its row stays.
+    if (command === "get_rules_delivery") return { tools: [
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    if (command === "rules_setup_use_shared_again_preview") return plan;
+    if (command === "rules_setup_use_shared_again") return { changed: [], blocked: [] };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
+  // Left alone on purpose: only Codex gets the rules, nothing needs attention, no sync is due.
+  expect(screen.getByText(i18n.t("rulesSetup.line.usedBy", { count: 1 }))).toBeInTheDocument();
+  expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeNull();
+  expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
+  await userEvent.click(within(shown).getByRole("button", { name: again }));
+  // Only this tool: the preview names it and shows what its file gets, before anything changes.
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_use_shared_again_preview", { tool: "claude-code" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText(i18n.t("rulesSetup.useSharedAgainTitle", { tool: "Claude Code" }))).toBeVisible();
+  expect(dialog.getByText(i18n.t("rulesSetup.updatedTools"))).toBeVisible();
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_use_shared_again", expect.anything());
+  await userEvent.click(dialog.getByRole("button", { name: again }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_use_shared_again", { tool: "claude-code", token: plan.token }));
+  expect(await screen.findByText(i18n.t("rulesSetup.useSharedAgainDone", { tool: "Claude Code" }))).toBeInTheDocument();
+  // Never the full Bring in for every tool.
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt_preview");
+  expect(mock).not.toHaveBeenCalledWith("rules_setup_adopt", expect.anything());
+});
+
+it("UX-SKILL-37: preparing one tool's preview shows a loading line until it opens", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  let release: (value: unknown) => void = () => {};
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    if (command === "rules_setup_use_shared_again_preview") return new Promise((resolve) => { release = resolve; });
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  const preparing = i18n.t("rulesSetup.useSharedAgainPreparing", { tool: "Claude Code" });
+  expect(screen.queryByText(preparing)).toBeNull();
+  await userEvent.click(await screen.findByRole("button", { name: "Use the shared rules again" }));
+  expect(await screen.findByText(preparing)).toBeVisible();
+  await act(async () => { release(plan); });
+  expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  expect(screen.queryByText(preparing)).toBeNull();
+});
+
+it("UX-SKILL-37: a tool that keeps its own version but has another change waiting offers Review in its row", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
+  const command = ".claude/commands/retro.md";
+  const claude = { id: "claude-code", name: "Claude Code" };
+  const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
+  mock.mockImplementation(async (name) => {
+    if (name === "rules_setup_status") return { ...status, adopted: true, in_sync: true, proposals: [card], review_tools: { [command]: claude }, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ] };
+    if (name === "get_rules_delivery") return { tools: [
+      { id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 },
+    ] };
+    if (name === "rules_setup_review_list") return { items: [{ id: "c1", kind: "tool_edit", card, answers: ["tool_only", "revert"] }], review_tools: { [command]: claude } };
+    if (name === "rules_setup_review_preview") return { diff: card.diff, plan: "" };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  // Counted as needing attention, so its row says where to look.
+  expect(await screen.findByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeInTheDocument();
+  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again · Review";
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
+  await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+  expect(await screen.findByRole("article")).toBeInTheDocument();
+});
+
+it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  const reason = "~/.claude/CLAUDE.md is a link to another file, so Wenlan leaves it alone.";
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+      { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [] };
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    // The shape the app command rejects with: the request line, then the daemon's JSON body.
+    if (command === "rules_setup_use_shared_again_preview") throw `HTTP POST /api/rules/setup/use-shared-again/preview returned 409 Conflict: ${JSON.stringify({ error: reason })}`;
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again";
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
+  await userEvent.click(within(shown).getByRole("button", { name: "Use the shared rules again" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(`Couldn’t open the preview: ${reason}`);
+  expect(alert).not.toHaveTextContent(i18n.t("rulesSetup.previewFailed"));
+  expect(alert).not.toHaveTextContent("HTTP POST");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it.each([
+  ["en", ["codexcli"], ["claudecode"], "Claude Code keeps its own version and is not changed.", "Apply changes your rules in your other AI tools. No keeps them as they are."],
+  ["en", [], ["claudecode", "codexcli"], "Claude Code and Codex keep their own versions and are not changed.", "Apply changes Wenlan’s shared rules only; no AI tool’s file changes. No keeps them as they are."],
+  ["zh-Hant", ["codexcli"], ["claudecode"], "Claude Code 保留自己的版本，這次不會改動。", "套用會改動你其他 AI 工具裡的規則；選「不要」就維持原樣。"],
+])("UX-SKILL-37: a rule change names the tools that keep their own version and never claims every tool (%s, %j)", async (locale, affected, kept, keptLine, effect) => {
+  await i18n.changeLanguage(locale);
+  mount(<RulesSetupReviews review={{ items: [{ id: "kept-plan", kind: "personal_plan", answers: [], plan: {
+    id: "kept-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: affected, diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], kept_tools: kept,
+  } }], review_tools: {} } as never} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent(keptLine);
+  expect(card).toHaveTextContent(effect);
+  expect(card).not.toHaveTextContent(i18n.t("rulesSetup.personalRuleEffect"));
+});
+
+it.each([
+  ["en", "This file no longer holds your shared rules.", "Use in all tools", "Keep Cursor’s own version · Wenlan stops updating this file", "Put the shared rules back"],
+  ["zh-Hant", "這個檔案已經不含你的共享規則。", null, "保留 Cursor 自己的版本 · Wenlan 不再更新這個檔案", "放回共享規則"],
+  ["zh-Hans", "这个文件已经不含你的共享规则。", null, "保留 Cursor 自己的版本 · Wenlan 不再更新这个文件", "放回共享规则"],
+])("UX-SKILL-37: a change that leaves the shared rules says so and can put them back in %s", async (locale, line, all, keep, back) => {
+  await i18n.changeLanguage(locale);
+  const card: PullbackCard = { ...scope, leaves_shared: [ruleFile] };
+  mock.mockImplementation(async (command) => command === "rules_setup_review_preview" ? { diff: card.diff, plan: "" } : undefined);
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "r1", kind: "tool_edit", card, answers: ["tool_only", "all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).toHaveTextContent(line);
+  const buttons = within(article).getAllByRole("button").map((button) => button.textContent);
+  expect(buttons.slice(1)).toEqual([keep, back]);
+  if (all) expect(buttons[0]).toBe(all);
+  await userEvent.click(within(article).getByRole("button", { name: back }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_review_preview", { decision: { id: "r1", action: "revert" } });
+});
+
+it("UX-SKILL-37: a scope change that keeps the shared rules offers no way to put them back", async () => {
+  await i18n.changeLanguage("en");
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "r1", kind: "tool_edit", card: scope, answers: ["tool_only", "all_tools"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).not.toHaveTextContent("This file no longer holds your shared rules.");
+  expect(within(article).getAllByRole("button").map((button) => button.textContent)).toEqual(["Use in all tools", "Keep in Cursor only"]);
+});
+
+it.each([
+  ["en", "Loading the changes waiting for you…"],
+  ["zh-Hant", "正在載入待確認的變更…"],
+  ["zh-Hans", "正在载入待确认的变更…"],
+])("Review says the list is loading at once while it is still on its way in %s", async (locale, line) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+      { id: "codex", name: "Codex", state: "needs_review", counts },
+    ] };
+    if (command === "get_rules_delivery") return { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "delivered", rule_count: 1 }] };
+    if (command === "rules_setup_review_list") return new Promise(() => {});
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const row = (await screen.findByText("Codex")).closest("li")!;
+  expect(screen.queryByText(line)).toBeNull();
+  await userEvent.click(within(row as HTMLElement).getByRole("button"));
+  expect(await screen.findByText(line)).toBeInTheDocument();
+});
+
+
+it.each([
   ["en", "3 tools need attention", "1 change is waiting for you"],
   ["zh-Hant", "3 個工具要處理", "1 處改動待確認"],
   ["zh-Hans", "3 个工具要处理", "1 处改动待确认"],
@@ -766,8 +960,8 @@ describe("setup settings", () => {
       return undefined;
     });
     mount(<RulesSetupSettings />);
-    // Cursor needs review by its own state; a tool with a waiting change reads the same.
-    const rows = await screen.findAllByText("Needs review · Review the changes below");
+    // Cursor needs review by its own state, but no card waits for it, so the row points nowhere.
+    const rows = await screen.findAllByText("Needs review · Nothing to answer yet");
     expect(rows.map((row) => row.closest("li")?.querySelector("strong")?.textContent)).toContain("Cursor");
     expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
   });
@@ -901,8 +1095,9 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     for (const panel of [screen.getByRole("article"), dialog]) {
       const preview = panel.querySelector<HTMLDivElement>(".rules-setup-diff")!;
       expect(preview).not.toHaveTextContent(/@@|Cursor|Codex/u);
-      expect(within(preview).getByText("− 參考 ［已隱藏路徑］")).toHaveAttribute("data-change", "removed");
-      expect(within(preview).getByText("+ -- 參考 ［已隱藏路徑］")).toHaveAttribute("data-change", "added");
+      const rows = Array.from(preview.querySelectorAll("[data-change]"), (row) => [row.getAttribute("data-change"), row.textContent]);
+      expect(rows).toContainEqual(["removed", "− 參考 隱藏的路徑"]);
+      expect(rows).toContainEqual(["added", "+ -- 參考 隱藏的路徑"]);
       expect(within(preview).queryByText(messages.no_final_newline)).not.toBeInTheDocument();
       assertSafe(panel.textContent ?? "");
     }
@@ -956,5 +1151,157 @@ describe("rules setup diff lines", () => {
     render(<RulesSetupDiff diff={"--- shared rules\n+++ shared rules\n@@ -6,1 +6,1 @@\n-- Old rule\n+- Ask before deleting files.\n"} />);
     expect(screen.getByText("+ Ask before deleting files.")).toHaveAttribute("data-change", "added");
     expect(screen.getByText("− Old rule")).toHaveAttribute("data-change", "removed");
+  });
+});
+
+describe("Rules page review fixes from the real-setup walk", () => {
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  const delivered = (id: string, name: string) => ({ id, display_name: name, connected: true, method: "file", state: "delivered", rule_count: 1 });
+  const codexCard: PullbackCard = { ...conflict, id: "r2", files: [other], diff: diff(other, "Before", "After") };
+
+  /** A daemon whose cards go away once answered, like the real one. */
+  function daemon(cards: PullbackCard[], extra: RulesReviewList["items"] = [], tools: RulesSetupStatus["tools"] = []) {
+    const answered = new Set<string>();
+    const live = () => cards.filter((card) => !answered.has(card.id));
+    const setup = () => ({ ...status, proposals: live(), tools,
+      review_tools: Object.fromEntries(live().map((card) => [card.files[0], card.files[0] === other ? codex : cursor])) });
+    mock.mockImplementation(async (command, args) => {
+      if (command === "rules_setup_status") return setup();
+      if (command === "rules_setup_review_list") return { ...queue(setup()), items: [...extra, ...queue(setup()).items] };
+      if (command === "get_rules_delivery") return { tools: [delivered("cursor", "Cursor"), delivered("codex", "Codex")] };
+      if (command === "rules_setup_review_preview") return { plan: raw, diff: diff(ruleFile, "Before", "After") };
+      if (command === "rules_setup_review") {
+        answered.add((args as { decision: { id: string } }).decision.id);
+        return receipt;
+      }
+      return undefined;
+    });
+  }
+
+  it("UX-SKILL-19: a tool's Review, on its row or its chip, opens the list at that tool's own card", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      daemon([scope, codexCard], [], [
+        { id: "cursor", name: "Cursor", state: "needs_review", counts },
+        { id: "codex", name: "Codex", state: "up_to_date", counts },
+      ]);
+      const user = userEvent.setup();
+      mount(<RulesSetupSettings />);
+      const row = (await screen.findByText("Codex", { selector: ".rules-setup-problems strong" })).closest("li")!;
+      await user.click(within(row).getByRole("button", { name: "Review" }));
+      const cards = await screen.findAllByRole("article");
+      // Codex's card is not the first one, so opening the list alone would not reach it.
+      expect(cards.map((card) => card.getAttribute("aria-labelledby") && within(card).getByRole("heading").textContent))
+        .toEqual(["Cursor changed a rule", "Codex changed a file"]);
+      await waitFor(() => expect(document.activeElement).toBe(cards[1]));
+      expect(scrolled).toHaveBeenCalledTimes(1);
+
+      // The amber chip in the tools line goes to the same card.
+      await user.click(screen.getByRole("button", { name: "Hide" }));
+      await openToolsLine();
+      await user.click(screen.getByRole("button", { name: "Codex needs review" }));
+      await waitFor(() => expect(document.activeElement).toHaveAccessibleName("Codex changed a file"));
+      expect(scrolled).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it.each([
+    ["en", "Needs review", "Nothing to answer yet"],
+    ["zh-Hans", "待确认", "暂时没有要你确认的改动"],
+    ["zh-Hant", "待確認", "暫時沒有要你確認的改動"],
+  ])("UX-SKILL-19: with no card waiting for a tool, its row does not point at changes below in %s", async (locale, needs, nothing) => {
+    await i18n.changeLanguage(locale);
+    // Another tool's card waits, so the list is not empty, but none of it is Cursor's.
+    daemon([codexCard], [], [
+      { id: "cursor", name: "Cursor", state: "needs_review", counts },
+      { id: "codex", name: "Codex", state: "up_to_date", counts },
+    ]);
+    mount(<RulesSetupSettings />);
+    await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
+    const row = (await screen.findByText("Cursor", { selector: ".rules-setup-problems strong" })).closest("li")!;
+    await waitFor(() => expect(row).toHaveTextContent(`Cursor${needs} · ${nothing}`));
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/changes below|看下面/u);
+  });
+
+  it("UX-SKILL-20: Keep in that tool only says what happened, where the card was", async () => {
+    daemon([scope, codexCard]);
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    await user.click(within(await screen.findByRole("region", { name: "To review" })).getByRole("button", { name: "Review" }));
+    const card = await screen.findByRole("article", { name: "Cursor changed a rule" });
+    await user.click(within(card).getByRole("button", { name: "Keep in Cursor only" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep in Cursor only" }));
+    const done = await screen.findByRole("status");
+    expect(done).toHaveTextContent("Cursor keeps its own version. Your other tools stay as they are.");
+    expect(screen.queryByRole("article", { name: "Cursor changed a rule" })).toBeNull();
+    // It sits where the answered card was, above the card that is still waiting.
+    const next = screen.getByRole("article", { name: "Codex changed a file" });
+    expect(done.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ["zh-Hans", "只留在 Cursor", "Cursor 保留它自己的版本，其他工具保持原样。"],
+    ["zh-Hant", "只留在 Cursor", "Cursor 保留它自己的版本，其他工具維持原樣。"],
+  ])("UX-SKILL-20: the confirmation stays after the last card is answered in %s", async (locale, only, message) => {
+    await i18n.changeLanguage(locale);
+    daemon([scope]);
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    await user.click(within(await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") }))
+      .getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+    await user.click(within(await screen.findByRole("article")).getByRole("button", { name: only }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: only }));
+    expect(await screen.findByRole("status")).toHaveTextContent(message);
+    await waitFor(() => expect(screen.queryByRole("region", { name: i18n.t("rulesSetup.reviewAction") })).toBeNull());
+    expect(screen.getByRole("status")).toHaveTextContent(message);
+  });
+
+  const move = {
+    id: "page-move", kind: "personal_plan" as const, answers: [], plan: {
+      id: "page-move", proposer: null, changes: [{ diff: diff("shared rules", "Before", "Check the receipt.") }],
+      blocked_tools: [], unmanaged_tools: [], page_merge: { rule_count: 2, excludes_space_only: true, excluded: [] },
+    },
+  };
+
+  it("UX-SKILL-25: the move of page rules shows once and the banner counts only what it opens", async () => {
+    daemon([scope], [move]);
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    const banner = await screen.findByRole("region", { name: "To review" });
+    expect(banner).toHaveTextContent("1 change is waiting for you");
+    await user.click(within(banner).getByRole("button", { name: "Review" }));
+    await screen.findByRole("article", { name: "Cursor changed a rule" });
+    expect(screen.getAllByRole("article", { name: "Move 2 rules from your pages into your rules" })).toHaveLength(1);
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("UX-SKILL-25: a move of page rules alone shows its card and no banner that opens nothing", async () => {
+    daemon([], [move]);
+    mount(<RulesSetupSettings />);
+    expect(await screen.findAllByRole("article", { name: "Move 2 rules from your pages into your rules" })).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+  });
+
+  it.each([
+    ["en", "hidden path", "A file or folder path is hidden here to keep it private."],
+    ["zh-Hans", "隐藏的路径", "这里有一个文件或文件夹路径，为保护隐私已隐藏。"],
+    ["zh-Hant", "隱藏的路徑", "這裡有一個檔案或資料夾路徑，為保護隱私已隱藏。"],
+  ])("UX-SKILL-23: a hidden path reads as hidden on purpose, never as the path, in %s", async (locale, label, hint) => {
+    await i18n.changeLanguage(locale);
+    const { container } = render(<RulesSetupDiff diff={diff(ruleFile, "Read ~/notes/private.md first", "Read \"C:\\Users\\me\\a b.md\" and C:\\x")} />);
+    const removed = container.querySelector<HTMLElement>("[data-change=removed]")!;
+    expect(removed).toHaveTextContent(`− Read ${label} first`);
+    const tokens = within(container as HTMLElement).getAllByRole("img", { name: hint });
+    expect(tokens).toHaveLength(3);
+    for (const token of tokens) {
+      expect(token).toHaveTextContent(label);
+      expect(token).toHaveAttribute("title", hint);
+      expect(token).toHaveClass("rules-setup-hidden-path");
+    }
+    expect(container.textContent).not.toMatch(/notes|private|Users|\[|［/u);
   });
 });

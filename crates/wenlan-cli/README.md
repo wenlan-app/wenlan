@@ -807,11 +807,27 @@ wenlan rules review [OPTIONS] [ID] [ANSWER]
 Arguments:
 
 - `[ID]`: The ID shown by `wenlan rules review`, or its start.
-- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file)), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version (`put-back` for a removed file)).
+- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file, `keep-own-version` for a file that no longer holds the shared rules)), `all-tools` (Use the change in all tools), `revert` (Put the tool back to the earlier version (`put-back` for a removed file, or to put the shared rules back in a file)).
 
 Options:
 
 - `--file <PATH>`: Choose the source file when a proposal contains competing edits.
+
+#### `wenlan rules use-shared-again`
+
+Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type yes when asked.
+
+```text
+wenlan rules use-shared-again [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>`: The tool, for example `claude-code` or `codex`.
+
+Options:
+
+- `--dry-run`: Show what would be written, without changing anything.
 
 #### `wenlan rules restore`
 

@@ -48,6 +48,11 @@ pub enum RulesSetupCode {
     /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
     /// the link and its target alone until a regular file is back.
     RuleFileLinked,
+    /// The tool keeps its own version of its rules file, chosen in a review.
+    /// Wenlan doesn't write that file; every other tool still gets shared
+    /// changes. Only the person uses the shared rules there again, for that
+    /// one tool; a full Bring in skips it.
+    RuleFileOwnVersion,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -318,6 +323,25 @@ pub struct AdoptPreviewRequest {
     pub home: std::path::PathBuf,
 }
 
+/// A tool that keeps its own version of its rule file takes the shared rules
+/// again. Only that tool's rule file changes. A person's action only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseSharedAgainPreviewRequest {
+    pub home: std::path::PathBuf,
+    /// The tool's agent id, for example `claude-code`.
+    pub tool: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseSharedAgainRequest {
+    pub home: std::path::PathBuf,
+    pub tool: String,
+    /// The token of the preview the person saw.
+    pub token: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -486,6 +510,18 @@ pub struct PullbackCard {
     pub diff_codes: Vec<RulesSetupCode>,
     #[serde(default)]
     pub kind: PullbackKind,
+    /// Files on this card that would leave Wenlan's management if kept in
+    /// their tool: their edit drops or changes a shared rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaves_shared: Vec<String>,
+    /// Files whose edit, used in all tools, would remove every shared rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empties_shared: Vec<String>,
+    /// Files whose edit changes a shared rule and the tool's own lines in one
+    /// save. Using it in all tools would share the tool's own lines, so the
+    /// card offers only keeping it in the tool or putting the shared rules back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes_own_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

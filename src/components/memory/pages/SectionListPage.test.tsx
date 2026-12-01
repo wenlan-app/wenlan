@@ -135,9 +135,9 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    expect(await screen.findByText("Needs review · Review the changes below")).toBeInTheDocument();
+    expect(await screen.findByText("Needs review · Nothing to answer yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Used by 2 tools · 1 tool needs attention" })).toBeInTheDocument();
-    const row = screen.getByText("Needs review · Review the changes below").closest("li")!;
+    const row = screen.getByText("Needs review · Nothing to answer yet").closest("li")!;
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveAttribute("title", "2 rules");
     expect(screen.queryByText(/tools are up to date/)).toBeNull();

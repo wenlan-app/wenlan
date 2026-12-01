@@ -102,6 +102,17 @@
 .rules-setup-settings button,
 .confirm-dialog:has(.confirm-dialog-details) .confirm-dialog-actions button { white-space: nowrap; }
 
+/* A long answer ("Keep Codex's own version · Wenlan stops updating this file")
+   wraps inside the card on a phone instead of pushing the page past the screen. */
+.rules-setup-actions button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  text-align: start;
+}
+
 .rules-setup-source {
   display: flex;
   flex-wrap: wrap;
@@ -260,3 +271,18 @@
 .rules-setup-row-action { padding: 0; color: var(--mem-accent-indigo, var(--mem-text)); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .rules-setup-row-action:disabled { opacity: .5; }
 .rules-setup-start p { display: grid; gap: 2px; }
+/* A path Wenlan keeps private, drawn as a quiet token rather than bracketed text. */
+.rules-setup-hidden-path {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: var(--mem-radius-sm);
+  background: var(--mem-hover-strong);
+  color: var(--mem-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: help;
+}
+/* A tool's Review brings its card into view and focus; a keyboard press shows where. */
+.rules-setup-review:focus { outline: none; }
+.rules-setup-review:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
