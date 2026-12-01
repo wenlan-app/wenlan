@@ -802,14 +802,12 @@ impl Setup {
             .into());
         }
         // A shared change that no tool would get (every tool it reaches needs
-        // review) is refused the same way, with each tool's reason and step.
-        let shared_change = changes
-            .iter()
-            .any(|change| matches!(change.layer, PersonalRuleLayer::Shared));
+        // review) is refused the same way, with each tool's reason and step,
+        // and any tool held for another reason (`blocked`) named too.
         let any_tool_gets_it = operations
             .iter()
             .any(|operation| matches!(operation.kind, Some(Kind::Rule { .. })));
-        if shared_change && !skipped.is_empty() && !any_tool_gets_it {
+        if shared_changed && !skipped.is_empty() && !any_tool_gets_it {
             let names: Vec<&str> = skipped
                 .iter()
                 .map(|skipped| {
@@ -836,6 +834,10 @@ impl Setup {
                 }
                 [] => unreachable!("skipped is not empty"),
             };
+            let message = std::iter::once(message)
+                .chain(blocked.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" ");
             return Err(NeedsReviewFirst(message).into());
         }
         let mut unmanaged = BTreeSet::new();

@@ -297,8 +297,8 @@ it.each([
 it.each([
   ["en", ["codexcli"], "Codex is not changed by this: it has something to review. Your other tools get the change."],
   ["en", ["codexcli", "cursor"], "Codex and Cursor are not changed by this: they have something to review. Your other tools get the change."],
-  ["zh-Hant", ["codexcli"], "Codex 這次不會改動：有待確認的項目。其他工具會收到這次變更。"],
-  ["zh-Hans", ["codexcli"], "Codex 这次不会改动：有待确认的项目。其他工具会收到这次变更。"],
+  ["zh-Hant", ["codexcli"], "Codex 有項目等你確認，這次先不改動。其他工具會收到這次變更。"],
+  ["zh-Hans", ["codexcli"], "Codex 有项目等你确认，这次先不改动。其他工具会收到这次变更。"],
 ])("UX-SKILL-39: a rule change names the tools it leaves for review and still reaches the others (%s, %j)", async (locale, skipped, line) => {
   await i18n.changeLanguage(locale);
   mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
@@ -308,13 +308,33 @@ it.each([
   const card = await screen.findByRole("article");
   expect(card).toHaveTextContent(line);
   // Each skipped tool says why and what to do.
+  const review = {
+    en: (tool: string) => `${tool} has a change waiting for your review. Review it first.`,
+    "zh-Hant": (tool: string) => `${tool} 有一項變更等你確認，請先確認它。`,
+    "zh-Hans": (tool: string) => `${tool} 有一项变更等你确认，请先确认它。`,
+  }[locale as "en" | "zh-Hant" | "zh-Hans"];
   for (const tool of skipped) {
-    expect(card).toHaveTextContent(i18n.t("rulesSetup.skippedToolReview", { tool: tool === "codexcli" ? "Codex" : "Cursor" }));
+    expect(card).toHaveTextContent(review(tool === "codexcli" ? "Codex" : "Cursor"));
   }
   // It never claims every AI tool while one is left as it is.
   expect(card).toHaveTextContent(i18n.t("rulesSetup.personalRuleEffectOthers"));
   expect(card).not.toHaveTextContent(i18n.t("rulesSetup.personalRuleEffect"));
   expect(card).not.toHaveTextContent(i18n.t("rulesSetup.reviewRemaining"));
+});
+
+it("UX-SKILL-39: a tool held for a reason with no card says that reason, never to review a card", async () => {
+  await i18n.changeLanguage("en");
+  mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
+    id: "skip-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: [
+      { tool: "codexcli", reason: "settings changed", reason_code: "metadata_changed" },
+      { tool: "cursor", reason: "edited", reason_code: "scope_edit" },
+    ],
+  } }], review_tools: {} } as never} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent("Codex · The file’s settings changed.");
+  expect(card).not.toHaveTextContent("Codex has a change waiting for your review.");
+  expect(card).toHaveTextContent("Cursor has a change waiting for your review. Review it first.");
 });
 
 it.each(["en", "zh-Hant"])("UX-SKILL-39: Apply after a tool was reviewed says the change must be proposed again (%s)", async (locale) => {
