@@ -657,8 +657,9 @@ fn rendered(claude: &'static str, page_rules: &'static [&'static str]) -> &'stat
     Box::leak(fixture.text(CLAUDE).into_boxed_str())
 }
 
-/// Claude's delivery record: its base and where the person's lines end.
-fn claude_record(fixture: &Fixture) -> (String, usize) {
+/// Claude's delivery record: its base, where the person's lines end, and
+/// how many lines it knows the layer of.
+fn claude_record(fixture: &Fixture) -> (String, usize, usize) {
     let manifest = fixture.setup.load().unwrap().unwrap();
     manifest
         .delivered
@@ -668,8 +669,9 @@ fn claude_record(fixture: &Fixture) -> (String, usize) {
                 target,
                 base,
                 authored_ends: Some([_, end]),
+                line_layers,
                 ..
-            } if target == CLAUDE_RULES => Some((base.clone(), *end)),
+            } if target == CLAUDE_RULES => Some((base.clone(), *end, line_layers.len())),
             _ => None,
         })
         .expect("Claude's rule file is delivered")
@@ -693,6 +695,27 @@ fn codex_linked_to_the_shared_rules(home: &Path) {
 #[cfg(unix)]
 #[test]
 fn real_shapes_bringing_in_a_file_already_as_wenlan_writes_it() {
+    bring_in_a_file_already_as_wenlan_writes_it(codex_linked_to_the_shared_rules);
+}
+
+/// The same, with Codex's rule file generated from the shared rules, as on
+/// every platform. Beside a Codex file that only copies the shared rules
+/// with lines of its own, the shared rules inline in Claude's file are not
+/// found as shared at all (all of it is Claude's own lines), so that shape
+/// has nothing to settle.
+#[test]
+fn real_shapes_bringing_in_a_file_already_as_wenlan_writes_it_beside_a_generated_codex_file() {
+    bring_in_a_file_already_as_wenlan_writes_it(|home| {
+        let shared = std::fs::read_to_string(home.join(SHARED_RULES)).unwrap();
+        std::fs::write(
+            home.join(CODEX),
+            format!("<!-- Generated from ~/{SHARED_RULES} -->\n{shared}"),
+        )
+        .unwrap();
+    });
+}
+
+fn bring_in_a_file_already_as_wenlan_writes_it(codex: fn(&Path)) {
     let claude = rendered("@~/.agents/AGENTS.md\nMine.\n", &["Page rule."]);
     assert!(
         claude.ends_with("Mine.\n\n## My rules\n\n- Page rule.\n"),
@@ -708,20 +731,17 @@ fn real_shapes_bringing_in_a_file_already_as_wenlan_writes_it() {
         first: &[("Mine.", 1)],
         own: &[("Mine.", 1), ("- Page rule.", 0)],
     };
-    let fixture = real_shape_home_with(&shape, codex_linked_to_the_shared_rules);
+    let fixture = real_shape_home_with(&shape, codex);
     assert_eq!(fixture.text(CLAUDE), claude, "nothing to write");
     assert_eq!(claude_overlay(&fixture), "Mine.\n");
-    let (base, end) = claude_record(&fixture);
+    let (base, end, _) = claude_record(&fixture);
     assert!(!base[..end].contains("Page rule."), "{base:?} {end}");
-    run_journey_with(&shape, codex_linked_to_the_shared_rules);
+    run_journey_with(&shape, codex);
 }
 
-/// The history version a bring-in records holds the person's lines without
-/// Wenlan's part: restoring it writes each line once.
-#[test]
-fn real_shapes_restoring_the_version_a_bring_in_recorded() {
-    let claude = rendered("@~/.agents/AGENTS.md\nMine.\n", &["Page rule."]);
-    // Codex first; Claude Code is added to the setup later.
+/// A setup brought in with Codex only, synced with `page_rules`; Claude
+/// Code is added to it later.
+fn codex_first(page_rules: &[&str]) -> Fixture {
     let fixture = Fixture::plain();
     for dir in [".agents", ".codex"] {
         std::fs::create_dir(fixture.setup.home.join(dir)).unwrap();
@@ -729,13 +749,24 @@ fn real_shapes_restoring_the_version_a_bring_in_recorded() {
     let shared = "# Shared\n\nOne rule.\nSecond rule.\n";
     fixture.write(SHARED_RULES, shared);
     fixture.write(CODEX, &format!("{shared}Codex only.\n"));
-    fixture.adopt_from_plan_with(&lines(&["Page rule."]));
-    fixture.sync_generated(&lines(&["Page rule."]));
+    fixture.adopt_from_plan_with(&lines(page_rules));
+    fixture.sync_generated(&lines(page_rules));
     std::fs::create_dir(fixture.setup.home.join(".claude")).unwrap();
+    fixture
+}
+
+/// The history version a bring-in records holds the person's lines without
+/// Wenlan's part: restoring it, after the person changed their lines, writes
+/// each line once.
+#[test]
+fn real_shapes_restoring_the_version_a_bring_in_recorded() {
+    let page_rules = lines(&["Page rule."]);
+    let claude = rendered("@~/.agents/AGENTS.md\nMine.\n", &["Page rule."]);
+    let fixture = codex_first(&["Page rule."]);
     fixture.write(CLAUDE, claude);
-    let added = fixture.adopt_from_plan_with(&lines(&["Page rule."]));
+    let added = fixture.adopt_from_plan_with(&page_rules);
     assert!(added.written.iter().any(|path| path == CLAUDE), "{added:?}");
-    fixture.sync_generated(&lines(&["Page rule."]));
+    fixture.sync_generated(&page_rules);
     let manifest = fixture.setup.load().unwrap().unwrap();
     let recorded = read_version(
         &fixture.setup,
@@ -753,16 +784,103 @@ fn real_shapes_restoring_the_version_a_bring_in_recorded() {
         .unwrap()
         .text;
     assert!(!recorded_lines.contains("Page rule."), "{recorded_lines}");
-    // Restoring it changes Claude's lines only when they moved on since.
-    if *recorded_lines != claude_overlay(&fixture) {
-        let edits = restore_edits(&manifest, &recorded).unwrap();
-        let plan = propose_with_origin(&fixture, edits, None, Some(recorded));
-        apply(&fixture, &plan).unwrap();
-    }
-    fixture.sync_generated(&lines(&["Page rule."]));
+    // The person changes their own line; restoring takes it back.
+    fixture.write(
+        CLAUDE,
+        &fixture.text(CLAUDE).replace("Mine.\n", "Mine 2.\n"),
+    );
+    let edited = fixture.sync_generated(&page_rules);
+    assert!(edited.proposals.is_empty(), "{edited:?}");
+    assert!(claude_overlay(&fixture).contains("Mine 2."));
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let edits = restore_edits(&manifest, &recorded).unwrap();
+    let plan = propose_with_origin(&fixture, edits, None, Some(recorded));
+    apply(&fixture, &plan).unwrap();
+    fixture.sync_generated(&page_rules);
     let text = fixture.text(CLAUDE);
-    assert_each_line_once(&[("Mine.", 1)], &["Page rule."], &text, "restored", 1);
+    assert_each_line_once(
+        &[("Mine.", 1), ("Mine 2.", 0)],
+        &["Page rule."],
+        &text,
+        "restored",
+        1,
+    );
     assert!(!claude_overlay(&fixture).contains("Page rule."));
+}
+
+/// A file brought in WITHOUT Wenlan's part, and the sync that writes it does
+/// not run: the record says what the file holds, so editing the person's own
+/// line later is still a quiet edit of that line.
+#[test]
+fn real_shapes_a_bring_in_whose_sync_did_not_run() {
+    let page_rules = lines(&["Page rule."]);
+    let fixture = Fixture::new();
+    fixture.write(CLAUDE, "@~/.agents/AGENTS.md\nMine.\n");
+    fixture.adopt_from_plan_with(&page_rules);
+    let claude = fixture.text(CLAUDE);
+    assert!(!claude.contains("Page rule."), "{claude}");
+    let (base, _, layers) = claude_record(&fixture);
+    assert_eq!(base, claude, "the record holds what the file holds");
+    assert!(layers > 0, "the record knows its lines");
+    fixture.write(CLAUDE, &claude.replace("Mine.", "Mine 2."));
+    let synced = fixture.sync_generated(&page_rules);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(synced.proposals.is_empty(), "no card: {synced:?}");
+    assert_eq!(claude_overlay(&fixture), "Mine 2.\n");
+    assert_each_line_once(
+        &[("Mine 2.", 1), ("Mine.", 0)],
+        &["Page rule."],
+        &fixture.text(CLAUDE),
+        "edited",
+        1,
+    );
+}
+
+/// Claude Code added to a setup with a read-when-needed rule, its file
+/// already exactly as Wenlan writes it: the record holds the pointer
+/// section, so a hand edit of a pointer line is refused as anywhere else.
+#[test]
+fn real_shapes_adding_a_file_already_written_with_read_when_needed() {
+    let page_rules = lines(&["Page rule."]);
+    let with_rule = || {
+        let fixture = codex_first(&["Page rule."]);
+        apply(
+            &fixture,
+            &propose(&fixture, vec![read_when_needed_edit("pr-proof", PR_PROOF)]),
+        )
+        .unwrap();
+        fixture.sync_generated(&page_rules);
+        fixture
+    };
+    let written = with_rule();
+    written.write(CLAUDE, "@~/.agents/AGENTS.md\nMine.\n");
+    written.adopt_from_plan_with(&page_rules);
+    written.sync_generated(&page_rules);
+    let text = written.text(CLAUDE);
+    assert!(text.contains("## Read when needed"), "{text}");
+
+    let fixture = with_rule();
+    let claude = text.replace(
+        &written.setup.home.display().to_string(),
+        &fixture.setup.home.display().to_string(),
+    );
+    fixture.write(CLAUDE, &claude);
+    fixture.adopt_from_plan_with(&page_rules);
+    let (base, _, _) = claude_record(&fixture);
+    assert!(base.contains("## Read when needed"), "{base}");
+    let pointer = pointer_line(&fixture, "pr-proof", "Before opening a pull request");
+    assert!(claude.contains(&pointer), "{claude}");
+    let edited = claude.replace(&pointer, "- Before anything, read nothing");
+    fixture.write(CLAUDE, &edited);
+    let report = fixture.sync_generated(&page_rules);
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|reason| reason.contains("read-when-needed")),
+        "{report:?}"
+    );
+    assert_eq!(fixture.text(CLAUDE), edited);
 }
 
 /// The first sync after bringing in is held by a card. "Use tabs." becomes

@@ -2666,7 +2666,9 @@ impl Setup {
     /// only its own lines; the part is written once, after them. It is
     /// settled here, against the master as the file renders it, so the
     /// history checkpoint and the delivery record start from the same lines.
-    /// Later syncs never move the person's lines.
+    /// Later syncs never move the person's lines. Returns the settled master
+    /// and the view the files render from (with the read-when-needed
+    /// pointers of the setup it extends).
     fn settle_brought_in(
         &self,
         root: &FileRoot,
@@ -2674,16 +2676,13 @@ impl Setup {
         mut master: PersonalMaster,
         generated: &[String],
         settled: &BTreeSet<&str>,
-    ) -> Result<PersonalMaster> {
+    ) -> Result<(PersonalMaster, PersonalMaster)> {
         let tools: Vec<String> = master
             .overlays
             .keys()
             .filter(|tool| !settled.contains(tool.as_str()))
             .cloned()
             .collect();
-        if tools.is_empty() {
-            return Ok(master);
-        }
         let extended = existing.filter(|manifest| {
             !manifest.settings_only || !manifest.personal_rule_history.is_empty()
         });
@@ -2704,7 +2703,7 @@ impl Setup {
                 .overlays
                 .insert(tool.clone(), view.overlays[&tool].clone());
         }
-        Ok(master)
+        Ok((master, view))
     }
 
     fn stage_adoption(
@@ -2766,7 +2765,7 @@ impl Setup {
             .filter(|(path, _)| rule_kinds.contains_key(**path))
             .map(|(_, id)| *id)
             .collect();
-        let master =
+        let (master, view) =
             self.settle_brought_in(root, existing.as_ref(), master, &generated, &settled)?;
         let links = adoption.links;
         for (path, change) in adoption.files {
@@ -2829,17 +2828,25 @@ impl Setup {
                 Some(_) if rule_kinds.contains_key(&path) => {
                     rule_kinds.remove(&path).expect("checked")
                 }
-                // The adoption writes the previewed bytes exactly. The record
-                // holds the own lines and, after them, the generated part the
-                // sync in the same request writes; a file that already holds
-                // that part needs no write then.
-                Some(tool) => Kind::rule(
-                    &master,
-                    tool,
-                    &generated,
-                    master.rule_text(tool, &generated, &self.home)?,
-                    &self.home,
-                ),
+                // The adoption writes the previewed bytes exactly, and the
+                // record says what they hold: the generated part (and the
+                // pointers) only when the file already holds them, else the
+                // lines alone; the sync in the same request adds the rest.
+                Some(tool) => {
+                    let whole = view.rule_text(tool, &generated, &self.home)?;
+                    if text(&desired).is_ok_and(|bytes| same_rule_lines(bytes, &whole)) {
+                        Kind::rule(&view, tool, &generated, whole, &self.home)
+                    } else {
+                        let previewed = crate::skill_grow::ToolFileLines::nothing_generated();
+                        Kind::rule(
+                            &master,
+                            tool,
+                            &previewed,
+                            master.rule_text(tool, &previewed, &self.home)?,
+                            &self.home,
+                        )
+                    }
+                }
                 None if personal_file => Kind::PersonalFile,
                 None if desired.is_directory() => Kind::Directory,
                 None => Kind::Skill,
