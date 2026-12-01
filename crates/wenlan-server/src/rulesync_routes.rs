@@ -2173,6 +2173,46 @@ fn preview_path(path: &Path) -> String {
         .join("/")
 }
 
+/// How long a rules step waits for another one to finish before it refuses.
+/// A step that holds the lock (a delivery, a plan, an apply) takes seconds;
+/// waiting without a bound turned one stuck step into calls that never
+/// answered.
+pub(crate) const RULES_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Another rules step still held the lock after [`RULES_LOCK_WAIT`].
+#[derive(Debug)]
+pub(crate) struct RulesBusy;
+
+impl std::fmt::Display for RulesBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(wenlan_types::personal_rules::refusal::RULES_BUSY)
+    }
+}
+
+impl std::error::Error for RulesBusy {}
+
+/// Take the rules lock, or refuse with [`RulesBusy`] once `wait` has passed.
+/// Nothing has been read or written when it refuses.
+pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<()> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match FileExt::try_lock_exclusive(lock) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if std::time::Instant::now() >= deadline {
+                    tracing::warn!(
+                        wait_ms = wait.as_millis() as u64,
+                        "[rules] refused: another rules step still holds the lock"
+                    );
+                    return Err(RulesBusy.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 pub(crate) struct Setup {
     pub(crate) home: PathBuf,
     pub(crate) data: PathBuf,
@@ -2262,7 +2302,7 @@ impl Setup {
             }
         }
         let lock = self.data_files()?.open_private_lock()?;
-        FileExt::lock_exclusive(&lock)?;
+        lock_within(&lock, RULES_LOCK_WAIT)?;
         Ok(lock)
     }
 

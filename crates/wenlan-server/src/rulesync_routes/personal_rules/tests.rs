@@ -5838,3 +5838,45 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
         );
     }
 }
+
+/// A rules step held by another one refuses with a clear reason once the
+/// wait has passed, instead of waiting on with no answer.
+#[test]
+fn a_rules_step_refuses_when_another_one_holds_the_lock() {
+    let fixture = adopted_fixture();
+    let _held = fixture.setup.lock().unwrap();
+    let second = fixture
+        .setup
+        .data_files()
+        .unwrap()
+        .open_private_lock()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let error = super::super::lock_within(&second, Duration::from_millis(200)).unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    match server_error(error) {
+        ServerError::Conflict(reason) => assert_eq!(reason, refusal::RULES_BUSY),
+        other => panic!("{other:?}"),
+    }
+    drop(_held);
+    super::super::lock_within(&second, Duration::from_millis(200)).unwrap();
+}
+
+/// A propose whose library read cannot start (here the state is held for
+/// writing) refuses within the wait instead of holding the call open.
+#[tokio::test]
+async fn a_propose_refuses_when_the_library_cannot_be_read_in_time() {
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    ));
+    let _busy = state.write().await;
+    let started = std::time::Instant::now();
+    let refused = tool_lines_within(&state, Duration::from_millis(200)).await;
+    assert!(started.elapsed() < Duration::from_secs(5));
+    match refused {
+        Err(ServerError::Conflict(reason)) => assert_eq!(reason, refusal::RULES_BUSY),
+        other => panic!("{other:?}"),
+    }
+    assert!(refusal::is_fixed(refusal::RULES_BUSY));
+    assert!(refusal::is_fixed(refusal::RENDER_TOO_SLOW));
+}

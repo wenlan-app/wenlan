@@ -831,6 +831,17 @@ pub(super) fn server_error(error: anyhow::Error) -> ServerError {
             credential.line
         ));
     }
+    // A bounded wait or render that ran out says so in fixed words, however
+    // deep in the step it happened.
+    if error.downcast_ref::<super::RulesBusy>().is_some() {
+        return ServerError::Conflict(refusal::RULES_BUSY.to_owned());
+    }
+    if error
+        .downcast_ref::<wenlan_core::rulesync_renderer::RenderTooSlow>()
+        .is_some()
+    {
+        return ServerError::Conflict(refusal::RENDER_TOO_SLOW.to_owned());
+    }
     ServerError::Conflict(format!("{error:#}"))
 }
 
@@ -1019,21 +1030,61 @@ pub(super) async fn propose(
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
-    let generated = crate::skill_grow::general_tool_rules(&state).await?;
-    tokio::task::spawn_blocking(move || {
-        let setup = rendering_setup()?;
-        build_plan(
-            &setup,
-            canonical_edits(request.edits)?,
-            &generated,
-            tool,
-            None,
-        )
-    })
-    .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(server_error)
+    let started = std::time::Instant::now();
+    tracing::info!(edits = request.edits.len(), "[rules] propose started");
+    let result = async {
+        let generated = tool_lines_within(&state, LIBRARY_WAIT).await?;
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "[rules] propose read the library"
+        );
+        tokio::task::spawn_blocking(move || {
+            let setup = rendering_setup()?;
+            build_plan(
+                &setup,
+                canonical_edits(request.edits)?,
+                &generated,
+                tool,
+                None,
+            )
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)
+    }
+    .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(plan) => tracing::info!(
+            elapsed_ms,
+            changes = plan.changes.len(),
+            "[rules] propose finished"
+        ),
+        Err(error) => tracing::info!(elapsed_ms, %error, "[rules] propose refused"),
+    }
+    result.map(Json)
+}
+
+/// How long a rules step waits to read the library (the rules Wenlan writes
+/// into tool files come from it) before it refuses instead of waiting on.
+pub(super) const LIBRARY_WAIT: Duration = Duration::from_secs(30);
+
+/// [`crate::skill_grow::general_tool_rules`], or [`refusal::RULES_BUSY`]
+/// once `wait` has passed, so a busy library never holds a call open.
+pub(super) async fn tool_lines_within(
+    state: &SharedState,
+    wait: Duration,
+) -> Result<crate::skill_grow::ToolFileLines, ServerError> {
+    match tokio::time::timeout(wait, crate::skill_grow::general_tool_rules(state)).await {
+        Ok(lines) => lines,
+        Err(_) => {
+            tracing::warn!(
+                wait_ms = wait.as_millis() as u64,
+                "[rules] refused: reading the library took too long"
+            );
+            Err(ServerError::Conflict(refusal::RULES_BUSY.to_owned()))
+        }
+    }
 }
 
 pub(super) async fn plan(
@@ -1176,12 +1227,17 @@ pub(super) async fn merge_preview(
     if !pages::merge_offered(&manifest) {
         return Ok(None);
     }
-    let snapshot = crate::skill_grow::page_rules::merge_snapshot(state).await?;
+    let snapshot = tokio::time::timeout(
+        LIBRARY_WAIT,
+        crate::skill_grow::page_rules::merge_snapshot(state),
+    )
+    .await
+    .map_err(|_| ServerError::Conflict(refusal::RULES_BUSY.to_owned()))??;
     if !snapshot.has_candidates() {
         return Ok(None);
     }
     // Bound to the same lines the apply reads before the move.
-    let generated = crate::skill_grow::general_tool_rules(state).await?;
+    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
     tokio::task::spawn_blocking(move || {
         let _lock = setup.lock()?;
         let page_plan = PagePlan::Merge(snapshot);

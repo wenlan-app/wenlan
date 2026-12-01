@@ -15,6 +15,16 @@ pub const PINNED_VERSION: &str = "43.11.0";
 #[error("rulesync rejected the skill's frontmatter")]
 pub struct SkillRejected;
 
+/// One renderer run did not finish within [`RENDER_DEADLINE`] and was
+/// stopped. Its output is discarded, as on any failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", wenlan_types::personal_rules::refusal::RENDER_TOO_SLOW)]
+pub struct RenderTooSlow;
+
+/// How long one renderer run may take. A run takes about a second; one that
+/// never exits used to hold the rules, and the call waiting on it, forever.
+pub const RENDER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct Pin {
     name: &'static str,
     sha256: &'static str,
@@ -308,23 +318,55 @@ fn run_generate(command: &mut Command, features: &[&str]) -> Result<()> {
     // Only recognize the pin's package diagnostic. The renderer and the
     // sandbox launcher can both exit nonzero, and their text stays private.
     command.stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = spawn_staged(command).context("launch the staged rulesync renderer")?;
-    let mut diagnostic = Vec::new();
-    let mut stderr = child.stderr.take().context("read renderer diagnostics")?;
-    let read = (&mut stderr)
-        .take(INVALID_FRONTMATTER.len() as u64)
-        .read_to_end(&mut diagnostic)
-        .and_then(|_| io::copy(&mut stderr, &mut io::sink()));
-    drop(stderr);
-    let status = child
-        .wait()
-        .context("wait for the staged rulesync renderer")?;
-    read.context("read renderer diagnostics")?;
+    let child = spawn_staged(command).context("launch the staged rulesync renderer")?;
+    let (status, diagnostic) = wait_within(child, RENDER_DEADLINE)?;
     if features == ["skills"] && is_skill_rejection(status.code(), &diagnostic) {
         return Err(SkillRejected.into());
     }
     ensure!(status.success(), "rulesync generation failed ({status})");
     Ok(())
+}
+
+/// Wait for the renderer and keep the start of its diagnostics, or stop it
+/// once `deadline` has passed and refuse with [`RenderTooSlow`].
+fn wait_within(
+    mut child: std::process::Child,
+    deadline: std::time::Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+    let mut stderr = child.stderr.take().context("read renderer diagnostics")?;
+    // Read on another thread: a renderer that never exits never closes it.
+    let reader = std::thread::spawn(move || {
+        let mut diagnostic = Vec::new();
+        (&mut stderr)
+            .take(INVALID_FRONTMATTER.len() as u64)
+            .read_to_end(&mut diagnostic)
+            .and_then(|_| io::copy(&mut stderr, &mut io::sink()))
+            .map(|_| diagnostic)
+    });
+    let until = std::time::Instant::now() + deadline;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .context("wait for the staged rulesync renderer")?
+        {
+            let diagnostic = reader
+                .join()
+                .map_err(|_| anyhow::anyhow!("read renderer diagnostics"))?
+                .context("read renderer diagnostics")?;
+            return Ok((status, diagnostic));
+        }
+        if std::time::Instant::now() >= until {
+            // The reader ends when the stopped child's pipe closes.
+            let _ = child.kill();
+            let _ = child.wait();
+            log::warn!(
+                "[rules] stopped a rulesync renderer that did not finish in {} ms",
+                deadline.as_millis()
+            );
+            return Err(RenderTooSlow.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn is_skill_rejection(code: Option<i32>, diagnostic: &[u8]) -> bool {
@@ -732,6 +774,41 @@ mod tests {
     use std::ffi::OsStr;
 
     const RENDERER_CHILD_MODE: &str = "WENLAN_TEST_RENDERER_CHILD_MODE";
+
+    /// A renderer that never exits is stopped at the deadline and refused,
+    /// so it can no longer hold the rules, and the call waiting on them.
+    #[cfg(unix)]
+    #[test]
+    fn a_renderer_that_never_exits_is_stopped_and_refused() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", "echo started >&2; exec sleep 60"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let started = std::time::Instant::now();
+        let error = wait_within(child, std::time::Duration::from_millis(300)).unwrap_err();
+        assert!(error.is::<RenderTooSlow>(), "{error:#}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // The stopped renderer is gone, not left running.
+        let alive = Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "renderer {pid} still running");
+
+        let quick = Command::new("/bin/sh")
+            .args(["-c", "printf diag >&2; exit 3"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (status, diagnostic) = wait_within(quick, std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(diagnostic, b"diag");
+    }
 
     /// A staged copy still open for writing elsewhere (as a concurrently
     /// forked child holds it) cannot be launched yet; the launch waits for

@@ -325,6 +325,17 @@ pub mod refusal {
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
 
+    /// Another rules step (a delivery, a plan, an apply) still holds the
+    /// rules, or the library could not be read, after a short wait.
+    /// Nothing was changed.
+    pub const RULES_BUSY: &str =
+        "Wenlan is busy and could not prepare this in time. Try again in a minute; nothing changed.";
+
+    /// Preparing the tool files took too long, so Wenlan stopped. Nothing
+    /// was changed.
+    pub const RENDER_TOO_SLOW: &str =
+        "Wenlan took too long to prepare your tool files and stopped. Try again in a minute; nothing changed.";
+
     /// The change edits the line a tool edit waiting on its scope card edited.
     pub fn conflicts_with_open_card(tool: &str) -> String {
         format!(
@@ -391,6 +402,8 @@ pub mod refusal {
                 .collect::<Vec<_>>()
         });
         reason == SETUP_WRITE_PENDING
+            || reason == RULES_BUSY
+            || reason == RENDER_TOO_SLOW
             || tool_sets
                 .into_iter()
                 .any(|names| reason == same_lines_as_tool_edit(&names))
