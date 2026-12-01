@@ -1606,10 +1606,10 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
 
 /// On a setup adopted earlier, an `@` line that loads a file the first
 /// adoption read the shared rules from stands for those rules, as it did
-/// then. So does one that loads a file holding most of the saved shared
-/// rules: a setup adopted before 0.22.8 recorded no such file. Drop it, so
-/// the shared rules are written once and not also loaded again through the
-/// import. Other `@` lines stay as the tool's own lines.
+/// then. So does one that loads a file holding only saved shared rules, at
+/// least half of them: a setup adopted before 0.22.8 recorded no such file.
+/// Drop it, so the shared rules are written once and not also loaded again
+/// through the import. Other `@` lines stay as the tool's own lines.
 fn without_saved_imports(
     home: &Home,
     path: &Path,
@@ -1656,17 +1656,24 @@ fn without_saved_imports(
 /// rules say nothing about which file it is, so they don't count.
 fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
     let lines = |text: &str| -> BTreeSet<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| {
-                !line.is_empty()
-                    && !line.starts_with('#')
-                    && !line.starts_with("```")
-                    && !line.starts_with("~~~")
-                    && !is_horizontal_rule(line)
-            })
-            .map(str::to_owned)
-            .collect()
+        let mut in_fence = false;
+        let mut kept = BTreeSet::new();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("```") || line.starts_with("~~~") {
+                in_fence = !in_fence;
+                continue;
+            }
+            // A `#` line is a heading only outside a code block, and only
+            // when a space or the line's end follows the `#`s.
+            let after_hashes = line.trim_start_matches('#');
+            let heading = !in_fence
+                && after_hashes.len() < line.len()
+                && (after_hashes.is_empty() || after_hashes.starts_with(' '));
+            if !line.is_empty() && !heading && (in_fence || !is_horizontal_rule(line)) {
+                kept.insert(line.to_owned());
+            }
+        }
+        kept
     };
     let shared = lines(shared);
     let held = lines(text);
@@ -2288,6 +2295,21 @@ mod tests {
             shared
         ));
         assert!(!super::holds_most_shared_lines(shared, ""));
+        assert!(!super::holds_most_shared_lines("", "# Only a heading\n"));
+    }
+
+    #[test]
+    fn a_hash_line_that_is_not_a_heading_is_a_line_of_its_own() {
+        let shared = "- Use pnpm.\n- Never force-push.\n";
+        for own in [
+            "#1 rule: never deploy on Friday\n",
+            "```\n# never deploy on Friday\n```\n",
+        ] {
+            assert!(
+                !super::holds_most_shared_lines(&format!("{shared}{own}"), shared),
+                "{own:?}"
+            );
+        }
     }
 
     use super::*;
