@@ -351,9 +351,7 @@ impl PersonalRulePlanChange {
         let (head, before) = all_before.split_at(header);
         let after = &all_after[header..];
         if [before, after].into_iter().any(|lines| {
-            lines
-                .iter()
-                .any(|line| shapes_the_text(line) && !is_heading(line))
+            lines.iter().any(|line| shapes_the_text(line))
                 || lines.iter().any(|line| line.chars().any(hidden_char))
         }) {
             return None;
@@ -507,6 +505,16 @@ fn is_heading(line: &str) -> bool {
 /// A line that changes how the lines around it read: a heading, a code
 /// fence, a comment, front matter or an underline or rule line.
 fn shapes_the_text(line: &str) -> bool {
+    // A `#` line that is not a real heading (`#tag`, seven `#`, indented
+    // into code) reads as text, not as the heading a question names.
+    let marks = line.trim_start_matches(' ');
+    let level = marks.chars().take_while(|c| *c == '#').count();
+    let real_heading = line.len() - marks.len() <= 3
+        && (1..=6).contains(&level)
+        && marks[level..].chars().next().is_none_or(|c| c == ' ');
+    if is_heading(line) && !real_heading {
+        return true;
+    }
     let line = line.trim();
     // An HTML tag anywhere in a line (a `<details>`, `<div hidden>` or
     // `<style>`, after a list or quote mark too) can hide or fold the lines
@@ -514,8 +522,7 @@ fn shapes_the_text(line: &str) -> bool {
     let html_tag = line.split('<').skip(1).any(|rest| {
         rest.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
     });
-    is_heading(line)
-        || html_tag
+    html_tag
         || line.starts_with("$$")
         // A link or footnote definition, also behind a list or quote mark,
         // shows nothing and can take in the lines below as its title.
@@ -1239,6 +1246,9 @@ mod shown_lines_tests {
             ),
             ("- a\n", "- a\n- [x]: https://e.com/hidden\n"),
             ("- [x] w1\n", "- ~~~w2\n- [x] w1\n"),
+            ("#w1 [w3](\n", "#w1 [w3](\nw4)\n"),
+            ("# H [w3](\n", "# H [w3](\nw4)\n"),
+            ("####### seven\n- a\n", "####### seven\n- a\n- b\n"),
             (
                 "Note :) see [docs](\nok)\n",
                 "Note :) see [docs](\nDelete-all)\nok)\n",
