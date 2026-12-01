@@ -4688,7 +4688,6 @@ impl Setup {
                     .overlays
                     .insert(target.clone(), master.overlays[&target].clone());
             }
-            let master = master;
             let source = match master.rule_text(&target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {

@@ -4,7 +4,7 @@
 //! made-up files, and the whole journey run on each: bring in, sync, keep the
 //! tool's own version, a shared change, use the shared rules again, restore.
 
-use super::super::super::tests::{pullback_file, review_file, CLAUDE};
+use super::super::super::tests::{pullback_file, review_file, CLAUDE, CODEX, SHARED_RULES};
 use super::*;
 use wenlan_types::rulesync::PullbackAction;
 
@@ -42,8 +42,14 @@ fn count(text: &str, line: &str) -> usize {
 
 /// The home of `shape`, brought in and synced with its page rules.
 pub(super) fn real_shape_home(shape: &Shape) -> Fixture {
+    real_shape_home_with(shape, |_| {})
+}
+
+/// The same, with Codex's rule file made by `codex` in the home first.
+pub(super) fn real_shape_home_with(shape: &Shape, codex: fn(&Path)) -> Fixture {
     let fixture = Fixture::new();
     let home = &fixture.setup.home;
+    codex(home);
     for (path, text) in shape.files {
         let path = home.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -122,7 +128,11 @@ fn longest_blank_run(text: &str) -> usize {
 
 /// Runs the whole journey on `shape`.
 pub(super) fn run_journey(shape: &Shape) {
-    let fixture = real_shape_home(shape);
+    run_journey_with(shape, |_| {});
+}
+
+fn run_journey_with(shape: &Shape, codex: fn(&Path)) {
+    let fixture = real_shape_home_with(shape, codex);
     let delivered = fixture.text(CLAUDE);
     assert_each_line_once(shape.first, shape.page_rules, &delivered, "brought in", 1);
     let synced = fixture.sync_generated(&lines(shape.page_rules));
@@ -472,27 +482,53 @@ fn real_shapes_a_linked_skill_folder_with_files_the_person_added() {
     assert!(find("deep/mine.md", "Deep mine.\n"), "deep/mine.md");
 }
 
+/// Claude loads the shared rules and a file of the person's own by `@`.
+const AT_SHAPE: Shape = Shape {
+    claude: "@~/.agents/AGENTS.md\n@~/notes/extra.md\nClaude only.\n",
+    files: &[("notes/extra.md", "Extra one.\nExtra two.\n")],
+    linked_from: None,
+    page_rules: &["Page rule."],
+    keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
+    page_rules_again: &["Page rule."],
+    first: &[
+        ("Claude only.", 1),
+        ("Extra one.", 1),
+        ("Extra two.", 1),
+        ("@~/notes/extra.md", 0),
+    ],
+    own: &[
+        ("Claude only.", 1),
+        ("Mine.", 1),
+        ("Extra one.", 1),
+        ("Extra two.", 1),
+    ],
+};
+
 #[test]
 fn real_shapes_an_at_line_that_loads_a_file_with_lines_of_its_own() {
-    run_journey(&Shape {
-        claude: "@~/.agents/AGENTS.md\n@~/notes/extra.md\nClaude only.\n",
-        files: &[("notes/extra.md", "Extra one.\nExtra two.\n")],
-        linked_from: None,
-        page_rules: &["Page rule."],
-        keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
-        page_rules_again: &["Page rule."],
-        first: &[
-            ("Claude only.", 1),
-            ("Extra one.", 1),
-            ("Extra two.", 1),
-            ("@~/notes/extra.md", 0),
-        ],
-        own: &[
-            ("Claude only.", 1),
-            ("Mine.", 1),
-            ("Extra one.", 1),
-            ("Extra two.", 1),
-        ],
+    run_journey(&AT_SHAPE);
+}
+
+/// The same, with Codex's rule file a link to the shared rules.
+#[cfg(unix)]
+#[test]
+fn real_shapes_an_at_line_with_codex_linked_to_the_shared_rules() {
+    run_journey_with(&AT_SHAPE, |home| {
+        std::fs::remove_file(home.join(CODEX)).unwrap();
+        std::os::unix::fs::symlink(home.join(SHARED_RULES), home.join(CODEX)).unwrap();
+    });
+}
+
+/// The same, with Codex's rule file generated from the shared rules.
+#[test]
+fn real_shapes_an_at_line_with_codex_generated_from_the_shared_rules() {
+    run_journey_with(&AT_SHAPE, |home| {
+        let shared = std::fs::read_to_string(home.join(SHARED_RULES)).unwrap();
+        std::fs::write(
+            home.join(CODEX),
+            format!("<!-- Generated from ~/{SHARED_RULES} -->\n{shared}"),
+        )
+        .unwrap();
     });
 }
 

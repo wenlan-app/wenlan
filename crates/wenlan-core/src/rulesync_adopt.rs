@@ -1434,28 +1434,48 @@ fn discover_rules(
 
 /// The shared rules among the files tools load: the only one, or, when a
 /// tool loads several (an `@` file of the person's own next to the shared
-/// rules), the only one another tool's rule file also holds as written. Any
-/// other case names no shared rules, and each tool keeps its whole file.
+/// rules), the only one that two or more tools load, or that another tool's
+/// rule file also holds as written, line for line. Any other case names no
+/// shared rules, and each tool keeps its whole file.
 fn shared_source(candidates: BTreeMap<&PathBuf, &String>, inputs: &[RuleInput]) -> String {
     if candidates.len() == 1 {
         return candidates.into_values().next().unwrap().clone();
     }
-    let held = candidates
+    let shared = candidates
         .into_iter()
         .filter(|(path, text)| {
-            let text = text.replace("\r\n", "\n");
-            !text.trim().is_empty()
-                && inputs.iter().any(|input| {
-                    !input.sources.contains_key(*path)
-                        && input.body.replace("\r\n", "\n").contains(&text)
+            let loaded = inputs
+                .iter()
+                .filter(|input| input.sources.contains_key(*path))
+                .count();
+            loaded >= 2
+                || inputs.iter().any(|input| {
+                    !input.sources.contains_key(*path) && holds_lines(&input.body, text)
                 })
         })
         .map(|(_, text)| text.clone())
         .collect::<Vec<_>>();
-    match held.as_slice() {
+    match shared.as_slice() {
         [shared] => shared.clone(),
         _ => String::new(),
     }
+}
+
+/// `body` holds `text` as whole lines: starting a line and ending one.
+fn holds_lines(body: &str, text: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let text = text.replace("\r\n", "\n");
+    let text = text.trim_end_matches('\n');
+    !text.trim().is_empty()
+        && std::iter::once(0)
+            .chain(body.match_indices('\n').map(|(at, _)| at + 1))
+            .any(|at| {
+                body[at..].starts_with(text)
+                    && body[at + text.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| c == '\n')
+            })
 }
 
 fn referenced_rule_skip() -> AdoptionSkip {
@@ -1971,15 +1991,29 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
         .iter()
         .rposition(|line| !blank(line))
         .map_or(0, |last| last + 1)];
-    let after = lines[at..]
-        .iter()
-        .enumerate()
-        .filter(|(index, line)| {
-            !(older.contains(&kept_key(line)) && anchors.contains(&(at + index)))
-        })
-        .map(|(_, line)| *line)
-        .collect::<String>();
-    let after = without_shared_kept(generated, &after);
+    // Only each anchored section, up to the next heading, holds Wenlan's
+    // part; every other section stays as the person wrote it.
+    let is_heading = |line: &&str| kept_key(line).trim_start().starts_with('#');
+    let mut after = String::new();
+    let mut index = at;
+    while index < lines.len() {
+        let end = lines[index + 1..]
+            .iter()
+            .position(is_heading)
+            .map_or(lines.len(), |next| index + 1 + next);
+        let section = &lines[index..end];
+        if anchors.contains(&index) {
+            let skip = usize::from(older.contains(&kept_key(section[0])));
+            let kept = without_shared_kept(generated, &section[skip..].concat());
+            after.extend(
+                kept.split_inclusive('\n')
+                    .skip_while(|line| line.trim().is_empty()),
+            );
+        } else {
+            after.push_str(&section.concat());
+        }
+        index = end;
+    }
     let after = after
         .split_inclusive('\n')
         .skip_while(|line| line.trim().is_empty())
@@ -3089,6 +3123,25 @@ mod tests {
                 "Mine.\n\n## My rules\n\n- Page rule.\n\n## How I work\n\n- I pair.\n"
             ),
             "Mine.\n\n## How I work\n\n- I pair.\n"
+        );
+    }
+
+    #[test]
+    fn shared_rules_are_held_only_as_whole_lines() {
+        assert!(holds_lines("Mine.\nUse tabs.\nMore.\n", "Use tabs.\n"));
+        assert!(holds_lines("Use tabs.\r\n", "Use tabs.\n"));
+        assert!(!holds_lines("Never use tabs.\n", "use tabs.\n"));
+        assert!(!holds_lines("Use tabs. Always.\n", "Use tabs.\n"));
+        assert!(!holds_lines("Mine.\n", "\n"));
+    }
+
+    #[test]
+    fn kept_own_lines_keep_the_persons_heading_after_a_stale_part() {
+        let generated = "\n## My rules\n\n- A.\n- New.\n\n## Read when needed\n\n- Notes: @x.md\n";
+        let own = "Mine.\n\n## My rules\n\n- A.\n\n## Read when needed\n\n- My notes.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "Mine.\n\n## Read when needed\n\n- My notes.\n"
         );
     }
 
