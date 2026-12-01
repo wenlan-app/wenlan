@@ -1745,54 +1745,89 @@ pub(super) fn personal_rule_body(
     text
 }
 
-/// A tool's own lines without a note another tool left when it generated
-/// the file from a source (`<!-- Generated from ~/.agents/AGENTS.md -->`),
-/// and the blank lines right under it. Bringing a file in takes that note
-/// out only where it opens the file; one left in the middle is no rule of
-/// the person's. Every place a tool's own lines come in (bringing in,
-/// reading the saved setup, reading a tool file back) uses this, so what is
-/// saved and what is written are the same lines. A line in a code block is
-/// text, never the note, and the paragraphs on both sides keep one blank
-/// line between them.
+/// The notes an older setup script left in a tool's rule file, each one
+/// whole line. Only these exact lines are dropped from a tool's own lines;
+/// any other comment, the person's own included, is kept as written.
+const GENERATED_NOTES: [&str; 1] = [
+    "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->",
+];
+
+/// Whether `line` is one of [`GENERATED_NOTES`].
+pub fn is_generated_note(line: &str) -> bool {
+    GENERATED_NOTES.contains(&line.trim())
+}
+
+/// A tool's own lines without a note another tool's setup script left in
+/// the middle of its file ([`GENERATED_NOTES`]), and the blank lines right
+/// around it. Bringing a file in takes a generated note out only where it
+/// opens the file; one left in the middle is no rule of the person's. Every
+/// place a tool's own lines come in (bringing in, reading the saved setup,
+/// reading a tool file back, sharing) uses this, so what is saved and what
+/// is written are the same lines. A line in a code block is text, never the
+/// note, and the paragraphs on both sides keep one blank line between them.
 pub fn without_generated_notes(own: &str) -> std::borrow::Cow<'_, str> {
-    let note = |line: &str| {
-        let line = line.trim();
-        line.ends_with("-->")
-            && matches!(generated_header(line), Some((rest, Some(_))) if rest.trim().is_empty())
-    };
-    if !own.lines().any(note) {
+    if !own.lines().any(is_generated_note) {
         return own.into();
     }
+    let blank = |line: &str| line.trim().is_empty();
     let mut kept = String::new();
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<(char, usize)> = None;
     let mut dropped = false;
-    let mut blank_after = false;
+    let mut gap: Option<&str> = None;
     for line in own.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if let Some(open) = fence {
-            if trimmed.starts_with(open) {
+        if let Some((mark, open)) = fence {
+            if matches!(fence_run(line), Some((m, run, rest)) if m == mark && run >= open && rest.trim().is_empty())
+            {
                 fence = None;
             }
-        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = Some(&trimmed[..3]);
-        } else if note(line) {
+        } else if let Some((mark, run, rest)) = fence_run(line) {
+            // A run of backticks with a backtick after it is inline code.
+            if mark != '`' || !rest.contains('`') {
+                fence = Some((mark, run));
+            }
+        } else if is_generated_note(line) {
             dropped = true;
             continue;
-        } else if dropped && line.trim().is_empty() {
-            blank_after = true;
+        } else if dropped && blank(line) {
+            gap.get_or_insert(line);
             continue;
         }
         if dropped {
-            let above_blank = kept.is_empty() || kept.ends_with("\n\n") || kept == "\n";
-            if blank_after && !above_blank {
-                kept.push('\n');
+            let above_blank = kept.split_inclusive('\n').next_back().is_none_or(blank);
+            if let Some(gap) = gap.take().filter(|_| !above_blank) {
+                kept.push_str(gap);
             }
             dropped = false;
-            blank_after = false;
         }
         kept.push_str(line);
     }
+    if dropped {
+        // A note closed the text: the blank lines above it went with it.
+        let lines: Vec<_> = kept.split_inclusive('\n').collect();
+        let end = lines
+            .iter()
+            .rposition(|line| !blank(line))
+            .map_or(0, |at| at + 1);
+        kept = lines[..end].concat();
+    }
     kept.into()
+}
+
+/// The fence a line opens or closes: its mark, how many marks and what
+/// follows them. A fence is three or more backticks or tildes with at most
+/// three spaces before them.
+fn fence_run(line: &str) -> Option<(char, usize, &str)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let mark = rest
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let after = rest.trim_start_matches(mark);
+    let run = rest.len() - after.len();
+    (run >= 3).then_some((mark, run, after))
 }
 
 fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
@@ -2676,8 +2711,9 @@ mod tests {
     const NOTE: &str = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->";
 
     /// A tool's generated note is no line of the person's: it goes with the
-    /// blank lines under it, one blank line still parts the text around it,
-    /// and the same line inside a code block is kept as written.
+    /// blank lines around it, one blank line still parts the text around it
+    /// in the file's own line endings, and the same line inside a code block,
+    /// or a comment of the person's that looks like it, is kept as written.
     #[test]
     fn a_generated_note_goes_but_its_text_in_a_code_block_stays() {
         let drop = |text: &str| super::without_generated_notes(text).into_owned();
@@ -2688,10 +2724,30 @@ mod tests {
         assert_eq!(drop(&format!("A\n{NOTE}\n\nB\n")), "A\n\nB\n");
         assert_eq!(drop(&format!("A\n{NOTE}\nB\n")), "A\nB\n");
         assert_eq!(drop(&format!("A\n\n{NOTE}\n\nB\n")), "A\n\nB\n");
-        let fenced = format!("A\n\n```\n{NOTE}\n```\n");
-        assert_eq!(drop(&fenced), fenced);
-        let mention = format!("Keep `{NOTE}` here.\n");
-        assert_eq!(drop(&mention), mention);
+        assert_eq!(drop(&format!("A\r\n\r\n{NOTE}\r\n\r\nB")), "A\r\n\r\nB");
+        assert_eq!(drop(&format!("A\r\n{NOTE}\r\n\r\nB\r\n")), "A\r\n\r\nB\r\n");
+        assert_eq!(drop(&format!("A\n\n{NOTE}\n")), "A\n");
+        assert_eq!(drop(&format!("A\n\n{NOTE}\n\n")), "A\n");
+        for kept in [
+            format!("A\n\n```\n{NOTE}\n```\n"),
+            format!("A\n\n~~~\n{NOTE}\n~~~\n"),
+            // A shorter run, or a run with text after it, does not close.
+            format!("````md\n```\n{NOTE}\n```\n````\n"),
+            format!("```\n```rust\n{NOTE}\n```\n"),
+            format!("~~~\n```\n{NOTE}\n~~~\n"),
+            format!("Keep `{NOTE}` here.\n"),
+            "A\n<!-- Generated by me from memory -->\n\nB\n".to_owned(),
+            "<!-- Generated from ~/.agents/AGENTS.md -->\nA\n".to_owned(),
+        ] {
+            assert_eq!(drop(&kept), kept);
+        }
+        // Past the closed block, a note is a note again; four spaces in is
+        // indented text, not a fence.
+        assert_eq!(
+            drop(&format!("````\n```\n````\n{NOTE}\nB\n")),
+            "````\n```\n````\nB\n"
+        );
+        assert_eq!(drop(&format!("    ```\n{NOTE}\nB\n")), "    ```\nB\n");
     }
 
     /// A file with a line of its own is the person's, however many shared

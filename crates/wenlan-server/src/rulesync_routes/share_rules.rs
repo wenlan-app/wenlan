@@ -2,7 +2,7 @@
 //! Plan and apply rule moves from the reviewed, live tool documents.
 
 use super::*;
-use wenlan_core::rulesync_adopt::without_shared;
+use wenlan_core::rulesync_adopt::{is_generated_note, without_generated_notes, without_shared};
 use wenlan_core::rulesync_personal::join_text;
 use wenlan_core::rulesync_personal::sharing::{overlay_lines_with, LocalReason};
 use wenlan_types::rulesync::{SharingRule, SharingRuleStay};
@@ -166,7 +166,11 @@ pub(super) fn plan(
             let generated = base
                 .get(*authored..)
                 .context("invalid authored rule boundary")?;
-            without_shared(generated, &without_shared(shared, &personal))
+            without_generated_notes(&without_shared(
+                generated,
+                &without_shared(shared, &personal),
+            ))
+            .into_owned()
         } else {
             manifest.master.authored_overlay(target.id, base, &personal)
         };
@@ -624,7 +628,10 @@ fn verify_projection(
     after: &str,
     moving: &BTreeSet<&str>,
 ) -> Result<()> {
-    let surviving = |line: &&str| !line.trim().is_empty() && !moving.contains(line);
+    // A generated note an older build left in the file is dropped by the
+    // write, like everywhere else Wenlan writes the tool's own lines.
+    let surviving =
+        |line: &&str| !line.trim().is_empty() && !moving.contains(line) && !is_generated_note(line);
     let mut additions = BTreeMap::new();
     for line in after.lines().filter(|line| moving.contains(line)) {
         *additions.entry(line).or_insert(0) += 1;

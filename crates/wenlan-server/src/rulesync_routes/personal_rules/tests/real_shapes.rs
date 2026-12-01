@@ -1215,7 +1215,95 @@ fn real_shapes_a_generated_note_saved_by_an_older_build_then_a_line_shared() {
     assert_eq!(fixture.text(CODEX), format!("{original}{ADDED}\n"));
 }
 
+/// The same setup shared to every tool with `wenlan rules share`: the note
+/// is never offered as a line to share, the share is not refused for the
+/// note the write drops, and no tool's file gets the note.
+#[test]
+fn real_shapes_a_generated_note_saved_by_an_older_build_shared_to_every_tool() {
+    const PORTABLE: &str = "Keep each change small.";
+    let fixture = Fixture::new();
+    brought_in_by_an_older_build_with(&fixture, PORTABLE);
+    let preview = fixture
+        .setup
+        .build_share_preview(Some(&[]), false, fixture_skill_renderer)
+        .unwrap();
+    let offered: Vec<_> = preview
+        .rules
+        .iter()
+        .map(|rule| rule.line.as_str())
+        .collect();
+    assert_eq!(offered, [PORTABLE], "{preview:#?}");
+    assert!(
+        preview
+            .rule_stays
+            .iter()
+            .all(|stay| stay.line.as_deref() != Some(NOTE)),
+        "{preview:#?}"
+    );
+    share_fixture_rules(&fixture);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    assert_eq!(count(&master.shared, NOTE), 0, "{}", master.shared);
+    assert_eq!(count(&master.shared, PORTABLE), 1, "{}", master.shared);
+    for path in [CLAUDE, CODEX] {
+        let text = fixture.text(path);
+        assert_eq!(count(&text, NOTE), 0, "{text}");
+        assert_eq!(count(&text, PORTABLE), 1, "{text}");
+    }
+}
+
+/// The same setup, the tool's own line edited in its file while the
+/// background check is watching: the edit stays Codex's own, once, and the
+/// note comes back with neither the saved lines nor the file.
+#[test]
+fn real_shapes_a_generated_note_saved_by_an_older_build_then_a_watched_edit() {
+    use super::super::super::watch::{tests::round, RulesWatch};
+    let fixture = Fixture::new();
+    brought_in_by_an_older_build(&fixture);
+    fixture.write(CODEX, &fixture.text(CODEX).replace("Codex only.", EDITED));
+    let mut watch = RulesWatch::default();
+    round(&mut watch, &fixture).unwrap();
+    round(&mut watch, &fixture).unwrap();
+    assert!(fixture.setup.status().unwrap().proposals.is_empty());
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    assert_eq!(master.overlays["codexcli"], format!("{EDITED}\n"));
+    let codex = fixture.text(CODEX);
+    assert_eq!(count(&codex, EDITED), 1, "{codex}");
+    assert_eq!(count(&codex, "Codex only."), 0, "{codex}");
+    assert_eq!(count(&codex, NOTE), 0, "{codex}");
+    assert_eq!(count(&fixture.text(CLAUDE), EDITED), 0);
+}
+
+/// The same setup, a line the person adds to the tool's file and keeps for
+/// that tool only: the file stays as the person left it, nothing goes to
+/// the other tools, and restoring gives the file back as the person left it.
+#[test]
+fn real_shapes_a_generated_note_saved_by_an_older_build_then_a_line_kept_for_the_tool() {
+    let fixture = Fixture::new();
+    let original = brought_in_by_an_older_build(&fixture);
+    let edited = format!("{original}{ADDED}\n");
+    fixture.write(CODEX, &edited);
+    let card = pullback_file(&fixture.sync_generated(&[]), CODEX);
+    let kept = review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    assert!(kept.blocked.is_empty(), "{kept:?}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.proposals.is_empty(), "no card: {synced:?}");
+    let codex = fixture.text(CODEX);
+    assert_eq!(count(&codex, NOTE), 0, "{codex}");
+    assert_eq!(count(&codex, "Codex only."), 1, "{codex}");
+    assert_eq!(count(&codex, ADDED), 1, "{codex}");
+    assert_eq!(count(&fixture.text(CLAUDE), ADDED), 0);
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    assert_eq!(count(&master.shared, ADDED), 0, "{}", master.shared);
+    let overlay = master.overlays.get("codexcli").cloned().unwrap_or_default();
+    assert_eq!(count(&overlay, NOTE), 0, "{overlay}");
+
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), edited);
+}
+
 const ADDED: &str = "Codex added line.";
+const EDITED: &str = "Codex only, edited.";
 const NOTE: &str = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->";
 
 /// Brings in Codex's file with a generated note in the middle the way an
@@ -1227,14 +1315,22 @@ const NOTE: &str = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical 
 /// back everywhere the setup holds it: the file, the saved lines, what was
 /// delivered and the backup.
 fn brought_in_by_an_older_build(fixture: &Fixture) -> String {
+    brought_in_by_an_older_build_with(fixture, "Codex only.")
+}
+
+/// [`brought_in_by_an_older_build`] with `own` as the line under the note.
+fn brought_in_by_an_older_build_with(fixture: &Fixture, own: &str) -> String {
     let stand_in = NOTE.replace("Generated", "Xenerated");
     let shared = fixture.text(SHARED_RULES);
-    let original = format!("{shared}{NOTE}\n\n\n\nCodex only.\n");
+    let original = format!("{shared}{NOTE}\n\n\n\n{own}\n");
     fixture.write(CODEX, &original.replace(NOTE, &stand_in));
     fixture.adopt_from_plan();
     assert_eq!(fixture.text(CODEX), original.replace(NOTE, &stand_in));
     let manifest = fixture.setup.load().unwrap().unwrap();
     let mut saved = serde_json::to_value(&manifest).unwrap();
+    // The saved setup keys its files by the hash of their bytes, which
+    // saving works out again; no other record holds a hash of them.
+    assert!(!saved.to_string().contains("digest"), "{saved}");
     put_note_back(&mut saved, &stand_in, NOTE);
     let manifest: Manifest = serde_json::from_value(saved).unwrap();
     assert!(manifest.master.overlays["codexcli"].contains(NOTE));

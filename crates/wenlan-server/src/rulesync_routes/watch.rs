@@ -254,7 +254,7 @@ impl RulesWatch {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::rulesync_routes::tests::{
         fixture_rule_renderer, fixture_skill_renderer, Fixture, CLAUDE, CODEX,
@@ -265,7 +265,7 @@ mod tests {
     };
     use std::{collections::BTreeMap, fs, path::PathBuf, time::SystemTime};
 
-    fn round(watch: &mut RulesWatch, f: &Fixture) -> Result<bool> {
+    pub(in crate::rulesync_routes) fn round(watch: &mut RulesWatch, f: &Fixture) -> Result<bool> {
         watch.round(
             true,
             &f.setup.data,
