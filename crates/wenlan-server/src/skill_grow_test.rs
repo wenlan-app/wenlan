@@ -4794,6 +4794,10 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
         "{refusal}"
     );
     assert!(refusal.contains("card in the Wenlan app"), "{refusal}");
+    assert!(
+        refusal.contains("own terminal with `wenlan memories confirm`"),
+        "{refusal}"
+    );
     let memory = scratch.db.get_memory_detail("pnpm").await.unwrap().unwrap();
     assert!(!memory.confirmed);
 
@@ -8364,6 +8368,17 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
     let held = BTreeSet::from(["claude-code".to_string(), "codex".to_string()]);
     assert_eq!(
         named(tools_reached(&status, &holding(&[]), &held, true)),
+        [
+            ("Claude Code".to_string(), false),
+            ("Codex".to_string(), true)
+        ]
+    );
+    // A tool held for review is named on a removal even when its file never
+    // took the rule: the save skipped it, and the person is told it still
+    // waits for review (UX-SKILL-39).
+    let claude_only = BTreeSet::from(["claude-code".to_string()]);
+    assert_eq!(
+        named(tools_reached(&status, &holding(&[]), &claude_only, true)),
         [
             ("Claude Code".to_string(), false),
             ("Codex".to_string(), true)

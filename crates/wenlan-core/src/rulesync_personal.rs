@@ -14,9 +14,9 @@ use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::rulesync::{
-    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionSkill, AdoptionSkillOutcome,
-    AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code, RulesSetupNotice,
-    RulesSetupTool,
+    AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionReadWhenNeeded, AdoptionSkill,
+    AdoptionSkillOutcome, AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code,
+    RulesSetupNotice, RulesSetupTool,
 };
 use wenlan_types::rulesync_skill::SavedSkillTool;
 
@@ -864,6 +864,24 @@ impl GlobalOutput {
     }
 }
 
+/// The one sentence that says tools were left out of a rules change because
+/// each has something to review, and that the other tools get the change
+/// (UX-SKILL-39). The app, the AI tools and the CLI all say it this way.
+pub fn skipped_tools_sentence(names: &[&str]) -> Option<String> {
+    let (tools, verb, pronoun) = match names {
+        [] => return None,
+        [one] => ((*one).to_owned(), "is", "it has"),
+        [rest @ .., last] => (
+            format!("{} and {last}", rest.join(", ")),
+            "are",
+            "they have",
+        ),
+    };
+    Some(format!(
+        "{tools} {verb} not changed by this: {pronoun} something to review. Your other tools get the change."
+    ))
+}
+
 pub struct PersonalTarget {
     /// Stable key in the adoption master and delivery manifest.
     pub id: &'static str,
@@ -985,10 +1003,57 @@ pub fn additional_targets(
     home: &Path,
     master: &PersonalMaster,
 ) -> Result<Vec<&'static PersonalTarget>> {
-    let candidates = PERSONAL_TARGETS
-        .iter()
-        .filter(|target| !master.enrolls_target(target.id));
+    let candidates = PERSONAL_TARGETS.iter().filter(|target| {
+        !master.delivers_rules(target.id) && !master.kept_own_rule_files.contains(target.id)
+    });
     Ok(installed_targets(home, candidates)?.0)
+}
+
+/// A tool that keeps its own version of its rule file takes the shared rules
+/// again: only that tool's rule file, read through the same import handling
+/// as Bring in. No skills, other tools, personal files or settings.
+pub fn discover_kept_rule_file(
+    home: &Path,
+    master: &PersonalMaster,
+    tool: &str,
+    imported_rule_paths: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    let target = personal_target(tool).context("unknown tool")?;
+    ensure!(
+        master.kept_own_rule_files.contains(target.id),
+        "{} doesn't keep its own version of its rule file.",
+        target.tool.display_name()
+    );
+    let targets = [AdoptionTarget {
+        tool: target.id.into(),
+        rules_path: Some(target.rules.destination.into()),
+        skills_path: None,
+    }];
+    let mut adoption = rulesync_adopt::discover_kept_with_shared(
+        home,
+        &targets,
+        &master.shared,
+        imported_rule_paths,
+    )?;
+    adoption.skills.clear();
+    adoption.skipped.clear();
+    check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
+    delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
+    // Only writing that file brings the tool back. When Wenlan can't write it
+    // (a linked file, say), refuse and leave the setup as it is.
+    let destination = Path::new(target.rules.destination);
+    if !adoption.files.contains_key(destination) {
+        let reason = adoption
+            .skipped_rules
+            .get(destination)
+            .map_or(String::new(), |skip| format!(" {}", skip.reason));
+        bail!(
+            "Wenlan can't write {} for {} now, so it still keeps its own version. Nothing was changed.{reason}",
+            destination.display(),
+            target.tool.display_name()
+        );
+    }
+    Ok(adoption)
 }
 
 pub fn discover_additional_adoption(
@@ -1204,9 +1269,49 @@ fn discover_targets(
     if let Some(files) = personal_files {
         files.add_to(&mut adoption)?;
     }
+    plan_pointed_files(home, &mut adoption);
     check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;
     delivery_worktrees::review_destinations(home, &mut adoption, &targets)?;
     Ok(adoption)
+}
+
+/// Pointed files brought in as read-when-needed items: each enrolled tool's
+/// rule file gets the generated pointers, and each item its own file, all in
+/// the one adoption plan the person approves.
+fn plan_pointed_files(home: &Path, adoption: &mut Adoption) {
+    if adoption.read_when_needed.is_empty() {
+        return;
+    }
+    for target in PERSONAL_TARGETS {
+        let Some(overlay) = adoption.overlays.get(target.id) else {
+            continue;
+        };
+        let Some(file) = adoption.files.get_mut(Path::new(target.rules.destination)) else {
+            continue;
+        };
+        let authored = rulesync_adopt::personal_rule_body(
+            &adoption.shared,
+            overlay,
+            target.id,
+            adoption.codex_sync_replaced,
+        );
+        let text =
+            with_read_when_needed_pointers(authored, &adoption.read_when_needed, target.id, home);
+        file.after = if matches!(file.before, AdoptionEntry::Missing) && text.trim().is_empty() {
+            AdoptionEntry::Missing
+        } else {
+            AdoptionEntry::File(text.into_bytes())
+        };
+    }
+    for (name, item) in &adoption.read_when_needed {
+        adoption.files.insert(
+            read_when_needed_path(name),
+            rulesync_adopt::AdoptionFile {
+                before: AdoptionEntry::Missing,
+                after: AdoptionEntry::File(read_when_needed_file(&item.body).into_bytes()),
+            },
+        );
+    }
 }
 
 fn legacy_skill_previews(adoption: &mut Adoption) {
@@ -1305,6 +1410,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
         fingerprint(&(
             &adoption.skipped,
             &adoption.skipped_rules,
+            &adoption.skipped_pointers,
             &adoption.skipped_tools,
             &adoption.added_tools,
             &adoption.credentials,
@@ -1314,6 +1420,7 @@ fn adoption_digests(adoption: &Adoption) -> Result<[String; ADOPTION_FIELDS.len(
             &adoption.overlays,
             &adoption.imported_rule_paths,
             adoption.codex_sync_replaced,
+            &adoption.read_when_needed,
         ))?,
         fingerprint(&adoption.skills)?,
         fingerprint(&(
@@ -1519,6 +1626,18 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
             text_diff: None,
         });
     }
+    for (path, reason) in &adoption.skipped_pointers {
+        skipped_files.push(plan_path(path));
+        files.push(AdoptionChange {
+            path: plan_path(path),
+            added: 0,
+            removed: 0,
+            diff: format!("Not brought in: {}.\n", reason.reason),
+            tool: adoption_tool(path),
+            notice_codes: vec![reason.code],
+            text_diff: None,
+        });
+    }
     files.extend(adoption.settings.preview()?);
     let mut skills = adoption
         .skill_locations
@@ -1616,6 +1735,16 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
         plan_id: adoption_plan_id(&token),
         token,
         files,
+        read_when_needed: adoption
+            .read_when_needed
+            .iter()
+            .map(|(name, item)| AdoptionReadWhenNeeded {
+                name: name.clone(),
+                when: item.when.clone(),
+                text: item.body.clone(),
+                path: plan_path(&read_when_needed_path(name)),
+            })
+            .collect(),
         rule_sources: adoption
             .imported_rule_paths
             .iter()
@@ -1683,6 +1812,12 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     /// setup is restored. They are not evidence that the tool is enrolled.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unenrolled_overlays: BTreeSet<String>,
+    /// Tools that keep their own version of their rule file: one that drops
+    /// or changes a shared rule. Wenlan doesn't write that file; shared
+    /// changes reach every other tool. Only the person takes it back, with
+    /// "use the shared rules again" for that one tool; a full Bring in skips it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kept_own_rule_files: BTreeSet<String>,
     /// None denotes a setup saved before Claude import provenance was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_imported_rules: Option<BTreeSet<String>>,
@@ -1704,7 +1839,7 @@ pub struct ReadWhenNeeded {
 
 const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
 const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
-const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+pub(crate) const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
 const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
 
 /// A name becomes a file name, so it follows the staged-rule slug rule, in
@@ -1748,9 +1883,85 @@ pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
     Ok(body)
 }
 
+fn read_when_needed_pointers(
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, item)| item.applies_to(target))
+        .map(|(name, item)| {
+            read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
+        })
+        .collect()
+}
+
+/// Authored text, then the "Read when needed" section of this tool's pointers.
+fn with_read_when_needed_pointers(
+    authored: String,
+    items: &BTreeMap<String, ReadWhenNeeded>,
+    target: &str,
+    home: &Path,
+) -> String {
+    let pointers = read_when_needed_pointers(items, target, home);
+    if pointers.is_empty() {
+        return authored;
+    }
+    let mut addition = String::from("\n## Read when needed\n\n");
+    for line in pointers {
+        addition.push_str(&line);
+        addition.push('\n');
+    }
+    join_text(&authored, &addition)
+}
+
 /// One pointer line: trigger first, then the absolute path as written.
 pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
     format!("- {when}, read {}", path.display())
+}
+
+/// The Bring in preview names each brought-in rule's file from home, as
+/// `~/.wenlan/rules/<name>.md`, in the pointer lines Wenlan writes: in the
+/// diff and in the text diff the app shows for a linked rule file. The tool
+/// file keeps the absolute path; only lines ending in that exact pointer change.
+pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
+    let names: Vec<String> = plan
+        .read_when_needed
+        .iter()
+        .map(|item| item.name.clone())
+        .collect();
+    shorten_pointers_named(plan, home, &names);
+}
+
+/// The same for a plan that brings in no item but writes pointers to items
+/// already saved: "use the shared rules again" in one tool.
+pub fn shorten_pointers_named(plan: &mut AdoptionPlan, home: &Path, names: &[String]) {
+    for name in names {
+        let full = format!(
+            ", read {}",
+            home.join(read_when_needed_path(name)).display()
+        );
+        let short = format!(", read ~/.wenlan/rules/{name}.md");
+        let shorten = |diff: &mut String| {
+            *diff = diff
+                .split_inclusive('\n')
+                .map(|line| {
+                    let (text, end) = line
+                        .strip_suffix('\n')
+                        .map_or((line, ""), |text| (text, "\n"));
+                    text.strip_suffix(&full)
+                        .map_or_else(|| line.to_owned(), |start| format!("{start}{short}{end}"))
+                })
+                .collect();
+        };
+        for file in &mut plan.files {
+            shorten(&mut file.diff);
+            if let Some(AdoptionTextDiff::Extracted { diff }) = &mut file.text_diff {
+                shorten(diff);
+            }
+        }
+    }
 }
 
 impl ReadWhenNeeded {
@@ -1822,18 +2033,26 @@ pub struct LocalText {
 impl PersonalMaster {
     pub fn enrolls_target(&self, target: &str) -> bool {
         (self.overlays.contains_key(target) && !self.unenrolled_overlays.contains(target))
+            || self.kept_own_rule_files.contains(target)
             || self
                 .skills
                 .iter()
                 .any(|skill| skill.targets.contains(target))
     }
 
+    /// Whether Wenlan writes this tool's rule file. A tool that keeps its own
+    /// version stays enrolled for its skills but gets no rule changes.
+    pub fn delivers_rules(&self, target: &str) -> bool {
+        self.enrolls_target(target) && !self.kept_own_rule_files.contains(target)
+    }
+
     pub fn new(adoption: &Adoption) -> Self {
         Self {
             shared: adoption.shared.clone(),
             overlays: adoption.overlays.clone(),
-            read_when_needed: BTreeMap::new(),
+            read_when_needed: adoption.read_when_needed.clone(),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: adoption.claude_imported_rules.clone(),
             codex_sync_replaced: adoption.codex_sync_replaced,
             skills: adoption.skills.clone(),
@@ -1849,30 +2068,33 @@ impl PersonalMaster {
 
     /// The pointer lines this tool gets, in name order.
     pub fn read_when_needed_pointers(&self, target: &str, home: &Path) -> Vec<String> {
-        self.read_when_needed
-            .iter()
-            .filter(|(_, item)| item.applies_to(target))
-            .map(|(name, item)| {
-                read_when_needed_pointer(&item.when, &home.join(read_when_needed_path(name)))
-            })
-            .collect()
+        read_when_needed_pointers(&self.read_when_needed, target, home)
     }
 
     /// Authored text, then the generated sections: pointers, then the page
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
     /// only ever read, never written).
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
+        self.with_generated(target, &self.authored_rule_text(target), generated, home)
+    }
+
+    /// `authored` followed by the generated sections this tool gets, as
+    /// [`Self::base_rule_text`] adds them. A preview of one tool's rule file
+    /// shows it this way, so it equals the file after the next sync.
+    pub fn with_generated(
+        &self,
+        target: &str,
+        authored: &str,
+        generated: &[String],
+        home: &Path,
+    ) -> String {
         let (generated, space_part) = crate::skill_grow::split_space_part(generated);
-        let mut base = self.authored_rule_text(target);
-        let pointers = self.read_when_needed_pointers(target, home);
-        if !pointers.is_empty() {
-            let mut addition = String::from("\n## Read when needed\n\n");
-            for line in pointers {
-                addition.push_str(&line);
-                addition.push('\n');
-            }
-            base = join_text(&base, &addition);
-        }
+        let mut base = with_read_when_needed_pointers(
+            authored.to_owned(),
+            &self.read_when_needed,
+            target,
+            home,
+        );
         if !generated.is_empty() {
             let mut addition = format!("\n## {}\n\n", crate::skill_grow::TOOL_RULES_HEADING);
             for line in &generated {
@@ -1886,6 +2108,35 @@ impl PersonalMaster {
             base = join_text(&base, &format!("\n{part}"));
         }
         base
+    }
+
+    /// Take out of `target`'s own lines the part Wenlan writes after them,
+    /// which a file kept, or brought in, may already hold under "My rules"
+    /// (or the older "How I work"): that part is written once, after them.
+    /// `written_before` is the part Wenlan had written into the file when it
+    /// was kept, which marks that part even where no line of it is written
+    /// any more. Says whether the own lines changed.
+    pub fn settle_written_part(
+        &mut self,
+        target: &str,
+        generated: &[String],
+        written_before: Option<&str>,
+        home: &Path,
+    ) -> bool {
+        let Some(own) = self.overlays.get(target) else {
+            return false;
+        };
+        let own = match written_before {
+            Some(part) => rulesync_adopt::kept_own_lines(part, own),
+            None => own.clone(),
+        };
+        let settled =
+            rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), &own);
+        if self.overlays.get(target) == Some(&settled) {
+            return false;
+        }
+        self.overlays.insert(target.to_owned(), settled);
+        true
     }
 
     /// Strip the delivered shared and generated layers by occurrence, while
@@ -2242,6 +2493,15 @@ pub mod sharing;
 mod tests {
     use super::*;
 
+    /// Refusals name a tool by its agent id from wenlan-types; it must be
+    /// the id `wenlan rules use-shared-again` accepts.
+    #[test]
+    fn every_personal_target_agent_id_matches_its_tool() {
+        for target in PERSONAL_TARGETS {
+            assert_eq!(target.tool.agent_id(), target.agent, "{}", target.id);
+        }
+    }
+
     #[test]
     fn rulesync_read_when_needed_defaults_and_round_trips() {
         let old =
@@ -2342,6 +2602,49 @@ mod tests {
         assert!(!master
             .authored_overlay("codexcli", &base, &appended)
             .contains("pr-proof"));
+    }
+
+    #[test]
+    fn rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs() {
+        let home = Path::new("/home/ada");
+        let pointer = read_when_needed_pointer(
+            "Before a pull request",
+            &home.join(read_when_needed_path("pr-proof")),
+        );
+        let diff = format!(
+            "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+{pointer}\n+{pointer}.bak\n"
+        );
+        let change = |text_diff| AdoptionChange {
+            path: ".claude/CLAUDE.md".into(),
+            added: 2,
+            removed: 1,
+            diff: diff.clone(),
+            tool: None,
+            notice_codes: Vec::new(),
+            text_diff,
+        };
+        let mut plan = AdoptionPlan {
+            files: vec![
+                change(Some(AdoptionTextDiff::FileText)),
+                // A linked rule file: the app shows the extracted text diff.
+                change(Some(AdoptionTextDiff::Extracted { diff: diff.clone() })),
+            ],
+            read_when_needed: vec![AdoptionReadWhenNeeded {
+                name: "pr-proof".into(),
+                when: "Before a pull request".into(),
+                text: "Show the proof.\n".into(),
+                path: ".wenlan/rules/pr-proof.md".into(),
+            }],
+            ..serde_json::from_str(r#"{"token":"t","files":[]}"#).unwrap()
+        };
+        shorten_read_when_needed_pointers(&mut plan, home);
+        let shown = "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+- Before a pull request, read /home/ada/.wenlan/rules/pr-proof.md.bak\n";
+        assert_eq!(plan.files[0].diff, shown);
+        assert_eq!(plan.files[1].diff, shown);
+        assert_eq!(
+            plan.files[1].text_diff,
+            Some(AdoptionTextDiff::Extracted { diff: shown.into() })
+        );
     }
 
     #[test]
@@ -2635,6 +2938,7 @@ mod tests {
             shared: "Repeated rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Repeated rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
@@ -2656,6 +2960,7 @@ mod tests {
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: true,
             skills: Vec::new(),
@@ -2678,6 +2983,7 @@ mod tests {
             shared: "Shared rule.\n".into(),
             overlays: BTreeMap::from([("cursor".into(), "Cursor rule.\n".into())]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),
@@ -2712,6 +3018,7 @@ mod tests {
                 "First rule.\nMiddle rule.\nLast rule.\n".into(),
             )]),
             unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
             claude_imported_rules: None,
             codex_sync_replaced: false,
             skills: Vec::new(),

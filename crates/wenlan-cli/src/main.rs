@@ -474,6 +474,52 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         .await?;
         return Ok(ExitCode::SUCCESS);
     }
+    // The person's own `wenlan memories confirm` in their terminal is their
+    // yes, as on the memory's card in the Wenlan app. Through the
+    // `confirm_memory` tool it would be an AI tool's confirm and be refused.
+    // With no AI tool named and the Wenlan on this computer, the only thing
+    // missing can be the terminal; a refusal then says so.
+    let mut confirm_found_no_terminal = false;
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Confirm { id }),
+        ..
+    } = &cli.command
+    {
+        use std::io::IsTerminal;
+        let session =
+            wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+        let has_ai_identity = agent_name.is_some() || session.session.is_some();
+        // A daemon on another computer has no person key to check, so the
+        // command stays an AI tool's confirm there.
+        let local = client::WenlanClient::for_local_rules_with_identity(None, None).ok();
+        if let Some(client) = local.filter(|_| !has_ai_identity) {
+            if commands::page_tools::confirm_is_the_persons(
+                has_ai_identity,
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            ) {
+                let result = commands::page_tools::confirm_memory_as_person(
+                    &client,
+                    id,
+                    &mut std::io::stdin().lock(),
+                    &mut std::io::stdout(),
+                )
+                .await?;
+                commands::page_tools::show_person_confirm(
+                    cli.format.resolve(),
+                    cli.quiet,
+                    id,
+                    &result,
+                )?;
+                return Ok(if result.confirmed {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
+            confirm_found_no_terminal = true;
+        }
+    }
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
     // not the daemon client below, so they behave as they do in an AI tool.
     let tool_backed = matches!(
@@ -533,7 +579,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 action: Some(action),
                 ..
             } => {
-                commands::page_tools::run_memories(action, &caller, format, quiet)?;
+                commands::page_tools::run_memories(action, &caller, format, quiet).map_err(
+                    |error| {
+                        if confirm_found_no_terminal {
+                            commands::page_tools::no_terminal_note(error)
+                        } else {
+                            error
+                        }
+                    },
+                )?;
                 true
             }
             Commands::Sources {
@@ -1051,6 +1105,11 @@ mod catalog_tests {
             RulesSetupCmd::Status { sync: true }
         ));
         assert!(matches!(parse(RESTORE_COMMAND), RulesSetupCmd::Restore));
+        // The command a kept tool's status row names.
+        assert!(matches!(
+            parse("wenlan rules use-shared-again claude-code --dry-run"),
+            RulesSetupCmd::UseSharedAgain { dry_run: true, ref tool } if tool == "claude-code"
+        ));
         for hint in [TO_REVIEW_COMMAND, PENDING_SKILLS_COMMAND] {
             assert!(matches!(
                 parse(hint),

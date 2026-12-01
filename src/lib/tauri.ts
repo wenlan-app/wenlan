@@ -1225,6 +1225,14 @@ export interface PullbackCard {
   reason: string;
   reason_code?: string;
   diff_codes?: string[];
+  /** Files that leave Wenlan's care if the change is kept in their tool: they
+   *  no longer hold the shared rules (UX-SKILL-37). */
+  leaves_shared?: string[];
+  /** Files whose change, used in all tools, would remove every shared rule. */
+  empties_shared?: string[];
+  /** Files whose change edits a shared rule and the tool's own lines at once;
+   *  their card offers no "Use in all tools". */
+  changes_own_lines?: string[];
 }
 
 export interface PullbackDecision {
@@ -1263,7 +1271,8 @@ export interface RulesSetupStatus {
 export interface RulesToolStatus extends RulesSetupTool {
   state: "up_to_date" | "needs_review" | "not_managed";
   counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
-  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30). */
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30), or
+   *  `rule_file_own_version` for a tool that keeps its own file (UX-SKILL-37). */
   reason_code?: string;
 }
 
@@ -1294,6 +1303,8 @@ export interface RulesAdoptionPlan {
   skipped_files?: string[];
   skipped_tools?: string[];
   skipped_tool_codes?: RulesSetupNotice[];
+  /** Pointed files brought in as rules read when needed; `path` is their `files` row. */
+  read_when_needed?: { name: string; when: string; text: string; path: string }[];
   skills: ({
     path: string;
     tool?: RulesSetupTool;
@@ -1334,6 +1345,15 @@ export interface RulesSkillProposal {
   reaches_tools?: string[];
 }
 
+/** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
+export interface SkippedTool {
+  tool: string;
+  /** Why, with the one step, in the daemon's words. */
+  reason: string;
+  /** The same reason as the app localizes it, when it has one. */
+  reason_code?: string;
+}
+
 export interface PersonalRulePlan {
   id: string;
   proposer: string | null;
@@ -1349,6 +1369,10 @@ export interface PersonalRulePlan {
     affected_tools?: string[];
   }[];
   blocked_tools: string[];
+  /** Tools that need review first: the plan leaves them as they are and reaches the others. Each reason names the step. */
+  skipped_tools?: SkippedTool[];
+  /** Tools that keep their own version of their rule file: the plan doesn't change them (UX-SKILL-37). */
+  kept_tools?: string[];
   page_merge?: {
     rule_count: number;
     excludes_space_only: boolean;
@@ -1450,6 +1474,8 @@ export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("ru
 export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
 export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
 export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
+export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });
+export const applySharedRulesAgain = (tool: string, token: string) => invoke<RulesSyncReport>("rules_setup_use_shared_again", { tool, token });
 export const restoreRulesSetup = () => invoke<RulesSyncReport>("rules_setup_restore");
 export const syncRulesSetup = () => invoke<RulesSyncReport>("rules_setup_sync");
 export const getRulesSkillUpdates = () => invoke<AdoptedSkillUpdate[]>("rules_setup_skill_updates");
@@ -1685,6 +1711,8 @@ export interface TeamDraft {
   sources: TeamDraftOriginal[];
   omitted_sources: boolean;
   authorship: TeamAuthorship | null;
+  /** Whether this computer's team takes cited memories; absent means no. */
+  memories_shareable?: boolean;
 }
 
 export interface TeamPublication {
@@ -2809,6 +2837,8 @@ export interface RevisionAcceptResponse {
   target_source_id: string;
   revision_source_id: string;
   wrote: boolean;
+  /** Tools whose rule file this accept left as it is: each needs review first (UX-SKILL-39). */
+  skipped_tools?: SkippedTool[];
 }
 
 export interface RevisionDismissResponse {
@@ -4973,7 +5003,7 @@ export type UpdatePageFailureKind =
 export type BasisConfirmOutcome = "confirmed" | "moved_on" | "not_saved";
 
 export type UpdatePageOutcome =
-  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome }
+  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[] }
   | {
       outcome: "upgrade_required";
       reportedVersion: string;

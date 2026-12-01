@@ -191,8 +191,9 @@ impl Setup {
         // An unlocked status reader can race a successful restore, which
         // removes the manifest first and then retires its blob directory.
         match loaded {
-            Ok(manifest) => {
+            Ok(mut manifest) => {
                 note_saved_rules(None);
+                super::release_saved_kept_versions(&mut manifest, &self.home);
                 Ok(Some(manifest))
             }
             Err(_) if root.read_private(Path::new(MANIFEST), None)? == Snapshot::Absent => Ok(None),
@@ -648,6 +649,7 @@ fn map_contents<From, To>(
             shared: master.shared.clone(),
             overlays: master.overlays.clone(),
             unenrolled_overlays: master.unenrolled_overlays.clone(),
+            kept_own_rule_files: master.kept_own_rule_files.clone(),
             claude_imported_rules: master.claude_imported_rules.clone(),
             codex_sync_replaced: master.codex_sync_replaced,
             skills,
@@ -665,6 +667,7 @@ fn map_contents<From, To>(
         key_blobs_to_remove: manifest.key_blobs_to_remove.clone(),
         key_skills_dropped: false,
         imported_rule_paths: manifest.imported_rule_paths.clone(),
+        kept_written_parts: manifest.kept_written_parts.clone(),
         backup: manifest
             .backup
             .iter()

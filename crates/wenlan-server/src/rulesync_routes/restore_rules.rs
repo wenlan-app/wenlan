@@ -261,7 +261,11 @@ impl AuthoredRules {
             .cloned()
             .unwrap_or_default();
         previous.check_shared_known(&manifest.master.shared)?;
-        let original = match &manifest.backup[path] {
+        let original = match manifest
+            .backup
+            .get(path)
+            .context("the backup is incomplete")?
+        {
             Snapshot::Symlink { .. } => base,
             snapshot => text(snapshot)?,
         };
@@ -308,7 +312,10 @@ impl AuthoredRules {
 }
 
 pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -> Result<Snapshot> {
-    let original = &manifest.backup[path];
+    let original = manifest
+        .backup
+        .get(path)
+        .context("the backup is incomplete")?;
     if seen == original {
         return Ok(original.clone());
     }

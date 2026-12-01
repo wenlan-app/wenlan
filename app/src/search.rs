@@ -24,7 +24,8 @@ use wenlan_types::requests;
 use wenlan_types::responses;
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptedSkillUpdate, AdoptionPlan, PullbackDecision,
-    PullbackPreview, RulesSetupStatus, RulesSyncReport,
+    PullbackPreview, RulesSetupStatus, RulesSyncReport, UseSharedAgainPreviewRequest,
+    UseSharedAgainRequest,
 };
 use wenlan_types::*;
 
@@ -4349,6 +4350,38 @@ pub async fn rules_setup_adopt(
 }
 
 #[tauri::command]
+pub async fn rules_setup_use_shared_again_preview(
+    state: tauri::State<'_, State>,
+    tool: String,
+) -> Result<AdoptionPlan, String> {
+    let request = UseSharedAgainPreviewRequest {
+        home: rules_setup_home()?,
+        tool,
+    };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/use-shared-again/preview", &request)
+        .await
+}
+
+#[tauri::command]
+pub async fn rules_setup_use_shared_again(
+    state: tauri::State<'_, State>,
+    tool: String,
+    token: String,
+) -> Result<RulesSyncReport, String> {
+    let request = UseSharedAgainRequest {
+        home: rules_setup_home()?,
+        tool,
+        token,
+    };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/use-shared-again", &request)
+        .await
+}
+
+#[tauri::command]
 pub async fn rules_setup_restore(
     state: tauri::State<'_, State>,
 ) -> Result<RulesSyncReport, String> {
@@ -5885,6 +5918,9 @@ pub enum UpdatePageOutcome {
         /// Present only when the save carried `confirm_basis`.
         #[serde(rename = "basisConfirm", skip_serializing_if = "Option::is_none")]
         basis_confirm: Option<wenlan_types::page_basis::BasisConfirmOutcome>,
+        /// AI tools this save's rule change left as they are (UX-SKILL-39).
+        #[serde(rename = "skippedTools", skip_serializing_if = "Vec::is_empty")]
+        skipped_tools: Vec<wenlan_types::personal_rules::SkippedTool>,
     },
     UpgradeRequired {
         #[serde(rename = "reportedVersion")]
@@ -5944,6 +5980,7 @@ fn map_page_update_result(
     match result {
         Ok(response) if response.ok => Ok(UpdatePageOutcome::Saved {
             basis_confirm: response.basis_confirm,
+            skipped_tools: response.skipped_tools,
         }),
         Ok(_) => Ok(UpdatePageOutcome::Failure {
             kind: UpdatePageFailureKind::Other,
@@ -6098,12 +6135,14 @@ mod update_page_outcome_tests {
             projection_status: responses::PageProjectionStatus::Synced,
             projection_error: None,
             basis_confirm: None,
+            skipped_tools: Vec::new(),
         }));
 
         assert_eq!(
             result,
             Ok(UpdatePageOutcome::Saved {
-                basis_confirm: None
+                basis_confirm: None,
+                skipped_tools: Vec::new(),
             })
         );
     }
@@ -6121,11 +6160,13 @@ mod update_page_outcome_tests {
                 projection_status: responses::PageProjectionStatus::Synced,
                 projection_error: None,
                 basis_confirm: Some(outcome),
+                skipped_tools: Vec::new(),
             }));
             assert_eq!(
                 result,
                 Ok(UpdatePageOutcome::Saved {
-                    basis_confirm: Some(outcome)
+                    basis_confirm: Some(outcome),
+                    skipped_tools: Vec::new(),
                 })
             );
         }
@@ -6135,16 +6176,33 @@ mod update_page_outcome_tests {
     fn the_saved_outcome_serializes_with_camel_case_basis_confirm_only_when_present() {
         let plain = serde_json::to_value(UpdatePageOutcome::Saved {
             basis_confirm: None,
+            skipped_tools: Vec::new(),
         })
         .unwrap();
         assert_eq!(plain, serde_json::json!({ "outcome": "saved" }));
         let confirmed = serde_json::to_value(UpdatePageOutcome::Saved {
             basis_confirm: Some(wenlan_types::page_basis::BasisConfirmOutcome::MovedOn),
+            skipped_tools: Vec::new(),
         })
         .unwrap();
         assert_eq!(
             confirmed,
             serde_json::json!({ "outcome": "saved", "basisConfirm": "moved_on" })
+        );
+        let skipped = serde_json::to_value(UpdatePageOutcome::Saved {
+            basis_confirm: None,
+            skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: "Edited outside Wenlan.".into(),
+                reason_code: None,
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            skipped,
+            serde_json::json!({ "outcome": "saved", "skippedTools": [
+                { "tool": "codexcli", "reason": "Edited outside Wenlan." }
+            ] })
         );
     }
 

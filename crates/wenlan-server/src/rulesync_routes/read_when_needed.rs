@@ -375,8 +375,15 @@ pub(super) fn edit_card(
             reason_code: Some(Code::ReadWhenNeededEdit),
             diff_codes: Vec::new(),
             kind: PullbackKind::Conflict,
+            leaves_shared: Vec::new(),
+            empties_shared: Vec::new(),
+            changes_own_lines: Vec::new(),
         },
         paths: BTreeSet::from([path.to_path_buf()]),
         share_plans: BTreeMap::new(),
     }))
 }
+
+#[cfg(test)]
+#[path = "read_when_needed_import_tests.rs"]
+mod import_tests;

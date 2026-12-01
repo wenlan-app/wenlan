@@ -154,6 +154,7 @@ fn settings_only() -> Manifest {
         shared: String::new(),
         overlays: BTreeMap::new(),
         unenrolled_overlays: BTreeSet::new(),
+        kept_own_rule_files: BTreeSet::new(),
         claude_imported_rules: None,
         codex_sync_replaced: false,
         skills: Vec::new(),

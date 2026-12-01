@@ -297,6 +297,45 @@ pub fn card_header(card: &UpdatedCard) -> String {
     format!("Wenlan · {} {noun} {verb}", card.count)
 }
 
+/// "Claude Code and Codex keep their own version and were not changed." for a
+/// rule plan's `kept_tools`, by the names the person sees.
+pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
+    use wenlan_types::rulesync_skill::SavedSkillTool as Tool;
+    const TOOLS: [Tool; 8] = [
+        Tool::ClaudeCode,
+        Tool::Codex,
+        Tool::GeminiCli,
+        Tool::Antigravity,
+        Tool::CopilotCli,
+        Tool::Cursor,
+        Tool::OpenCode,
+        Tool::MuseCode,
+    ];
+    let letters = |text: &str| -> String {
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+    };
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| {
+            TOOLS
+                .iter()
+                .find(|known| letters(tool).starts_with(&letters(known.agent_id())))
+                .map_or(tool.as_str(), |known| known.display_name())
+        })
+        .collect();
+    let (last, rest) = names.split_last()?;
+    Some(if rest.is_empty() {
+        format!("{last} keeps its own version and was not changed.")
+    } else {
+        format!(
+            "{} and {last} keep their own version and were not changed.",
+            rest.join(", ")
+        )
+    })
+}
+
 pub fn format_updated_text(card: &UpdatedCard) -> String {
     let mut lines = vec![card_header(card)];
     for item in &card.items {
@@ -369,4 +408,23 @@ pub fn attach_updated(result: &mut CallToolResult, card: &UpdatedCard) -> Result
         .content
         .push(ContentBlock::text(format_updated_text(card)));
     Ok(())
+}
+
+#[cfg(test)]
+mod kept_tools_tests {
+    use super::kept_tools_sentence;
+
+    #[test]
+    fn ux_skill_37_a_rule_plan_names_the_tools_it_leaves_alone() {
+        assert_eq!(kept_tools_sentence(&[]), None);
+        assert_eq!(
+            kept_tools_sentence(&["claudecode".into()]).as_deref(),
+            Some("Claude Code keeps its own version and was not changed.")
+        );
+        assert_eq!(
+            kept_tools_sentence(&["claudecode".into(), "codexcli".into(), "musecode".into()])
+                .as_deref(),
+            Some("Claude Code, Codex and Muse Code keep their own version and were not changed.")
+        );
+    }
 }

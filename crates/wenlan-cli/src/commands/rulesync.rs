@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Subcommand, ValueEnum};
@@ -15,7 +15,7 @@ use wenlan_types::rulesync::{
     PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
     RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
     RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
-    SkillUpstream, TO_REVIEW_COMMAND,
+    SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
@@ -367,6 +367,7 @@ async fn confirm_and_apply_personal_plan(
     }
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
+    print!("{}", skipped_tools_block(&plan.skipped_tools));
     if !plan.unmanaged_tools.is_empty() {
         println!(
             "Not delivered to unmanaged tools: {}.",
@@ -599,7 +600,7 @@ fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) ->
         if shown.affected_tools.is_empty() {
             "none".into()
         } else {
-            shown.affected_tools.join(", ")
+            kept_tool_names(&shown.affected_tools)
         }
     ));
     for (index, origin) in shown.origins.iter().enumerate() {
@@ -700,7 +701,7 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             if change.affected_tools.is_empty() {
                 "none".into()
             } else {
-                change.affected_tools.join(", ")
+                kept_tool_names(&change.affected_tools)
             }
         ));
         output.push_str(&printable(&change.diff));
@@ -714,13 +715,73 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             plan.blocked_tools.join(", ")
         ));
     }
+    if !plan.skipped_tools.is_empty() {
+        output.push('\n');
+        output.push_str(&skipped_tools_block(&plan.skipped_tools));
+    }
     if !plan.unmanaged_tools.is_empty() {
         output.push_str(&format!(
             "\nNot delivered to unmanaged tools: {}\n",
             plan.unmanaged_tools.join(", ")
         ));
     }
+    if !plan.kept_tools.is_empty() {
+        output.push_str(&format!(
+            "\nKeeps its own version, not changed: {}\n",
+            kept_tool_names(&plan.kept_tools)
+        ));
+    }
     output
+}
+
+/// The tools a plan leaves out: the sentence the app and AI tools say, then
+/// each tool's reason and step on its own line (UX-SKILL-39).
+fn skipped_tools_block(skipped: &[wenlan_types::personal_rules::SkippedTool]) -> String {
+    let names: Vec<&str> = skipped
+        .iter()
+        .map(|skipped| {
+            named_target(&skipped.tool)
+                .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
+        })
+        .collect();
+    let Some(sentence) = rulesync_personal::skipped_tools_sentence(&names) else {
+        return String::new();
+    };
+    let mut output = format!("{sentence}\n");
+    for skipped in skipped {
+        writeln!(output, "  {}", skipped_tool_line(skipped)).unwrap();
+    }
+    output
+}
+
+/// One skipped tool: its name and reason, or the reason alone when it already
+/// starts with the tool's file, so the label is never said twice.
+fn skipped_tool_line(skipped: &wenlan_types::personal_rules::SkippedTool) -> String {
+    let reason = printable(&skipped.reason);
+    // A reason that opens with the tool's rule file already names it. Paths
+    // are compared as paths, so either separator matches.
+    let names_its_file = reason.split_whitespace().next().is_some_and(|first| {
+        let first = Path::new(first.trim_end_matches(':'));
+        rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .any(|target| first == Path::new(target.rules.destination))
+    });
+    if names_its_file {
+        reason
+    } else {
+        format!(
+            "{}: {reason}",
+            kept_tool_names(std::slice::from_ref(&skipped.tool))
+        )
+    }
+}
+
+fn kept_tool_names(tools: &[String]) -> String {
+    tools
+        .iter()
+        .map(|tool| named_target(tool).map_or(tool.as_str(), |target| target.tool.display_name()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn personal_rule_version(version: &wenlan_types::personal_rules::PersonalRuleVersion) -> String {
@@ -790,6 +851,15 @@ pub enum RulesSetupCmd {
         #[arg(long, value_name = "PATH", requires = "id")]
         file: Option<String>,
     },
+    /// Use the shared rules again in one tool that keeps its own version.
+    /// Only that tool's rule file changes; you type yes when asked.
+    UseSharedAgain {
+        /// The tool, for example `claude-code` or `codex`.
+        tool: String,
+        /// Show what would be written, without changing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Restore the original tool setup and keep rules you added.
     Restore,
     #[command(hide = true)]
@@ -808,14 +878,16 @@ pub enum RulesSetupCmd {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ReviewAction {
-    /// Keep the change in that tool only (`keep-removed` for a removed file).
-    #[value(alias = "keep-removed")]
+    /// Keep the change in that tool only (`keep-removed` for a removed file,
+    /// `keep-own-version` for a file that no longer holds the shared rules).
+    #[value(aliases = ["keep-removed", "keep-own-version"])]
     ToolOnly,
     /// Use the change in all tools.
     AllTools,
     #[value(hide = true)]
     Dismiss,
-    /// Put the tool back to the earlier version (`put-back` for a removed file).
+    /// Put the tool back to the earlier version (`put-back` for a removed
+    /// file, or to put the shared rules back in a file).
     #[value(alias = "put-back")]
     Revert,
 }
@@ -870,6 +942,19 @@ async fn run_inner(
             || WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref()),
         )?;
         return run_shared_edits(&client).await;
+    }
+    if let RulesSetupCmd::UseSharedAgain { tool, dry_run } = command {
+        ensure!(
+            agent_name.is_none() && session.session.is_none(),
+            "{}",
+            use_shared_again_person_only(tool)
+        );
+        ensure!(
+            *dry_run || (io::stdin().is_terminal() && io::stdout().is_terminal()),
+            "Run this command from your own terminal and type yes when asked."
+        );
+        let client = WenlanClient::for_local_rules_with_identity(None, None)?;
+        return use_shared_again(&client, format, quiet, tool, *dry_run).await;
     }
     if matches!(command, RulesSetupCmd::Adopt { dry_run: true, .. }) {
         if rulesync_personal::enabled() {
@@ -953,6 +1038,7 @@ async fn run_inner(
     let report = match command {
         RulesSetupCmd::SharedEdits => unreachable!(),
         RulesSetupCmd::On | RulesSetupCmd::Off => unreachable!(),
+        RulesSetupCmd::UseSharedAgain { .. } => unreachable!(),
         RulesSetupCmd::Adopt {
             confirm: confirmed, ..
         } => {
@@ -1107,6 +1193,69 @@ async fn run_inner(
     Ok(())
 }
 
+/// The refusal names the command to type, with the tool's own id.
+fn use_shared_again_person_only(tool: &str) -> String {
+    let tool = named_target(tool).map_or(tool, |target| target.agent);
+    format!(
+        "Only you can use the shared rules again in a tool that keeps its own version. Run `wenlan rules use-shared-again {tool}` from your own terminal outside an AI session."
+    )
+}
+
+/// The tool a person named by its agent id (`claude-code`) or tool id.
+fn named_target(tool: &str) -> Option<&'static rulesync_personal::PersonalTarget> {
+    rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.agent == tool || target.id == tool)
+}
+
+/// `wenlan rules use-shared-again <tool>`: show the one file it writes, then
+/// write it after the person's yes. Nothing else changes.
+async fn use_shared_again(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    tool: &str,
+    dry_run: bool,
+) -> Result<()> {
+    let name = named_target(tool).map_or(tool, |target| target.tool.display_name());
+    let home = rulesync_personal::system_home()?.canonicalize()?;
+    let plan = client
+        .preview_use_shared_again_as_person(&UseSharedAgainPreviewRequest {
+            home: home.clone(),
+            tool: tool.to_owned(),
+        })
+        .await?;
+    let shown = |plan: &AdoptionPlan| one_tool_plan_for_a_person(plan, name);
+    if dry_run {
+        return show(format, quiet, &plan, shown);
+    }
+    // The person must see the same plan even with --quiet or --format json.
+    print!("{}", shown(&plan));
+    if !confirm(&format!(
+        "Use the shared rules again in {name}? Only this file changes."
+    ))? {
+        return Ok(());
+    }
+    let report = client
+        .use_shared_again_as_person(&UseSharedAgainRequest {
+            home,
+            tool: tool.to_owned(),
+            token: plan.token,
+        })
+        .await?;
+    show(format, quiet, &report, |report| {
+        report_for_a_person(report, false, &[])
+    })
+}
+
+fn one_tool_plan_for_a_person(plan: &AdoptionPlan, name: &str) -> String {
+    plan_for_a_person(plan).replacen(
+        "Bring in\n",
+        &format!("Use the shared rules again in {}\n", one_line(name)),
+        1,
+    )
+}
+
 const SHARE_NEXT: &str =
     "\nNext: run `wenlan rules share` to see which rules and skills can be used in all your tools.";
 
@@ -1213,11 +1362,6 @@ async fn answer_item(
                 bail!("This review puts the tool back to the earlier version. Use `revert`.");
             }
         },
-        (RulesReviewContent::ToolEdit { card }, PullbackAction::Revert)
-            if card.kind == PullbackKind::Scope =>
-        {
-            bail!("This rule-line review has nothing to put back. Use `tool-only`.");
-        }
         (_, action) => action,
     };
     if !item.answers.contains(&action) {
@@ -1301,18 +1445,49 @@ async fn answer_item(
 }
 
 /// The word a person types for `answer` on this item. A removed file's card
-/// says "Put it back" and "Keep it removed", so its words match.
+/// says "Put it back" and "Keep it removed", and a file that no longer holds
+/// the shared rules says "Keep <tool>'s own version" and "Put the shared rules
+/// back", so their words match.
 fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str {
-    let removed = matches!(
-        &item.content,
-        RulesReviewContent::ToolEdit { card }
-            if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
-    );
+    let RulesReviewContent::ToolEdit { card } = &item.content else {
+        return answer_word(answer);
+    };
+    let removed = card.reason_code == Some(RulesSetupCode::RuleFileRemoved);
+    let leaves = !card.leaves_shared.is_empty();
     match answer {
         PullbackAction::ToolOnly if removed => "keep-removed",
         PullbackAction::Revert if removed => "put-back",
+        PullbackAction::ToolOnly if leaves => "keep-own-version",
+        PullbackAction::Revert if leaves => "put-back",
         answer => answer_word(answer),
     }
+}
+
+/// The file this answer is about, when keeping it in its tool would make it
+/// leave the shared rules.
+fn leaving_file<'a>(
+    card: &'a wenlan_types::rulesync::PullbackCard,
+    file: Option<&str>,
+) -> Option<&'a str> {
+    let file = match file {
+        Some(file) => file,
+        None => match card.files.as_slice() {
+            [only] => only,
+            _ => return None,
+        },
+    };
+    card.leaves_shared
+        .iter()
+        .find(|leaving| leaving.as_str() == file)
+        .map(String::as_str)
+}
+
+/// The tool whose rule file is `file`, by its display name.
+fn rule_file_tool(file: &str) -> Option<&'static str> {
+    rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.rules.destination == file)
+        .map(|target| target.tool.display_name())
 }
 
 fn answer_word(answer: PullbackAction) -> &'static str {
@@ -1331,6 +1506,8 @@ struct ReviewTarget {
     file: String,
     tool: String,
     removed: bool,
+    /// The file that leaves the shared rules if its tool keeps this change.
+    leaving: Option<String>,
 }
 
 fn review_target(
@@ -1364,6 +1541,7 @@ fn review_target(
                 .join(", ")
         },
         removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved),
+        leaving: leaving_file(card, chosen).map(str::to_owned),
     }
 }
 
@@ -1379,7 +1557,25 @@ fn review_confirmation(
         file,
         tool,
         removed,
+        leaving,
     } = target;
+    if let Some(leaving) = leaving {
+        let tool = rule_file_tool(leaving).unwrap_or("this tool");
+        let question = match decision.action {
+            PullbackAction::ToolOnly | PullbackAction::Dismiss => Some(format!(
+                "Keep {tool}'s own version of {}? Wenlan stops updating this file.",
+                file_label(leaving)
+            )),
+            PullbackAction::Revert => Some(format!(
+                "Put the shared rules back in {}?",
+                file_label(leaving)
+            )),
+            PullbackAction::AllTools => None,
+        };
+        if let Some(question) = question {
+            return person_says_yes(input, output, &question);
+        }
+    }
     let question = match decision.action {
         PullbackAction::ToolOnly | PullbackAction::Dismiss if *removed => {
             format!("Keep {file} removed for {tool} only?")
@@ -2194,6 +2390,18 @@ fn plan_for_a_person(plan: &AdoptionPlan) -> String {
     for note in &plan.notes {
         writeln!(&mut out, "\n{}", one_line(note)).unwrap();
     }
+    if !plan.read_when_needed.is_empty() {
+        out.push_str("\nBrought in as rules read when needed\n");
+        for item in &plan.read_when_needed {
+            writeln!(
+                &mut out,
+                "  {} · {}",
+                one_line(&item.name),
+                one_line(&item.when)
+            )
+            .unwrap();
+        }
+    }
     if !plan.skills.is_empty() {
         out.push_str("\nSkill folders\n");
         for skill in &plan.skills {
@@ -2375,6 +2583,20 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
         .unwrap();
     }
     for row in &status.tools {
+        if row.reason_code == Some(RulesSetupCode::RuleFileOwnVersion) {
+            // The row names the tool by its agent id (`claude-code`).
+            let file = named_target(&row.tool.id)
+                .map_or("its rule file", |target| target.rules.destination);
+            writeln!(
+                out,
+                "{} — keeps its own version — Wenlan doesn't update {}. Run `wenlan rules use-shared-again {}` to use the shared rules again.",
+                one_line(&row.tool.name),
+                file_label(file),
+                one_line(&row.tool.id)
+            )
+            .unwrap();
+            continue;
+        }
         let state = match row.state {
             RulesToolState::UpToDate => "up to date",
             RulesToolState::NeedsReview => "needs review",
@@ -2543,6 +2765,24 @@ pub(super) fn file_label(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
+    /// as it is; any other gets the tool's name, whatever the separator.
+    #[test]
+    fn ux_skill_39_skipped_tool_line_names_the_tool_once() {
+        let line = |reason: &str| {
+            super::skipped_tool_line(&wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: reason.into(),
+                reason_code: None,
+            })
+        };
+        let file = super::named_target("codexcli").unwrap().rules.destination;
+        let with_file = format!("{file}: the rule file is a link.");
+        assert_eq!(line(&with_file), with_file);
+        let words = "Edited/removed outside Wenlan. Answer it with `wenlan rules review`.";
+        assert_eq!(line(words), format!("Codex: {words}"));
+    }
+
     use super::*;
     use wenlan_types::personal_rules::PersonalRuleLayer;
     use wenlan_types::rulesync::{
@@ -2762,6 +3002,9 @@ mod tests {
                     reason_code: Some(RulesSetupCode::RuleFileRemoved),
                     diff_codes: Vec::new(),
                     kind: PullbackKind::Conflict,
+                    leaves_shared: Vec::new(),
+                    empties_shared: Vec::new(),
+                    changes_own_lines: Vec::new(),
                 },
             },
         };
@@ -2783,6 +3026,139 @@ mod tests {
             review_tools: BTreeMap::new(),
         });
         assert!(listed.contains("keep-removed | put-back"), "{listed}");
+    }
+
+    #[test]
+    fn a_file_that_leaves_the_shared_rules_says_so_in_its_answers_and_question() {
+        let card = wenlan_types::rulesync::PullbackCard {
+            id: "c2".into(),
+            files: vec![".claude/CLAUDE.md".into()],
+            diff: String::new(),
+            reason: "Kept for this tool. Share across tools?".into(),
+            reason_code: Some(RulesSetupCode::ScopeEdit),
+            diff_codes: Vec::new(),
+            kind: PullbackKind::Scope,
+            leaves_shared: vec![".claude/CLAUDE.md".into()],
+            empties_shared: Vec::new(),
+            changes_own_lines: Vec::new(),
+        };
+        let item = RulesReviewItem {
+            id: "c2".into(),
+            answers: vec![
+                PullbackAction::ToolOnly,
+                PullbackAction::AllTools,
+                PullbackAction::Revert,
+            ],
+            content: RulesReviewContent::ToolEdit { card: card.clone() },
+        };
+        assert_eq!(
+            answer_label(&item, PullbackAction::ToolOnly),
+            "keep-own-version"
+        );
+        assert_eq!(answer_label(&item, PullbackAction::Revert), "put-back");
+        assert_eq!(answer_label(&item, PullbackAction::AllTools), "all-tools");
+        for word in ["keep-own-version", "tool-only"] {
+            assert!(matches!(
+                ReviewAction::from_str(word, true),
+                Ok(ReviewAction::ToolOnly)
+            ));
+        }
+        for word in ["put-back", "revert"] {
+            assert!(matches!(
+                ReviewAction::from_str(word, true),
+                Ok(ReviewAction::Revert)
+            ));
+        }
+        let target = review_target(&card, None, &BTreeMap::new());
+        assert_eq!(target.leaving.as_deref(), Some(".claude/CLAUDE.md"));
+        for (action, question) in [
+            (
+                PullbackAction::ToolOnly,
+                "Keep Claude Code's own version of .claude/CLAUDE.md? Wenlan stops updating this file. Type y to go on:",
+            ),
+            (
+                PullbackAction::Revert,
+                "Put the shared rules back in .claude/CLAUDE.md? Type y to go on:",
+            ),
+        ] {
+            let decision = PullbackDecision {
+                id: "c2".into(),
+                action,
+                file: None,
+            };
+            let mut output = Vec::new();
+            assert!(review_confirmation(&mut &b"y\n"[..], &mut output, &decision, &target, "plan").unwrap());
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains(question), "{output}");
+        }
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![item],
+            review_tools: BTreeMap::new(),
+        });
+        assert!(
+            listed.contains("keep-own-version | all-tools | put-back"),
+            "{listed}"
+        );
+    }
+
+    #[test]
+    fn ux_skill_37_a_rule_plan_names_a_tool_that_keeps_its_own_version() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
+            unmanaged_tools: Vec::new(),
+            kept_tools: vec!["claudecode".into()],
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.contains("Keeps its own version, not changed: Claude Code"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_rule_plan_names_a_stuck_tool_with_its_reason_and_step() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: ".codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.".into(),
+                reason_code: None,
+            }],
+            unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.contains("Codex is not changed by this: it has something to review. Your other tools get the change.\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
+            "{shown}"
+        );
+        let mut card = plan.clone();
+        card.skipped_tools[0].reason =
+            "It has a change waiting for review. Answer it with `wenlan rules review`.".into();
+        let shown = personal_rule_plan(&card);
+        assert!(
+            shown.contains(
+                "Your other tools get the change.\n  Codex: It has a change waiting for review."
+            ),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -2808,7 +3184,9 @@ mod tests {
             proposer: Some("Wenlan pages".into()),
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: true,
             base_changed: false,
@@ -3176,6 +3554,19 @@ mod tests {
             output.contains("2 rules, 2 skills, 2 commands, 2 subagents, 2 MCP servers"),
             "{output}"
         );
+        // A tool that keeps its own version says so instead of its counts.
+        let mut status = status;
+        status.tools[1].tool = RulesSetupTool {
+            id: "claude-code".into(),
+            name: "Claude Code".into(),
+        };
+        status.tools[1].reason_code = Some(RulesSetupCode::RuleFileOwnVersion);
+        let own = status_for_a_person(&status, &[]);
+        assert!(
+            own.contains("Claude Code — keeps its own version — Wenlan doesn't update .claude/CLAUDE.md. Run `wenlan rules use-shared-again claude-code` to use the shared rules again."),
+            "{own}"
+        );
+        assert!(!own.contains("2 rules"), "{own}");
     }
 
     #[test]
@@ -3203,6 +3594,7 @@ mod tests {
                 file: ".claude/commands/check.md".into(),
                 tool: "Claude Code".into(),
                 removed: false,
+                leaving: None,
             };
             let mut output = Vec::new();
             assert!(review_confirmation(
@@ -3274,6 +3666,9 @@ mod tests {
             reason_code: None,
             diff_codes: Vec::new(),
             kind: PullbackKind::Scope,
+            leaves_shared: Vec::new(),
+            empties_shared: Vec::new(),
+            changes_own_lines: Vec::new(),
         };
         let target = review_target(&card, None, &tools);
         let ask = |action, target: &ReviewTarget| {
@@ -3322,6 +3717,9 @@ mod tests {
                     reason_code: None,
                     diff_codes: Vec::new(),
                     kind: PullbackKind::Scope,
+                    leaves_shared: Vec::new(),
+                    empties_shared: Vec::new(),
+                    changes_own_lines: Vec::new(),
                 },
             },
         }
@@ -3408,7 +3806,9 @@ mod tests {
             proposer: None,
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
             base_changed: false,
@@ -3599,6 +3999,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("abc123"));
@@ -3628,10 +4029,21 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!plan_for_a_person(&plan).contains("Will also write to"));
         assert!(!plan_for_a_person(&plan).contains("Kept "));
+        assert!(!plan_for_a_person(&plan).contains("read when needed"));
+        plan.read_when_needed = vec![wenlan_types::rulesync::AdoptionReadWhenNeeded {
+            name: "pr-proof".into(),
+            when: "Before opening a pull request".into(),
+            text: "Show the test output.\n".into(),
+            path: ".wenlan/rules/pr-proof.md".into(),
+        }];
+        assert!(plan_for_a_person(&plan).contains(
+            "\nBrought in as rules read when needed\n  pr-proof · Before opening a pull request\n"
+        ));
         plan.new_files = vec![
             wenlan_types::rulesync::AdoptionNewFiles {
                 tool: "Cursor".into(),
@@ -3675,6 +4087,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         assert!(!has_anything_to_adopt(&plan));
@@ -3721,6 +4134,7 @@ mod tests {
             skipped_tool_codes: Vec::new(),
             note_codes: Vec::new(),
             new_files: Vec::new(),
+            read_when_needed: Vec::new(),
             kept_in_place: Vec::new(),
         };
         let text = plan_for_a_person(&plan);

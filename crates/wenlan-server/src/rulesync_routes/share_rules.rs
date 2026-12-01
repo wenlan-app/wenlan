@@ -361,6 +361,7 @@ impl Setup {
             shared: manifest.master.shared.clone(),
             overlays: manifest.master.overlays.clone(),
             unenrolled_overlays: manifest.master.unenrolled_overlays.clone(),
+            kept_own_rule_files: manifest.master.kept_own_rule_files.clone(),
             claude_imported_rules: manifest.master.claude_imported_rules.clone(),
             codex_sync_replaced: manifest.master.codex_sync_replaced,
             skills: Vec::new(),

@@ -1721,7 +1721,9 @@ export default function Main({
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
+                onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
               /> : <PagesOverview
+                onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onBrowseArchived={() => {
                   // A browse mode for now only: the app never reopens in it.
                   setWikiInventoryMode("archived");

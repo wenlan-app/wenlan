@@ -3,7 +3,7 @@
 //! The yes counts only from the host's own prompt or the card's button.
 
 use serde_json::{json, Value};
-use wiremock::matchers::{body_json, body_partial_json, header, method, path};
+use wiremock::matchers::{body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::plan_answer::{AI_TOOL_MARKER, ASK_TOOL_NAME, CARD_ANSWER_TOOL_NAME};
@@ -41,6 +41,9 @@ async fn daemon_with_waiting_plan() -> MockServer {
     let daemon = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(WAITING))
+        // It asks for the skipped tools; an older daemon ignores the query.
+        .and(query_param("with_skipped", "true"))
+        .and(query_param("with_changes", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body()))
         .mount(&daemon)
@@ -361,6 +364,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         fingerprint: FINGERPRINT.into(),
         kind: Default::default(),
         changes: Vec::new(),
+        skipped_tools: Vec::new(),
     };
     let question = copy::question(&plan, "Claude Code");
     assert_eq!(
@@ -611,4 +615,92 @@ async fn ux_chat_19_the_sync_question_never_picks_a_proposed_change() {
         "Send your 3 rules to Claude Code and Codex and keep them in sync?\nOnly you can answer this."
     );
     assert!(!is_error(&reply), "{reply}");
+}
+
+/// UX-SKILL-39: the question never claims a tool the change leaves alone,
+/// and names it as not changed.
+#[test]
+fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
+    use crate::tools::rule_answer_tool as copy;
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: PLAN_ID.into(),
+        expires_at: 0,
+        rule_count: 2,
+        tools: vec!["Claude Code".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: vec!["Codex".into()],
+        kind: Default::default(),
+        changes: Vec::new(),
+    };
+    assert_eq!(
+        copy::question(&plan, "Codex"),
+        "Send your 2 rules to Claude Code and keep them in sync? \
+         Codex is not changed by this: it has something to review. \
+         Your other tools get the change."
+    );
+    plan.skipped_tools.push("Cursor".into());
+    let question = copy::question(&plan, "Cursor");
+    assert!(
+        question
+            .ends_with("Codex and Cursor are not changed by this: they have something to review. Your other tools get the change."),
+        "{question}"
+    );
+    assert!(
+        !question.starts_with("Send your 2 rules to Claude Code and Cursor"),
+        "{question}"
+    );
+}
+
+/// UX-SKILL-39: a waiting change every tool would skip reaches no tool, so it
+/// is never asked about ("Keep your rules in sync? Codex is not changed").
+#[tokio::test]
+async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": PLAN_ID,
+            "expires_at": 4_102_444_800_i64,
+            "rule_count": 2,
+            "tools": [],
+            "fingerprint": FINGERPRINT,
+            "skipped_tools": ["Codex"],
+        }])))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.call_tool(ASK_TOOL_NAME, json!({})).await;
+    assert_eq!(
+        text_of(&reply),
+        "No rule change is waiting for your answer."
+    );
+}
+
+/// UX-CHAT-19 with UX-SKILL-39: a proposed change names a tool it leaves
+/// alone as not changed.
+#[test]
+fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
+    use crate::tools::rule_answer_tool as copy;
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: CHANGE_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["Claude Code".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: vec!["Codex".into()],
+        kind: AiToolPlanKind::Change,
+        changes: vec![PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: "Keep answers short.\n".into(),
+            after: "Keep answers short.\nCite sources.\n".into(),
+            diff: String::new(),
+            affected_tools: vec!["claude-code".into()],
+        }],
+    };
+    assert_eq!(
+        copy::change_question(&plan),
+        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
+         Codex is not changed by this: it has something to review. Your other tools get the change."
+    );
 }

@@ -1592,6 +1592,36 @@ fn rules_named_agent_refuses_person_changes() {
     }
 }
 
+/// UX-SKILL-37: only the person uses the shared rules again in a tool that
+/// keeps its own version; an AI session or a named agent is refused before
+/// anything reaches Wenlan, for the preview too.
+#[test]
+fn ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again() {
+    for args in [
+        &["rules", "use-shared-again", "codex"][..],
+        &["rules", "use-shared-again", "codexcli", "--dry-run"][..],
+    ] {
+        for (name, value) in [
+            ("WENLAN_SESSION", "codex:fixture"),
+            ("WENLAN_AGENT_NAME", "fixture-agent"),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            personal_rules_cli(state.path())
+                .env(name, value)
+                .args(args)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains(
+                    "Only you can use the shared rules again in a tool that keeps its own version.",
+                ))
+                // The command to type names the tool, not `<tool>`.
+                .stderr(predicate::str::contains(
+                    "Run `wenlan rules use-shared-again codex` from your own terminal",
+                ));
+        }
+    }
+}
+
 #[test]
 fn rules_status_sends_caller_identity() {
     use std::io::{BufRead, BufReader, Write};
@@ -1650,4 +1680,120 @@ fn rules_status_sends_caller_identity() {
         let headers = rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
         assert!(headers.contains(expected), "missing {expected}: {headers}");
     }
+}
+
+/// UX-SKILL-39: a rules plan that skips a tool says the same sentence as the
+/// app and AI tools (the other tools get the change), then the tool's reason
+/// and step, and names the affected tools as a person knows them.
+#[test]
+fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("shared.md");
+    fs::write(&file, "- Keep pull requests small.\n").unwrap();
+    let plan = json!({
+        "id": "plan0123456789abcdef",
+        "expires_at": 0,
+        "proposer": null,
+        "changes": [{
+            "layer": {"kind": "shared"},
+            "before": "",
+            "after": "- Keep pull requests small.\n",
+            "diff": "+- Keep pull requests small.\n",
+            "affected_tools": ["antigravity-ide", "copilotcli", "cursor"],
+        }],
+        "blocked_tools": [],
+        "skipped_tools": [{
+            "tool": "codexcli",
+            "reason": "These changes do not have a verified author. Answer it with `wenlan rules review`.",
+            "reason_code": null,
+        }],
+        "unmanaged_tools": [],
+    })
+    .to_string();
+    let (base, _received) = spawn_stub(vec![("POST /api/rules/personal/propose", plan)]);
+    let output = cli(&base)
+        .args(["rules", "shared", "propose", "--edit"])
+        .arg(format!("shared={}", file.display()))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let shown = String::from_utf8(output).unwrap();
+    assert!(
+        shown.contains("Affected tools: Antigravity, GitHub Copilot CLI, Cursor\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "Codex is not changed by this: it has something to review. Your other tools get the change.\n  \
+             Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.\n"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("antigravity-ide"), "{shown}");
+}
+
+/// UX-SKILL-39: `wenlan rules add` and `wenlan rules remove` print the
+/// daemon's sentence, reason and step for a tool held for review, above the
+/// tools the change reached.
+#[test]
+fn ux_skill_39_rules_add_and_remove_say_why_a_tool_was_left_out() {
+    let skipped = "Codex is not changed by this: it has something to review. Your other tools get the change. \
+                   Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.";
+    let sent_to = json!([
+        {"tool": "Codex", "needs_review": true},
+        {"tool": "Cursor", "needs_review": false},
+    ]);
+    let added = json!({
+        "status": "saved",
+        "rule_id": "rule0123456789abcdef",
+        "space_name": "Clinic",
+        "page_id": "page_1",
+        "page_title": "Rules I saved — Clinic",
+        "saved_from": "terminal",
+        "message": format!("Saved for the Space \"Clinic\". {skipped}"),
+        "sent_to": sent_to,
+    })
+    .to_string();
+    let (base, _received) = spawn_stub(vec![spaces(), ("POST /api/skills/rules", added)]);
+    let output = cli(&base)
+        .args(["--format", "table", "--space", "Clinic"])
+        .args(["rules", "add", "Name each branch after its task."])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let shown = String::from_utf8(output).unwrap();
+    assert!(shown.contains(skipped), "{shown}");
+    assert!(shown.contains("Codex needs review"), "{shown}");
+
+    let removed = json!({
+        "status": "removed",
+        "id": "rule0123456789abcdef",
+        "page_id": "page_1",
+        "page_title": "Rules I saved — Clinic",
+        "message": format!("Removed. It was taken off the page \"Rules I saved — Clinic\", whose history keeps it. {skipped}"),
+        "sent_to": sent_to,
+    })
+    .to_string();
+    let (base, _received) = spawn_stub(vec![
+        spaces(),
+        (
+            "POST /api/skills/rules/rule0123456789abcdef/remove",
+            removed,
+        ),
+    ]);
+    let output = cli(&base)
+        .args(["--format", "table"])
+        .args(["rules", "remove", "rule0123456789abcdef"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let shown = String::from_utf8(output).unwrap();
+    assert!(shown.contains(skipped), "{shown}");
+    assert!(shown.contains("Codex needs review"), "{shown}");
 }

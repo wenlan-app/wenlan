@@ -31,7 +31,10 @@ use crate::plan_answer::{
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
 
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting";
+/// `with_skipped` asks for the tools a change leaves alone, `with_changes`
+/// for changes an AI tool proposed; a daemon from before them ignores them.
+const WAITING_PATH: &str =
+    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -85,13 +88,44 @@ pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
             tools.push(name);
         }
     }
+    let mut skipped: Vec<String> = Vec::new();
+    for tool in &plan.skipped_tools {
+        let name = display_client_name(tool, None);
+        if !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    tools.retain(|tool| !skipped.contains(tool));
     if tools.is_empty() {
+        // Only a plan no tool is named for: one that skips every tool is
+        // never asked about (`waiting_rule_plan`).
         tools.push(this_tool.to_string());
     }
-    format!(
+    let ask = format!(
         "Send your {rules} to {} and keep {them} in sync?",
         join_names(&tools)
-    )
+    );
+    match skipped.as_slice() {
+        [] => ask,
+        [one] => format!(
+            "{ask} {one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
+        ),
+        _ => format!(
+            "{ask} {} are not changed by this: they have something to review. {OTHERS_GET_IT}",
+            join_names(&skipped)
+        ),
+    }
+}
+
+/// Said after the skipped tools, as the CLI and the app say it.
+const OTHERS_GET_IT: &str = "Your other tools get the change.";
+
+/// A plan whose every tool is skipped reaches no one, and Apply refuses it.
+fn reaches_a_tool(plan: &AiToolWaitingPlan) -> bool {
+    plan.tools
+        .iter()
+        .any(|tool| !plan.skipped_tools.contains(tool))
+        || plan.skipped_tools.is_empty()
 }
 
 fn join_names(names: &[String]) -> String {
@@ -121,6 +155,23 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
             ShownRuleLine::Removed(text) => format!("  remove: {text}"),
             ShownRuleLine::Added(text) => format!("  add: {text}"),
         }));
+    }
+    let mut skipped: Vec<String> = Vec::new();
+    for tool in &plan.skipped_tools {
+        let name = display_client_name(tool, None);
+        if !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    match skipped.as_slice() {
+        [] => {}
+        [one] => lines.push(format!(
+            "{one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
+        )),
+        _ => lines.push(format!(
+            "{} are not changed by this: they have something to review. {OTHERS_GET_IT}",
+            join_names(&skipped)
+        )),
     }
     lines.join("\n")
 }
@@ -169,6 +220,7 @@ impl WenlanMcpServer {
             .await?
             .into_iter()
             .filter(|plan| plan.kind == AiToolPlanKind::SyncOffer)
+            .filter(reaches_a_tool)
             .max_by_key(|plan| plan.expires_at))
     }
 

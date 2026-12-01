@@ -821,16 +821,9 @@ impl Setup {
         )
     }
 
-    /// Take shared copies out, and restore safe entries in files that hold a
-    /// key, one entry at a time and without a whole-file copy. Returns the
-    /// paths handled here so the journaled restore leaves them alone, and a
-    /// line for each copy kept because it changed since sharing.
-    pub(super) fn restore_key_files(
-        &self,
-        root: &FileRoot,
-        manifest: &mut Manifest,
-        result: &mut RulesSyncReport,
-    ) -> Result<(BTreeSet<PathBuf>, Vec<String>)> {
+    /// The files that hold a key, which restore puts back one entry at a
+    /// time instead of through the journaled restore.
+    fn key_file_locations(&self, root: &FileRoot, manifest: &Manifest) -> Result<Vec<Location>> {
         let mut paths: BTreeSet<PathBuf> = manifest
             .keys
             .shares
@@ -863,67 +856,78 @@ impl Setup {
                 paths.insert(path.clone());
             }
         }
+        Ok(paths
+            .into_iter()
+            .filter_map(|path| {
+                catalog
+                    .locations
+                    .iter()
+                    .find(|location| location.path == path)
+                    .cloned()
+            })
+            .collect())
+    }
+
+    /// The key files restore would handle, with what would stop it and the
+    /// copies it would keep, without writing anything.
+    pub(super) fn plan_key_files(
+        &self,
+        root: &FileRoot,
+        manifest: &Manifest,
+        result: &mut RulesSyncReport,
+    ) -> Result<(BTreeSet<PathBuf>, Vec<String>)> {
         let mut handled = BTreeSet::new();
         let mut kept = Vec::new();
-        for path in paths {
-            let Some(location) = catalog
-                .locations
-                .iter()
-                .find(|location| location.path == path)
-                .cloned()
-            else {
-                continue;
-            };
-            handled.insert(path.clone());
+        for location in self.key_file_locations(root, manifest)? {
+            let shares = shares_into(manifest, &location.path);
+            self.key_file_text(root, manifest, &location, &shares, result, &mut kept)?;
+            handled.insert(location.path);
+        }
+        Ok((handled, kept))
+    }
+
+    /// Take shared copies out, and restore safe entries in files that hold a
+    /// key, one entry at a time and without a whole-file copy. Returns the
+    /// paths handled here so the journaled restore leaves them alone, and a
+    /// line for each copy kept because it changed since sharing.
+    pub(super) fn restore_key_files(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+        result: &mut RulesSyncReport,
+    ) -> Result<(BTreeSet<PathBuf>, Vec<String>)> {
+        let mut handled = BTreeSet::new();
+        let mut kept = Vec::new();
+        for location in self.key_file_locations(root, manifest)? {
+            handled.insert(location.path.clone());
             self.restore_key_file(root, manifest, &location, result, &mut kept)?;
             self.save(manifest)?;
         }
         Ok((handled, kept))
     }
 
-    fn restore_key_file(
+    /// The text restore gives a key file, or why it cannot. Writes nothing.
+    fn key_file_text(
         &self,
         root: &FileRoot,
-        manifest: &mut Manifest,
+        manifest: &Manifest,
         location: &Location,
+        shares: &[KeyShare],
         result: &mut RulesSyncReport,
         kept: &mut Vec<String>,
-    ) -> Result<()> {
-        let path = location.path.clone();
+    ) -> Result<KeyFileText> {
+        let path = &location.path;
         let display = location.display();
-        let mut shares: Vec<_> = manifest
-            .keys
-            .shares
-            .iter()
-            .filter(|share| share.destination == path)
-            .cloned()
-            .collect();
-        let mut assigned_temp = false;
-        for share in &mut shares {
-            if share.temp.as_os_str().is_empty() {
-                share.temp = key_share_temp(share)?;
-                if let Some(recorded) = manifest.keys.shares.iter_mut().find(|recorded| {
-                    recorded.destination == share.destination && recorded.key == share.key
-                }) {
-                    recorded.temp.clone_from(&share.temp);
-                    assigned_temp = true;
-                }
-            }
-        }
-        if assigned_temp {
-            self.save(manifest)?;
-        }
-        let changes = restore_changes(manifest, &path);
+        let changes = restore_changes(manifest, path);
         if shares.is_empty() && changes.is_empty() {
-            forget_restore(manifest, &path);
-            return Ok(());
+            return Ok(KeyFileText::Nothing);
         }
-        if root.restore_leaf_alias(&path, |_| false)?.is_some() {
+        if root.restore_leaf_alias(path, |_| false)?.is_some() {
             result.block(
                 Code::RestoreBlocked,
                 format!("{display} could not be restored. The settings path changed spelling."),
             );
-            return Ok(());
+            return Ok(KeyFileText::Blocked);
         }
         let live = match read(&self.home, root, location) {
             Ok(live) => live,
@@ -932,17 +936,12 @@ impl Setup {
                     Code::RestoreBlocked,
                     format!("{display} could not be restored. {reason}."),
                 );
-                return Ok(());
+                return Ok(KeyFileText::Blocked);
             }
         };
         let Some(bytes) = snapshot_bytes(&live.snapshot) else {
             // The person removed the file; nothing of Wenlan's is left in it.
-            manifest
-                .keys
-                .shares
-                .retain(|share| share.destination != path);
-            forget_restore(manifest, &path);
-            return Ok(());
+            return Ok(KeyFileText::Removed);
         };
         let mut next = bytes.to_vec();
         let kept_before = kept.len();
@@ -989,6 +988,60 @@ impl Setup {
         if !safe_restored {
             next = keys_only;
         }
+        Ok(KeyFileText::Write {
+            live,
+            next,
+            safe_restored,
+        })
+    }
+
+    fn restore_key_file(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+        location: &Location,
+        result: &mut RulesSyncReport,
+        kept: &mut Vec<String>,
+    ) -> Result<()> {
+        let path = location.path.clone();
+        let display = location.display();
+        let mut shares = shares_into(manifest, &path);
+        let mut assigned_temp = false;
+        for share in &mut shares {
+            if share.temp.as_os_str().is_empty() {
+                share.temp = key_share_temp(share)?;
+                if let Some(recorded) = manifest.keys.shares.iter_mut().find(|recorded| {
+                    recorded.destination == share.destination && recorded.key == share.key
+                }) {
+                    recorded.temp.clone_from(&share.temp);
+                    assigned_temp = true;
+                }
+            }
+        }
+        if assigned_temp {
+            self.save(manifest)?;
+        }
+        let (live, next, safe_restored) =
+            match self.key_file_text(root, manifest, location, &shares, result, kept)? {
+                KeyFileText::Nothing => {
+                    forget_restore(manifest, &path);
+                    return Ok(());
+                }
+                KeyFileText::Blocked => return Ok(()),
+                KeyFileText::Removed => {
+                    manifest
+                        .keys
+                        .shares
+                        .retain(|share| share.destination != path);
+                    forget_restore(manifest, &path);
+                    return Ok(());
+                }
+                KeyFileText::Write {
+                    live,
+                    next,
+                    safe_restored,
+                } => (live, next, safe_restored),
+            };
         let original = manifest.backup.get(&path).cloned();
         let desired =
             if safe_restored && original == Some(Snapshot::Absent) && location.is_initial(&next) {
@@ -1034,6 +1087,29 @@ impl Setup {
         }
         Ok(())
     }
+}
+
+/// What restore does with one key file.
+enum KeyFileText {
+    Nothing,
+    Blocked,
+    Removed,
+    Write {
+        live: LiveFile,
+        next: Vec<u8>,
+        safe_restored: bool,
+    },
+}
+
+/// The shared copies Wenlan put into the file at `path`.
+fn shares_into(manifest: &Manifest, path: &Path) -> Vec<KeyShare> {
+    manifest
+        .keys
+        .shares
+        .iter()
+        .filter(|share| share.destination == path)
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

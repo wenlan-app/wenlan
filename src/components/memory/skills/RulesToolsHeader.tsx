@@ -146,7 +146,7 @@ type ShownTool = { readonly tool: ToolRulesDelivery; readonly standing: ToolStan
  *  Spaces and when. A click or a tap pins the card open until the next click
  *  or a press elsewhere; Escape closes it however it opened. The pointer can
  *  move into the card, and the card stays inside the window. */
-function ToolChip({ shown, review, onReview, onSkills = false }: { readonly shown: ShownTool; readonly review: boolean; readonly onReview?: () => void; readonly onSkills?: boolean }) {
+function ToolChip({ shown, review, onReview, onSkills = false }: { readonly shown: ShownTool; readonly review: boolean; readonly onReview?: (toolId: string) => void; readonly onSkills?: boolean }) {
   const { t, i18n } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -215,7 +215,7 @@ function ToolChip({ shown, review, onReview, onSkills = false }: { readonly show
         data-pinned={pinned ? "true" : undefined}
         onFocus={() => { setFocused(true); setDismissed(false); }}
         onBlur={() => { setFocused(false); setDismissed(false); }}
-        onClick={() => { if (review && onReview) { setDismissed(true); onReview(); } else { setDismissed(false); setPinned((value) => !value); } }}
+        onClick={() => { if (review && onReview) { setDismissed(true); onReview(tool.id); } else { setDismissed(false); setPinned((value) => !value); } }}
       >
         <ToolMark id={tool.id} badge={badge} />
         <span className="rules-tools-name">{name}</span>
@@ -246,7 +246,8 @@ export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, r
   readonly setupOnly?: boolean;
   readonly reviewCount?: number | null;
   readonly skillUpdates?: number;
-  readonly onReview?: () => void;
+  /** Opens the waiting changes at this tool's first card. */
+  readonly onReview?: (toolId: string) => void;
 }) {
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();

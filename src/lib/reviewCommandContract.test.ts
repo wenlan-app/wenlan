@@ -57,6 +57,8 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_status",
   "rules_setup_adopt_preview",
   "rules_setup_adopt",
+  "rules_setup_use_shared_again_preview",
+  "rules_setup_use_shared_again",
   "rules_setup_sync",
   "rules_setup_restore",
   "rules_setup_skill_updates",

@@ -23,6 +23,8 @@ use crate::rulesync_personal_files::{
 };
 use crate::skill_locations::AGENT_SKILLS_DIR;
 
+#[path = "rulesync_pointed_files.rs"]
+mod pointed_files;
 #[path = "rulesync_skill_origin.rs"]
 mod skill_origin;
 pub(crate) use skill_origin::checkout_update;
@@ -135,6 +137,10 @@ pub struct Adoption {
     pub skipped: BTreeMap<PathBuf, AdoptionSkip>,
     /// Rule sources that stay in place outside delivery.
     pub skipped_rules: BTreeMap<PathBuf, AdoptionSkip>,
+    /// Pointed files not brought in; the line pointing to each stays as written.
+    pub skipped_pointers: BTreeMap<PathBuf, AdoptionSkip>,
+    /// Pointed files brought in as read-when-needed items, by item name.
+    pub read_when_needed: BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
     pub credentials: CredentialLocations,
     pub skipped_tools: Vec<String>,
     #[serde(skip)]
@@ -331,11 +337,39 @@ fn shared_rule_lines(text: &str) -> (String, Vec<usize>) {
     (safe, credentials)
 }
 
+/// Discovery for a tool that kept its own version of its rule file and
+/// takes the shared rules again: its own lines are found with
+/// [`without_shared_kept`].
+pub(super) fn discover_kept_with_shared(
+    home: &Path,
+    targets: &[AdoptionTarget],
+    shared: &str,
+    imported_rule_paths: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    discover_using(
+        home,
+        targets,
+        Some((shared, imported_rule_paths)),
+        cfg!(windows),
+        without_shared_kept,
+    )
+}
+
 fn discover_with_platform(
     home: &Path,
     targets: &[AdoptionTarget],
     saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
     is_windows: bool,
+) -> Result<Adoption> {
+    discover_using(home, targets, saved_rules, is_windows, without_shared)
+}
+
+fn discover_using(
+    home: &Path,
+    targets: &[AdoptionTarget],
+    saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
+    is_windows: bool,
+    own_lines: fn(&str, &str) -> String,
 ) -> Result<Adoption> {
     for target in targets {
         for path in [&target.rules_path, &target.skills_path]
@@ -361,6 +395,8 @@ fn discover_with_platform(
         skipped_rules,
         claude_imported_rules,
         imported_rule_paths,
+        read_when_needed,
+        skipped_pointers,
     ) = discover_rules(
         &home,
         targets,
@@ -368,6 +404,7 @@ fn discover_with_platform(
         &mut sources,
         is_windows,
         &mut credentials.rules,
+        own_lines,
     )?;
     let mut skills = SkillDiscovery::new(
         &home,
@@ -417,6 +454,8 @@ fn discover_with_platform(
         settings: Default::default(),
         skipped,
         skipped_rules,
+        read_when_needed,
+        skipped_pointers,
         credentials,
         skipped_tools: Vec::new(),
         skipped_tool_codes: Default::default(),
@@ -1161,7 +1200,12 @@ type RuleDiscovery = (
     BTreeMap<PathBuf, AdoptionSkip>,
     Option<BTreeSet<String>>,
     BTreeSet<PathBuf>,
+    BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
+    BTreeMap<PathBuf, AdoptionSkip>,
 );
+
+/// A tool's rule file, its text, and the text of each file it imported.
+type RuleText = (PathBuf, Option<String>, BTreeMap<PathBuf, String>);
 
 struct RuleInput<'a> {
     tool: &'a str,
@@ -1171,6 +1215,7 @@ struct RuleInput<'a> {
     sources: BTreeMap<PathBuf, String>,
     generated: bool,
     skip: Option<AdoptionSkip>,
+    imported: BTreeMap<PathBuf, String>,
 }
 
 fn discover_rules(
@@ -1180,6 +1225,7 @@ fn discover_rules(
     sources: &mut BTreeSet<PathBuf>,
     is_windows: bool,
     credentials: &mut BTreeMap<PathBuf, RuleCredentialLocation>,
+    own_lines: fn(&str, &str) -> String,
 ) -> Result<RuleDiscovery> {
     let mut inputs = Vec::new();
     let mut referenced = BTreeSet::new();
@@ -1196,6 +1242,7 @@ fn discover_rules(
             sources: BTreeMap::new(),
             generated: false,
             skip: None,
+            imported: BTreeMap::new(),
         };
         if saved_rules.is_some_and(|(_, imported_paths)| imported_paths.contains(path)) {
             input.skip = Some(referenced_rule_skip());
@@ -1267,11 +1314,16 @@ fn discover_rules(
                 credentials,
                 stack: BTreeSet::new(),
                 remaining: MAX_CLAUDE_IMPORTS,
+                loaded: BTreeMap::new(),
             };
-            input.body = if saved_shared.is_none() && claude {
-                imports.expand(&file.node.path, &file.text, &mut input.sources, false)?
-            } else {
-                file.text.clone()
+            input.body = match saved_rules {
+                None if claude => {
+                    imports.expand(&file.node.path, &file.text, &mut input.sources, false)?
+                }
+                Some((saved, imported)) if claude => {
+                    without_saved_imports(home, &file.node.path, &file.text, saved, imported)?
+                }
+                _ => file.text.clone(),
             };
             if let Some((_, Some(source))) = header {
                 if saved_shared.is_none() {
@@ -1305,6 +1357,7 @@ fn discover_rules(
             if linked {
                 imports.referenced.insert(file.node.path.clone());
             }
+            input.imported = std::mem::take(&mut imports.loaded);
         }
         input.file = Some(file);
         inputs.push(input);
@@ -1315,14 +1368,24 @@ fn discover_rules(
             candidates.insert(path, text);
         }
     }
-    let shared = saved_shared.map_or_else(
-        || {
-            if candidates.len() == 1 {
-                candidates.into_values().next().unwrap().clone()
-            } else {
-                String::new()
-            }
-        },
+    let chosen = shared_candidate(&candidates, &inputs);
+    let shared_source = chosen.as_ref().map(|(path, _)| path.clone());
+    // Each tool's rule file, its text and what it imported, for pointers.
+    let rule_texts: BTreeMap<String, RuleText> = inputs
+        .iter()
+        .map(|input| {
+            (
+                input.tool.to_owned(),
+                (
+                    input.path.to_owned(),
+                    input.file.as_ref().map(|file| file.text.clone()),
+                    input.imported.clone(),
+                ),
+            )
+        })
+        .collect();
+    let mut shared = saved_shared.map_or_else(
+        || chosen.map(|(_, text)| text).unwrap_or_default(),
         str::to_owned,
     );
     let mut overlays = BTreeMap::new();
@@ -1349,7 +1412,7 @@ fn discover_rules(
             // The imported text is part of the saved shared or tool layer.
             claude_imported_rules = Some(BTreeSet::new());
         }
-        let overlay = without_shared(&shared, &input.body);
+        let overlay = own_lines(&shared, &input.body);
         overlays
             .entry(input.tool.to_owned())
             .and_modify(|existing: &mut String| *existing = merge_variants(existing, &overlay))
@@ -1379,6 +1442,63 @@ fn discover_rules(
             });
         previous.insert((input.tool, input.path), before);
     }
+    let mut read_when_needed = BTreeMap::new();
+    let mut skipped_pointers = BTreeMap::new();
+    if saved_shared.is_none() {
+        // A first import brings pointed files in; adding a tool later keeps
+        // its lines as written.
+        let tool_files = rule_texts.values().map(|(path, _, _)| path);
+        let folders = tool_files
+            .clone()
+            .chain(shared_source.as_ref())
+            .filter_map(|path| path.parent().map(Path::to_path_buf));
+        let rule_files = tool_files
+            .chain(&referenced)
+            .chain(shared_source.as_ref())
+            .cloned();
+        let skill_folders = targets
+            .iter()
+            .filter_map(|target| target.skills_path.clone())
+            .chain([PathBuf::from(AGENT_SKILLS_DIR)]);
+        let mut pointed =
+            pointed_files::PointedFiles::new(home, folders, rule_files, skill_folders);
+        let all_imported: Vec<(&Path, &str)> = rule_texts
+            .values()
+            .flat_map(|(_, _, imported)| imported.iter())
+            .map(|(path, text)| (path.as_path(), text.as_str()))
+            .collect();
+        if let Some(source) = &shared_source {
+            let own = rule_texts
+                .values()
+                .find_map(|(path, text, imported)| {
+                    imported
+                        .get(source)
+                        .or(text.as_ref().filter(|_| path == source))
+                })
+                .map_or(shared.as_str(), String::as_str)
+                .to_owned();
+            let origin = pointed_files::Origin {
+                own: Some((source.as_path(), own.as_str())),
+                imported: all_imported.clone(),
+            };
+            shared = pointed.follow(&origin, &shared, None);
+        }
+        for (tool, overlay) in &mut overlays {
+            let Some((path, text, imported)) = rule_texts.get(tool) else {
+                continue;
+            };
+            let origin = pointed_files::Origin {
+                own: text.as_deref().map(|text| (path.as_path(), text)),
+                imported: imported
+                    .iter()
+                    .map(|(path, text)| (path.as_path(), text.as_str()))
+                    .collect(),
+            };
+            *overlay = pointed.follow(&origin, overlay, Some(tool));
+        }
+        skipped_pointers = std::mem::take(&mut pointed.skipped);
+        read_when_needed = pointed.items;
+    }
     for path in credentials.keys() {
         skipped_rules
             .entry(path.clone())
@@ -1404,7 +1524,55 @@ fn discover_rules(
         skipped_rules,
         claude_imported_rules,
         referenced,
+        read_when_needed,
+        skipped_pointers,
     ))
+}
+
+/// The shared rules among the files tools load: the only one, or, when a
+/// tool loads several (an `@` file of the person's own next to the shared
+/// rules), the only one that two or more tools load, or that another tool's
+/// rule file also holds as written, line for line. Any other case names no
+/// shared rules, and each tool keeps its whole file.
+fn shared_candidate(
+    candidates: &BTreeMap<&PathBuf, &String>,
+    inputs: &[RuleInput],
+) -> Option<(PathBuf, String)> {
+    let found = |(path, text): (&&PathBuf, &&String)| ((*path).clone(), (*text).clone());
+    if candidates.len() == 1 {
+        return candidates.iter().next().map(found);
+    }
+    let mut shared = candidates.iter().filter(|(path, text)| {
+        let loaded = inputs
+            .iter()
+            .filter(|input| input.sources.contains_key(**path))
+            .count();
+        loaded >= 2
+            || inputs
+                .iter()
+                .any(|input| !input.sources.contains_key(**path) && holds_lines(&input.body, text))
+    });
+    match (shared.next(), shared.next()) {
+        (Some(only), None) => Some(found(only)),
+        _ => None,
+    }
+}
+
+/// `body` holds `text` as whole lines: starting a line and ending one.
+fn holds_lines(body: &str, text: &str) -> bool {
+    let body = body.replace("\r\n", "\n");
+    let text = text.replace("\r\n", "\n");
+    let text = text.trim_end_matches('\n');
+    !text.trim().is_empty()
+        && std::iter::once(0)
+            .chain(body.match_indices('\n').map(|(at, _)| at + 1))
+            .any(|at| {
+                body[at..].starts_with(text)
+                    && body[at + text.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| c == '\n')
+            })
 }
 
 fn referenced_rule_skip() -> AdoptionSkip {
@@ -1458,6 +1626,8 @@ struct RuleImports<'a> {
     credentials: &'a mut BTreeMap<PathBuf, RuleCredentialLocation>,
     stack: BTreeSet<PathBuf>,
     remaining: usize,
+    /// Each file this input imported, as read, for pointer origins.
+    loaded: BTreeMap<PathBuf, String>,
 }
 
 impl RuleImports<'_> {
@@ -1473,6 +1643,7 @@ impl RuleImports<'_> {
         };
         self.referenced.insert(file.node.path.clone());
         let (safe, lines) = shared_rule_lines(&file.text);
+        self.loaded.insert(file.node.path.clone(), safe.clone());
         if !lines.is_empty() {
             self.credentials.insert(
                 file.node.path.clone(),
@@ -1600,6 +1771,113 @@ fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
         .collect()
 }
 
+/// On a setup adopted earlier, an `@` line that loads a file the first
+/// adoption read the shared rules from stands for those rules, as it did
+/// then. So does one that loads a file holding only saved shared rules, at
+/// least half of them: a setup adopted before 0.22.8 recorded no such file.
+/// Drop it, so the shared rules are written once and not also loaded again
+/// through the import. Other `@` lines stay as the tool's own lines.
+fn without_saved_imports(
+    home: &Home,
+    path: &Path,
+    text: &str,
+    shared: &str,
+    imported: &BTreeSet<PathBuf>,
+) -> Result<String> {
+    let mut body = text.to_owned();
+    for (range, import) in claude_imports(text).into_iter().rev() {
+        let file = import_path(path, import);
+        let Ok(relative) = home.relative_target(&file) else {
+            continue;
+        };
+        let resolved = home
+            .resolve_checked(relative, ensure_rule_source)
+            .ok()
+            .flatten()
+            .map(|node| node.path);
+        let recorded =
+            imported.contains(relative) || resolved.is_some_and(|path| imported.contains(&path));
+        let holds_shared = || {
+            load_text(home, &file, &mut BTreeSet::new(), false)
+                .ok()
+                .flatten()
+                .is_some_and(|loaded| holds_most_shared_lines(&loaded.text, shared))
+        };
+        if recorded || holds_shared() {
+            let rest = &text[range.end..];
+            let ending = if rest.starts_with("\r\n") {
+                2
+            } else {
+                usize::from(rest.starts_with('\n'))
+            };
+            body.replace_range(range.start..range.end + ending, "");
+        }
+    }
+    Ok(body)
+}
+
+/// Whether a file is the shared rules: every rule line in it is a shared
+/// rule, and it holds at least half of them. A file with any line of its own
+/// is the person's: dropping the line that loads it would stop those lines
+/// reaching the tool, so it stays. Headings, code fence lines and horizontal
+/// rules say nothing about which file it is, so they don't count.
+fn holds_most_shared_lines(text: &str, shared: &str) -> bool {
+    let lines = |text: &str| -> BTreeSet<String> {
+        let all = text.lines().map(str::trim).collect::<Vec<_>>();
+        let mut in_fence = false;
+        let mut kept = BTreeSet::new();
+        for (line, heading) in all.iter().zip(markdown_headings(&all)) {
+            if is_fence(line) {
+                in_fence = !in_fence;
+                continue;
+            }
+            if !line.is_empty() && !heading && (in_fence || !is_horizontal_rule(line)) {
+                kept.insert((*line).to_owned());
+            }
+        }
+        kept
+    };
+    let shared = lines(shared);
+    let held = lines(text);
+    let common = shared.intersection(&held).count();
+    !shared.is_empty() && common == held.len() && common * 2 >= shared.len()
+}
+
+fn is_fence(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("```") || line.starts_with("~~~")
+}
+
+/// Which of `lines` are Markdown headings: a `#` line is one only outside a
+/// code block, and only when a space or the line's end follows the `#`s.
+fn markdown_headings(lines: &[&str]) -> Vec<bool> {
+    let mut in_fence = false;
+    lines
+        .iter()
+        .map(|line| {
+            let line = line.trim();
+            if is_fence(line) {
+                in_fence = !in_fence;
+                return false;
+            }
+            let after_hashes = line.trim_start_matches('#');
+            !in_fence
+                && after_hashes.len() < line.len()
+                && (after_hashes.is_empty() || after_hashes.starts_with(' '))
+        })
+        .collect()
+}
+
+/// A Markdown horizontal rule: three or more of one of `-`, `*` or `_`,
+/// with spaces allowed between them.
+fn is_horizontal_rule(line: &str) -> bool {
+    let marks: String = line.chars().filter(|ch| *ch != ' ').collect();
+    marks.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|mark| marks.chars().all(|ch| ch == *mark))
+}
+
 fn looks_like_import_path(import: &str) -> bool {
     import.contains(['/', '\\']) || Path::new(import).extension().is_some()
 }
@@ -1690,6 +1968,179 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
         .enumerate()
         .filter_map(|(at, line)| (!duplicates.contains(&at)).then_some(line))
         .collect()
+}
+
+/// A line as [`without_shared_kept`] compares it: the spacing inside it does
+/// not count, its indent does.
+fn kept_key(line: &str) -> String {
+    let line = line_key(line).trim_end();
+    let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let indent = &line[..line.len() - line.trim_start().len()];
+    format!("{indent}{words}")
+}
+
+/// A kept file's own lines, for a tool that takes the shared rules again.
+/// A line that differs from a shared line only in the spacing inside it is
+/// that shared line. Blank lines next to the shared text go with it, and two
+/// own lines the shared text separated keep one blank line between them.
+pub fn without_shared_kept(shared: &str, tool: &str) -> String {
+    let key = kept_key;
+    let shared = shared
+        .split_inclusive('\n')
+        .map(key)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if shared.is_empty() {
+        return tool.to_owned();
+    }
+    let raw = tool.split_inclusive('\n').collect::<Vec<_>>();
+    let nonblank = raw
+        .iter()
+        .enumerate()
+        .map(|(at, line)| (at, key(line)))
+        .filter(|(_, line)| !line.is_empty())
+        .collect::<Vec<_>>();
+    let shared = shared.iter().map(String::as_str).collect::<Vec<_>>();
+    let tool_keys = nonblank
+        .iter()
+        .map(|(_, line)| line.as_str())
+        .collect::<Vec<_>>();
+    // The shared text copied as one block is that block, wherever its lines
+    // also appear elsewhere; otherwise its lines are aligned in order.
+    let duplicates = match tool_keys
+        .windows(shared.len())
+        .position(|block| block == shared.as_slice())
+    {
+        Some(at) => (at..at + shared.len())
+            .map(|line| nonblank[line].0)
+            .collect::<BTreeSet<_>>(),
+        None => crate::authorship::lcs_pairs(&shared, &tool_keys)
+            .into_iter()
+            .map(|(_, tool_line)| nonblank[tool_line].0)
+            .collect(),
+    };
+    // Each gap of blank and shared lines around the tool's own lines.
+    let mut own = String::new();
+    let mut gap: Vec<&str> = Vec::new();
+    let mut shared_in_gap = false;
+    let mut after_own = false;
+    for (at, line) in raw.iter().enumerate() {
+        if duplicates.contains(&at) {
+            shared_in_gap = true;
+        } else if line.trim().is_empty() {
+            gap.push(line);
+        } else {
+            if !shared_in_gap {
+                own.extend(gap.drain(..));
+            } else if after_own {
+                own.extend(gap.first().copied());
+            }
+            gap.clear();
+            shared_in_gap = false;
+            after_own = true;
+            own.push_str(line);
+        }
+    }
+    if !shared_in_gap {
+        own.extend(gap);
+    }
+    own
+}
+
+/// A kept file's own lines (found with [`without_shared_kept`]) without the
+/// part Wenlan writes after them (`generated`), which a kept file still holds
+/// from before it was kept. That part goes only where it is anchored: copied
+/// as one block, or from the first of its headings onward. Lines before that
+/// heading are the person's, even one that reads like a generated line. The
+/// older heading over page rules is Wenlan's too (UX-SKILL-31): it anchors
+/// the part as "My rules" does. A heading anchors only over a line Wenlan
+/// writes; one with only the person's lines under it stays theirs.
+pub fn kept_own_lines(generated: &str, own: &str) -> String {
+    let keys = |text: &str| {
+        text.split_inclusive('\n')
+            .map(kept_key)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let generated_keys = keys(generated);
+    if generated_keys.is_empty() {
+        return own.to_owned();
+    }
+    if keys(own)
+        .windows(generated_keys.len())
+        .any(|block| block == generated_keys.as_slice())
+    {
+        return without_shared_kept(generated, own);
+    }
+    let older = generated_keys
+        .iter()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .filter_map(|line| {
+            let level = line.trim_end_matches(|c: char| c != '#');
+            (line[level.len()..].trim() == crate::skill_grow::TOOL_RULES_HEADING)
+                .then(|| format!("{level} {}", crate::skill_grow::HOW_I_WORK_HEADING))
+        })
+        .collect::<BTreeSet<_>>();
+    let headings = generated_keys
+        .iter()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .chain(&older)
+        .collect::<BTreeSet<_>>();
+    let lines = own.split_inclusive('\n').collect::<Vec<_>>();
+    // A `#` line inside a code block is a line, not a heading.
+    let heading_at = markdown_headings(&lines);
+    // A heading anchors the part only over a line Wenlan writes; one with
+    // only the person's lines under it is theirs.
+    let written = generated_keys
+        .iter()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<BTreeSet<_>>();
+    let anchors = (0..lines.len())
+        .filter(|at| heading_at[*at] && headings.contains(&kept_key(lines[*at])))
+        .filter(|at| {
+            (at + 1..lines.len())
+                .take_while(|line| !heading_at[*line])
+                .any(|line| written.contains(&kept_key(lines[line])))
+        })
+        .collect::<BTreeSet<_>>();
+    let Some(&at) = anchors.first() else {
+        return own.to_owned();
+    };
+    let blank = |line: &&str| line.trim().is_empty();
+    let before = &lines[..lines[..at]
+        .iter()
+        .rposition(|line| !blank(line))
+        .map_or(0, |last| last + 1)];
+    // Only each anchored section, up to the next heading, holds Wenlan's
+    // part; every other section stays as the person wrote it.
+    let mut after = String::new();
+    let mut index = at;
+    while index < lines.len() {
+        let end = (index + 1..lines.len())
+            .find(|line| heading_at[*line])
+            .unwrap_or(lines.len());
+        let section = &lines[index..end];
+        if anchors.contains(&index) {
+            let skip = usize::from(older.contains(&kept_key(section[0])));
+            let kept = without_shared_kept(generated, &section[skip..].concat());
+            after.extend(
+                kept.split_inclusive('\n')
+                    .skip_while(|line| line.trim().is_empty()),
+            );
+        } else {
+            after.push_str(&section.concat());
+        }
+        index = end;
+    }
+    let after = after
+        .split_inclusive('\n')
+        .skip_while(|line| line.trim().is_empty())
+        .collect::<String>();
+    match (before.is_empty(), after.is_empty()) {
+        (true, _) => after,
+        (false, true) => before.concat(),
+        (false, false) => before.concat() + "\n" + &after,
+    }
 }
 
 /// The adapter and its tool copy can each have unique edits. Align their
@@ -2172,6 +2623,55 @@ impl SkillTree {
 
 #[cfg(test)]
 mod tests {
+    /// A file with a line of its own is the person's, however many shared
+    /// rules it also holds: its `@` line stays, so the tool keeps reading it.
+    #[test]
+    fn a_file_with_a_line_of_its_own_is_not_the_shared_rules() {
+        let shared = "# Shared\n\n- Use pnpm.\n- Never force-push.\n";
+        assert!(!super::holds_most_shared_lines(
+            &format!("{shared}- One more.\n"),
+            shared
+        ));
+        let mut notes = String::from("# Notes\n\n- Use pnpm.\n");
+        for at in 0..200 {
+            notes.push_str(&format!("- Note {at}.\n"));
+        }
+        assert!(!super::holds_most_shared_lines(&notes, shared));
+    }
+
+    /// A file whose rule lines are all shared rules, at least half of them,
+    /// is the shared rules. Headings, fences and horizontal rules don't count.
+    #[test]
+    fn a_file_of_only_shared_rules_is_the_shared_rules() {
+        let shared = "# Shared\n\n- Use pnpm.\n- Never force-push.\n- Small pull requests.\n";
+        assert!(super::holds_most_shared_lines(shared, shared));
+        assert!(super::holds_most_shared_lines(
+            "# My rules\n\n---\n```\n- Use pnpm.\n```\n- Never force-push.\n",
+            shared
+        ));
+        assert!(!super::holds_most_shared_lines("- Use pnpm.\n", shared));
+        assert!(!super::holds_most_shared_lines(
+            "# Only a heading\n",
+            shared
+        ));
+        assert!(!super::holds_most_shared_lines(shared, ""));
+        assert!(!super::holds_most_shared_lines("", "# Only a heading\n"));
+    }
+
+    #[test]
+    fn a_hash_line_that_is_not_a_heading_is_a_line_of_its_own() {
+        let shared = "- Use pnpm.\n- Never force-push.\n";
+        for own in [
+            "#1 rule: never deploy on Friday\n",
+            "```\n# never deploy on Friday\n```\n",
+        ] {
+            assert!(
+                !super::holds_most_shared_lines(&format!("{shared}{own}"), shared),
+                "{own:?}"
+            );
+        }
+    }
+
     use super::*;
     use std::fs;
 
@@ -2687,6 +3187,191 @@ mod tests {
         .unwrap();
         assert_eq!(adoption.shared, shared);
         assert!(!adoption.sources.contains(Path::new("source.md")));
+    }
+
+    #[test]
+    fn kept_own_lines_drop_a_spacing_edit_and_the_shared_layout() {
+        let shared = "# Shared\n\nOne rule.\nSecond rule.\n";
+        let tool = "# Shared\n\nOne  rule.\n\n\nClaude only.\n";
+        assert_eq!(without_shared_kept(shared, tool), "Claude only.\n");
+        // The strict form used everywhere else is unchanged.
+        assert_eq!(
+            without_shared(shared, tool),
+            "\nOne  rule.\n\n\nClaude only.\n"
+        );
+    }
+
+    #[test]
+    fn kept_own_lines_keep_a_nested_line_with_its_indent() {
+        let shared = "- Run tests\n";
+        let tool = "## Mine\n  - Run tests\n- Run tests\n";
+        assert_eq!(
+            without_shared_kept(shared, tool),
+            "## Mine\n  - Run tests\n"
+        );
+    }
+
+    #[test]
+    fn kept_own_lines_take_the_older_how_i_work_heading_as_wenlans() {
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        let own = "Claude only.\n\n## How I work\n\n- Page rule.\n- Mine under it.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "Claude only.\n\n- Mine under it.\n"
+        );
+        // The older heading at another level is the person's own.
+        let own = "Claude only.\n\n# How I work\n\n- Mine.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
+    }
+
+    #[test]
+    fn kept_own_lines_keep_a_heading_with_only_the_persons_lines_under_it() {
+        let generated = "\n## My rules\n\n- Page rule.\n\n## Read when needed\n\n- Notes: @x.md\n";
+        for own in [
+            "Claude only.\n\n## How I work\n\n- I pair on Fridays.\n",
+            "Claude only.\n\n## My rules\n\n- I pair on Fridays.\n",
+            "Claude only.\n\n## Read when needed\n\n- My notes.\n",
+        ] {
+            assert_eq!(kept_own_lines(generated, own), own);
+        }
+        // Their own section stays even after Wenlan's part.
+        assert_eq!(
+            kept_own_lines(
+                generated,
+                "Mine.\n\n## My rules\n\n- Page rule.\n\n## How I work\n\n- I pair.\n"
+            ),
+            "Mine.\n\n## How I work\n\n- I pair.\n"
+        );
+    }
+
+    #[test]
+    fn shared_rules_are_held_only_as_whole_lines() {
+        assert!(holds_lines("Mine.\nUse tabs.\nMore.\n", "Use tabs.\n"));
+        assert!(holds_lines("Use tabs.\r\n", "Use tabs.\n"));
+        assert!(!holds_lines("Never use tabs.\n", "use tabs.\n"));
+        assert!(!holds_lines("Use tabs. Always.\n", "Use tabs.\n"));
+        assert!(!holds_lines("Mine.\n", "\n"));
+    }
+
+    #[test]
+    fn kept_own_lines_keep_the_persons_heading_after_a_stale_part() {
+        let generated = "\n## My rules\n\n- A.\n- New.\n\n## Read when needed\n\n- Notes: @x.md\n";
+        let own = "Mine.\n\n## My rules\n\n- A.\n\n## Read when needed\n\n- My notes.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "Mine.\n\n## Read when needed\n\n- My notes.\n"
+        );
+    }
+
+    #[test]
+    fn kept_own_lines_leave_out_the_written_part_only_where_it_is_anchored() {
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        // Copied as one block.
+        let own = "Claude only.\n\n\n## My rules\n\n- Page rule.\n- Claude mine.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "Claude only.\n\n- Claude mine.\n"
+        );
+        // A page rule changed since the file was kept: the part goes from
+        // its heading on. The person's line above it that reads like a page
+        // rule stays, and so does the old page rule, which Wenlan cannot tell
+        // from a line of the person's own.
+        let generated = "\n## My rules\n\n- Page rule.\n- New page rule.\n";
+        let own = "- Page rule.\n\n## My rules\n\n- Old page rule.\n- Page rule.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "- Page rule.\n\n- Old page rule.\n"
+        );
+        // Lines above the heading that read like page rules are the
+        // person's, however many match.
+        let generated = "\n## My rules\n\n- A.\n- B.\n- New.\n";
+        let own = "- A.\n- B.\n\n## My rules\n\n- A.\n- Old.\n";
+        assert_eq!(kept_own_lines(generated, own), "- A.\n- B.\n\n- Old.\n");
+        // With no page rule under it, the heading is the person's.
+        let own = "- A.\n- B.\n\n## My rules\n\n- Old.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
+        let generated = "\n## My rules\n\n- Page rule.\n- New page rule.\n";
+        // None of its headings: nothing is taken out.
+        let own = "- Page rule.\n- Mine.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
+        // The person's own heading stays.
+        let own = "## Mine\n\n- Mine too.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
+        assert_eq!(kept_own_lines("", own), own);
+    }
+
+    #[test]
+    fn kept_own_lines_read_a_hash_line_in_a_code_block_as_a_line() {
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        let own = "Mine.\n\n## My rules\n\n```sh\n# install\n```\n- Page rule.\n";
+        let kept = kept_own_lines(generated, own);
+        assert_eq!(kept.matches("## My rules").count(), 0, "{kept}");
+        assert_eq!(kept.matches("- Page rule.").count(), 0, "{kept}");
+        assert!(kept.contains("```sh\n# install\n```\n"), "{kept}");
+    }
+
+    fn rule_input<'a>(tool: &'a str, body: &str, sources: &[(&str, &str)]) -> RuleInput<'a> {
+        RuleInput {
+            tool,
+            path: Path::new(tool),
+            file: None,
+            body: body.to_owned(),
+            sources: sources
+                .iter()
+                .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
+                .collect(),
+            generated: false,
+            skip: None,
+            imported: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn shared_source_is_none_when_it_is_not_one_file() {
+        let (one, two) = (PathBuf::from("one.md"), PathBuf::from("two.md"));
+        let (first, second) = ("- First.\n".to_owned(), "- Second.\n".to_owned());
+        let candidates = || BTreeMap::from([(&one, &first), (&two, &second)]);
+        // Both qualify: each is loaded by two tools.
+        let both = [
+            rule_input(
+                "a",
+                "",
+                &[("one.md", "- First.\n"), ("two.md", "- Second.\n")],
+            ),
+            rule_input(
+                "b",
+                "",
+                &[("one.md", "- First.\n"), ("two.md", "- Second.\n")],
+            ),
+        ];
+        assert_eq!(shared_candidate(&candidates(), &both), None);
+        // Neither qualifies: each is loaded by one tool and held by no other.
+        let neither = [
+            rule_input("a", "", &[("one.md", "- First.\n")]),
+            rule_input("b", "- Other.\n", &[("two.md", "- Second.\n")]),
+        ];
+        assert_eq!(shared_candidate(&candidates(), &neither), None);
+    }
+
+    #[test]
+    fn kept_own_lines_take_out_the_shared_block_where_it_was_copied_whole() {
+        let shared = "- X\n- Y\n";
+        let tool = "- X\n# Mine\n- Y\n- X\n- Y\n";
+        assert_eq!(without_shared_kept(shared, tool), "- X\n# Mine\n- Y\n");
+        // A spacing edit inside the copied block still matches it.
+        let spaced = "- X\n# Mine\n- Y\n\n-  X\n- Y\n";
+        assert_eq!(without_shared_kept(shared, spaced), "- X\n# Mine\n- Y\n");
+    }
+
+    #[test]
+    fn kept_own_lines_keep_one_blank_line_where_shared_text_was() {
+        let tool = "Own A\n\nShared 1\n\nOwn B\n";
+        assert_eq!(without_shared_kept("Shared 1\n", tool), "Own A\n\nOwn B\n");
+        let crlf = "Own A\r\n\r\nShared  1\r\n\r\n\r\nOwn B\r\n\r\nOwn C\r\n";
+        assert_eq!(
+            without_shared_kept("Shared 1\n", crlf),
+            "Own A\r\n\r\nOwn B\r\n\r\nOwn C\r\n"
+        );
     }
 
     #[test]
