@@ -151,6 +151,15 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
             } else {
                 ""
             };
+            // A tool that needs review first: which tool, and that the
+            // person answers it; the file and reason stay with the person.
+            if let Some(opening) =
+                wenlan_types::personal_rules::refusal::needs_review_first(&reason)
+            {
+                return Some(format!(
+                    "{opening} Only the person can answer it, with `wenlan rules review` or in the Wenlan app.{applied}"
+                ));
+            }
             wenlan_types::personal_rules::refusal::is_fixed(&reason)
                 .then(|| format!("{reason}{applied}"))
         }),
@@ -404,6 +413,30 @@ mod tests {
         matchers::{body_json, header, method, path},
         Mock, MockServer, ResponseTemplate,
     };
+
+    /// A tool that needs review first: the AI tool is told which tool and
+    /// that the person answers it, never the file path or its reason.
+    #[test]
+    fn a_needs_review_refusal_reaches_the_ai_tool_without_the_file() {
+        let refused = WenlanError::Api {
+            status: 409,
+            reason: Some(
+                "Codex needs review first, so this change can't reach it. .codex/AGENTS.md was removed outside Wenlan. Put it back, or keep it removed for this tool. Answer it with `wenlan rules review`."
+                    .to_owned(),
+            ),
+        };
+        assert_eq!(
+            safe_daemon_error(refused, "No plan. No rule change was applied; retry."),
+            "Codex needs review first, so this change can't reach it. Only the person can answer it, with `wenlan rules review` or in the Wenlan app. No rule change was applied."
+        );
+        let other = WenlanError::Api {
+            status: 409,
+            reason: Some(
+                "/secret/path needs review first, so this change can't reach it.".to_owned(),
+            ),
+        };
+        assert_eq!(safe_daemon_error(other, "fallback"), "fallback");
+    }
 
     #[tokio::test]
     async fn personal_rules_page_merge_preview_only_calls_the_read_endpoint() {

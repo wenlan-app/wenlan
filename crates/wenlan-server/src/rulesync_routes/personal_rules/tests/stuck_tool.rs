@@ -339,6 +339,11 @@ fn ux_skill_39_stuck_tool_a_change_only_it_would_get_is_refused() {
             error.starts_with("Codex needs review first") && error.ends_with(REVIEW_STEP),
             "{error}"
         );
+        // What an AI tool is told of it: the tool, never the file.
+        assert_eq!(
+            wenlan_types::personal_rules::refusal::needs_review_first(&error),
+            Some("Codex needs review first, so this change can't reach it.")
+        );
     }
     assert_eq!(f.text(CODEX), before);
 }
@@ -415,6 +420,16 @@ fn ux_skill_39_stuck_tool_a_shared_change_when_every_tool_needs_review_is_refuse
     assert!(
         error.contains("need review first, so this change can't reach any tool."),
         "{error}"
+    );
+    assert_eq!(
+        wenlan_types::personal_rules::refusal::needs_review_first(&error),
+        Some("Claude Code and Codex need review first, so this change can't reach any tool.")
+    );
+    assert_eq!(
+        wenlan_types::personal_rules::refusal::needs_review_first(
+            "/a/secret/path needs review first, so this change can't reach it."
+        ),
+        None
     );
     for name in ["Claude Code: ", "Codex: "] {
         assert!(error.contains(name), "names each tool's reason: {error}");

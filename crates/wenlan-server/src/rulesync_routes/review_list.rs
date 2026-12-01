@@ -84,6 +84,15 @@ pub(super) async fn list(
     if !enabled() {
         return Ok(Json(RulesReviewList::default()));
     }
+    // Wenlan's own offers are made first: a fresh one replaces an older one
+    // of its kind, so the list read after it never shows both.
+    let offers = if super::require_local_person(&headers).is_ok() {
+        let merge = super::personal_rules::merge_preview(&state).await;
+        let heading = super::personal_rules::heading_drop_preview(&state).await;
+        Some((merge, heading))
+    } else {
+        None
+    };
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
         let queue = local_queue(&setup)?;
@@ -96,8 +105,8 @@ pub(super) async fn list(
     })
     .await?;
     let rows = updates(&home, &skills).await.map_err(conflict)?;
-    if super::require_local_person(&headers).is_ok() {
-        match super::personal_rules::merge_preview(&state).await {
+    if let Some((merge, heading)) = offers {
+        match merge {
             Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
                 queue.items.insert(0, page_plan_item(plan))
             }
@@ -105,7 +114,7 @@ pub(super) async fn list(
             Ok(None) => (),
             Err(error) => tracing::debug!(%error, "Page-rule move preview is unavailable"),
         }
-        match super::personal_rules::heading_drop_preview(&state).await {
+        match heading {
             Ok(Some(plan)) if !queue.items.iter().any(|item| item.id == plan.id) => {
                 queue.items.insert(0, page_plan_item(plan))
             }
