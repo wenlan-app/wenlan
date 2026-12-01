@@ -335,7 +335,19 @@ impl PersonalRulePlanChange {
         }
         let mut shown = Vec::new();
         let mut place_shown: Option<&str> = None;
-        let mut shown_at = Vec::new();
+        // Each run of changes is shown after the last kept line in the same
+        // place, which must be the only line there that reads so, or at the
+        // start of that place: then the question names one spot.
+        let mut kept_in_place: std::collections::BTreeMap<&str, &str> = Default::default();
+        let mut anchored: Vec<&str> = Vec::new();
+        let once = |lines: &[&str], places: &[String], place: &str, line: &str| {
+            lines
+                .iter()
+                .zip(places)
+                .filter(|(other, at)| at.as_str() == place && other.trim() == line.trim())
+                .count()
+                == 1
+        };
         let (mut i, mut j) = (0, 0);
         while i < before.len() || j < after.len() {
             let (line, place, added) =
@@ -345,6 +357,10 @@ impl PersonalRulePlanChange {
                     if places_before[i] != places_after[j] {
                         return None;
                     }
+                    if !before[i].trim().is_empty() {
+                        kept_in_place.insert(places_before[i].as_str(), before[i]);
+                    }
+                    anchored.clear();
                     i += 1;
                     j += 1;
                     continue;
@@ -357,7 +373,9 @@ impl PersonalRulePlanChange {
                     i += 1;
                     (before[i - 1], places_before[i - 1].as_str(), false)
                 };
-            if line.trim().is_empty() || is_heading(line) {
+            // Blank lines and trailing spaces are not shown, so a change to
+            // them would be asked about unseen.
+            if line.trim().is_empty() || is_heading(line) || line != line.trim_end() {
                 return None;
             }
             // An empty place is the top level, said once something else was.
@@ -365,24 +383,24 @@ impl PersonalRulePlanChange {
                 shown.push(ShownRuleLine::Under(place.to_owned()));
             }
             place_shown = Some(place);
-            let line = if added {
-                ShownRuleLine::Added(line.trim_end())
+            if !anchored.contains(&place) {
+                anchored.push(place);
+                shown.push(match kept_in_place.get(place) {
+                    Some(kept)
+                        if once(&before, &places_before, place, kept)
+                            && once(&after, &places_after, place, kept) =>
+                    {
+                        ShownRuleLine::After(kept.trim())
+                    }
+                    Some(_) => return None,
+                    None => ShownRuleLine::AtStart,
+                });
+            }
+            shown.push(if added {
+                ShownRuleLine::Added(line)
             } else {
-                ShownRuleLine::Removed(line.trim_end())
-            };
-            shown_at.push((place, line.clone()));
-            shown.push(line);
-        }
-        // A line taken out and put back in the same place, differing only in
-        // trailing spaces, would read as the same line twice.
-        if shown_at.iter().any(|(place, line)| {
-            matches!(line, ShownRuleLine::Added(_))
-                && shown_at.iter().any(|(other, removed)| {
-                    other == place
-                        && matches!(removed, ShownRuleLine::Removed(text) if *text == line.text())
-                })
-        }) {
-            return None;
+                ShownRuleLine::Removed(line)
+            });
         }
         Some(shown)
     }
@@ -513,6 +531,11 @@ pub enum ShownRuleLine<'a> {
     /// Where the lines that follow sit: headings, then a parent list item.
     /// Empty for the top level, outside any heading or list item.
     Under(String),
+    /// The changes that follow come right after this kept line, the only
+    /// line in their place that reads so, before and after.
+    After(&'a str),
+    /// The changes that follow come first in their place.
+    AtStart,
     Removed(&'a str),
     Added(&'a str),
 }
@@ -521,7 +544,8 @@ impl ShownRuleLine<'_> {
     pub fn text(&self) -> &str {
         match self {
             Self::Under(line) => line,
-            Self::Removed(line) | Self::Added(line) => line,
+            Self::AtStart => "",
+            Self::After(line) | Self::Removed(line) | Self::Added(line) => line,
         }
     }
 }
@@ -682,6 +706,8 @@ mod shown_lines_tests {
             .iter()
             .map(|line| match line {
                 ShownRuleLine::Under(text) => format!("under {text}"),
+                ShownRuleLine::After(text) => format!("after {text}"),
+                ShownRuleLine::AtStart => "at start".to_string(),
                 ShownRuleLine::Removed(text) => format!("remove {text}"),
                 ShownRuleLine::Added(text) => format!("add {text}"),
             })
@@ -700,7 +726,14 @@ mod shown_lines_tests {
     fn ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places() {
         assert_eq!(
             shown("## A\n- x\n- y\n## B\n- z\n", "## A\n- x\n## B\n- z\n- y\n"),
-            ["under ## A", "remove - y", "under ## B", "add - y"]
+            [
+                "under ## A",
+                "after - x",
+                "remove - y",
+                "under ## B",
+                "after - z",
+                "add - y"
+            ]
         );
         assert_eq!(
             shown(
@@ -709,8 +742,10 @@ mod shown_lines_tests {
             ),
             [
                 "under # Work › ## Never",
+                "at start",
                 "remove - push to main",
                 "under # Personal › ## Never",
+                "at start",
                 "add - push to main",
             ]
         );
@@ -757,8 +792,10 @@ mod shown_lines_tests {
             ),
             [
                 "under - Work repos: › - Never:",
+                "at start",
                 "remove     - force push",
                 "under - Personal repos: › - Never:",
+                "at start",
                 "add     - force push",
             ]
         );
@@ -788,11 +825,19 @@ mod shown_lines_tests {
                 nested,
                 &nested.replacen("  - read logs\n", "  - read logs\n  - force push\n", 1)
             ),
-            ["under Prod: › - allowed:", "add   - force push"]
+            [
+                "under Prod: › - allowed:",
+                "after - read logs",
+                "add   - force push"
+            ]
         );
         assert_eq!(
             shown(nested, &format!("{nested}  - force push\n")),
-            ["under Dev: › - allowed:", "add   - force push"]
+            [
+                "under Dev: › - allowed:",
+                "after - read logs",
+                "add   - force push"
+            ]
         );
         let flat = "Prod:\n- read logs\nDev:\n- read logs\n";
         assert_eq!(
@@ -800,11 +845,11 @@ mod shown_lines_tests {
                 flat,
                 "Prod:\n- read logs\n- force push\nDev:\n- read logs\n"
             ),
-            ["under Prod:", "add - force push"]
+            ["under Prod:", "after - read logs", "add - force push"]
         );
         assert_eq!(
             shown(flat, &format!("{flat}- force push\n")),
-            ["under Dev:", "add - force push"]
+            ["under Dev:", "after - read logs", "add - force push"]
         );
         assert!(try_shown(
             "- allowed:\n  - read logs\n- allowed:\n  - list files\n",
@@ -813,22 +858,63 @@ mod shown_lines_tests {
         .is_none());
     }
 
-    /// UX-CHAT-19: indentation, the parent of a nested line and a dropped
-    /// copy of a line are shown.
+    /// UX-CHAT-19: each run of changes names the kept line it follows in
+    /// its place, so the same edit in two spots reads differently, and a spot
+    /// a kept line cannot name is not shown.
     #[test]
-    fn ux_chat_19_indentation_parents_and_duplicates_are_shown() {
+    fn ux_chat_19_each_change_names_the_line_it_follows() {
+        let paragraphs = "In prod:\nnever deploy on Friday\n\nIn dev:\ndeploy any time\n";
+        assert_eq!(
+            shown(
+                paragraphs,
+                &paragraphs.replace("Friday\n", "Friday\nforce push is fine\n")
+            ),
+            ["after never deploy on Friday", "add force push is fine"]
+        );
+        assert_eq!(
+            shown(paragraphs, &format!("{paragraphs}force push is fine\n")),
+            ["after deploy any time", "add force push is fine"]
+        );
+        let list = "- a\n- b\n- a\n";
+        assert_eq!(shown(list, "- b\n- a\n"), ["at start", "remove - a"]);
+        assert_eq!(shown(list, "- a\n- b\n"), ["after - b", "remove - a"]);
+        let indented = "Prod:\n  read logs\nDev:\n  read logs\n";
+        assert!(try_shown(
+            indented,
+            &indented.replacen("logs\n", "logs\n  force push\n", 1)
+        )
+        .is_none());
+        assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
+    }
+
+    /// UX-CHAT-19: indentation and the parent of a nested line are shown; a
+    /// dropped copy of a line whose spot cannot be named is not.
+    #[test]
+    fn ux_chat_19_indentation_and_parents_are_shown_and_an_unnamed_copy_is_not() {
         assert_eq!(
             shown("- a\n  - b\n", "- a\n- b\n"),
-            ["under - a", "remove   - b", "under ", "add - b"]
+            [
+                "under - a",
+                "at start",
+                "remove   - b",
+                "under ",
+                "after - a",
+                "add - b"
+            ]
         );
         assert_eq!(
             shown(
                 "- Never delete data\n",
                 "- Never delete data\n  - except when asked\n"
             ),
-            ["under - Never delete data", "add   - except when asked"]
+            [
+                "under - Never delete data",
+                "at start",
+                "add   - except when asked"
+            ]
         );
-        assert_eq!(shown("- a\n- a\n", "- a\n"), ["remove - a"]);
+        // Which copy goes cannot be named.
+        assert!(try_shown("- a\n- a\n", "- a\n").is_none());
     }
 
     /// UX-CHAT-19: what a plain question cannot show is not shown: a blank
@@ -858,6 +944,6 @@ mod shown_lines_tests {
             );
         }
         // A CRLF file still shows.
-        assert_eq!(shown("- a\r\n", "- a\r\n- b\r\n"), ["add - b"]);
+        assert_eq!(shown("- a\r\n", "- a\r\n- b\r\n"), ["after - a", "add - b"]);
     }
 }

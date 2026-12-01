@@ -549,7 +549,7 @@ async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_
     let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
     assert_eq!(
         shown["message"],
-        "Change your rules?\n\nShared rules\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
+        "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
     );
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
     assert!(
