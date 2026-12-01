@@ -458,8 +458,12 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
             before[old.clone()].iter().any(|item| line_key(item) == key)
                 || after[new.clone()].iter().any(|item| line_key(item) == key)
         });
+        // A blank line keeps the person's spacing for a restore; it is never
+        // a rule, so its many copies are not a repeated rule.
+        let blank = key.trim().is_empty();
         ensure!(
-            !changed_occurrence
+            blank
+                || !changed_occurrence
                 || matching_after.is_empty()
                 || (count == 1 && matching_after.len() == 1),
             "A repeated rule has an unclear origin. The rules were left unchanged."
@@ -472,7 +476,8 @@ fn retained_local_lines(previous: &AuthoredRules, live: &str) -> Result<Vec<Posi
             if old.contains(&position) {
                 // Sharing another line can move this unique occurrence in
                 // the projection. Keep it if it is still present exactly once.
-                mapped = matching_after.first().copied();
+                // A blank line inside the change has no one place to follow.
+                mapped = matching_after.first().copied().filter(|_| !blank);
                 removed = mapped.is_none();
                 break;
             }

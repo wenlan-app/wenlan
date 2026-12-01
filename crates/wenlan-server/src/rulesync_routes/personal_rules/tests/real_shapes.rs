@@ -964,3 +964,51 @@ fn real_shapes_the_part_saved_at_keeping_is_stored_and_forgotten_at_restore() {
         "restore forgets the saved parts"
     );
 }
+
+/// A note added by hand under a blank line, then kept for Claude only.
+fn keep_a_hand_note_under_a_blank_line(fixture: &Fixture) -> &'static str {
+    fixture.adopt_from_plan_with(&[]);
+    let note = "- Hand note: keep imports sorted.";
+    fixture.write(CLAUDE, &format!("{}\n{note}\n", fixture.text(CLAUDE)));
+    let card = pullback_file(&fixture.sync_generated(&[]), CLAUDE);
+    review_file(fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    note
+}
+
+/// A shared change that brings its own blank lines goes through, and the
+/// note keeps its place under its blank line.
+fn share_a_section_with_blank_lines(fixture: &Fixture, note: &str) -> String {
+    let plan = add_shared_line(fixture, &format!("\n## Later\n\n- {SHARED_LATER}"));
+    apply(fixture, &plan).expect("a shared change goes through");
+    let written = fixture.text(CLAUDE);
+    assert_eq!(
+        count(&written, &format!("- {SHARED_LATER}")),
+        1,
+        "{written}"
+    );
+    assert_eq!(count(&written, note), 1, "{written}");
+    assert!(written.contains(&format!("\n\n{note}\n")), "{written}");
+    written
+}
+
+/// A note added by hand under a blank line, kept for Claude only. The blank
+/// line is saved for the spacing, not as a rule, so a shared change, the next
+/// hand edit with its sync, and putting the shared rules back all still work.
+/// Releases up to now saved the same state, so this also covers a setup that
+/// already holds it.
+#[test]
+fn real_shapes_a_hand_note_under_a_blank_line_kept_for_one_tool() {
+    let fixture = Fixture::new();
+    let note = keep_a_hand_note_under_a_blank_line(&fixture);
+    let written = share_a_section_with_blank_lines(&fixture, note);
+
+    let second = "- Hand note 2: keep tests small.";
+    fixture.write(CLAUDE, &format!("{written}\n{second}\n"));
+    let card = pullback_file(&fixture.sync_generated(&[]), CLAUDE);
+    review_file(&fixture, &card, PullbackAction::Revert, None).expect("putting it back works");
+    let after = fixture.text(CLAUDE);
+    assert_eq!(count(&after, second), 0, "{after}");
+    assert_eq!(count(&after, note), 1, "{after}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+}
