@@ -6016,6 +6016,10 @@ fn a_rules_step_refuses_when_another_one_holds_the_lock() {
         .open_private_lock()
         .unwrap();
     let started = std::time::Instant::now();
+    // The cleanup every rules step begins with never waits for the rules,
+    // so a proposal reaches its own short wait and not a long one.
+    fixture.setup.cleanup_key_temps_on_entry().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
     let error = super::super::lock_within(&second, Duration::from_millis(200)).unwrap_err();
     assert!(started.elapsed() < Duration::from_secs(5));
     match server_error(error) {

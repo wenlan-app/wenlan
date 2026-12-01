@@ -2216,6 +2216,9 @@ pub(crate) fn lock_within(lock: &fs::File, wait: std::time::Duration) -> Result<
         match FileExt::try_lock_exclusive(lock) {
             Ok(()) => return Ok(()),
             Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if wait.is_zero() {
+                    return Err(RulesBusy.into());
+                }
                 if std::time::Instant::now() >= deadline {
                     tracing::warn!(
                         wait_ms = wait.as_millis() as u64,

@@ -26,7 +26,8 @@
 //! blocked starts no read of its own and returns at once, so a file that
 //! never answers holds no caller longer than the deadline. It is tried
 //! again with one fresh read after 30 s, then after twice as long each time
-//! (up to 8 minutes), one thread per try. A read still within its
+//! (up to 8 minutes), one thread per try, and never more than 8 blocked
+//! reads of one file at once. A read still within its
 //! deadline, of a folder that answers, is not shared, so no caller gets an
 //! answer read before it asked. A read that answers after its callers gave up still counts: it
 //! updates the last read copy and whether the folder answers. The folder is
@@ -93,6 +94,25 @@ fn probe_interval(path: &Path, first: Duration) -> Duration {
         .copied()
         .unwrap_or(0);
     first.saturating_mul(1 << tries.min(4))
+}
+
+/// How many reads of one file may be blocked at once.
+const MAX_READERS: usize = 8;
+
+/// Reads of each file that have begun and not returned.
+fn readers() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static READERS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    READERS.get_or_init(Default::default)
+}
+
+fn reader_ended(path: &Path) {
+    let mut readers = readers().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(reading) = readers.get_mut(path) {
+        *reading = reading.saturating_sub(1);
+        if *reading == 0 {
+            readers.remove(path);
+        }
+    }
 }
 
 fn not_answering() -> &'static Mutex<HashSet<PathBuf>> {
@@ -188,6 +208,17 @@ fn answer_with(
         match stuck {
             Some(slot) => (Arc::clone(slot), true),
             None => {
+                // A blocked `open` cannot be stopped, so the reads of one
+                // file that have not returned are counted: at the most
+                // [`MAX_READERS`], then no more are started until one ends.
+                {
+                    let mut readers = readers().lock().unwrap_or_else(PoisonError::into_inner);
+                    let reading = readers.entry(path.to_path_buf()).or_default();
+                    if *reading >= MAX_READERS {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, NOT_REACHABLE));
+                    }
+                    *reading += 1;
+                }
                 let slot = Arc::new(Slot {
                     started: Instant::now(),
                     done: Mutex::new(None),
@@ -222,7 +253,9 @@ fn answer_with(
                             *done = Some(outcome);
                         }
                         reader.ready.notify_all();
-                    })?;
+                        reader_ended(&owned);
+                    })
+                    .inspect_err(|_| reader_ended(path))?;
                 // The oldest read stays the one a stuck file's callers share,
                 // until it is old enough to be tried again.
                 let keep = flights
@@ -507,6 +540,32 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         }
         assert_eq!(started.load(Ordering::SeqCst), 3);
+        drop(_keep);
+    }
+
+    /// A file that never answers holds a bounded number of blocked reads,
+    /// however often and however long it is asked.
+    #[test]
+    fn a_file_that_never_answers_holds_a_bounded_number_of_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("space.json");
+        let started = Arc::new(AtomicUsize::new(0));
+        let (_keep, held) = mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        // Every call is old enough to try afresh: the worst case.
+        for _ in 0..(MAX_READERS * 3) {
+            let error = answer_with(
+                &path,
+                Duration::from_millis(5),
+                Duration::ZERO,
+                true,
+                stuck(&started, &held, b"x"),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(started.load(Ordering::SeqCst), MAX_READERS);
         drop(_keep);
     }
 
