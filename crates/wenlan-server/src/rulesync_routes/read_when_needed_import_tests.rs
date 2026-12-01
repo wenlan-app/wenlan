@@ -847,6 +847,41 @@ fn ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers() {
     );
 }
 
+/// "Use the shared rules again" shows a saved item's pointer from home too.
+#[test]
+fn ux_skill_29_using_the_shared_rules_again_shortens_a_saved_pointer() {
+    let f = pointing_fixture("", "", &[]);
+    bring_in(&f);
+    keep_claude_with_a_pointer(&f);
+    // A read-when-needed item saved later, which Claude's own file lacks.
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.master.read_when_needed.insert(
+        "pr-proof".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+            "When: Before opening a pull request\n\nShow the test output.\n",
+        )
+        .unwrap(),
+    );
+    {
+        let _lock = f.setup.lock().unwrap();
+        f.setup.save(&manifest).unwrap();
+    }
+    let only = ("claudecode", &crate::skill_grow::tfl(&[]));
+
+    let plan = f
+        .setup
+        .preview_adoption_of(Some(only), fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let row = plan.files.iter().find(|file| file.path == CLAUDE).unwrap();
+    let shown = "+- Before opening a pull request, read ~/.wenlan/rules/pr-proof.md";
+    assert!(row.diff.lines().any(|line| line == shown), "{}", row.diff);
+    assert!(
+        !row.diff.contains(&f.setup.home.display().to_string()),
+        "{}",
+        row.diff
+    );
+}
+
 #[test]
 fn ux_skill_29_import_leaves_no_home_path_in_item_text() {
     let f = pointing_fixture(

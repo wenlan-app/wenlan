@@ -191,14 +191,17 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills }: { readonl
             // Another of its files can still have a change waiting (a command, say): the
             // row is counted as needing attention, so it also offers Review.
             if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview({ tool: tool.id, name: rulesSetupName(tool.name) || t("rulesSetup.thisTool") })}>{t("rulesSetup.useSharedAgain")}</button>{state === "needs_review" && hasCard && <> · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></>}</span>;
-            // A linked file has nothing to review: say Wenlan isn't updating it, and why.
+            // A linked, unreadable or key-holding file has nothing to review: say Wenlan
+            // isn't updating it, why, and the one step.
             const leftAlone = tool.reason_code === "rule_file_linked";
+            const held = leftAlone || tool.reason_code === "rule_file_unreadable" || tool.reason_code === "rule_encoding" || tool.reason_code === "rule_file_credential";
             const label = leftAlone ? t("rulesSetup.statusLinked")
               : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
-            // A linked rules file says why, without running a sync (UX-SKILL-30). A removed
+            // Such a rules file says why, without running a sync (UX-SKILL-30). A removed
             // file's reason lives on its review card, which this row's Review button opens.
-            const reason = leftAlone && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
-            if (reason) return <span>{label}{reason}</span>;
+            const reason = held && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
+            // Another file of the same tool can still have a card waiting: keep its Review.
+            if (reason) return <span>{label}{reason}{hasCard && <> · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></>}</span>;
             // The row offers its own next step instead of pointing elsewhere: Review opens
             // the waiting list at this tool's first card. Before the list loads, the status
             // already names the tools with a card waiting.

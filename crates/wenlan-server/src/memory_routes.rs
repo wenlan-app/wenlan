@@ -2183,7 +2183,7 @@ pub async fn handle_accept_revision(
             })?;
         object.is_empty()
     };
-    let result = if ordinary_acceptance {
+    let mut result = if ordinary_acceptance {
         wenlan_core::post_write::accept_pending_revision_with_knowledge_path(
             &db,
             &id,
@@ -2207,7 +2207,9 @@ pub async fn handle_accept_revision(
     };
     if result.wrote {
         if let Some((edit, page)) = rule_edit {
-            edit.finish(&db, Some(&knowledge_path), &page, &headers)
+            // The tools this rule change left as they are (UX-SKILL-39).
+            result.skipped_tools = edit
+                .finish(&db, Some(&knowledge_path), &page, &headers)
                 .await?;
         }
     }

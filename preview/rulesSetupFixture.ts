@@ -16,6 +16,9 @@ export const rulesSetupStates = [
   { id: "heading", label: "Old How I work heading" },
   { id: "removed", label: "Rule file removed or linked" },
   { id: "unreadable", label: "Saved rules can't be read" },
+  { id: "skipped1", label: "Rule change skips one tool" },
+  { id: "skipped2", label: "Rule change skips two tools" },
+  { id: "held", label: "Rules file unreadable or holds a key" },
   { id: "skill", label: "New skill version" },
   { id: "adopt", label: "Bring in" },
   { id: "adoptpointed", label: "Bring in · pointed files" },
@@ -168,6 +171,15 @@ export function createRulesSetupFixture() {
           "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- For Chinese-language work, use Traditional Chinese unless asked otherwise.\n+- Reply in the language I write in; for Chinese, match the script I use.\n+- Say the one thing that matters first, in a few short lines.\n" }],
       } });
     }
+    if ((state === "skipped1" || state === "skipped2") && !resolved.has("preview-skipped")) {
+      const skipped = [{ tool: "codexcli", reason: "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again.", reason_code: "rule_file_credential" }];
+      if (state === "skipped2") skipped.push({ tool: "cursor", reason: "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again.", reason_code: "rule_file_unreadable" });
+      items.push({ id: "preview-skipped", kind: "personal_plan", answers: [], plan: {
+        id: "preview-skipped", proposer: "claude-code", blocked_tools: [], skipped_tools: skipped, changes: [{
+          layer: { kind: "shared" }, affected_tools: ["claudecode", "opencode", "geminicli"], diff:
+          "--- shared\n+++ shared\n@@ -1,1 +1,2 @@\n-- Write commit messages in plain words.\n+- Write commit messages in plain words, one line each.\n" }],
+      } });
+    }
     if (state === "heading" && !resolved.has("preview-heading")) {
       items.push({ id: "preview-heading", kind: "personal_plan", answers: [], plan: {
         id: "preview-heading", proposer: null, blocked_tools: [], removes_heading: true, changes: [{ diff:
@@ -236,7 +248,9 @@ export function createRulesSetupFixture() {
           review_tools: reviewTools,
           last_checked_at: adopted ? 1795266000 : undefined,
           tools: tools.map((tool) => {
-            const reason = state !== "removed" ? undefined
+            const reason = state === "held" ? (tool.id === "codex" ? "rule_file_unreadable" as const
+                : tool.id === "cursor" ? "rule_file_credential" as const : undefined)
+              : state !== "removed" ? undefined
               : tool.id === "codex" && !resolved.has("preview-removed") ? "rule_file_removed" as const
               : tool.id === "gemini-cli" ? "rule_file_linked" as const : undefined;
             return { id: tool.id, name: tool.display_name,

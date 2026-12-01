@@ -77,10 +77,20 @@ const FOREIGN_HEADERS: [&str; 8] = [
 
 type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
+/// `?with_skipped=true` is sent by a `wenlan-mcp` that knows
+/// `skipped_tools`. An older one refuses an unknown field, so it is left out
+/// for it; its question then names only the tools that get the change.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct WaitingQuery {
+    #[serde(default)]
+    with_skipped: bool,
+}
+
 pub(crate) async fn waiting(
     State(state): State<SharedState>,
     peer: Peer,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<WaitingQuery>,
 ) -> Result<Json<Vec<AiToolWaitingPlan>>, ServerError> {
     require_ai_tool(
         &headers,
@@ -95,7 +105,7 @@ pub(crate) async fn waiting(
     tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(Json)
+        .map(|plans| Json(for_caller(plans, query.with_skipped)))
         .map_err(server_error)
 }
 
@@ -182,6 +192,25 @@ fn tool_names(plan: &PersonalRulePlan) -> Vec<String> {
     names
 }
 
+/// What the AI tool asking may be shown. A plan no tool would get is never
+/// asked about (Apply refuses it). `skipped_tools` goes only to a caller that
+/// asked for it.
+pub(super) fn for_caller(
+    plans: Vec<AiToolWaitingPlan>,
+    with_skipped: bool,
+) -> Vec<AiToolWaitingPlan> {
+    plans
+        .into_iter()
+        .filter(|plan| !plan.tools.is_empty() || plan.skipped_tools.is_empty())
+        .map(|mut plan| {
+            if !with_skipped {
+                plan.skipped_tools.clear();
+            }
+            plan
+        })
+        .collect()
+}
+
 pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (plans, _) = load_plans(setup)?;
@@ -195,6 +224,17 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                 rule_count,
                 tools: tool_names(&held.response),
                 fingerprint: fingerprint(&held.response)?,
+                skipped_tools: held
+                    .response
+                    .skipped_tools
+                    .iter()
+                    .map(|skipped| {
+                        personal_target(&skipped.tool).map_or_else(
+                            || skipped.tool.clone(),
+                            |target| target.tool.display_name().to_owned(),
+                        )
+                    })
+                    .collect(),
             })
         })
         .collect()

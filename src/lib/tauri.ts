@@ -1345,6 +1345,15 @@ export interface RulesSkillProposal {
   reaches_tools?: string[];
 }
 
+/** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
+export interface SkippedTool {
+  tool: string;
+  /** Why, with the one step, in the daemon's words. */
+  reason: string;
+  /** The same reason as the app localizes it, when it has one. */
+  reason_code?: string;
+}
+
 export interface PersonalRulePlan {
   id: string;
   proposer: string | null;
@@ -1360,6 +1369,8 @@ export interface PersonalRulePlan {
     affected_tools?: string[];
   }[];
   blocked_tools: string[];
+  /** Tools that need review first: the plan leaves them as they are and reaches the others. Each reason names the step. */
+  skipped_tools?: SkippedTool[];
   /** Tools that keep their own version of their rule file: the plan doesn't change them (UX-SKILL-37). */
   kept_tools?: string[];
   page_merge?: {
@@ -2826,6 +2837,8 @@ export interface RevisionAcceptResponse {
   target_source_id: string;
   revision_source_id: string;
   wrote: boolean;
+  /** Tools whose rule file this accept left as it is: each needs review first (UX-SKILL-39). */
+  skipped_tools?: SkippedTool[];
 }
 
 export interface RevisionDismissResponse {
@@ -4990,7 +5003,7 @@ export type UpdatePageFailureKind =
 export type BasisConfirmOutcome = "confirmed" | "moved_on" | "not_saved";
 
 export type UpdatePageOutcome =
-  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome }
+  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[] }
   | {
       outcome: "upgrade_required";
       reportedVersion: string;

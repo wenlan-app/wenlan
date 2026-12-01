@@ -13,10 +13,14 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff } from "./RulesSetupDiff";
+import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
 import { useRulesOverview } from "./RulesStoreList";
 import "./rulesSetup.css";
+
+/** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
+const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
 
@@ -184,7 +188,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   const client = useQueryClient();
   const heading = useId();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | false>(false);
   const move = plan.page_merge;
   const onlyReadWhenNeeded = plan.changes.length > 0 && plan.changes.every(({ layer }) => layer?.kind === "read_when_needed");
   const single = onlyReadWhenNeeded && plan.changes.length === 1 ? readWhenNeededKind(plan.changes[0]) : undefined;
@@ -194,8 +198,10 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
   // Tools that keep their own version get no shared change; the card names them
   // and never claims every tool (UX-SKILL-37).
   const kept = plan.kept_tools ?? [];
+  const skipped = (plan.skipped_tools ?? []).map(({ tool }) => tool);
+  // A skipped tool is left as it is, so the card never says every tool either.
   const effect = onlyReadWhenNeeded ? "rulesSetup.readWhenNeededEffect"
-    : !kept.length ? "rulesSetup.personalRuleEffect"
+    : !kept.length && !skipped.length ? "rulesSetup.personalRuleEffect"
     : reach > 0 ? "rulesSetup.personalRuleEffectOthers" : "rulesSetup.personalRuleEffectNone";
 
   async function answer(apply: boolean) {
@@ -204,8 +210,10 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
     try {
       if (apply) await applyPersonalRulePlan(plan);
       else await declinePageRuleMerge(plan.id);
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      // A tool reviewed after the preview changes who gets the change, so the
+      // card says that instead of the generic failure (UX-SKILL-39).
+      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview" : "rulesSetup.changeFailed");
     } finally {
       await refreshRulesSetup(client);
       setBusy(false);
@@ -230,6 +238,8 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
+    {!!skipped.length && <p>{t("rulesSetup.skippedToolsUnchanged", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped.map(targetDisplayName)) })}</p>}
+    <SkippedToolReasons skipped={plan.skipped_tools ?? []} />
     {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
     {!move && !plan.removes_heading && <p>{t(effect)}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
@@ -239,7 +249,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
       </Button>
       <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t(move ? "rulesSetup.keepPageRules" : plan.removes_heading ? "rulesSetup.keepHeading" : "rulesSetup.no")}</Button>
     </div>
-    {failed && <p className="rules-setup-note" role="alert">{t("rulesSetup.changeFailed")}</p>}
+    {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
   </article>;
 }
 

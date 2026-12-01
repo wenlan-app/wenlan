@@ -178,7 +178,7 @@ pub async fn handle_accept_sentence_proposal(
     let rule_edit =
         crate::skill_grow::page_rules::PageEdit::begin(&db, page_root.as_deref(), &id, &headers)
             .await?;
-    let response = wenlan_core::sentences::accept_sentence_proposal(
+    let mut response = wenlan_core::sentences::accept_sentence_proposal(
         &db,
         &id,
         &proposal_id,
@@ -187,7 +187,8 @@ pub async fn handle_accept_sentence_proposal(
     )
     .await?;
     if let Some(rule_edit) = rule_edit {
-        rule_edit
+        // The tools this rule change left as they are (UX-SKILL-39).
+        response.skipped_tools = rule_edit
             .finish(&db, page_root.as_deref(), &id, &headers)
             .await?;
     }

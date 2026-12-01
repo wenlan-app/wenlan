@@ -27,8 +27,9 @@ use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,
     PersonalRuleShow, PersonalRuleShowRequest, PersonalRuleToolText, PersonalRuleVersion,
-    PersonalRuleVersionSummary, PersonalRulesOverview, WebSuggestionStatus,
+    PersonalRuleVersionSummary, PersonalRulesOverview, SkippedTool, WebSuggestionStatus,
 };
+use wenlan_types::rulesync::RulesSetupCode;
 
 use super::*;
 
@@ -271,6 +272,22 @@ impl std::fmt::Display for PlanOutOfDate {
 
 impl std::error::Error for PlanOutOfDate {}
 
+/// When Apply finds the set of tools a plan skips changed since the preview.
+pub(crate) const SKIPPED_CHANGED_AFTER_PREVIEW: &str =
+    "A tool was reviewed after this preview, so the change must be proposed again.";
+
+/// A change that could only reach a tool that needs review.
+#[derive(Debug)]
+struct NeedsReviewFirst(String);
+
+impl std::fmt::Display for NeedsReviewFirst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeedsReviewFirst {}
+
 /// What a plan's yes is bound to: the person's rules and the files the plan
 /// writes. It leaves out the lines Wenlan generates and the bytes of each
 /// write, which a background sync rewrites (a new Space rule, a folder
@@ -296,6 +313,8 @@ struct PlanBinding<'a> {
     proposer: &'a Option<String>,
     writes: Vec<&'a Path>,
     blocked: &'a [String],
+    /// Only which tools are skipped: a reason's wording is not part of the yes.
+    skipped: Vec<&'a str>,
     unmanaged: &'a [String],
 }
 
@@ -513,7 +532,35 @@ impl Setup {
         let mut worktrees = DeliveryWorktrees::new(&self.home)?;
         let mut operations = Vec::new();
         let mut blocked = Vec::new();
+        let mut skipped = Vec::new();
+        let mut stuck: Option<BTreeMap<PathBuf, (Option<RulesSetupCode>, String)>> = None;
+        // The reason and step its Rules page row or card shows. A file the
+        // inspection can't explain (or an inspection that fails) gets the
+        // generic reason, never a refused plan.
+        let stuck_reason =
+            |stuck: &mut Option<BTreeMap<PathBuf, (Option<RulesSetupCode>, String)>>,
+             path: &PathBuf| {
+                stuck
+                    .get_or_insert_with(|| {
+                        super::stuck_rule_files(&self.home, &self.data, &root, manifest)
+                            .unwrap_or_default()
+                    })
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_else(|| (None, super::changed_rule_file_note(path)))
+            };
         let mut next_authored = manifest.authored_rules.clone();
+        // The file must still be exactly what Wenlan last saw, so a newer
+        // hand edit is never overwritten. An observed edit is fine only when
+        // its scope card is what is waiting.
+        let is_stuck = |path: &PathBuf, receipt: &Delivery, target: &str| {
+            let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
+            (receipt.observed.is_some() && !waiting_cards.contains(target))
+                || !root
+                    .read(path, false)
+                    .is_ok_and(|snapshot| snapshot == *expected)
+                || snapshot_has_credentials(expected)
+        };
         // A rule file changes when its pointers do, even if no text of its own does.
         let pointer_changed: BTreeSet<_> = PERSONAL_TARGETS
             .iter()
@@ -597,21 +644,26 @@ impl Setup {
             let target_name =
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
             let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
-            let live = root.read(path, false);
-            // The file must still be exactly what Wenlan last saw, so a newer
-            // hand edit is never overwritten. An observed edit is fine only
-            // when its scope card is what is waiting.
-            let waiting_card = waiting_cards.contains(target.as_str());
-            if (receipt.observed.is_some() && !waiting_card)
-                || !live.is_ok_and(|snapshot| snapshot == *expected)
-            {
-                blocked.push(format!("{target_name}: review its local rule file first."));
-                continue;
-            }
-            if snapshot_has_credentials(expected) {
-                blocked.push(format!(
-                    "{target_name}: its rule file may contain a credential."
-                ));
+            // A tool that needs review is left as it is and listed with the
+            // reason and step its Rules page row shows; the others still
+            // get the change (skip and list).
+            if is_stuck(path, receipt, target) {
+                let (reason_code, reason) = stuck_reason(&mut stuck, path);
+                // Its file stays as it is, but its record still follows the
+                // shared rules, so a shared line it once added and the plan
+                // removes stays known to later plans and to its own card.
+                // Its refusal is kept: it fires only on a record whose shared
+                // lines are already unclear, the same check a tool that gets
+                // the change runs (`for_plan`), and skipping it would leave a
+                // record every later plan refuses on.
+                if let Some(authored) = next_authored.get_mut(path) {
+                    authored.remove_deleted_shared(&manifest.master.shared, &next_master.shared)?;
+                }
+                skipped.push(SkippedTool {
+                    tool: target.clone(),
+                    reason,
+                    reason_code,
+                });
                 continue;
             }
             let source_text = pointing_master
@@ -693,6 +745,12 @@ impl Setup {
             change.affected_tools = manifest
                 .active_deliveries()
                 .filter_map(|(_, receipt)| match &receipt.kind {
+                    // A skipped tool doesn't get this change now.
+                    Kind::Rule { target, .. }
+                        if skipped.iter().any(|skipped| skipped.tool == *target) =>
+                    {
+                        None
+                    }
                     Kind::Rule { target, .. }
                         if matches!(change.layer, PersonalRuleLayer::Shared)
                             || matches!(&change.layer, PersonalRuleLayer::Tool { tool } if tool == target)
@@ -705,6 +763,81 @@ impl Setup {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
+        }
+        // A change that could only reach a tool that needs review, or one to
+        // a read-when-needed item that tool points to (it would read the new
+        // body, or lose it, with its file left as it is), is refused with
+        // that tool's reason and step.
+        for (path, receipt) in manifest.active_deliveries() {
+            let Kind::Rule { target, .. } = &receipt.kind else {
+                continue;
+            };
+            let reaches = changes.iter().any(|change| match &change.layer {
+                PersonalRuleLayer::Tool { tool } => tool == target,
+                PersonalRuleLayer::ReadWhenNeeded { name } => {
+                    current_master
+                        .read_when_needed
+                        .get(name)
+                        .is_some_and(|item| item.applies_to(target))
+                        || next_master
+                            .read_when_needed
+                            .get(name)
+                            .is_some_and(|item| item.only.iter().any(|tool| tool == target))
+                }
+                PersonalRuleLayer::Shared => false,
+            });
+            if !reaches {
+                continue;
+            }
+            let reason = match skipped.iter().find(|skipped| skipped.tool == *target) {
+                Some(skipped) => skipped.reason.clone(),
+                None if is_stuck(path, receipt, target) => stuck_reason(&mut stuck, path).1,
+                None => continue,
+            };
+            let name =
+                personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
+            return Err(NeedsReviewFirst(format!(
+                "{name} needs review first, so this change can't reach it. {reason}"
+            ))
+            .into());
+        }
+        // A shared change that no tool would get (every tool it reaches needs
+        // review) is refused the same way, with each tool's reason and step,
+        // and any tool held for another reason (`blocked`) named too.
+        let any_tool_gets_it = operations
+            .iter()
+            .any(|operation| matches!(operation.kind, Some(Kind::Rule { .. })));
+        if shared_changed && !skipped.is_empty() && !any_tool_gets_it {
+            let names: Vec<&str> = skipped
+                .iter()
+                .map(|skipped| {
+                    personal_target(&skipped.tool)
+                        .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
+                })
+                .collect();
+            let message = match names.as_slice() {
+                [one] => format!(
+                    "{one} needs review first, so this change can't reach any tool. {}",
+                    skipped[0].reason
+                ),
+                [rest @ .., last] => {
+                    let reasons = skipped
+                        .iter()
+                        .map(skipped_tool_reason)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    format!(
+                        "{} and {last} need review first, so this change can't reach any tool. {reasons}",
+                        rest.join(", ")
+                    )
+                }
+                [] => unreachable!("skipped is not empty"),
+            };
+            let message = std::iter::once(message)
+                .chain(blocked.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(NeedsReviewFirst(message).into());
         }
         let mut unmanaged = BTreeSet::new();
         for change in &changes {
@@ -737,7 +870,10 @@ impl Setup {
                 }
             }
         }
-        let unmanaged: Vec<_> = unmanaged.into_iter().collect();
+        let unmanaged: Vec<_> = unmanaged
+            .into_iter()
+            .filter(|tool| !skipped.iter().any(|skipped| skipped.tool == *tool))
+            .collect();
         let kept_tools: Vec<_> = if shared_changed || !items_changed.is_empty() {
             current_master.kept_own_rule_files.iter().cloned().collect()
         } else {
@@ -764,6 +900,10 @@ impl Setup {
                 .map(|operation| operation.path.as_path())
                 .collect(),
             blocked: &blocked,
+            skipped: skipped
+                .iter()
+                .map(|skipped| skipped.tool.as_str())
+                .collect(),
             unmanaged: &unmanaged,
         };
         let signature = fingerprint(&binding)?;
@@ -774,6 +914,7 @@ impl Setup {
                 proposer,
                 changes,
                 blocked_tools: blocked,
+                skipped_tools: skipped,
                 unmanaged_tools: unmanaged,
                 kept_tools,
                 page_merge: request.pages.and_then(PagePlan::preview),
@@ -1389,6 +1530,60 @@ pub(crate) async fn propose_shared_line(
     .map_err(|error| ServerError::Conflict(error.to_string()))
 }
 
+/// What a change to the page-backed shared lines did: the plan left waiting
+/// for the person, if any, and the tools it left as they are because they
+/// need review first (UX-SKILL-39), so whoever asked can say so.
+#[derive(Debug, Default)]
+pub(crate) struct PageRuleOutcome {
+    pub plan_id: Option<String>,
+    pub skipped_tools: Vec<SkippedTool>,
+}
+
+/// "Codex is not changed by this: it has something to review. Your other
+/// tools get the change." for the skipped tools, or `None` when there are none.
+pub(crate) fn skipped_tools_note(skipped: &[SkippedTool]) -> Option<String> {
+    let names: Vec<&str> = skipped
+        .iter()
+        .map(|skipped| {
+            personal_target(&skipped.tool)
+                .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
+        })
+        .collect();
+    wenlan_core::rulesync_personal::skipped_tools_sentence(&names)
+}
+
+/// One skipped tool's reason and step, named once: a reason that opens with
+/// the tool's rule file already names it.
+pub(crate) fn skipped_tool_reason(skipped: &SkippedTool) -> String {
+    let target = personal_target(&skipped.tool);
+    let names_its_file = skipped
+        .reason
+        .split_whitespace()
+        .next()
+        .zip(target)
+        .is_some_and(|(first, target)| {
+            Path::new(first.trim_end_matches(':')) == Path::new(target.rules.destination)
+        });
+    if names_its_file {
+        skipped.reason.clone()
+    } else {
+        let name = target.map_or(skipped.tool.as_str(), |target| target.tool.display_name());
+        format!("{name}: {}", skipped.reason)
+    }
+}
+
+/// The skip sentence followed by each tool's reason and step, as a saved or
+/// removed rule's message ends (UX-SKILL-39).
+pub(crate) fn skipped_tools_message(skipped: &[SkippedTool]) -> Option<String> {
+    let note = skipped_tools_note(skipped)?;
+    Some(
+        std::iter::once(note)
+            .chain(skipped.iter().map(skipped_tool_reason))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// Called only by page actions that have already enforced their scope.
 /// The exact local-person gate is the authority for an immediate apply.
 pub(crate) async fn page_change(
@@ -1396,7 +1591,7 @@ pub(crate) async fn page_change(
     generated: crate::skill_grow::ToolFileLines,
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
-) -> Result<Option<String>, ServerError> {
+) -> Result<PageRuleOutcome, ServerError> {
     let proposer = Some(PAGES_PROPOSER.into());
     change_shared_lines(headers, generated, snapshot, remove, proposer).await
 }
@@ -1409,7 +1604,7 @@ pub(crate) async fn preference_change(
     generated: crate::skill_grow::ToolFileLines,
     mut snapshot: PageRuleSnapshot,
     from_tool: Option<String>,
-) -> Result<Option<String>, ServerError> {
+) -> Result<PageRuleOutcome, ServerError> {
     // A saved tool name that could not be shown safely is not kept: the line
     // is still the person's, and an unsafe name would make every later
     // rules read fail.
@@ -1429,11 +1624,11 @@ async fn change_shared_lines(
     snapshot: PageRuleSnapshot,
     remove: BTreeSet<String>,
     proposer: Option<String>,
-) -> Result<Option<String>, ServerError> {
+) -> Result<PageRuleOutcome, ServerError> {
     require_local_reader(headers)?;
     let confirmed = require_local_person(headers).is_ok();
     if snapshot.rules.is_empty() && remove.is_empty() {
-        return Ok(None);
+        return Ok(PageRuleOutcome::default());
     }
     tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
@@ -1468,7 +1663,7 @@ impl Setup {
         generated: &crate::skill_grow::ToolFileLines,
         change: PageChange,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
-    ) -> Result<Option<String>> {
+    ) -> Result<PageRuleOutcome> {
         let PageChange {
             snapshot,
             remove,
@@ -1480,7 +1675,7 @@ impl Setup {
         let pages = PagePlan::Change { snapshot, remove };
         let prepared = self.prepare_page_plan(&manifest, &pages, generated, proposer, render)?;
         if prepared.plan.changes.is_empty() {
-            return Ok(None);
+            return Ok(PageRuleOutcome::default());
         }
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
         if confirmed {
@@ -1488,9 +1683,16 @@ impl Setup {
             let result = self.commit_rule_plan(&held, generated, None, render);
             self.settle_plan(&plan.id, false, result)
                 .context("The page was saved, but shared rules did not change")?;
-            Ok(None)
+            // Applied at once: the tools it left as they are still need saying.
+            Ok(PageRuleOutcome {
+                plan_id: None,
+                skipped_tools: held.response.skipped_tools,
+            })
         } else {
-            Ok(Some(plan.id))
+            Ok(PageRuleOutcome {
+                plan_id: Some(plan.id),
+                skipped_tools: plan.skipped_tools,
+            })
         }
     }
 }
@@ -2582,17 +2784,49 @@ impl Setup {
                 "The history version changed after the preview. Propose the restore again."
             );
         }
-        let prepared = self.prepare_plan(
-            &manifest,
-            PlanEdits {
-                edits: &held.edits,
-                pages: held.pages.as_ref(),
-                restore: held.restore.as_ref(),
-            },
-            generated,
-            held.response.proposer.clone(),
-            render,
-        )?;
+        let prepared = self
+            .prepare_plan(
+                &manifest,
+                PlanEdits {
+                    edits: &held.edits,
+                    pages: held.pages.as_ref(),
+                    restore: held.restore.as_ref(),
+                },
+                generated,
+                held.response.proposer.clone(),
+                render,
+            )
+            .map_err(|error| {
+                // A tool this plan reaches started needing review since it was shown.
+                if error.is::<NeedsReviewFirst>() {
+                    PlanOutOfDate(
+                    "The rules or tool files changed after the preview. Propose the change again.",
+                )
+                .into()
+                } else {
+                    error
+                }
+            })?;
+        // Checked first: answering a tool's card also changes the rules. A
+        // tool that left the skipped set was reviewed; one that joined it
+        // had its file changed, which the generic refusal covers.
+        let skipped_ids = |skipped: &[SkippedTool]| {
+            skipped
+                .iter()
+                .map(|skipped| skipped.tool.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let now_skipped = skipped_ids(&prepared.plan.skipped_tools);
+        let shown_skipped = skipped_ids(&held.response.skipped_tools);
+        if shown_skipped.difference(&now_skipped).next().is_some() {
+            return Err(PlanOutOfDate(SKIPPED_CHANGED_AFTER_PREVIEW).into());
+        }
+        if now_skipped.difference(&shown_skipped).next().is_some() {
+            return Err(PlanOutOfDate(
+                "The rules or tool files changed after the preview. Propose the change again.",
+            )
+            .into());
+        }
         if prepared.signature != held.signature {
             return Err(PlanOutOfDate(
                 "The rules or tool files changed after the preview. Propose the change again.",

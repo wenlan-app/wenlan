@@ -209,6 +209,10 @@ pub struct PersonalRulePlan {
     pub proposer: Option<String>,
     pub changes: Vec<PersonalRulePlanChange>,
     pub blocked_tools: Vec<String>,
+    /// Tools that need review first: this plan leaves their rule file as it
+    /// is and still reaches every other tool. Each says why and the one step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<SkippedTool>,
     /// Named or previously enrolled tools that will not receive this change.
     #[serde(default)]
     pub unmanaged_tools: Vec<String>,
@@ -229,6 +233,18 @@ pub struct PersonalRulePlan {
     /// applying replaces the newer lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub base_conflict: bool,
+}
+
+/// A tool a rule change leaves unchanged until the person reviews it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedTool {
+    /// The tool's rules id, as in `affected_tools`.
+    pub tool: String,
+    /// Why it was left out and the one step, as the Rules page says it.
+    pub reason: String,
+    /// The same reason as the app localizes it, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<crate::rulesync::RulesSetupCode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -288,6 +304,10 @@ pub struct AiToolWaitingPlan {
     pub tools: Vec<String>,
     /// sha256 hex of the plan as the daemon holds it; the answer must name it.
     pub fingerprint: String,
+    /// Tools the change leaves alone because they have something to review,
+    /// by display name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<String>,
 }
 
 /// The person's yes from their AI tool, bound to the plan they were shown.

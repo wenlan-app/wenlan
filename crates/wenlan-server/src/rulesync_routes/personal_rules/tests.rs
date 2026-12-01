@@ -5,6 +5,7 @@ use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
 mod real_shapes;
+mod stuck_tool;
 
 const CLAUDE_RULES: &str = "claudecode";
 
@@ -280,7 +281,7 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
             &fixture_rule_renderer,
         )
         .unwrap();
-    assert!(pending.is_some());
+    assert!(pending.plan_id.is_some());
     assert!(!fixture
         .setup
         .load()
@@ -297,6 +298,7 @@ fn personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_
             &fixture_rule_renderer
         )
         .unwrap()
+        .plan_id
         .is_none());
     each_once(&[
         generated[0].clone(),
@@ -829,20 +831,99 @@ fn a_scope_card_kept_in_codex_leaves_its_file_and_never_blocks_the_others() {
 }
 
 #[test]
-fn a_newer_hand_edit_after_an_open_card_still_blocks_that_tool() {
-    use super::super::tests::CODEX;
+fn a_newer_hand_edit_after_an_open_card_still_leaves_that_tool_alone() {
+    use super::super::tests::{CLAUDE, CODEX};
     let fixture = adopted_fixture();
     open_codex_scope_card(&fixture);
-    // Edited again after Wenlan last saw it: never overwrite it.
+    // Edited again after Wenlan last saw it: never overwrite it. Codex is
+    // skipped and listed; the other tools still get the change.
     fixture.write(CODEX, &format!("{}Newer hand edit.\n", fixture.text(CODEX)));
     let before = fixture.text(CODEX);
     let plan = add_shared_line(&fixture, "Reply in English by default.");
+    assert!(plan.blocked_tools.is_empty(), "{plan:?}");
     assert!(
-        plan.blocked_tools.iter().any(|tool| tool.contains("Codex")),
+        plan.skipped_tools
+            .iter()
+            .any(|skipped| skipped.tool == "codexcli"),
         "{plan:?}"
     );
-    assert!(apply(&fixture, &plan).is_err());
+    apply(&fixture, &plan).unwrap();
     assert_eq!(fixture.text(CODEX), before);
+    assert!(fixture
+        .text(CLAUDE)
+        .contains("Reply in English by default."));
+}
+
+/// A scope card never outlives what it shows: keeping a newer edit in
+/// Codex drops the older card, so putting the shared rules back can't remove
+/// a line it never showed. Another answer keeps the card, and Codex never
+/// turns "kept" by itself.
+#[test]
+fn a_scope_card_does_not_outlive_a_newer_answered_card() {
+    use super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    for answer in [PullbackAction::ToolOnly, PullbackAction::AllTools] {
+        let fixture = adopted_fixture();
+        let older = open_codex_scope_card(&fixture);
+        fixture.write(
+            CODEX,
+            &format!("{}Second hand edit.\n", fixture.text(CODEX)),
+        );
+        let newer = pullback_file(&fixture.sync_with(""), CODEX);
+        assert_ne!(newer.id, older.id);
+        review_file(&fixture, &newer, answer, None).unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        let open: Vec<_> = manifest
+            .current_scope_reviews()
+            .map(|r| r.card.id.clone())
+            .collect();
+        if answer == PullbackAction::ToolOnly {
+            assert!(open.is_empty(), "{open:?}");
+            assert!(manifest.master.kept_own_rule_files.contains("codexcli"));
+            assert!(review_file(&fixture, &older, PullbackAction::Revert, None).is_err());
+            assert!(fixture.text(CODEX).contains("Second hand edit."));
+        } else {
+            assert_eq!(open, std::slice::from_ref(&older.id));
+            assert!(!manifest.master.kept_own_rule_files.contains("codexcli"));
+        }
+    }
+}
+
+/// A file removed after its scope card: the card can't be answered until
+/// the removal is. Keeping it removed drops the card; putting it back shows
+/// the card again for the file as it is.
+#[test]
+fn a_scope_card_does_not_outlive_its_removed_file() {
+    use super::super::tests::{pullback_file, review_file, CODEX};
+    use wenlan_types::rulesync::PullbackAction;
+
+    for answer in [PullbackAction::ToolOnly, PullbackAction::Revert] {
+        let fixture = adopted_fixture();
+        let older = open_codex_scope_card(&fixture);
+        std::fs::remove_file(fixture.setup.home.join(CODEX)).unwrap();
+        let removed = pullback_file(&fixture.sync_with(""), CODEX);
+        let error =
+            review_file(&fixture, &older, PullbackAction::Revert, None).expect_err("removal first");
+        assert!(
+            format!("{error:#}").contains("was removed outside Wenlan"),
+            "{error:#}"
+        );
+        review_file(&fixture, &removed, answer, None).unwrap();
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        let open: Vec<_> = manifest.current_scope_reviews().collect();
+        if answer == PullbackAction::ToolOnly {
+            assert!(open.is_empty(), "{open:?}");
+        } else {
+            let text = fixture.text(CODEX);
+            assert!(text.contains("Pending shared edit."), "{text}");
+            assert_eq!(open.len(), 1);
+            assert_eq!(
+                open[0].after,
+                crate::rulesync_layers::only_personal(&text).unwrap()
+            );
+        }
+    }
 }
 
 #[test]
@@ -1411,6 +1492,27 @@ fn propose_with_lines(
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
 ) -> PersonalRulePlan {
+    try_propose_with_lines(fixture, edits, generated, proposer, restore).unwrap()
+}
+
+/// A proposal from the person's Rules page that may be refused.
+fn try_propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> Result<PersonalRulePlan> {
+    try_propose_with_lines(
+        fixture,
+        edits,
+        &crate::skill_grow::tfl(&[]),
+        Some("claude-code".into()),
+        None,
+    )
+}
+
+fn try_propose_with_lines(
+    fixture: &Fixture,
+    edits: Vec<PersonalRuleEdit>,
+    generated: &crate::skill_grow::ToolFileLines,
+    proposer: Option<String>,
+    restore: Option<PersonalRuleVersion>,
+) -> Result<PersonalRulePlan> {
     let _lock = fixture.setup.lock().unwrap();
     let manifest = fixture
         .setup
@@ -1418,17 +1520,14 @@ fn propose_with_lines(
         .unwrap()
         .unwrap_or_else(empty_manifest);
     let edits = canonical_edits(edits).unwrap();
-    let prepared = fixture
-        .setup
-        .prepare_rule_plan(
-            &manifest,
-            &edits,
-            generated,
-            proposer,
-            &fixture_rule_renderer,
-        )
-        .unwrap();
-    remember_plan(&fixture.setup, prepared, edits, restore, None, false).unwrap()
+    let prepared = fixture.setup.prepare_rule_plan(
+        &manifest,
+        &edits,
+        generated,
+        proposer,
+        &fixture_rule_renderer,
+    )?;
+    remember_plan(&fixture.setup, prepared, edits, restore, None, false)
 }
 
 fn apply(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
@@ -1515,7 +1614,7 @@ fn a_full_proposal_queue_does_not_stop_the_persons_own_edit() {
         },
         &fixture_rule_renderer,
     );
-    assert!(confirmed.unwrap().is_none());
+    assert!(confirmed.unwrap().plan_id.is_none());
     let manifest = fixture.setup.load().unwrap().unwrap();
     assert!(manifest.master.shared.contains(text));
 }
@@ -5294,7 +5393,7 @@ fn ux_skill_38_after_the_move_plans_and_confirms_keep_the_space_part() {
         },
         &fixture_rule_renderer,
     );
-    assert!(confirmed.unwrap().is_none());
+    assert!(confirmed.unwrap().plan_id.is_none());
     let text = codex();
     assert!(text.contains("Keep commits small."), "{text}");
     assert_eq!(text.matches(SPACE_RULE).count(), 1, "{text}");
@@ -5323,14 +5422,21 @@ fn page_rules_moved_fixture() -> Fixture {
     fixture
 }
 
+/// A confirmed change whose write fails leaves no plan behind. A
+/// hand-edited tool no longer fails it: that tool is skipped and listed.
 #[test]
 fn a_confirmed_page_change_that_fails_leaves_no_plan_behind() {
-    use super::super::tests::CODEX;
     let fixture = page_rules_moved_fixture();
-    fixture.write(
-        CODEX,
-        &fixture.text(CODEX).replace("One rule.", "A hand edit."),
-    );
+    // The render succeeds while the plan is prepared and fails once it is
+    // held, when the change is written: the same on every platform.
+    let fails_at_commit = |target: &str, source: &str| {
+        let (held, _) = load_plans(&fixture.setup)?;
+        if held.is_empty() {
+            fixture_rule_renderer(target, source)
+        } else {
+            anyhow::bail!("render failed while writing")
+        }
+    };
     for _ in 0..3 {
         let confirmed = fixture.setup.change_page_rules(
             &crate::skill_grow::tfl(&["One rule.".to_string()]),
@@ -5343,7 +5449,7 @@ fn a_confirmed_page_change_that_fails_leaves_no_plan_behind() {
                 confirmed: true,
                 proposer: None,
             },
-            &fixture_rule_renderer,
+            &fails_at_commit,
         );
         let error = confirmed.unwrap_err();
         assert!(
@@ -5374,6 +5480,7 @@ fn a_waiting_page_change_whose_page_changed_leaves_with_its_refusal() {
             &fixture_rule_renderer,
         )
         .unwrap()
+        .plan_id
         .expect("a waiting card");
     assert_eq!(pending_page_plans(&fixture.setup).unwrap().len(), 1);
     let changed = PlanOutOfDate(PAGE_CHANGED_AFTER_PREVIEW);
@@ -5837,4 +5944,49 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
             "{method} {caller}: {answer}"
         );
     }
+}
+
+/// UX-SKILL-39: a `wenlan-mcp` from before `skipped_tools` refuses unknown
+/// fields, so the waiting list leaves them out unless the caller asks; and a
+/// plan no tool would get is never offered.
+#[test]
+fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
+    use wenlan_types::personal_rules::AiToolWaitingPlan;
+    /// The waiting plan as a `wenlan-mcp` from before skipped tools reads it.
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OlderPlan {
+        id: String,
+        expires_at: i64,
+        rule_count: usize,
+        tools: Vec<String>,
+        fingerprint: String,
+    }
+    let plan = |tools: &[&str], skipped: &[&str]| AiToolWaitingPlan {
+        id: format!("plan-{}", tools.len()),
+        expires_at: 1,
+        rule_count: 2,
+        tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+        fingerprint: "0".repeat(64),
+        skipped_tools: skipped.iter().map(|tool| (*tool).to_owned()).collect(),
+    };
+    let plans = vec![
+        plan(&["Claude Code"], &["Codex"]),
+        plan(&[], &["Codex"]),
+        plan(&[], &[]),
+    ];
+
+    let older = ai_tool::for_caller(plans.clone(), false);
+    assert_eq!(older.len(), 2, "the plan that skips every tool is left out");
+    let body = serde_json::to_vec(&older).unwrap();
+    let parsed: Vec<OlderPlan> = serde_json::from_slice(&body).expect("an older client parses it");
+    assert_eq!(parsed[0].tools, ["Claude Code"]);
+
+    let newer = ai_tool::for_caller(plans, true);
+    assert_eq!(newer.len(), 2);
+    assert_eq!(newer[0].skipped_tools, ["Codex"]);
+    assert!(
+        serde_json::from_slice::<Vec<OlderPlan>>(&serde_json::to_vec(&newer).unwrap()).is_err()
+    );
 }

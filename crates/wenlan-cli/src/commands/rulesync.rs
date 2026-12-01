@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Subcommand, ValueEnum};
@@ -367,6 +367,7 @@ async fn confirm_and_apply_personal_plan(
     }
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
+    print!("{}", skipped_tools_block(&plan.skipped_tools));
     if !plan.unmanaged_tools.is_empty() {
         println!(
             "Not delivered to unmanaged tools: {}.",
@@ -599,7 +600,7 @@ fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) ->
         if shown.affected_tools.is_empty() {
             "none".into()
         } else {
-            shown.affected_tools.join(", ")
+            kept_tool_names(&shown.affected_tools)
         }
     ));
     for (index, origin) in shown.origins.iter().enumerate() {
@@ -700,7 +701,7 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             if change.affected_tools.is_empty() {
                 "none".into()
             } else {
-                change.affected_tools.join(", ")
+                kept_tool_names(&change.affected_tools)
             }
         ));
         output.push_str(&printable(&change.diff));
@@ -713,6 +714,10 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
             "\nBlocked tools: {}\n",
             plan.blocked_tools.join(", ")
         ));
+    }
+    if !plan.skipped_tools.is_empty() {
+        output.push('\n');
+        output.push_str(&skipped_tools_block(&plan.skipped_tools));
     }
     if !plan.unmanaged_tools.is_empty() {
         output.push_str(&format!(
@@ -727,6 +732,48 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
         ));
     }
     output
+}
+
+/// The tools a plan leaves out: the sentence the app and AI tools say, then
+/// each tool's reason and step on its own line (UX-SKILL-39).
+fn skipped_tools_block(skipped: &[wenlan_types::personal_rules::SkippedTool]) -> String {
+    let names: Vec<&str> = skipped
+        .iter()
+        .map(|skipped| {
+            named_target(&skipped.tool)
+                .map_or(skipped.tool.as_str(), |target| target.tool.display_name())
+        })
+        .collect();
+    let Some(sentence) = rulesync_personal::skipped_tools_sentence(&names) else {
+        return String::new();
+    };
+    let mut output = format!("{sentence}\n");
+    for skipped in skipped {
+        writeln!(output, "  {}", skipped_tool_line(skipped)).unwrap();
+    }
+    output
+}
+
+/// One skipped tool: its name and reason, or the reason alone when it already
+/// starts with the tool's file, so the label is never said twice.
+fn skipped_tool_line(skipped: &wenlan_types::personal_rules::SkippedTool) -> String {
+    let reason = printable(&skipped.reason);
+    // A reason that opens with the tool's rule file already names it. Paths
+    // are compared as paths, so either separator matches.
+    let names_its_file = reason.split_whitespace().next().is_some_and(|first| {
+        let first = Path::new(first.trim_end_matches(':'));
+        rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .any(|target| first == Path::new(target.rules.destination))
+    });
+    if names_its_file {
+        reason
+    } else {
+        format!(
+            "{}: {reason}",
+            kept_tool_names(std::slice::from_ref(&skipped.tool))
+        )
+    }
 }
 
 fn kept_tool_names(tools: &[String]) -> String {
@@ -2718,6 +2765,24 @@ pub(super) fn file_label(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
+    /// as it is; any other gets the tool's name, whatever the separator.
+    #[test]
+    fn ux_skill_39_skipped_tool_line_names_the_tool_once() {
+        let line = |reason: &str| {
+            super::skipped_tool_line(&wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: reason.into(),
+                reason_code: None,
+            })
+        };
+        let file = super::named_target("codexcli").unwrap().rules.destination;
+        let with_file = format!("{file}: the rule file is a link.");
+        assert_eq!(line(&with_file), with_file);
+        let words = "Edited/removed outside Wenlan. Answer it with `wenlan rules review`.";
+        assert_eq!(line(words), format!("Codex: {words}"));
+    }
+
     use super::*;
     use wenlan_types::personal_rules::PersonalRuleLayer;
     use wenlan_types::rulesync::{
@@ -3044,6 +3109,7 @@ mod tests {
             proposer: None,
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: vec!["claudecode".into()],
             page_merge: None,
@@ -3054,6 +3120,43 @@ mod tests {
         let shown = personal_rule_plan(&plan);
         assert!(
             shown.contains("Keeps its own version, not changed: Claude Code"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_rule_plan_names_a_stuck_tool_with_its_reason_and_step() {
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: Vec::new(),
+            blocked_tools: Vec::new(),
+            skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: ".codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.".into(),
+                reason_code: None,
+            }],
+            unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.contains("Codex is not changed by this: it has something to review. Your other tools get the change.\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
+            "{shown}"
+        );
+        let mut card = plan.clone();
+        card.skipped_tools[0].reason =
+            "It has a change waiting for review. Answer it with `wenlan rules review`.".into();
+        let shown = personal_rule_plan(&card);
+        assert!(
+            shown.contains(
+                "Your other tools get the change.\n  Codex: It has a change waiting for review."
+            ),
             "{shown}"
         );
     }
@@ -3081,6 +3184,7 @@ mod tests {
             proposer: Some("Wenlan pages".into()),
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),
             page_merge: None,
@@ -3702,6 +3806,7 @@ mod tests {
             proposer: None,
             changes: Vec::new(),
             blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),
             page_merge: None,

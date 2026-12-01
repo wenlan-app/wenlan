@@ -1683,10 +1683,11 @@ pub(crate) async fn preference_rule_on_confirm(
         None
     };
     let generated = ToolFileLines::read(db, page_root).await?;
-    crate::rulesync_routes::personal_rules::preference_change(
+    Ok(crate::rulesync_routes::personal_rules::preference_change(
         headers, generated, snapshot, from_tool,
     )
-    .await
+    .await?
+    .plan_id)
 }
 
 async fn record_general_reads(
@@ -2976,7 +2977,9 @@ async fn sync_rules_files_naming_tools(
 /// leaves out of tool files (a Space shared with a team, past the cap, a page
 /// not for AI tools) reaches no tool, so none is named, and then no held
 /// file is named either. Otherwise a tool whose file waits for the person's
-/// review is named as needing it. A tool with two files counts once, held if
+/// review is named as needing it: on a save when its file lacks the rule, on
+/// a removal always, so a tool the save skipped is not left out of the
+/// removal's answer. A tool with two files counts once, held if
 /// either is.
 fn tools_reached(
     status: &std::collections::BTreeMap<String, crate::rulesync_routes::DeliveryStatus>,
@@ -2989,8 +2992,12 @@ fn tools_reached(
     for (agent, delivery) in status {
         let needs_review = match (delivery.at, delivery.blocked) {
             (_, Some(_)) => {
-                // Held for review: only a file that still has to change.
-                if held_before.contains(agent) != removed {
+                // Held for review. A save names it when its file still has
+                // to take the rule. A removal always names it: the person
+                // may have seen it skipped when the rule was saved, and is
+                // told it still waits for review rather than left to guess
+                // (UX-SKILL-39).
+                if !removed && held_before.contains(agent) {
                     continue;
                 }
                 true
@@ -3945,7 +3952,7 @@ pub async fn handle_accept_space_rules(
         .await?;
         return Ok(Json(SpaceRulesActionResponse {
             space_id: id,
-            status: plan.map_or_else(
+            status: plan.plan_id.map_or_else(
                 || "suggested".into(),
                 |id| format!("pending personal-rule plan {id}"),
             ),

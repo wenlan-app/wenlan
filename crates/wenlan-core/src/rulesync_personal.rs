@@ -864,6 +864,24 @@ impl GlobalOutput {
     }
 }
 
+/// The one sentence that says tools were left out of a rules change because
+/// each has something to review, and that the other tools get the change
+/// (UX-SKILL-39). The app, the AI tools and the CLI all say it this way.
+pub fn skipped_tools_sentence(names: &[&str]) -> Option<String> {
+    let (tools, verb, pronoun) = match names {
+        [] => return None,
+        [one] => ((*one).to_owned(), "is", "it has"),
+        [rest @ .., last] => (
+            format!("{} and {last}", rest.join(", ")),
+            "are",
+            "they have",
+        ),
+    };
+    Some(format!(
+        "{tools} {verb} not changed by this: {pronoun} something to review. Your other tools get the change."
+    ))
+}
+
 pub struct PersonalTarget {
     /// Stable key in the adoption master and delivery manifest.
     pub id: &'static str,
@@ -1908,12 +1926,23 @@ pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
 /// diff and in the text diff the app shows for a linked rule file. The tool
 /// file keeps the absolute path; only lines ending in that exact pointer change.
 pub fn shorten_read_when_needed_pointers(plan: &mut AdoptionPlan, home: &Path) {
-    for item in &plan.read_when_needed {
+    let names: Vec<String> = plan
+        .read_when_needed
+        .iter()
+        .map(|item| item.name.clone())
+        .collect();
+    shorten_pointers_named(plan, home, &names);
+}
+
+/// The same for a plan that brings in no item but writes pointers to items
+/// already saved: "use the shared rules again" in one tool.
+pub fn shorten_pointers_named(plan: &mut AdoptionPlan, home: &Path, names: &[String]) {
+    for name in names {
         let full = format!(
             ", read {}",
-            home.join(read_when_needed_path(&item.name)).display()
+            home.join(read_when_needed_path(name)).display()
         );
-        let short = format!(", read ~/.wenlan/rules/{}.md", item.name);
+        let short = format!(", read ~/.wenlan/rules/{name}.md");
         let shorten = |diff: &mut String| {
             *diff = diff
                 .split_inclusive('\n')

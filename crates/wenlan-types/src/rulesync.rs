@@ -48,6 +48,12 @@ pub enum RulesSetupCode {
     /// A rules file Wenlan delivered was replaced with a link. Wenlan leaves
     /// the link and its target alone until a regular file is back.
     RuleFileLinked,
+    /// A rules file Wenlan delivered can't be read now. Wenlan leaves it
+    /// alone until it can be read again.
+    RuleFileUnreadable,
+    /// A tool's own rules file holds text that looks like a key. Wenlan
+    /// leaves it alone until the key is out.
+    RuleFileCredential,
     /// The tool keeps its own version of its rules file, chosen in a review.
     /// Wenlan doesn't write that file; every other tool still gets shared
     /// changes. Only the person uses the shared rules there again, for that

@@ -253,7 +253,7 @@ it.each([
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, tools: [
+    if (command === "rules_setup_status") return { ...status, review_tools: {}, tools: [
       { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: "rule_file_linked" },
     ] };
     if (command === "get_rules_delivery") return [];
@@ -265,6 +265,94 @@ it.each([
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
   // Nothing waits to be reviewed, so the row promises no review.
   expect(shown.closest("li")?.querySelector("button")).toBeNull();
+});
+
+it.each([
+  ["en", "rule_file_unreadable", "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again."],
+  ["en", "rule_file_credential", "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again."],
+  ["zh-Hant", "rule_file_unreadable", "這個規則檔無法讀取，所以 Wenlan 不會改它。請改成可以打開的一般檔案，再同步一次。"],
+  ["zh-Hant", "rule_file_credential", "這個規則檔裡有像金鑰的文字，所以 Wenlan 不會改它。拿掉金鑰後再同步一次。"],
+  ["zh-Hans", "rule_file_unreadable", "这个规则文件无法读取，所以 Wenlan 不会改它。请改成可以打开的一般文件，再同步一次。"],
+  ["zh-Hans", "rule_file_credential", "这个规则文件里有像密钥的文字，所以 Wenlan 不会改它。拿掉密钥后再同步一次。"],
+  // Not UTF-8 keeps its own words, never "can't be read".
+  ["en", "rule_encoding", "Wenlan can’t read this rule, so it stays as is."],
+  ["zh-Hant", "rule_encoding", "Wenlan 無法讀取這條規則，先不動。"],
+])("skip and list: a tool held back for a reason no card answers says why and the one step in its row (%s, %s)", async (locale, code, reason) => {
+  await i18n.changeLanguage(locale);
+  const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, review_tools: {}, tools: [
+      { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: code },
+    ] };
+    if (command === "get_rules_delivery") return [];
+    if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && !!element.textContent?.endsWith(` · ${reason}`));
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
+  expect(shown.closest("li")?.querySelector("button")).toBeNull();
+});
+
+it.each([
+  ["en", ["codexcli"], "Codex is not changed by this: it has something to review. Your other tools get the change."],
+  ["en", ["codexcli", "cursor"], "Codex and Cursor are not changed by this: they have something to review. Your other tools get the change."],
+  ["zh-Hant", ["codexcli"], "Codex 有項目等你確認，這次先不改動。其他工具會收到這次變更。"],
+  ["zh-Hans", ["codexcli"], "Codex 有项目等你确认，这次先不改动。其他工具会收到这次变更。"],
+])("UX-SKILL-39: a rule change names the tools it leaves for review and still reaches the others (%s, %j)", async (locale, skipped, line) => {
+  await i18n.changeLanguage(locale);
+  mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
+    id: "skip-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: skipped.map((tool) => ({ tool, reason: "needs review" })),
+  } }], review_tools: {} } as never} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent(line);
+  // Each skipped tool says why and what to do.
+  const review = {
+    en: (tool: string) => `${tool} has a change waiting for your review. Review it first.`,
+    "zh-Hant": (tool: string) => `${tool} 有一項變更等你確認，請先確認它。`,
+    "zh-Hans": (tool: string) => `${tool} 有一项变更等你确认，请先确认它。`,
+  }[locale as "en" | "zh-Hant" | "zh-Hans"];
+  for (const tool of skipped) {
+    expect(card).toHaveTextContent(review(tool === "codexcli" ? "Codex" : "Cursor"));
+  }
+  // It never claims every AI tool while one is left as it is.
+  expect(card).toHaveTextContent(i18n.t("rulesSetup.personalRuleEffectOthers"));
+  expect(card).not.toHaveTextContent(i18n.t("rulesSetup.personalRuleEffect"));
+  expect(card).not.toHaveTextContent(i18n.t("rulesSetup.reviewRemaining"));
+});
+
+it("UX-SKILL-39: a tool held for a reason with no card says that reason, never to review a card", async () => {
+  await i18n.changeLanguage("en");
+  mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
+    id: "skip-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: [
+      { tool: "codexcli", reason: "settings changed", reason_code: "metadata_changed" },
+      { tool: "cursor", reason: "edited", reason_code: "scope_edit" },
+    ],
+  } }], review_tools: {} } as never} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent("Codex · The file’s settings changed.");
+  expect(card).not.toHaveTextContent("Codex has a change waiting for your review.");
+  expect(card).toHaveTextContent("Cursor has a change waiting for your review. Review it first.");
+});
+
+it.each(["en", "zh-Hant"])("UX-SKILL-39: Apply after a tool was reviewed says the change must be proposed again (%s)", async (locale) => {
+  await i18n.changeLanguage(locale);
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_apply_personal_plan") {
+      throw "HTTP POST /api/rules/personal/apply returned 409 Conflict: A tool was reviewed after this preview, so the change must be proposed again.";
+    }
+    return undefined;
+  });
+  mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
+    id: "skip-plan", proposer: null, changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode"], diff: diff("shared rules", "Before", "After") }],
+    blocked_tools: [], unmanaged_tools: [], skipped_tools: [{ tool: "codexcli", reason: "needs review" }],
+  } }], review_tools: {} } as never} />);
+  await userEvent.click(await screen.findByRole("button", { name: i18n.t("rulesSetup.applyPersonalRule") }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(i18n.t("rulesSetup.skippedChangedAfterPreview"));
+  expect(alert).not.toHaveTextContent(i18n.t("rulesSetup.changeFailed"));
 });
 
 it.each([
@@ -364,6 +452,31 @@ it("UX-SKILL-37: a tool that keeps its own version but has another change waitin
   const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again · Review";
   const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
+  await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+  expect(await screen.findByRole("article")).toBeInTheDocument();
+});
+
+it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-SKILL-39: a held rules file keeps Review in its row while another file of that tool has a card waiting (%s)", async (code) => {
+  await i18n.changeLanguage("en");
+  const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
+  const command = ".codex/prompts/retro.md";
+  const codex = { id: "codex", name: "Codex" };
+  const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
+  mock.mockImplementation(async (name) => {
+    if (name === "rules_setup_status") return { ...status, adopted: true, proposals: [card], review_tools: { [command]: codex }, tools: [
+      { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: code },
+    ] };
+    if (name === "get_rules_delivery") return { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "blocked", rule_count: 1 }] };
+    if (name === "rules_setup_review_list") return { items: [{ id: "c1", kind: "tool_edit", card, answers: ["tool_only", "revert"] }], review_tools: { [command]: codex } };
+    if (name === "rules_setup_review_preview") return { diff: card.diff, plan: "" };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  // The waiting list has loaded: one card, for Codex's other file.
+  expect(await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") })).toBeInTheDocument();
+  const reason: string = i18n.t(`rulesSetup.messages.${code}` as never);
+  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && !!element.textContent?.includes(reason) && !!element.textContent?.endsWith(" · Review"));
+  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
   await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
   expect(await screen.findByRole("article")).toBeInTheDocument();
 });

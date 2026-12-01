@@ -360,6 +360,10 @@ pub struct SentenceProposalResponse {
 pub struct SentenceAcceptResponse {
     pub proposal: SentenceProposal,
     pub version: i64,
+    /// AI tools whose rule file this change left as it is, because each
+    /// needs review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 /// Answer to a flag.

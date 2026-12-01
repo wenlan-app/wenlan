@@ -497,6 +497,7 @@ pub(super) async fn accept_page_revision_card_with_edit(
         target_source_id: card.page_id,
         revision_source_id: card.revision_id,
         wrote: true,
+        skipped_tools: Vec::new(),
     })
 }
 
@@ -546,6 +547,7 @@ pub async fn accept_pending_revision_with_knowledge_path(
         target_source_id,
         revision_source_id,
         wrote: true,
+        skipped_tools: Vec::new(),
     })
 }
 
@@ -582,6 +584,7 @@ pub async fn accept_pending_revision_edited_with_knowledge_path(
             target_source_id,
             revision_source_id,
             wrote: true,
+            skipped_tools: Vec::new(),
         }
     };
     log_activity_best_effort(db, agent, "revision_accept", &result.target_source_id).await;
