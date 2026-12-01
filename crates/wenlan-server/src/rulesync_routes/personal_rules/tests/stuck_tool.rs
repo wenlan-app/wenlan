@@ -465,3 +465,100 @@ fn ux_skill_39_stuck_tool_gets_the_skipped_line_once_its_card_is_answered() {
     assert_eq!(codex.matches("Codex hand edit.").count(), 1, "{codex}");
     assert_eq!(f.text(CLAUDE).matches(LINE).count(), 1);
 }
+
+/// A real setup on 0.23: Claude Code keeps its own version, Codex and
+/// Muse each have a "rule file was removed" card waiting, Gemini is healthy.
+/// Moving a page rule and two older preferences into the shared rules
+/// reaches Gemini, lists Claude Code as kept and the two removed files as
+/// skipped with their reason and step, and is never refused.
+#[test]
+fn ux_skill_39_stuck_tool_a_page_move_with_one_kept_and_two_removed_files() {
+    use super::super::super::tests::SHARED_RULES;
+    use super::{page_rule, preference_rule, preview_page_move, PageRuleSnapshot};
+    const MUSE: &str = ".config/muse/AGENTS.md";
+    const GEMINI: &str = ".gemini/GEMINI.md";
+
+    let f = Fixture::new();
+    let shared = f.text(SHARED_RULES);
+    for path in [MUSE, GEMINI] {
+        fs::create_dir_all(f.setup.home.join(path).parent().unwrap()).unwrap();
+        f.write(path, &shared);
+    }
+    f.adopt_from_plan();
+    let generated = ["Use pnpm.".to_owned()];
+    f.sync_generated(&generated);
+
+    f.write(
+        CLAUDE,
+        &f.text(CLAUDE).replace("One rule.", "Claude's own rule."),
+    );
+    let card = pullback_file(&f.sync_generated(&generated), CLAUDE);
+    review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+    for path in [CODEX, MUSE] {
+        fs::remove_file(f.setup.home.join(path)).unwrap();
+    }
+    let report = f.sync_generated(&generated);
+    for path in [CODEX, MUSE] {
+        let card = pullback_file(&report, path);
+        assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+    }
+    let gemini_before = f.text(GEMINI);
+
+    let snapshot = PageRuleSnapshot {
+        rules: vec![
+            page_rule(&generated[0], "rule-page", 3),
+            preference_rule("Keep meeting notes short.", "mem_notes", 1),
+            preference_rule("Answer in plain words.", "mem_plain", 2),
+        ],
+        revisions: std::collections::BTreeMap::from([("rule-page".into(), 1)]),
+        ..Default::default()
+    };
+    let plan = preview_page_move(&f, snapshot.clone(), &generated);
+    assert!(plan.blocked_tools.is_empty(), "nothing blocks: {plan:?}");
+    assert!(
+        plan.kept_tools.iter().any(|tool| tool == "claudecode"),
+        "{plan:?}"
+    );
+    let mut skipped: Vec<&str> = plan
+        .skipped_tools
+        .iter()
+        .map(|skipped| skipped.tool.as_str())
+        .collect();
+    skipped.sort_unstable();
+    assert_eq!(skipped, ["codexcli", "musecode"], "{plan:?}");
+    for skipped in &plan.skipped_tools {
+        assert!(
+            skipped.reason.contains("was removed outside Wenlan")
+                && skipped.reason.ends_with(REVIEW_STEP),
+            "{skipped:?}"
+        );
+        assert_eq!(skipped.reason_code, Some(Code::RuleFileRemoved));
+    }
+    let reached: Vec<&String> = plan
+        .changes
+        .iter()
+        .flat_map(|change| &change.affected_tools)
+        .collect();
+    assert!(reached.iter().any(|tool| *tool == "geminicli"), "{plan:?}");
+    for tool in ["claudecode", "codexcli", "musecode"] {
+        assert!(!reached.iter().any(|t| *t == tool), "{tool}: {plan:?}");
+    }
+
+    let applied = f.setup.apply_plan(
+        &plan.id,
+        None,
+        &crate::skill_grow::tfl(&generated),
+        Some(snapshot),
+        &super::fixture_rule_renderer,
+    );
+    assert!(applied.is_ok(), "never refused: {applied:?}");
+    f.sync_generated(&generated);
+    let gemini = f.text(GEMINI);
+    assert_ne!(gemini, gemini_before);
+    assert!(gemini.contains("Keep meeting notes short."), "{gemini}");
+    assert!(f.text(CLAUDE).contains("Claude's own rule."));
+    assert!(!f.text(CLAUDE).contains("Keep meeting notes short."));
+    for path in [CODEX, MUSE] {
+        assert!(!f.setup.home.join(path).exists(), "{path}");
+    }
+}

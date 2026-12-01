@@ -194,6 +194,7 @@ impl Setup {
             Ok(mut manifest) => {
                 note_saved_rules(None);
                 super::release_saved_kept_versions(&mut manifest, &self.home);
+                manifest.master.drop_generated_notes();
                 Ok(Some(manifest))
             }
             Err(_) if root.read_private(Path::new(MANIFEST), None)? == Snapshot::Absent => Ok(None),

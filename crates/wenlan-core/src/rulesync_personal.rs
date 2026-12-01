@@ -2147,7 +2147,21 @@ impl PersonalMaster {
         let overlay = rulesync_adopt::without_shared(&shared, live);
         let authored_base = self.authored_rule_text(target);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
-        rulesync_adopt::without_shared(generated, &overlay)
+        rulesync_adopt::without_generated_notes(&rulesync_adopt::without_shared(
+            generated, &overlay,
+        ))
+        .into_owned()
+    }
+
+    /// Remove another tool's generated note from every tool's own lines. A
+    /// setup brought in by an older build still holds it there
+    /// ([`rulesync_adopt::without_generated_notes`]).
+    pub fn drop_generated_notes(&mut self) {
+        for own in self.overlays.values_mut() {
+            if let std::borrow::Cow::Owned(kept) = rulesync_adopt::without_generated_notes(own) {
+                *own = kept;
+            }
+        }
     }
 
     /// Replace one read-when-needed rule from its canonical document; empty
@@ -2974,6 +2988,37 @@ mod tests {
             .unwrap());
         assert_eq!(master.shared, "Shared rule.\nEdited Codex rule.\n");
         assert_eq!(master.overlays.get("codexcli").unwrap(), "");
+    }
+
+    /// An older build saved a tool's generated note with its own lines and
+    /// delivered it. Once the saved lines drop the note, an edit of the
+    /// line under it moves to the shared rules whole: the note is not taken
+    /// for that line, and no old copy of it stays with the tool.
+    #[test]
+    fn promotion_of_a_line_under_a_note_saved_by_an_older_build() {
+        let note = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->";
+        let mut master = PersonalMaster {
+            read_when_needed: Default::default(),
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), format!("{note}\n\n\n\nCodex rule.\n"))]),
+            unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
+            claude_imported_rules: None,
+            codex_sync_replaced: true,
+            skills: Vec::new(),
+            overrides: BTreeMap::new(),
+        };
+        let before = master.authored_rule_text("codexcli");
+        assert!(before.contains(note), "{before}");
+        let edited = before.replace("Codex rule.", "Edited Codex rule.");
+
+        master.drop_generated_notes();
+        assert_eq!(master.overlays["codexcli"], "Codex rule.\n");
+        assert!(master
+            .promote_tool_edit("codexcli", &before, &edited)
+            .unwrap());
+        assert_eq!(master.shared, "Shared rule.\nEdited Codex rule.\n");
+        assert_eq!(master.overlays["codexcli"], "");
     }
 
     #[test]

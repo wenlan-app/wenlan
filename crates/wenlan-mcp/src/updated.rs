@@ -129,6 +129,16 @@ impl UpdatedCard {
             waiting_plan: None,
         }
     }
+
+    /// One rule plan: every change in it is answered with one yes, so the
+    /// card counts it as one thing, however many lines it changes.
+    pub fn one_plan(items: Vec<UpdatedItem>) -> Self {
+        Self {
+            count: usize::from(!items.is_empty()),
+            items,
+            waiting_plan: None,
+        }
+    }
 }
 
 /// What a write tool learned about its own change, noted from inside its

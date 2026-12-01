@@ -1139,3 +1139,160 @@ fn real_shapes_a_shared_hand_note_moved_to_one_tool_keeps_its_spacing() {
     assert!(restored.blocked.is_empty(), "{restored:?}");
     assert_eq!(fixture.text(CLAUDE), format!("{original}\n{HAND_NOTE}\n"));
 }
+
+/// A tool file another tool generated from the shared rules, brought in with
+/// that tool's note left in the middle (the shared rules above it, the
+/// tool's own lines below): the note is no rule of the person's, so the
+/// next write of the file leaves it out, and restoring gives back the file's
+/// bytes as they were.
+#[test]
+fn real_shapes_a_generated_note_left_in_the_middle_of_a_tool_file() {
+    let fixture = Fixture::new();
+    let shared = fixture.text(SHARED_RULES);
+    let original = format!("{shared}{NOTE}\n\n\n\nCodex only.\n");
+    fixture.write(CODEX, &original);
+    fixture.adopt_from_plan();
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+
+    let plan = add_shared_line(&fixture, SHARED_LATER);
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert_eq!(count(&codex, NOTE), 0, "{codex}");
+    assert_eq!(count(&codex, "Codex only."), 1, "{codex}");
+    assert_eq!(count(&codex, SHARED_LATER), 1, "{codex}");
+    assert!(longest_blank_run(&codex) <= 1, "{codex:?}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(synced.proposals.is_empty(), "no card: {synced:?}");
+    assert_eq!(fixture.text(CODEX), codex, "the next sync");
+
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(
+        std::fs::read(fixture.setup.home.join(CODEX)).unwrap(),
+        original.into_bytes()
+    );
+}
+
+/// The same file brought in by an older build, which kept the note with the
+/// tool's own lines it saved: the note still goes at the next shared change
+/// with no card, and restoring still gives back the file's bytes as they
+/// were.
+#[test]
+fn real_shapes_a_generated_note_saved_by_an_older_build() {
+    let fixture = Fixture::new();
+    let original = brought_in_by_an_older_build(&fixture);
+
+    let plan = add_shared_line(&fixture, SHARED_LATER);
+    apply(&fixture, &plan).unwrap();
+    let codex = fixture.text(CODEX);
+    assert_eq!(count(&codex, NOTE), 0, "{codex}");
+    assert_eq!(count(&codex, "Codex only."), 1, "{codex}");
+    assert!(longest_blank_run(&codex) <= 1, "{codex:?}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.proposals.is_empty(), "no card: {synced:?}");
+
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(
+        std::fs::read(fixture.setup.home.join(CODEX)).unwrap(),
+        original.into_bytes()
+    );
+}
+
+/// The same setup, a line the person adds to the tool's file and shares
+/// before anything wrote the file again.
+#[test]
+fn real_shapes_a_generated_note_saved_by_an_older_build_then_a_line_shared() {
+    let fixture = Fixture::new();
+    let original = brought_in_by_an_older_build(&fixture);
+    share_a_line_added_under_the_tools_own_line(&fixture);
+    // Restoring keeps the person's new line and gives back the rest of the
+    // file, note and blank lines included, byte for byte.
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(fixture.text(CODEX), format!("{original}{ADDED}\n"));
+}
+
+const ADDED: &str = "Codex added line.";
+const NOTE: &str = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->";
+
+/// Brings in Codex's file with a generated note in the middle the way an
+/// older build did, which took the note for one of the person's lines and
+/// saved it with them. Returns the file as it was.
+///
+/// This build drops the note, so the file is brought in with a line of the
+/// same length in its place that this build keeps, and the note is then put
+/// back everywhere the setup holds it: the file, the saved lines, what was
+/// delivered and the backup.
+fn brought_in_by_an_older_build(fixture: &Fixture) -> String {
+    let stand_in = NOTE.replace("Generated", "Xenerated");
+    let shared = fixture.text(SHARED_RULES);
+    let original = format!("{shared}{NOTE}\n\n\n\nCodex only.\n");
+    fixture.write(CODEX, &original.replace(NOTE, &stand_in));
+    fixture.adopt_from_plan();
+    assert_eq!(fixture.text(CODEX), original.replace(NOTE, &stand_in));
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let mut saved = serde_json::to_value(&manifest).unwrap();
+    put_note_back(&mut saved, &stand_in, NOTE);
+    let manifest: Manifest = serde_json::from_value(saved).unwrap();
+    assert!(manifest.master.overlays["codexcli"].contains(NOTE));
+    fixture.setup.save(&manifest).unwrap();
+    fixture.write(CODEX, &original);
+    original
+}
+
+/// Right after bringing it in, the person adds a line under Codex's own
+/// line and shares it: the new line goes to the shared rules once, Codex's
+/// own line stays once with Codex, and the note is in neither.
+fn share_a_line_added_under_the_tools_own_line(fixture: &Fixture) {
+    fixture.write(CODEX, &format!("{}{ADDED}\n", fixture.text(CODEX)));
+    let card = pullback_file(&fixture.sync_generated(&[]), CODEX);
+    let shared = review_file(fixture, &card, PullbackAction::AllTools, None).unwrap();
+    assert!(shared.blocked.is_empty(), "{shared:?}");
+    let synced = fixture.sync_generated(&[]);
+    assert!(synced.proposals.is_empty(), "no card: {synced:?}");
+    let master = fixture.setup.load().unwrap().unwrap().master;
+    let codex = fixture.text(CODEX);
+    assert_eq!(count(&master.shared, ADDED), 1, "{}", master.shared);
+    assert_eq!(count(&codex, ADDED), 1, "{codex}");
+    assert_eq!(count(&fixture.text(CLAUDE), ADDED), 1);
+    assert_eq!(count(&codex, "Codex only."), 1, "{codex}");
+    assert_eq!(count(&codex, NOTE), 0, "{codex}");
+    let overlay = master.overlays.get("codexcli").cloned().unwrap_or_default();
+    assert_eq!(overlay, "Codex only.\n");
+}
+
+/// Replaces `from` with `to` (the same length) in every text and every byte
+/// list of a saved setup.
+fn put_note_back(value: &mut serde_json::Value, from: &str, to: &str) {
+    use serde_json::Value;
+    assert_eq!(from.len(), to.len());
+    match value {
+        Value::String(text) => *text = text.replace(from, to),
+        Value::Array(items) => {
+            let bytes = items
+                .iter()
+                .map(|item| item.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+                .collect::<Option<Vec<u8>>>();
+            match bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
+                Some(text) if !items.is_empty() && text.contains(from) => {
+                    *items = text
+                        .replace(from, to)
+                        .into_bytes()
+                        .into_iter()
+                        .map(Value::from)
+                        .collect();
+                }
+                _ => items
+                    .iter_mut()
+                    .for_each(|item| put_note_back(item, from, to)),
+            }
+        }
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|item| put_note_back(item, from, to)),
+        _ => {}
+    }
+}

@@ -1412,7 +1412,7 @@ fn discover_rules(
             // The imported text is part of the saved shared or tool layer.
             claude_imported_rules = Some(BTreeSet::new());
         }
-        let overlay = own_lines(&shared, &input.body);
+        let overlay = without_generated_notes(&own_lines(&shared, &input.body)).into_owned();
         overlays
             .entry(input.tool.to_owned())
             .and_modify(|existing: &mut String| *existing = merge_variants(existing, &overlay))
@@ -1743,6 +1743,56 @@ pub(super) fn personal_rule_body(
     append_text(&mut text, shared);
     append_text(&mut text, overlay);
     text
+}
+
+/// A tool's own lines without a note another tool left when it generated
+/// the file from a source (`<!-- Generated from ~/.agents/AGENTS.md -->`),
+/// and the blank lines right under it. Bringing a file in takes that note
+/// out only where it opens the file; one left in the middle is no rule of
+/// the person's. Every place a tool's own lines come in (bringing in,
+/// reading the saved setup, reading a tool file back) uses this, so what is
+/// saved and what is written are the same lines. A line in a code block is
+/// text, never the note, and the paragraphs on both sides keep one blank
+/// line between them.
+pub fn without_generated_notes(own: &str) -> std::borrow::Cow<'_, str> {
+    let note = |line: &str| {
+        let line = line.trim();
+        line.ends_with("-->")
+            && matches!(generated_header(line), Some((rest, Some(_))) if rest.trim().is_empty())
+    };
+    if !own.lines().any(note) {
+        return own.into();
+    }
+    let mut kept = String::new();
+    let mut fence: Option<&str> = None;
+    let mut dropped = false;
+    let mut blank_after = false;
+    for line in own.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+            }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = Some(&trimmed[..3]);
+        } else if note(line) {
+            dropped = true;
+            continue;
+        } else if dropped && line.trim().is_empty() {
+            blank_after = true;
+            continue;
+        }
+        if dropped {
+            let above_blank = kept.is_empty() || kept.ends_with("\n\n") || kept == "\n";
+            if blank_after && !above_blank {
+                kept.push('\n');
+            }
+            dropped = false;
+            blank_after = false;
+        }
+        kept.push_str(line);
+    }
+    kept.into()
 }
 
 fn claude_imports(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
@@ -2623,6 +2673,27 @@ impl SkillTree {
 
 #[cfg(test)]
 mod tests {
+    const NOTE: &str = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->";
+
+    /// A tool's generated note is no line of the person's: it goes with the
+    /// blank lines under it, one blank line still parts the text around it,
+    /// and the same line inside a code block is kept as written.
+    #[test]
+    fn a_generated_note_goes_but_its_text_in_a_code_block_stays() {
+        let drop = |text: &str| super::without_generated_notes(text).into_owned();
+        assert_eq!(
+            drop(&format!("{NOTE}\n\n\n\nCodex only.\n")),
+            "Codex only.\n"
+        );
+        assert_eq!(drop(&format!("A\n{NOTE}\n\nB\n")), "A\n\nB\n");
+        assert_eq!(drop(&format!("A\n{NOTE}\nB\n")), "A\nB\n");
+        assert_eq!(drop(&format!("A\n\n{NOTE}\n\nB\n")), "A\n\nB\n");
+        let fenced = format!("A\n\n```\n{NOTE}\n```\n");
+        assert_eq!(drop(&fenced), fenced);
+        let mention = format!("Keep `{NOTE}` here.\n");
+        assert_eq!(drop(&mention), mention);
+    }
+
     /// A file with a line of its own is the person's, however many shared
     /// rules it also holds: its `@` line stays, so the tool keeps reading it.
     #[test]
