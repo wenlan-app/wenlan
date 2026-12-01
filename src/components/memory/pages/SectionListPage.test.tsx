@@ -371,6 +371,22 @@ describe("section list page", () => {
     expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
   });
 
+  it("UX-TEAM-MEMBER-6: a joined team's Docs says the server is out of reach, not that there are no pages", async () => {
+    vi.mocked(teamJoinedLibrary).mockResolvedValue({ teams: [{ team: { id: "team-1", name: "Acme" }, library: { state: "unreachable", reason: "refused" } }] });
+    const team = { key: "team:team-1", team: { id: "team-1", name: "Acme" }, hosted: false, owner: false, host: "http://100.70.1.2:7879", shares: [] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+    render(
+      <QueryClientProvider client={client}>
+        <ScopeProvider value={{ teams: [team], team, setScope: () => {}, teamSpaces: new Set(["Product"]), inScope: () => false, teamWritable: [] }}>
+          <SectionListPage section="docs" {...handlers} />
+        </ScopeProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Can't reach the team server right now.")).toBeInTheDocument();
+    expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
+  });
+
   it("New offers a page or a folder under Docs, and the folder is made where the list is", async () => {
     vi.mocked(knowledgeFolderCreate).mockResolvedValue({ path: "Work/Notes" });
     const handlers = setup({ folderPath: "Work" });

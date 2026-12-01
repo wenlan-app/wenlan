@@ -1157,8 +1157,15 @@ pub(super) async fn build_draft(
             // page says it is from.
             let mut source_ids: BTreeSet<String> = BTreeSet::new();
             let mut omitted_sources = false;
-            for source in db.get_page_sources(&page.id).await? {
-                source_ids.insert(source.memory_source_id);
+            for evidence in db.get_page_evidence(&page.id).await? {
+                // A web page or file the page cites is not a personal memory:
+                // it never counts toward the review or its cap.
+                match evidence.locator {
+                    Some(id) if evidence.source_kind == "memory" => {
+                        source_ids.insert(id);
+                    }
+                    _ => omitted_sources = true,
+                }
             }
             for citation in page
                 .citations

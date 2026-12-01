@@ -352,7 +352,8 @@ async fn team_library_draft_offers_the_memories_the_page_info_lists() {
     .unwrap();
     let citations = serde_json::json!([
         {"occurrence":1,"marker":1,"source_kind":"memory","locator":"memory-1","score":1.0,"status":"verified","historical":false},
-        {"occurrence":2,"marker":2,"source_kind":"memory","locator":"memory-2","score":1.0,"status":"verified","historical":false}
+        {"occurrence":2,"marker":2,"source_kind":"memory","locator":"memory-2","score":1.0,"status":"verified","historical":false},
+        {"occurrence":3,"marker":3,"source_kind":"external_url","locator":"https://example.com/source","score":0.0,"status":"unevaluated","historical":false}
     ])
     .to_string();
     db.set_page_citations(&page.id, Some(&citations))
@@ -390,12 +391,14 @@ async fn team_library_draft_offers_the_memories_the_page_info_lists() {
         .source_memory_ids
         .contains(&"memory-3".to_string()));
 
+    // Info's list, less the web page it also cites (not a memory).
     let info: Vec<String> = db
         .get_page_sources(&page.id)
         .await
         .unwrap()
         .into_iter()
         .map(|source| source.memory_source_id)
+        .filter(|id| id.starts_with("memory-"))
         .collect();
     let draft = library::build_draft(
         &db,
@@ -411,8 +414,66 @@ async fn team_library_draft_offers_the_memories_the_page_info_lists() {
         .collect();
     assert_eq!(offered, info);
     assert_eq!(offered, ["memory-1", "memory-2"]);
+    assert!(draft.omitted_sources, "the web source stays private");
     // Sharing memories is off unless this computer's team turned it on.
     assert!(!draft.memories_shareable);
+}
+
+#[tokio::test]
+async fn team_library_draft_cap_counts_only_memories() {
+    // 32 memories is the cap; a cited web page on top must not push a
+    // shareable page over it.
+    let (_fixture, db) = fixture_with_daemon().await;
+    let ids: Vec<String> = (1..=32).map(|n| format!("memory-{n}")).collect();
+    db.upsert_documents(
+        ids.iter()
+            .map(|id| wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: id.clone(),
+                title: format!("Memory {id}"),
+                content: format!("Text of {id}"),
+                space: Some("Design".into()),
+                confirmed: Some(true),
+                ..Default::default()
+            })
+            .collect(),
+    )
+    .await
+    .unwrap();
+    let page = wenlan_core::post_write::create_page_with_floor(
+        &db,
+        wenlan_types::requests::CreateConceptRequest {
+            title: "Big page".into(),
+            content: "A page with [1].".into(),
+            summary: None,
+            entity_id: None,
+            space: Some("Design".into()).into(),
+            source_memory_ids: ids.clone(),
+            creation_kind: Some("distilled".into()),
+            workspace: Some("Design".into()),
+        },
+        "fixture",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let citations = serde_json::json!([
+        {"occurrence":1,"marker":1,"source_kind":"external_url","locator":"https://example.com/source","score":0.0,"status":"unevaluated","historical":false}
+    ])
+    .to_string();
+    db.set_page_citations(&page.id, Some(&citations))
+        .await
+        .unwrap();
+    let draft = library::build_draft(
+        &db,
+        wenlan_types::team_library::TeamItemKind::Page,
+        &page.id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(draft.sources.len(), 32);
+    assert!(draft.omitted_sources);
 }
 
 #[tokio::test]

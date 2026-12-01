@@ -122,6 +122,15 @@ describe("team page sharing", () => {
     await waitFor(() => expect(api.teamLibraryPublish).toHaveBeenCalledWith("preview-1"));
   });
 
+  it("UX-SHARE-9 says one cited memory in the singular", async () => {
+    api.teamLibraryDraft.mockResolvedValue({ ...draft, sources: [draft.sources[0]], memories_shareable: false });
+    wrap(<ShareDialog kind="page" target="page-1" title="Launch plan" onClose={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /With Acme/ }));
+    expect(await screen.findByTestId("team-review-memories-private")).toHaveTextContent(
+      'This page cites one of your memories. This team doesn\'t take memories, so teammates see it as "private source".',
+    );
+  });
+
   it("UX-SHARE-2 renders the preview body as a page without repeating its title heading", async () => {
     api.teamLibraryPreview.mockResolvedValue({ result: "preview", preview: preview("preview-1", "Launch checklist", "# Launch checklist\n\nRollback plan **signed off**.") });
     wrap(<ShareDialog kind="page" target="page-1" title="Launch plan" onClose={() => undefined} />);

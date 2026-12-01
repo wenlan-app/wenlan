@@ -8,6 +8,7 @@ import { PageIcon } from "../assets/PageIcon";
 import { HOME_RECENT_LISTED } from "../pages/NewPagesList";
 import { useScope } from "./scope";
 import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
 import type { TeamGroup } from "./TeamPage";
 
 export const JOINED_TEAM_LIBRARY_QUERY_KEY = ["team-joined-library"] as const;
@@ -178,7 +179,18 @@ function shownTeamUnreachable(libraries: JoinedTeamLibraries | undefined, team: 
 export function useShownJoinedSide(): TeamGroup | "every" | null {
   const scope = useScope();
   if (scope.team) return scope.team.hosted ? null : scope.team;
-  return isWebBuild() ? "every" : null;
+  // A team member's browser reads the team's server itself: it joined none.
+  return isWebBuild() && !isTeamMemberMode() ? "every" : null;
+}
+
+/** Whether Docs should wait or not say "No pages yet": the shown joined team
+ *  is loading, unreachable, or has pages. */
+export function joinedTeamHoldsDocs(
+  query: { readonly isPending: boolean; readonly data?: JoinedTeamLibraries },
+  side: TeamGroup | "every" | null,
+): boolean {
+  if (side === null) return false;
+  return query.isPending || shownTeamUnreachable(query.data, side) || shownJoinedTeamPages(query.data, side).length > 0;
 }
 
 /**

@@ -20,7 +20,7 @@ import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkil
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
 import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
 import { useScope } from "../team/scope";
-import { JoinedTeamPages, shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
+import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
 import { archivePageFromList, canArchivePage } from "./archiveWikiPage";
 import { deleteWikiPage } from "./deleteWikiPage";
 import { pageFolderPath } from "./pageInventory";
@@ -306,7 +306,7 @@ export function SectionListPage({
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
-  const teamPagesShown = teamDocs && shownJoinedTeamPages(joinedLibrary.data, joinedSide).length > 0;
+  const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
   const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
