@@ -609,7 +609,7 @@ fn validation(error: anyhow::Error) -> ServerError {
 }
 
 fn conflict(error: anyhow::Error) -> ServerError {
-    crate::rulesync_routes::personal_rules::server_error(error)
+    ServerError::Conflict(format!("{error:#}"))
 }
 
 fn failed_store(error: anyhow::Error) -> ServerError {

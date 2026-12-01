@@ -49,7 +49,9 @@ async fn checkout(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(crate::rulesync_routes::personal_rules::server_error)
+        // Kept as written: a checkout saves before its last steps, so a
+        // wait that ran out here must not read as "nothing changed".
+        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
 }
 
 #[derive(Default, Serialize, Deserialize)]

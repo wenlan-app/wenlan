@@ -2052,8 +2052,8 @@ and wait for evidence that people need them.
   refused with the step that frees it: only the person, never an AI tool, can
   use the shared rules again in that tool; restoring a version from history
   applies to every other tool and leaves that tool as it is. An AI that proposes
-  a change gets these reasons as written, plus "No rule change was applied.",
-  never a generic failure.
+  a change gets these reasons as written, plus "No rule change was applied."
+  unless the reason already ends "nothing changed.", never a generic failure.
   Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
   `a_scope_card_kept_in_codex_leaves_its_file_and_never_blocks_the_others`,
   `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,
