@@ -178,8 +178,11 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
             reason: Some(reason),
             ..
         } => credential_message(&reason).or_else(|| {
-            // A refused change says nothing was applied; a refused read doesn't.
-            let applied = if fallback.contains("No rule change was applied") {
+            // A refused change says nothing was applied; a refused read
+            // doesn't, and neither does a reason that already says so.
+            let applied = if fallback.contains("No rule change was applied")
+                && !reason.ends_with("nothing changed.")
+            {
                 " No rule change was applied."
             } else {
                 ""
@@ -456,12 +459,10 @@ mod tests {
             status: 409,
             reason: Some(wenlan_types::personal_rules::refusal::RULES_BUSY.to_owned()),
         };
+        // The busy sentence already ends "nothing changed": said once.
         assert_eq!(
             plan_error(busy, "No rule change was applied."),
-            format!(
-                "{} No rule change was applied.",
-                wenlan_types::personal_rules::refusal::RULES_BUSY
-            )
+            wenlan_types::personal_rules::refusal::RULES_BUSY
         );
     }
 

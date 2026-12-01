@@ -49,7 +49,7 @@ async fn checkout(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(crate::rulesync_routes::personal_rules::server_error)
 }
 
 #[derive(Default, Serialize, Deserialize)]

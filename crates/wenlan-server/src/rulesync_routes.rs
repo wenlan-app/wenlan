@@ -207,7 +207,7 @@ async fn status(headers: HeaderMap) -> Result<Json<RulesSetupStatus>, ServerErro
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 fn setup_status(
@@ -260,7 +260,7 @@ async fn adopt_preview(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(personal_rules::preview_error)
 }
 
 /// Only a person, never an AI tool, puts the shared rules back into a tool
@@ -285,7 +285,7 @@ async fn use_shared_again_preview(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 async fn use_shared_again(
@@ -309,7 +309,7 @@ async fn use_shared_again(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 /// The lines Wenlan generates into a tool file now, and whether there is a
@@ -365,7 +365,7 @@ async fn share_preview(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+    .map_err(personal_rules::server_error)
 }
 
 fn validate_confirmed_share(request: &AdoptRequest, plan: &SharingPlan) -> Result<()> {
@@ -422,7 +422,7 @@ pub(crate) async fn shared_edits(
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    .map_err(personal_rules::server_error)?;
     Ok(Json(
         waiting
             .waiting
@@ -443,11 +443,9 @@ pub(crate) fn decide_shared_edit_at(
     settings: &Path,
     request: wenlan_types::rulesync::SharedEditDecisionRequest,
 ) -> Result<wenlan_types::rulesync::SharedEditDecision, ServerError> {
-    let _lock = setup
-        .lock()
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
-    let mut answers = rulesync_shared_answers::read(&setup.data)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    let _lock = setup.lock().map_err(personal_rules::server_error)?;
+    let mut answers =
+        rulesync_shared_answers::read(&setup.data).map_err(personal_rules::server_error)?;
     if answers.answers.contains_key(&request.id) {
         return Err(ServerError::Conflict("shared edit already answered".into()));
     }
@@ -495,7 +493,7 @@ pub(crate) fn decide_shared_edit_at(
             if layer.markdown.lines().any(|line| line == bullet) {
                 answers.waiting.remove(&request.id);
                 rulesync_shared_answers::save(&setup.data, &answers)
-                    .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+                    .map_err(personal_rules::server_error)?;
                 return Err(ServerError::Conflict(
                     "This rule is already in the team rules, so nothing was sent.".into(),
                 ));
@@ -518,7 +516,7 @@ pub(crate) fn decide_shared_edit_at(
     {
         answers.waiting.remove(&request.id);
         rulesync_shared_answers::save(&setup.data, &answers)
-            .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+            .map_err(personal_rules::server_error)?;
         return Err(ServerError::Conflict(
             "This edit is no longer in the file, so nothing was sent.".into(),
         ));
@@ -574,8 +572,7 @@ pub(crate) fn decide_shared_edit_at(
             received: Vec::new(),
         },
     );
-    rulesync_shared_answers::save(&setup.data, &answers)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))?;
+    rulesync_shared_answers::save(&setup.data, &answers).map_err(personal_rules::server_error)?;
     Ok(response)
 }
 
@@ -685,7 +682,7 @@ async fn decide_shared_edit(
     require_personal_rules_writer(&headers)?;
     tokio::task::spawn_blocking(move || {
         decide_shared_edit_at(
-            &Setup::system().map_err(|error| ServerError::Conflict(format!("{error:#}")))?,
+            &Setup::system().map_err(personal_rules::server_error)?,
             &wenlan_core::shared_space::settings_path(),
             request,
         )
@@ -712,7 +709,7 @@ async fn review_preview(
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
-        .map_err(|error| ServerError::Conflict(format!("{error:#}")))
+        .map_err(personal_rules::preview_error)
 }
 
 const HOOK_REVIEW_PERSON_ONLY: &str = "Only the person can review a hook change, by running `wenlan rules review` in their own terminal.";

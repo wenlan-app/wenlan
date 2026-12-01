@@ -309,7 +309,7 @@ pub(super) async fn dismiss_update(
 }
 
 fn conflict(error: anyhow::Error) -> ServerError {
-    ServerError::Conflict(format!("{error:#}"))
+    super::personal_rules::server_error(error)
 }
 
 async fn on_disk<T: Send + 'static>(
