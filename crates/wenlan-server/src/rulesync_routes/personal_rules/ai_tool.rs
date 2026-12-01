@@ -63,7 +63,7 @@ use super::*;
 /// The refusal for a plan the AI tool may not answer, or that is gone.
 pub(crate) const ANSWER_IN_WENLAN: &str =
     "This change is not waiting for an answer here. Please answer it in Wenlan.";
-const NOT_SHOWN: &str =
+pub(crate) const NOT_SHOWN: &str =
     "The change waiting is not the one that was shown. Ask again to see the current one.";
 const NOT_FROM_THE_AI_TOOL: &str =
     "Only the person's AI tool on this computer can relay an answer here.";
@@ -81,7 +81,7 @@ const FOREIGN_HEADERS: [&str; 8] = [
     crate::team_actor::SECRET_HEADER,
 ];
 
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 /// `?with_skipped=true` is sent by a `wenlan-mcp` that knows
 /// `skipped_tools`. An older one refuses an unknown field, so it is left out
@@ -144,12 +144,12 @@ pub(crate) async fn answer(
         .map(|version| Json(version.summary))
 }
 
-fn peer_address(peer: Peer) -> Option<SocketAddr> {
+pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {
     peer.map(|Extension(ConnectInfo(address))| address)
 }
 
 /// Refuse anything but `wenlan-mcp` on this computer. See the module doc.
-pub(super) fn require_ai_tool(
+pub(crate) fn require_ai_tool(
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
     bind: crate::security::BindScope,
@@ -181,11 +181,11 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
 
 /// The most characters the question about a proposed change may show:
 /// the person must be able to read all of it in one question box.
-const MOST_ASKED_TEXT: usize = 4_000;
+pub(crate) const MOST_ASKED_TEXT: usize = 4_000;
 /// Generous room for the words the question puts around each shown line
 /// ("  remove: ") and each rules' title, counted toward [`MOST_ASKED_TEXT`].
-const SHOWN_LINE_WORDS: usize = 12;
-const SHOWN_LAYER_WORDS: usize = 40;
+pub(crate) const SHOWN_LINE_WORDS: usize = 12;
+pub(crate) const SHOWN_LAYER_WORDS: usize = 40;
 
 /// What the AI tool may ask about a plan, or `None` when the person must
 /// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or

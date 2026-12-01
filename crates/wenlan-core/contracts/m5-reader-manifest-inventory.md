@@ -948,6 +948,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/rules/personal/history/{id}` | main | no | not_applicable | `none` | — | local personal rule history snapshot; no Page records |
 | `POST` | `/api/rules/personal/history/{id}/propose` | main | no | not_applicable | `none` | — | local personal rule restore preview; no Page records |
 | `POST` | `/api/skills/registry/review` | main | no | not_applicable | `none` | — | receipt for a personal skill proposal decision |
+| `GET` | `/api/skills/registry/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting AI-proposed personal skill files, tool names and delivery tokens for the local AI tool's question box; no Page records |
+| `POST` | `/api/skills/registry/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a personal skill proposal the person accepted in the AI tool's question box |
 | `POST` | `/api/skills/registry/save` | main | no | not_applicable | `none` | — | saved skill or pending proposal from uploaded tool files |
 | `POST` | `/api/spaces/{name}/wiki/rules/proposals/{id}/accept` | main | no | not_applicable | `none` | — | receipt of a reviewed repository file change |
 | `POST` | `/api/spaces/{name}/wiki/rules/proposals/{id}/dismiss` | main | no | not_applicable | `none` | — | receipt of a reviewed repository file change |

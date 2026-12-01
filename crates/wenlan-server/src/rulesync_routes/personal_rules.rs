@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preview and commit personal shared and per-tool rule changes.
 
-pub(super) mod ai_tool;
+pub(crate) mod ai_tool;
 mod pages;
 #[cfg(test)]
 mod tests;
