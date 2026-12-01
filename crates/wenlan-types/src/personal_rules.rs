@@ -294,14 +294,30 @@ pub struct AiToolWaitingPlan {
 }
 
 impl PersonalRulePlanChange {
-    /// Every line this change takes out or puts in, in its place, with the
-    /// heading each one sits under, as the person is shown it. Lines are
-    /// compared whole, indentation included, so a line moved to another
-    /// heading shows as taken out there and put in here. Only blank lines are
-    /// left out. `None` when the texts are too long to compare line by line.
+    /// Every line this change takes out or puts in, in its place, under the
+    /// headings (and, for a nested line, the list item) it sits under, as the
+    /// person is shown it. Lines are compared whole, indentation included,
+    /// so a line moved elsewhere shows as taken out there and put in here.
+    ///
+    /// `None` when the change cannot be shown whole and safely in a plain
+    /// question: the texts are too long to compare, a blank line or a line
+    /// that shapes the text around it (a heading, a fence, a comment, a rule
+    /// line) is taken out or put in, the texts hold a fence, a comment or an
+    /// underline that makes the line above it a heading, two places share
+    /// the same headings, or a line holds a control or invisible character.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
         let before: Vec<&str> = self.before.lines().collect();
         let after: Vec<&str> = self.after.lines().collect();
+        if [&before, &after].into_iter().any(|lines| {
+            lines
+                .iter()
+                .any(|line| shapes_the_text(line) && !is_heading(line))
+                || lines.iter().any(|line| line.chars().any(hidden_char))
+        }) {
+            return None;
+        }
+        let places_before = places(&before)?;
+        let places_after = places(&after)?;
         let (rows, cols) = (before.len() + 1, after.len() + 1);
         if rows.checked_mul(cols)? > MOST_COMPARED_CELLS {
             return None;
@@ -317,44 +333,32 @@ impl PersonalRulePlanChange {
                 };
             }
         }
-        let is_heading = |line: &str| line.trim_start().starts_with('#');
         let mut shown = Vec::new();
-        // The heading in force on each side, and the last one shown.
-        let (mut heading_before, mut heading_after) = (None, None);
-        let mut heading_shown: Option<&str> = None;
+        let mut place_shown: Option<&str> = None;
         let (mut i, mut j) = (0, 0);
         while i < before.len() || j < after.len() {
-            let (line, change) = if i < before.len() && j < after.len() && before[i] == after[j] {
-                i += 1;
-                j += 1;
-                (after[j - 1], None)
-            } else if j < after.len()
-                && (i == before.len() || common[i * cols + j + 1] > common[(i + 1) * cols + j])
-            {
-                j += 1;
-                (after[j - 1], Some(true))
-            } else {
-                i += 1;
-                (before[i - 1], Some(false))
-            };
-            let heading = is_heading(line).then(|| line.trim());
-            if change != Some(true) && heading.is_some() {
-                heading_before = heading;
+            let (line, place, added) =
+                if i < before.len() && j < after.len() && before[i] == after[j] {
+                    i += 1;
+                    j += 1;
+                    continue;
+                } else if j < after.len()
+                    && (i == before.len() || common[i * cols + j + 1] > common[(i + 1) * cols + j])
+                {
+                    j += 1;
+                    (after[j - 1], places_after[j - 1].as_str(), true)
+                } else {
+                    i += 1;
+                    (before[i - 1], places_before[i - 1].as_str(), false)
+                };
+            if line.trim().is_empty() || is_heading(line) {
+                return None;
             }
-            if change != Some(false) && heading.is_some() {
-                heading_after = heading;
+            // An empty place is the top level, said once something else was.
+            if Some(place) != place_shown && !(place.is_empty() && place_shown.is_none()) {
+                shown.push(ShownRuleLine::Under(place.to_owned()));
             }
-            let Some(added) = change else { continue };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let under = if added { heading_after } else { heading_before };
-            if heading.is_some() {
-                heading_shown = heading;
-            } else if under.is_some() && under != heading_shown {
-                shown.push(ShownRuleLine::Under(under.unwrap_or_default()));
-                heading_shown = under;
-            }
+            place_shown = Some(place);
             shown.push(if added {
                 ShownRuleLine::Added(line.trim_end())
             } else {
@@ -369,11 +373,83 @@ impl PersonalRulePlanChange {
 /// texts of about 2,000 lines each.
 const MOST_COMPARED_CELLS: usize = 4_000_000;
 
+fn is_heading(line: &str) -> bool {
+    line.trim_start().starts_with('#')
+}
+
+/// A line that changes how the lines around it read: a heading, a code
+/// fence, a comment, front matter or an underline or rule line.
+fn shapes_the_text(line: &str) -> bool {
+    let line = line.trim();
+    is_heading(line)
+        || ["```", "~~~", "<!--", "-->"]
+            .iter()
+            .any(|mark| line.starts_with(mark) || line.ends_with(mark))
+        || (!line.is_empty()
+            && line
+                .chars()
+                .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' ')))
+}
+
+/// A control or invisible character, which a question box may not show or
+/// may show as something else.
+fn hidden_char(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c as u32,
+            0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180E
+            | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164
+            | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF9..=0xFFFB
+            | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+
+/// For each line, where it sits: its headings, outermost first, and for a
+/// nested line the list item it belongs to, joined by " › ". `None` when two
+/// headings open the same place, so a place would not name one spot.
+fn places(lines: &[&str]) -> Option<Vec<String>> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut headings: Vec<(usize, &str)> = Vec::new();
+    let mut parents: Vec<(usize, &str)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut places = Vec::with_capacity(lines.len());
+    fn path(headings: &[(usize, &str)], extra: Option<&str>) -> String {
+        headings
+            .iter()
+            .map(|(_, text)| *text)
+            .chain(extra)
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
+    for line in lines {
+        if is_heading(line) {
+            let text = line.trim();
+            let level = text.chars().take_while(|c| *c == '#').count();
+            headings.retain(|(outer, _)| *outer < level);
+            headings.push((level, text));
+            parents.clear();
+            if !seen.insert(path(&headings, None)) {
+                return None;
+            }
+            places.push(String::new());
+            continue;
+        }
+        if line.trim().is_empty() {
+            places.push(path(&headings, None));
+            continue;
+        }
+        let depth = indent(line);
+        parents.retain(|(outer, _)| *outer < depth);
+        places.push(path(&headings, parents.last().map(|(_, text)| *text)));
+        parents.push((depth, line.trim()));
+    }
+    Some(places)
+}
+
 /// One line of a rule change as the person is shown it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShownRuleLine<'a> {
-    /// The heading the lines that follow sit under.
-    Under(&'a str),
+    /// Where the lines that follow sit: headings, then a parent list item.
+    /// Empty for the top level, outside any heading or list item.
+    Under(String),
     Removed(&'a str),
     Added(&'a str),
 }
@@ -381,14 +457,9 @@ pub enum ShownRuleLine<'a> {
 impl ShownRuleLine<'_> {
     pub fn text(&self) -> &str {
         match self {
-            Self::Under(line) | Self::Removed(line) | Self::Added(line) => line,
+            Self::Under(line) => line,
+            Self::Removed(line) | Self::Added(line) => line,
         }
-    }
-
-    /// A heading taken out or put in: every rule below it may now mean
-    /// something else without any of its own lines changing.
-    pub fn changes_a_heading(&self) -> bool {
-        matches!(self, Self::Removed(line) | Self::Added(line) if line.trim_start().starts_with('#'))
     }
 }
 
@@ -535,64 +606,113 @@ pub mod refusal {
 mod shown_lines_tests {
     use super::*;
 
+    fn try_shown(before: &str, after: &str) -> Option<Vec<String>> {
+        Some(
+            PersonalRulePlanChange {
+                layer: PersonalRuleLayer::Shared,
+                before: before.into(),
+                after: after.into(),
+                diff: String::new(),
+                affected_tools: Vec::new(),
+            }
+            .shown_lines()?
+            .iter()
+            .map(|line| match line {
+                ShownRuleLine::Under(text) => format!("under {text}"),
+                ShownRuleLine::Removed(text) => format!("remove {text}"),
+                ShownRuleLine::Added(text) => format!("add {text}"),
+            })
+            .collect(),
+        )
+    }
+
     fn shown(before: &str, after: &str) -> Vec<String> {
-        PersonalRulePlanChange {
-            layer: PersonalRuleLayer::Shared,
-            before: before.into(),
-            after: after.into(),
-            diff: String::new(),
-            affected_tools: Vec::new(),
-        }
-        .shown_lines()
-        .unwrap()
-        .iter()
-        .map(|line| match line {
-            ShownRuleLine::Under(text) => format!("under {text}"),
-            ShownRuleLine::Removed(text) => format!("remove {text}"),
-            ShownRuleLine::Added(text) => format!("add {text}"),
-        })
-        .collect()
+        try_shown(before, after).expect("shown")
     }
 
     /// UX-CHAT-19: a line that moves to another heading is shown taken out
-    /// there and put in here, each under its heading.
+    /// there and put in here, each under its full heading path, even when
+    /// the nearest headings read the same.
     #[test]
     fn ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places() {
         assert_eq!(
             shown("## A\n- x\n- y\n## B\n- z\n", "## A\n- x\n## B\n- z\n- y\n"),
             ["under ## A", "remove - y", "under ## B", "add - y"]
         );
-    }
-
-    /// UX-CHAT-19: when the swap is cheapest shown as a heading taken out and
-    /// put back, the heading lines are shown changed, which the AI tool may
-    /// not ask about: rules under a moved heading change meaning unseen.
-    #[test]
-    fn ux_chat_19_a_rule_turned_around_shows_a_heading_change() {
-        let change = PersonalRulePlanChange {
-            layer: PersonalRuleLayer::Shared,
-            before: "## Always\n- ask before pushing\n## Never\n- force push\n".into(),
-            after: "## Always\n- force push\n## Never\n- ask before pushing\n- be concise\n".into(),
-            diff: String::new(),
-            affected_tools: Vec::new(),
-        };
-        let lines = change.shown_lines().unwrap();
-        assert!(
-            lines.iter().any(ShownRuleLine::changes_a_heading),
-            "{lines:?}"
+        assert_eq!(
+            shown(
+                "# Work\n## Never\n- push to main\n# Personal\n## Never\n",
+                "# Work\n## Never\n# Personal\n## Never\n- push to main\n",
+            ),
+            [
+                "under # Work › ## Never",
+                "remove - push to main",
+                "under # Personal › ## Never",
+                "add - push to main",
+            ]
         );
     }
 
-    /// UX-CHAT-19: indentation and a dropped copy of a line are shown; only
-    /// blank lines are left out.
+    /// UX-CHAT-19: a change that adds, removes or moves a heading, or whose
+    /// headings do not each name one place, is not shown in the AI tool.
     #[test]
-    fn ux_chat_19_indentation_and_duplicates_are_shown_and_blank_lines_are_not() {
+    fn ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown() {
+        assert!(try_shown(
+            "## Always\n- ask before pushing\n## Never\n- force push\n",
+            "## Always\n- force push\n## Never\n- ask before pushing\n- be concise\n",
+        )
+        .is_none_or(|lines| lines.contains(&"under ## Always".to_string())
+            && lines.contains(&"add - force push".to_string())));
+        assert!(try_shown("- a\n", "## New\n- a\n").is_none());
+        assert!(try_shown("## Old\n- a\n", "- a\n").is_none());
+        assert!(try_shown("## Never\n- a\n## Never\n", "## Never\n## Never\n- a\n").is_none());
+    }
+
+    /// UX-CHAT-19: indentation, the parent of a nested line and a dropped
+    /// copy of a line are shown.
+    #[test]
+    fn ux_chat_19_indentation_parents_and_duplicates_are_shown() {
         assert_eq!(
             shown("- a\n  - b\n", "- a\n- b\n"),
-            ["remove   - b", "add - b"]
+            ["under - a", "remove   - b", "under ", "add - b"]
+        );
+        assert_eq!(
+            shown(
+                "- Never delete data\n",
+                "- Never delete data\n  - except when asked\n"
+            ),
+            ["under - Never delete data", "add   - except when asked"]
         );
         assert_eq!(shown("- a\n- a\n", "- a\n"), ["remove - a"]);
-        assert!(shown("- a\n\n- b\n", "- a\n- b\n\n").is_empty());
-        assert_eq!(shown("## Old\n- a\n", "- a\n"), ["remove ## Old"]);
+    }
+
+    /// UX-CHAT-19: what a plain question cannot show is not shown: a blank
+    /// line taken out or put in, a fence, comment or underline anywhere in
+    /// the text, and control or invisible characters.
+    #[test]
+    fn ux_chat_19_what_a_question_cannot_show_is_refused() {
+        assert!(try_shown("- a\n\n- b\n", "- a\n- b\n").is_none());
+        assert!(try_shown(
+            "- a\n```sh\n# build\n```\n",
+            "- a\n- c\n```sh\n# build\n```\n"
+        )
+        .is_none());
+        assert!(try_shown("<!-- x -->\n- a\n", "<!-- x -->\n- a\n- b\n").is_none());
+        assert!(try_shown("Title\n- a\n", "Title\n---\n- a\n").is_none());
+        for hidden in [
+            "\u{E0041}",
+            "\u{202E}",
+            "\u{200B}",
+            "\r",
+            "\u{2028}",
+            "\u{7}",
+        ] {
+            assert!(
+                try_shown("- a\n", &format!("- a\n- ok{hidden}x\n")).is_none(),
+                "{hidden:?}"
+            );
+        }
+        // A CRLF file still shows.
+        assert_eq!(shown("- a\r\n", "- a\r\n- b\r\n"), ["add - b"]);
     }
 }

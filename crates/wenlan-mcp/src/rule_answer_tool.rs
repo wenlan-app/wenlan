@@ -103,7 +103,7 @@ fn join_names(names: &[String]) -> String {
 }
 
 /// "Change your rules?" with every line the change takes out or puts in, in
-/// place under its heading, for each rules it changes. The person sees all
+/// place under its headings and parent item, for each rules it changes. The person sees all
 /// of it before answering; the daemon lists only changes it can show whole.
 pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
     let mut lines = vec!["Change your rules?".to_string()];
@@ -114,7 +114,8 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
             continue;
         };
         lines.extend(shown.iter().map(|line| match line {
-            ShownRuleLine::Under(heading) => format!("  under {heading}"),
+            ShownRuleLine::Under(place) if place.is_empty() => "  at the top:".to_string(),
+            ShownRuleLine::Under(place) => format!("  under {place}:"),
             ShownRuleLine::Removed(text) => format!("  remove: {text}"),
             ShownRuleLine::Added(text) => format!("  add: {text}"),
         }));

@@ -163,15 +163,20 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(plan)?)))
 }
 
-/// The most text a proposed change may hold for the AI tool to ask about it:
+/// The most characters the question about a proposed change may show:
 /// the person must be able to read all of it in one question box.
 const MOST_ASKED_TEXT: usize = 4_000;
+/// Generous room for the words the question puts around each shown line
+/// ("  remove: ") and each rules' title, counted toward [`MOST_ASKED_TEXT`].
+const SHOWN_LINE_WORDS: usize = 12;
+const SHOWN_LAYER_WORDS: usize = 40;
 
 /// What the AI tool may ask about a plan, or `None` when the person must
 /// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or
 /// a proposed change small enough to read whole. A restore, a change that
-/// would replace newer lines, one that adds, removes or moves a heading, and
-/// an edit to page rules are answered in Wenlan only.
+/// would replace newer lines, one that cannot be shown whole and safely in a
+/// plain question ([`PersonalRulePlanChange::shown_lines`]), and an edit to
+/// page rules are answered in Wenlan only.
 fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     if let Some(merge) = held.response.page_merge.as_ref() {
         return held
@@ -181,19 +186,23 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
             .then_some((AiToolPlanKind::SyncOffer, merge.rule_count));
     }
     let plan = &held.response;
-    // What the person is shown, change by change: each must show at least
-    // one line, move no heading, and all of it fit in one question box.
+    // What the person is shown, change by change: each must be shown whole
+    // and show at least one line, and all of it, with the words around each
+    // line, must fit in one question box.
     let mut text = 0;
     for change in &plan.changes {
         let lines = change.shown_lines()?;
-        if lines.iter().any(ShownRuleLine::changes_a_heading)
-            || !lines
-                .iter()
-                .any(|line| !matches!(line, ShownRuleLine::Under(_)))
+        if !lines
+            .iter()
+            .any(|line| !matches!(line, ShownRuleLine::Under(_)))
         {
             return None;
         }
-        text += lines.iter().map(|line| line.text().len()).sum::<usize>();
+        text += SHOWN_LAYER_WORDS
+            + lines
+                .iter()
+                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
+                .sum::<usize>();
     }
     (held.pages.is_none()
         && held.restore.is_none()
