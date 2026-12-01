@@ -334,13 +334,23 @@ impl PersonalRulePlanChange {
     /// same), the texts are too long to compare, a blank line, a heading or
     /// trailing spaces are taken out or put in, a kept line would sit
     /// somewhere else, the texts hold a fence, a comment or an underline or
-    /// rule line, two places that hold other lines read the same, a line is
+    /// rule line (comment lines are allowed only as an unchanged header at
+    /// the top), two places that hold other lines read the same, a line is
     /// indented with a tab, or a line holds a character a question box may
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
-        let before: Vec<&str> = self.before.lines().collect();
-        let after: Vec<&str> = self.after.lines().collect();
-        if [&before, &after].into_iter().any(|lines| {
+        let all_before: Vec<&str> = self.before.lines().collect();
+        let all_after: Vec<&str> = self.after.lines().collect();
+        // The comment lines a tool's rules file starts with stay as they are
+        // and are not part of the question; the rules the person reads start
+        // after them.
+        let header = header_len(&all_before);
+        if all_after.len() < header || all_after[..header] != all_before[..header] {
+            return None;
+        }
+        let (head, before) = all_before.split_at(header);
+        let after = &all_after[header..];
+        if [before, after].into_iter().any(|lines| {
             lines
                 .iter()
                 .any(|line| shapes_the_text(line) && !is_heading(line))
@@ -348,8 +358,8 @@ impl PersonalRulePlanChange {
         }) {
             return None;
         }
-        let places_before = places(&before)?;
-        let places_after = places(&after)?;
+        let places_before = places(before)?;
+        let places_after = places(after)?;
         let (rows, cols) = (before.len() + 1, after.len() + 1);
         if rows.checked_mul(cols)? > MOST_COMPARED_CELLS {
             return None;
@@ -438,8 +448,8 @@ impl PersonalRulePlanChange {
             }
             text
         };
-        (join(&before) == self.before && join(&rebuild(&before, &shown)?) == self.after)
-            .then_some(shown)
+        let rebuilt = [head, &rebuild(before, &shown)?].concat();
+        (join(&all_before) == self.before && join(&rebuilt) == self.after).then_some(shown)
     }
 }
 
@@ -494,13 +504,15 @@ fn is_heading(line: &str) -> bool {
 /// fence, a comment, front matter or an underline or rule line.
 fn shapes_the_text(line: &str) -> bool {
     let line = line.trim();
-    // A comment that opens and closes on its own line (the header a tool's
-    // rules file often starts with) hides nothing around it.
-    if is_own_line_comment(line) {
-        return false;
-    }
+    // A line opening an HTML block can hide or fold the lines below it.
+    let html_block = line.strip_prefix('<').is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+    });
     is_heading(line)
-        || ["```", "~~~", "<!--", "-->"]
+        || html_block
+        || line.contains("<!--")
+        || line.contains("-->")
+        || ["```", "~~~"]
             .iter()
             .any(|mark| line.starts_with(mark) || line.ends_with(mark))
         || (!line.is_empty()
@@ -509,12 +521,31 @@ fn shapes_the_text(line: &str) -> bool {
                 .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' ')))
 }
 
-/// A comment that opens and closes on its own line and holds no other.
-fn is_own_line_comment(line: &str) -> bool {
-    line.trim()
-        .strip_prefix("<!--")
-        .and_then(|rest| rest.strip_suffix("-->"))
-        .is_some_and(|inner| !inner.contains("-->") && !inner.contains("<!--"))
+/// How many lines the comment header a tool's rules file starts with takes:
+/// the leading comments that each open and close on their own line, with
+/// the blank lines between them. Only plain comments count: one a reader
+/// could end early (`<!-->`, `--!>`, a `--` inside) is not a header.
+fn header_len(lines: &[&str]) -> usize {
+    fn plain_comment(line: &str) -> bool {
+        line.trim()
+            .strip_prefix("<!--")
+            .and_then(|rest| rest.strip_suffix("-->"))
+            .is_some_and(|inner| {
+                !inner.starts_with(['>', '-'])
+                    && !inner.ends_with('-')
+                    && !inner.contains("--")
+                    && !inner.contains("<!")
+            })
+    }
+    let mut header = 0;
+    for (at, line) in lines.iter().enumerate() {
+        if plain_comment(line) {
+            header = at + 1;
+        } else if !line.trim().is_empty() {
+            break;
+        }
+    }
+    header
 }
 
 /// A character a question box may not show, or may show as something else.
@@ -578,11 +609,7 @@ fn places(lines: &[&str]) -> Option<Vec<String>> {
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::with_capacity(lines.len());
     for (at, line) in lines.iter().enumerate() {
-        // An own-line comment sits where it is, like a blank line: it never
-        // introduces a list or holds other lines.
-        let next = lines[at + 1..]
-            .iter()
-            .find(|next| !next.trim().is_empty() && !is_own_line_comment(next));
+        let next = lines[at + 1..].iter().find(|next| !next.trim().is_empty());
         if is_heading(line) {
             let text = line.trim();
             let level = text.chars().take_while(|c| *c == '#').count();
@@ -596,7 +623,7 @@ fn places(lines: &[&str]) -> Option<Vec<String>> {
             places.push(String::new());
             continue;
         }
-        if line.trim().is_empty() || is_own_line_comment(line) {
+        if line.trim().is_empty() {
             places.push(context(&headings, label, &parents));
             continue;
         }
@@ -1127,11 +1154,39 @@ mod shown_lines_tests {
             ),
             ["after - a", "add - b"]
         );
-        // It never becomes the line that introduces a list.
         assert_eq!(
-            shown("Prod:\n<!-- note -->\n- a\n", "Prod:\n<!-- note -->\n- a\n- b\n"),
-            ["under Prod:", "after - a", "add - b"]
+            shown(
+                "<!-- one -->\n\n<!-- two -->\n- a\n",
+                "<!-- one -->\n\n<!-- two -->\n- b\n- a\n"
+            ),
+            ["at start", "add - b"]
         );
+        // Only a header that stays as it is; a comment anywhere else, a
+        // changed header, or one a reader could end early is refused.
+        for (before, after) in [
+            (
+                "- a\n<!-- c -->\n  - b\n",
+                "- a\n<!-- c -->\n  - b\n  - x\n",
+            ),
+            ("- a\n", "- a\n<!-- run this -->\n"),
+            ("- a\n", "- a\n- b <!-- hidden --> c\n"),
+            ("<!-- h -->\n- a\n", "<!-- other -->\n- a\n"),
+            ("<!-- h -->\n- a\n", "- a\n"),
+            ("<!-->- b-->\n- a\n", "<!-->- b-->\n- a\n- c\n"),
+            (
+                "<!-- x --!> seen -->\n- a\n",
+                "<!-- x --!> seen -->\n- a\n- c\n",
+            ),
+            ("<!--->\n- a\n", "<!--->\n- a\n- c\n"),
+            // A line opening an HTML block hides the kept lines below it.
+            ("a\nb\n", "a\n<div hidden>\nb\n"),
+            ("Do a\nDo b\n", "Do a\n<details>\nDo b\n"),
+        ] {
+            assert!(
+                try_shown(before, after).is_none(),
+                "{before:?} -> {after:?}"
+            );
+        }
         assert!(try_shown("Title\n- a\n", "Title\n---\n- a\n").is_none());
         for hidden in [
             "\u{E0041}",
