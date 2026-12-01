@@ -777,7 +777,8 @@ and wait for evidence that people need them.
   moves a kept line under another item, puts a line back differing only in
   trailing spaces, text holding a code fence, comment or underline line, tab
   indentation, two headings or list items naming the same place, a
-  spot no single kept line names, or a control or invisible character.
+  spot no single kept line names, or a character the box may not show as
+  itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,

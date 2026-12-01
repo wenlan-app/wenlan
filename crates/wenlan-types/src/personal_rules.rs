@@ -477,15 +477,20 @@ fn shapes_the_text(line: &str) -> bool {
                 .all(|c| matches!(c, '-' | '=' | '*' | '_' | ' ')))
 }
 
-/// A control or invisible character, which a question box may not show or
-/// may show as something else.
+/// A character a question box may not show, or may show as something else.
+/// Only characters known to show as themselves pass: printable ASCII, letters
+/// and digits of any script, and common punctuation and symbol blocks. Every
+/// control, format, combining or blank character, and every space other
+/// than the plain one, is refused.
 fn hidden_char(c: char) -> bool {
-    (c.is_control() && c != '\t')
+    !(matches!(c, ' '..='~')
+        || (c.is_alphanumeric() && !matches!(c as u32, 0x3164 | 0xFFA0 | 0x115F | 0x1160))
         || matches!(c as u32,
-            0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180E
-            | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164
-            | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF9..=0xFFFB
-            | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+            0x00A1..=0x00AC | 0x00AE..=0x00BF | 0x00D7 | 0x00F7
+            | 0x2010..=0x2027 | 0x2030..=0x205E | 0x20A0..=0x20C0
+            | 0x2100..=0x214F | 0x2190..=0x23FF | 0x2460..=0x27BF
+            | 0x3001..=0x303F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFEE
+            | 0x1F300..=0x1FAFF))
 }
 
 /// For each line, where it sits: its headings, outermost first, the

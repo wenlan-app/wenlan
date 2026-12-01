@@ -4039,7 +4039,7 @@ fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
     // Too long to read whole.
     let fixture = adopted_fixture();
     let shared = fixture.setup.load().unwrap().unwrap().master.shared;
-    let long = format!("{shared}{}\n", "Read every line. ".repeat(300));
+    let long = format!("{shared}{}", "- Read every line.\n".repeat(300));
     let plan = propose(
         &fixture,
         vec![PersonalRuleEdit {
@@ -4048,6 +4048,11 @@ fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
             remove: false,
         }],
     );
+    // It could be shown; it is only too long to read whole.
+    assert!(plan
+        .changes
+        .iter()
+        .all(|change| change.shown_lines().is_some()));
     in_wenlan_only(&fixture, &plan);
 
     // A change that puts in a heading: the rules below it change meaning.
