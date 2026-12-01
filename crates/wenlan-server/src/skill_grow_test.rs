@@ -4794,6 +4794,10 @@ async fn ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_mov
         "{refusal}"
     );
     assert!(refusal.contains("card in the Wenlan app"), "{refusal}");
+    assert!(
+        refusal.contains("own terminal with `wenlan memories confirm`"),
+        "{refusal}"
+    );
     let memory = scratch.db.get_memory_detail("pnpm").await.unwrap().unwrap();
     assert!(!memory.confirmed);
 

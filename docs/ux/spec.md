@@ -618,19 +618,28 @@ and wait for evidence that people need them.
 - **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
   no Space, its receipt says in one line that the preference reaches other AI
   tools only after the person says yes, and names where they say it: on the
-  preference's card in the Wenlan app, which always works. Once their rules
-  live in Wenlan a terminal also works (`wenlan memories confirm <id>` shows a
-  rule plan, then `wenlan rules shared apply <plan id>`), and the receipt says
-  so with that condition; it never offers a command that would be refused. An
-  AI tool can never confirm for the person: the refusal it gets from
-  `confirm_memory` reaches the tool and the terminal in plain words and names
-  the app card. A preference saved with no Space counts as the person's
-  whether it is stored with no Space or in the unfiled one.
+  preference's card in the Wenlan app, or their own terminal: `wenlan memories
+  confirm <id>` shows the memory and takes their typed yes as the card's yes,
+  before and after their rules live in Wenlan. It shows the whole memory, with
+  hidden characters made visible, since the yes covers all of it. Run with an
+  AI tool's name or session, without a terminal to type in, or against a
+  Wenlan on another computer, the same command is an AI tool's confirm and is
+  refused for a preference, tool problem or lesson; with no AI tool named,
+  the refusal says no terminal was found and points to a terminal window or
+  the app card. An AI tool
+  can never confirm for the person: the refusal it gets from `confirm_memory`
+  reaches the tool and the terminal in plain words and names both the app card
+  and the terminal command. A preference saved with no Space counts as the
+  person's whether it is stored with no Space or in the unfiled one.
   Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
   `confirm_memory_of_a_preference_names_the_terminal_step`,
-  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason` and
-  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`.
-  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。
+  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason`,
+  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`,
+  `ux_chat_8_only_the_persons_terminal_confirms_as_the_person`,
+  `ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person`,
+  `ux_chat_8_the_whole_memory_is_shown_with_hidden_characters_visible` and
+  `ux_chat_8_no_terminal_says_what_works_instead`.
+  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。2026-12-01 實機複查（J2）：人在自己終端機執行 `wenlan memories confirm` 仍得到 HTTP 403，因為指令走 AI 工具的路徑；改成人在終端機打 yes 即算數，app 不是唯一途徑（AGENTS.md：CLI 不需要 app）。
 
 - **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
   search asks whether other Spaces hold something. If so, the reply says only
@@ -1663,10 +1672,10 @@ and wait for evidence that people need them.
   the same way: the person's confirm adds it, and an AI tool's confirm
   leaves the memory unconfirmed and proposes the rule as a plan instead.
   The capture receipt for such a preference, and the refused confirm, say the
-  person's yes is still needed and name the terminal step
-  (`wenlan memories confirm <id>`, then `wenlan rules review` and
-  `wenlan rules shared apply <plan id>`) as well as the Wenlan app, which is
-  never required. `wenlan rules review` shows a plan's expiry as a local time,
+  person's yes is still needed and name the terminal step (the person's own
+  `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
+  Wenlan app, which is never required. A plan an AI tool's confirm proposed is
+  applied with `wenlan rules review` and `wenlan rules shared apply <plan id>`. `wenlan rules review` shows a plan's expiry as a local time,
   and `wenlan rules status` lists a waiting plan.
   原文：選擇卡（2026-11-17 08:29Z）：人在 AI 工具或用 `wenlan` 明確說「存成規則」時立即算數；規則清單顯示是從哪個工具存的；一步就能移除；AI 自己整理出來的規則仍要人點頭。App 裡的補充（2026-11-17 交辦）：「a rule saved through an AI tool or the terminal to show where it was saved from and be removable in one click」；這段補充的英文字句待 Qi-Xuan 確認。細節待 Qi-Xuan 確認：每次一條、最多 300 字、純文字句子；每個工具每天十條、全部合計三十條；沒有 Space 也沒說每個 Space 就拒絕；鎖定在一個 Space 的連線只能存在那個 Space；工具名稱是工具自己報的，「終端機」只代表指令沒帶工具名稱；AI 工具只能用 `remove_rule` 移除自己存的；鎖定頁面上的卡片被拒絕就不算；團隊成員暫不開放。
 
