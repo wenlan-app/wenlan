@@ -134,9 +134,9 @@ the opt-in public/native/model `*-check.mjs` probes. Skipped checks are not
 passing acceptance evidence; idle SSE abort now has a strict runtime assertion.
 
 The development toolchain pins Wrangler 4.131.1, Miniflare 4.20260730.0,
-esbuild 0.28.1 and ws 8.21.0. Tests retain the Miniflare 4 option API; scoped
-overrides update its sharp and undici dependencies to 0.35.4 and 7.29.0 for
-known vulnerability fixes, and workerd to 1.20260911.1 to support the configured
+esbuild 0.28.1 and ws 8.23.1. Tests retain the Miniflare 4 option API; scoped
+overrides update its sharp, undici and ws dependencies to 0.35.5, 7.30.1 and
+8.23.1 for known vulnerability fixes, and workerd to 1.20260911.1 to support the configured
 compatibility date. Wrangler separately brings its own Miniflare version.
 Updating these tools requires the local suite again; it does not deploy the
 Worker. CI also rejects high/critical npm audit findings, including development
