@@ -1011,8 +1011,12 @@ pub fn discover_kept_rule_file(
         rules_path: Some(target.rules.destination.into()),
         skills_path: None,
     }];
-    let mut adoption =
-        rulesync_adopt::discover_with_shared(home, &targets, &master.shared, imported_rule_paths)?;
+    let mut adoption = rulesync_adopt::discover_kept_with_shared(
+        home,
+        &targets,
+        &master.shared,
+        imported_rule_paths,
+    )?;
     adoption.skills.clear();
     adoption.skipped.clear();
     check_delivery_paths(home, adoption.files.keys().map(PathBuf::as_path))?;

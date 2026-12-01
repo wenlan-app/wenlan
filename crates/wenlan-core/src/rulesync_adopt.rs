@@ -331,11 +331,39 @@ fn shared_rule_lines(text: &str) -> (String, Vec<usize>) {
     (safe, credentials)
 }
 
+/// Discovery for a tool that kept its own version of its rule file and
+/// takes the shared rules again: its own lines are found with
+/// [`without_shared_kept`].
+pub(super) fn discover_kept_with_shared(
+    home: &Path,
+    targets: &[AdoptionTarget],
+    shared: &str,
+    imported_rule_paths: &BTreeSet<PathBuf>,
+) -> Result<Adoption> {
+    discover_using(
+        home,
+        targets,
+        Some((shared, imported_rule_paths)),
+        cfg!(windows),
+        without_shared_kept,
+    )
+}
+
 fn discover_with_platform(
     home: &Path,
     targets: &[AdoptionTarget],
     saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
     is_windows: bool,
+) -> Result<Adoption> {
+    discover_using(home, targets, saved_rules, is_windows, without_shared)
+}
+
+fn discover_using(
+    home: &Path,
+    targets: &[AdoptionTarget],
+    saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
+    is_windows: bool,
+    own_lines: fn(&str, &str) -> String,
 ) -> Result<Adoption> {
     for target in targets {
         for path in [&target.rules_path, &target.skills_path]
@@ -368,6 +396,7 @@ fn discover_with_platform(
         &mut sources,
         is_windows,
         &mut credentials.rules,
+        own_lines,
     )?;
     let mut skills = SkillDiscovery::new(
         &home,
@@ -1180,6 +1209,7 @@ fn discover_rules(
     sources: &mut BTreeSet<PathBuf>,
     is_windows: bool,
     credentials: &mut BTreeMap<PathBuf, RuleCredentialLocation>,
+    own_lines: fn(&str, &str) -> String,
 ) -> Result<RuleDiscovery> {
     let mut inputs = Vec::new();
     let mut referenced = BTreeSet::new();
@@ -1353,7 +1383,7 @@ fn discover_rules(
             // The imported text is part of the saved shared or tool layer.
             claude_imported_rules = Some(BTreeSet::new());
         }
-        let overlay = without_shared(&shared, &input.body);
+        let overlay = own_lines(&shared, &input.body);
         overlays
             .entry(input.tool.to_owned())
             .and_modify(|existing: &mut String| *existing = merge_variants(existing, &overlay))
@@ -1760,13 +1790,9 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
             .copied()
             .collect();
     }
-    // A line that differs from a shared line only in spacing is that shared
-    // line, not a line of the tool's own.
-    let spacing = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     let shared = shared
         .into_iter()
         .filter(|line| !line.trim().is_empty())
-        .map(spacing)
         .collect::<Vec<_>>();
     let tool_nonblank = keys
         .into_iter()
@@ -1775,35 +1801,80 @@ pub fn without_shared(shared: &str, tool: &str) -> String {
         .collect::<Vec<_>>();
     let tool_keys = tool_nonblank
         .iter()
-        .map(|(_, line)| spacing(line))
+        .map(|(_, line)| *line)
+        .collect::<Vec<_>>();
+    let duplicates = crate::authorship::lcs_pairs(&shared, &tool_keys)
+        .into_iter()
+        .map(|(_, tool_line)| tool_nonblank[tool_line].0)
+        .collect::<BTreeSet<_>>();
+    raw.into_iter()
+        .enumerate()
+        .filter_map(|(at, line)| (!duplicates.contains(&at)).then_some(line))
+        .collect()
+}
+
+/// A kept file's own lines, for a tool that takes the shared rules again.
+/// A line that differs from a shared line only in the spacing inside it is
+/// that shared line. Blank lines next to the shared text go with it, and two
+/// own lines the shared text separated keep one blank line between them.
+pub fn without_shared_kept(shared: &str, tool: &str) -> String {
+    let key = |line: &str| {
+        let line = line_key(line).trim_end();
+        let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let indent = &line[..line.len() - line.trim_start().len()];
+        format!("{indent}{words}")
+    };
+    let shared = shared
+        .split_inclusive('\n')
+        .map(key)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if shared.is_empty() {
+        return tool.to_owned();
+    }
+    let raw = tool.split_inclusive('\n').collect::<Vec<_>>();
+    let nonblank = raw
+        .iter()
+        .enumerate()
+        .map(|(at, line)| (at, key(line)))
+        .filter(|(_, line)| !line.is_empty())
         .collect::<Vec<_>>();
     let duplicates = crate::authorship::lcs_pairs(
         &shared.iter().map(String::as_str).collect::<Vec<_>>(),
-        &tool_keys.iter().map(String::as_str).collect::<Vec<_>>(),
+        &nonblank
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>(),
     )
     .into_iter()
-    .map(|(_, tool_line)| tool_nonblank[tool_line].0)
+    .map(|(_, tool_line)| nonblank[tool_line].0)
     .collect::<BTreeSet<_>>();
-    // A blank line next to a shared line belongs to the shared text's
-    // layout; only blank lines between the tool's own lines stay.
-    let nonblank = |at: &usize| !raw[*at].trim().is_empty();
-    let next_to_shared = |at: usize| {
-        [
-            (0..at).rev().find(nonblank),
-            (at + 1..raw.len()).find(nonblank),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|line| duplicates.contains(&line))
-    };
-    raw.iter()
-        .enumerate()
-        .filter(|(at, line)| {
-            let layout = line.trim().is_empty() && next_to_shared(*at);
-            !duplicates.contains(at) && !layout
-        })
-        .map(|(_, line)| *line)
-        .collect()
+    // Each gap of blank and shared lines around the tool's own lines.
+    let mut own = String::new();
+    let mut gap: Vec<&str> = Vec::new();
+    let mut shared_in_gap = false;
+    let mut after_own = false;
+    for (at, line) in raw.iter().enumerate() {
+        if duplicates.contains(&at) {
+            shared_in_gap = true;
+        } else if line.trim().is_empty() {
+            gap.push(line);
+        } else {
+            if !shared_in_gap {
+                own.extend(gap.drain(..));
+            } else if after_own {
+                own.extend(gap.first().copied());
+            }
+            gap.clear();
+            shared_in_gap = false;
+            after_own = true;
+            own.push_str(line);
+        }
+    }
+    if !shared_in_gap {
+        own.extend(gap);
+    }
+    own
 }
 
 /// The adapter and its tool copy can each have unique edits. Align their
@@ -2850,6 +2921,39 @@ mod tests {
         .unwrap();
         assert_eq!(adoption.shared, shared);
         assert!(!adoption.sources.contains(Path::new("source.md")));
+    }
+
+    #[test]
+    fn kept_own_lines_drop_a_spacing_edit_and_the_shared_layout() {
+        let shared = "# Shared\n\nOne rule.\nSecond rule.\n";
+        let tool = "# Shared\n\nOne  rule.\n\n\nClaude only.\n";
+        assert_eq!(without_shared_kept(shared, tool), "Claude only.\n");
+        // The strict form used everywhere else is unchanged.
+        assert_eq!(
+            without_shared(shared, tool),
+            "\nOne  rule.\n\n\nClaude only.\n"
+        );
+    }
+
+    #[test]
+    fn kept_own_lines_keep_a_nested_line_with_its_indent() {
+        let shared = "- Run tests\n";
+        let tool = "## Mine\n  - Run tests\n- Run tests\n";
+        assert_eq!(
+            without_shared_kept(shared, tool),
+            "## Mine\n  - Run tests\n"
+        );
+    }
+
+    #[test]
+    fn kept_own_lines_keep_one_blank_line_where_shared_text_was() {
+        let tool = "Own A\n\nShared 1\n\nOwn B\n";
+        assert_eq!(without_shared_kept("Shared 1\n", tool), "Own A\n\nOwn B\n");
+        let crlf = "Own A\r\n\r\nShared  1\r\n\r\n\r\nOwn B\r\n\r\nOwn C\r\n";
+        assert_eq!(
+            without_shared_kept("Shared 1\n", crlf),
+            "Own A\r\n\r\nOwn B\r\n\r\nOwn C\r\n"
+        );
     }
 
     #[test]

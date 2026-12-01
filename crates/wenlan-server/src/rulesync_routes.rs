@@ -2925,7 +2925,7 @@ impl Setup {
         }
         let mut result =
             report("Rolled back the interrupted tool addition. Earlier tools are still managed");
-        self.restore_deliveries(root, manifest, &mut result, true, &BTreeSet::new())?;
+        self.restore_deliveries(root, manifest, &mut result, true, &BTreeSet::new(), false)?;
         let pending: BTreeSet<_> = manifest.pending.iter().map(|op| &op.path).collect();
         manifest.extension_paths.retain(|path| {
             if pending.contains(path) || manifest.delivered.contains_key(path) {
@@ -3494,30 +3494,20 @@ impl Setup {
         // came from: restore still puts every file back, and those rules
         // stay in the saved shared rules.
         let unknown_origins = restore_rules::unknown_shared_origins(&manifest);
-        // A delivered file someone changed since delivery holds work that
-        // restore would lose. Refuse before anything is turned off, so the
-        // setup stays adopted and the change's card can still be answered.
-        let changed = changed_since_delivery(&root, &manifest);
-        if !changed.is_empty() {
-            let mut refused = report("Restore changed nothing");
-            for path in changed {
-                block_path(
-                    &mut refused,
-                    &path,
-                    Code::ChangedSinceDelivery,
-                    format!(
-                        "{} changed since delivery. Answer its waiting change with `{TO_REVIEW_COMMAND}` (if none is listed, run `{SYNC_COMMAND}` to raise it), then run restore again.",
-                        path.display()
-                    ),
-                );
-            }
-            return Ok(refused);
+        // Restore plans every path before it writes anything, and writes
+        // only when nothing in the plan is refused: a refused restore leaves
+        // every file and the setup as they were.
+        let planned = self.plan_restore(&root, &manifest)?;
+        if !planned.0.blocked.is_empty() {
+            return self.refuse_restore(&mut manifest, planned);
         }
         manifest.adopted = false;
         manifest.settings_batch = None;
         let mut result = report("Restored the managed files from the local setup backup");
         let (in_place, kept) = self.restore_key_files(&root, &mut manifest, &mut result)?;
-        if !manifest.settings_only {
+        // Project checkouts are not part of this backup: what stops one is
+        // reported, and does not keep the backup.
+        let checkouts = (!manifest.settings_only).then(|| {
             let checkouts = crate::rulesync_checkout::refresh(
                 self,
                 &RenderSession::new(&self.binary),
@@ -3526,11 +3516,10 @@ impl Setup {
                 &crate::skill_grow::ToolFileLines::nothing_generated(),
                 false,
             );
-            result.written.extend(checkouts.written);
-            result.blocked.extend(checkouts.blocked);
-            result.blocked_codes.extend(checkouts.blocked_codes);
-        }
-        self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place)?;
+            result.written.extend(checkouts.written.iter().cloned());
+            checkouts
+        });
+        self.restore_deliveries(&root, &mut manifest, &mut result, false, &in_place, false)?;
         // A file a tool keeps as its own version is the person's, not
         // Wenlan's to restore: it stays as it is, and restore says so.
         let mut kept = kept;
@@ -3546,70 +3535,13 @@ impl Setup {
         if unknown_origins {
             kept.push(UNKNOWN_ORIGINS_NOTE.into());
         }
-        for (path, original) in &manifest.backup {
-            let original = manifest.restored_rules.get(path).unwrap_or(original);
-            if kept_own_rule_file(&manifest, path) {
-                continue;
-            }
-            if *original == Snapshot::Absent
-                || manifest.delivered.contains_key(path)
-                || manifest.pending.iter().any(|op| op.path == *path)
-            {
-                continue;
-            }
-            let current = if crate::rulesync_apply::is_personal_entry(path) {
-                root.read_personal_file(path, true)
-            } else {
-                root.read(path, true)
-            };
-            let settled_rule = manifest.restored_rules.contains_key(path);
-            match current {
-                Ok(snapshot) if *original == snapshot => (),
-                Ok(Snapshot::Absent) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalMissing,
-                    if settled_rule {
-                        format!(
-                            "{}: The rule file with your additions is missing after restore.",
-                            path.display()
-                        )
-                    } else {
-                        format!(
-                            "{}: The recorded original is missing after restore.",
-                            path.display()
-                        )
-                    },
-                ),
-                Ok(_) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalChanged,
-                    if settled_rule {
-                        format!(
-                            "{}: The rule file with your additions changed after restore.",
-                            path.display()
-                        )
-                    } else {
-                        format!(
-                            "{}: The restored path no longer matches the saved original.",
-                            path.display()
-                        )
-                    },
-                ),
-                Err(error) => block_path(
-                    &mut result,
-                    path,
-                    Code::OriginalUnverified,
-                    format!(
-                        "{}: Could not verify the recorded original after restore ({error}).",
-                        path.display()
-                    ),
-                ),
-            }
+        check_settled_originals(&root, &manifest, &mut result, &BTreeSet::new());
+        let restored = result.blocked.is_empty();
+        if let Some(checkouts) = checkouts {
+            result.blocked.extend(checkouts.blocked);
+            result.blocked_codes.extend(checkouts.blocked_codes);
         }
-        if manifest.delivered.is_empty() && manifest.pending.is_empty() && result.blocked.is_empty()
-        {
+        if manifest.delivered.is_empty() && manifest.pending.is_empty() && restored {
             let before_cleanup = manifest.clone();
             let mut restored_tool_file_fingerprints = BTreeMap::new();
             for target in PERSONAL_TARGETS {
@@ -3662,6 +3594,42 @@ impl Setup {
         Ok(result)
     }
 
+    /// Everything restore would refuse, found without writing anything.
+    /// The key copies it would keep are named too, since a refusal can ask
+    /// the person to remove one.
+    fn plan_restore(
+        &self,
+        root: &FileRoot,
+        manifest: &Manifest,
+    ) -> Result<(RulesSyncReport, Vec<String>)> {
+        let mut plan = report("Restore changed nothing");
+        let (in_place, kept) = self.plan_key_files(root, manifest, &mut plan)?;
+        check_settled_originals(root, manifest, &mut plan, &in_place);
+        let mut scratch = manifest.clone();
+        self.restore_deliveries(root, &mut scratch, &mut plan, false, &in_place, true)?;
+        Ok((plan, kept))
+    }
+
+    /// A refused restore writes nothing. A setup an earlier release left
+    /// part restored, turned off with its backup kept, is turned back on,
+    /// so sync raises the cards for what restore names and review answers
+    /// them.
+    fn refuse_restore(
+        &self,
+        manifest: &mut Manifest,
+        (mut refused, kept): (RulesSyncReport, Vec<String>),
+    ) -> Result<RulesSyncReport> {
+        if !manifest.adopted && !manifest.backup.is_empty() {
+            manifest.adopted = true;
+            self.save(manifest)?;
+            refused.message.push_str(". Your setup was left part restored, so Wenlan turned it back on: sync and review work again");
+        }
+        if !kept.is_empty() {
+            refused.message = format!("{}.\n{}", refused.message, kept.join("\n"));
+        }
+        Ok(refused)
+    }
+
     fn restore_deliveries(
         &self,
         root: &FileRoot,
@@ -3669,6 +3637,7 @@ impl Setup {
         result: &mut RulesSyncReport,
         extension_only: bool,
         in_place: &BTreeSet<PathBuf>,
+        plan_only: bool,
     ) -> Result<()> {
         let selected = |manifest: &Manifest, path: &Path| {
             (!extension_only || manifest.extension_paths.contains(path)) && !in_place.contains(path)
@@ -3819,12 +3788,13 @@ impl Setup {
                     );
                     continue;
                 }
-                _ => {
+                Ok(current) => {
+                    let step = restore_step(root, manifest, &path, current == Snapshot::Absent);
                     block_path(
                         result,
                         &path,
                         Code::ChangedSinceDelivery,
-                        format!("{} changed since delivery", path.display()),
+                        format!("{} changed since delivery. {step}", path.display()),
                     );
                     continue;
                 }
@@ -3839,7 +3809,10 @@ impl Setup {
                             result,
                             &path,
                             Code::RestoreBlocked,
-                            format!("{} could not be restored. {error}", path.display()),
+                            format!(
+                                "{} could not be restored. {error} {PUT_BACK_STEP}",
+                                path.display()
+                            ),
                         );
                         continue;
                     }
@@ -3921,7 +3894,7 @@ impl Setup {
                 path,
                 Code::ChangedSinceDelivery,
                 format!(
-                    "{} changed since delivery. The current spelling is {}.",
+                    "{} changed since delivery. The current spelling is {}. Rename it back to the spelling Wenlan delivered, then run restore again.",
                     path.display(),
                     alias.display()
                 ),
@@ -3929,6 +3902,9 @@ impl Setup {
             blocked.insert(path.to_owned());
             Ok(())
         })?;
+        if plan_only {
+            return Ok(());
+        }
         operations.retain(|op| !path_blocked(&blocked, &op.path));
         moves.retain(|path, _| !path_blocked(&blocked, path));
         let move_out = take_case_sources(&moves, &mut operations);
@@ -4885,12 +4861,7 @@ impl Setup {
         render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<SkillReviewDelivery> {
         let mut report = report("Checked the approved skill's delivery");
-        // A restore that stopped on a changed skill keeps its backup: the
-        // skill's card is the way to settle it, so it is answered there too.
-        let Some(mut manifest) = self
-            .load()?
-            .filter(|manifest| manifest.adopted || !manifest.backup.is_empty())
-        else {
+        let Some(mut manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
             report.block(
                 Code::AdoptRequired,
                 "Run `wenlan rules adopt` before accepting delivery of this skill.",
@@ -6860,30 +6831,120 @@ pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
     }
 }
 
-/// Delivered files, other than rule files and settings entries that restore
-/// merges, whose text differs from what Wenlan delivered.
-fn changed_since_delivery(root: &FileRoot, manifest: &Manifest) -> Vec<PathBuf> {
-    manifest
-        .delivered
-        .iter()
-        .filter(|(path, delivery)| {
-            !matches!(
-                delivery.kind,
-                Kind::Rule { .. } | Kind::PersonalSettings { .. }
-            ) && manifest.backup.contains_key(*path)
-                && !manifest.recovery_issues.contains_key(*path)
-                && !kept_own_rule_file(manifest, path)
-        })
-        .filter(|(path, delivery)| {
-            let current = if crate::rulesync_apply::is_personal_entry(path) {
-                root.read_personal_file(path, true)
-            } else {
-                read_planned_path(root, path, true, delivery.delivered == Snapshot::Absent)
-            };
-            current.is_ok_and(|current| current != delivery.delivered)
-        })
-        .map(|(path, _)| path.clone())
-        .collect()
+/// The step for a change sync raises no card for.
+const PUT_BACK_STEP: &str = "Put it back as Wenlan delivered it, then run restore again.";
+
+/// What lets restore go ahead for a delivery the person changed: answering
+/// the card sync raises for it, or, where sync raises none, putting it back
+/// as delivered.
+fn restore_step(root: &FileRoot, manifest: &Manifest, path: &Path, removed: bool) -> String {
+    let answer = || {
+        format!(
+            "Answer its waiting change with `{TO_REVIEW_COMMAND}` (if none is listed, run `{SYNC_COMMAND}` to raise it), then run restore again."
+        )
+    };
+    let kind = |path: &Path| manifest.delivered.get(path).map(|entry| &entry.kind);
+    // Sync proposes a change inside a delivered skill folder, but a skill
+    // whose SKILL.md is gone only asks for it back.
+    let skill = path.ancestors().find(|folder| {
+        matches!(
+            kind(&folder.join("SKILL.md")),
+            Some(Kind::Skill | Kind::RegistrySkill { .. })
+        ) || matches!(kind(folder), Some(Kind::RegistryDirectory { .. }))
+    });
+    match kind(path) {
+        Some(Kind::PersonalFile) => answer(),
+        Some(Kind::ReadWhenNeeded { .. }) if !removed => answer(),
+        Some(Kind::ReadWhenNeeded { .. } | Kind::Settings | Kind::Rule { .. }) => {
+            PUT_BACK_STEP.into()
+        }
+        _ => match skill {
+            Some(folder)
+                if !matches!(
+                    root.read(&folder.join("SKILL.md"), false),
+                    Ok(Snapshot::Absent)
+                ) =>
+            {
+                answer()
+            }
+            _ => PUT_BACK_STEP.into(),
+        },
+    }
+}
+
+/// Backed-up paths restore already put back, or never delivered over,
+/// that no longer match their original.
+fn check_settled_originals(
+    root: &FileRoot,
+    manifest: &Manifest,
+    result: &mut RulesSyncReport,
+    skip: &BTreeSet<PathBuf>,
+) {
+    for (path, original) in &manifest.backup {
+        if skip.contains(path) {
+            continue;
+        }
+        let original = manifest.restored_rules.get(path).unwrap_or(original);
+        if kept_own_rule_file(manifest, path) {
+            continue;
+        }
+        if *original == Snapshot::Absent
+            || manifest.delivered.contains_key(path)
+            || manifest.pending.iter().any(|op| op.path == *path)
+        {
+            continue;
+        }
+        let current = if crate::rulesync_apply::is_personal_entry(path) {
+            root.read_personal_file(path, true)
+        } else {
+            root.read(path, true)
+        };
+        let settled_rule = manifest.restored_rules.contains_key(path);
+        match current {
+            Ok(snapshot) if *original == snapshot => (),
+            Ok(Snapshot::Absent) => block_path(
+                result,
+                path,
+                Code::OriginalMissing,
+                if settled_rule {
+                    format!(
+                        "{}: The rule file with your additions is missing after restore.",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{}: The recorded original is missing after restore.",
+                        path.display()
+                    )
+                },
+            ),
+            Ok(_) => block_path(
+                result,
+                path,
+                Code::OriginalChanged,
+                if settled_rule {
+                    format!(
+                        "{}: The rule file with your additions changed after restore.",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{}: The restored path no longer matches the saved original.",
+                        path.display()
+                    )
+                },
+            ),
+            Err(error) => block_path(
+                result,
+                path,
+                Code::OriginalUnverified,
+                format!(
+                    "{}: Could not verify the recorded original after restore ({error}).",
+                    path.display()
+                ),
+            ),
+        }
+    }
 }
 
 fn is_rule_or_skill(kind: &Kind) -> bool {
@@ -10711,7 +10772,7 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_restore_rechecks_rule_additions_on_retry() {
+    fn rulesync_restore_refused_by_one_rule_file_writes_no_other_file() {
         let f = Fixture::new();
         let original = f.text(CODEX);
         let addition = "Remember this on the next run.\n";
@@ -10722,26 +10783,23 @@ mod tests {
             CLAUDE,
             &claude_delivered.replace("Claude only.", "The person rewrote this."),
         );
+        let before = tree(&f.setup.home);
 
-        let partial = f.setup.restore().unwrap();
-        assert_block(&partial, "original rule", Code::RestoreBlocked);
-        let merged = format!("{original}{addition}");
-        assert_eq!(f.text(CODEX), merged);
-        fs::remove_file(f.setup.home.join(CODEX)).unwrap();
-        f.write(CLAUDE, &claude_delivered);
-
-        let retry = f.setup.restore().unwrap();
-        assert_block(
-            &retry,
-            "rule file with your additions is missing",
-            Code::OriginalMissing,
+        let refused = f.setup.restore().unwrap();
+        assert_block(&refused, "original rule", Code::RestoreBlocked);
+        assert!(
+            refused.message.starts_with("Restore changed nothing"),
+            "{refused:?}"
         );
-        assert!(f.setup.load().unwrap().is_some());
+        assert!(refused.blocked[0].ends_with(PUT_BACK_STEP), "{refused:?}");
+        assert!(refused.written.is_empty(), "{refused:?}");
+        assert_eq!(tree(&f.setup.home), before);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
 
-        f.write(CODEX, &merged);
+        f.write(CLAUDE, &claude_delivered);
         let completed = f.setup.restore().unwrap();
         assert!(completed.blocked.is_empty(), "{completed:?}");
-        assert_eq!(f.text(CODEX), merged);
+        assert_eq!(f.text(CODEX), format!("{original}{addition}"));
         assert_restored_unadopted_store(&f);
     }
 
@@ -11304,8 +11362,9 @@ mod tests {
                 "{restored:?}"
             );
             assert_eq!(f.text(renamed), "An edited command.\n");
-            assert_eq!(f.text(command), "An original command.\n");
-            assert!(f.setup.load().unwrap().is_some());
+            // The refusal writes nothing, so the reviewed command stays too.
+            assert_eq!(f.text(command), "An edited command.\n");
+            assert!(f.setup.load().unwrap().unwrap().adopted);
         }
     }
 
@@ -11560,6 +11619,56 @@ mod tests {
         assert!(restored.blocked.is_empty(), "{restored:?}");
         assert_eq!(f.text(first), "Original command.\n");
         assert_eq!(f.text(second), "Original command.\n");
+        assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn rulesync_a_restore_left_unfinished_turns_the_setup_back_on_to_raise_the_card() {
+        let f = Fixture::new();
+        let changed = ".claude/commands/a.md";
+        let restored_first = ".claude/commands/b.md";
+        fs::create_dir_all(f.setup.home.join(".claude/commands")).unwrap();
+        for path in [changed, restored_first] {
+            f.write(path, "Original command.\n");
+        }
+        f.adopt_from_plan();
+        // The state an earlier release left: restore turned adoption off,
+        // put one file back, and stopped on a change sync never saw, so no
+        // card waits for it.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.adopted = false;
+        manifest.delivered.remove(Path::new(restored_first));
+        f.setup.save(&manifest).unwrap();
+        f.write(changed, "Unapproved edit.\n");
+        let home = tree(&f.setup.home);
+
+        let refused = f.setup.restore().unwrap();
+        assert_block(
+            &refused,
+            "changed since delivery",
+            Code::ChangedSinceDelivery,
+        );
+        let reason = &refused.blocked[0];
+        assert!(reason.starts_with(changed), "{reason}");
+        assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
+        assert!(reason.contains(SYNC_COMMAND), "{reason}");
+        assert!(
+            refused.message.contains("Wenlan turned it back on"),
+            "{refused:?}"
+        );
+        assert!(refused.written.is_empty(), "{refused:?}");
+        assert_eq!(tree(&f.setup.home), home);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
+
+        // With the setup on again, sync raises the card, the answer settles
+        // the change, and restore finishes with both originals back.
+        let card = pullback_file(&f.sync_with(""), changed);
+        assert_eq!(f.text(restored_first), "Original command.\n");
+        review_file(&f, &card, PullbackAction::ToolOnly, None).unwrap();
+        let completed = f.setup.restore().unwrap();
+        assert!(completed.blocked.is_empty(), "{completed:?}");
+        assert_eq!(f.text(changed), "Original command.\n");
+        assert_eq!(f.text(restored_first), "Original command.\n");
         assert_restored_unadopted_store(&f);
     }
 
@@ -14077,6 +14186,7 @@ mod tests {
         share_step1e_skill(&f);
         assert!(docs.is_dir(), "the approval removed the guide only");
         fs::remove_dir(&docs).unwrap();
+        let before = tree(&f.setup.home);
 
         let restored = f.setup.restore().unwrap();
 
@@ -14084,14 +14194,28 @@ mod tests {
             !docs.exists(),
             "restore recreated the directory the person deleted"
         );
-        // The folder the person deleted is named; the guide's delivery was
-        // its removal, which still holds.
-        assert_eq!(restored.blocked.len(), 1, "{restored:?}");
+        // The folder the person deleted is named with the step that lets
+        // restore go ahead, the guide it held is named too, and nothing is
+        // written.
+        for path in [&docs, &guide] {
+            let relative = path.strip_prefix(&f.setup.home).unwrap();
+            assert!(
+                restored
+                    .blocked
+                    .iter()
+                    .any(|message| message.starts_with(&relative.display().to_string())),
+                "{restored:?}"
+            );
+        }
         assert!(
-            restored.blocked[0].starts_with(".claude/skills/example/docs changed since delivery"),
+            restored.blocked.iter().any(|message| message
+                .starts_with(".claude/skills/example/docs changed since delivery")
+                && message.contains(TO_REVIEW_COMMAND)
+                && message.contains(SYNC_COMMAND)),
             "{restored:?}"
         );
-        assert!(!guide.exists());
+        assert!(restored.written.is_empty(), "{restored:?}");
+        assert_eq!(tree(&f.setup.home), before);
         let manifest = f.setup.load().unwrap().expect("backup retained");
         assert!(
             manifest.adopted,
@@ -14103,6 +14227,25 @@ mod tests {
         assert!(manifest
             .delivered
             .contains_key(Path::new(".claude/skills/example/docs/guide.md")));
+
+        // Following the step: sync raises the deletion as a change to the
+        // skill, the person keeps it for this tool, and restore finishes.
+        let synced = f.sync_with("");
+        assert!(
+            synced
+                .blocked
+                .iter()
+                .any(|line| line.contains(TO_REVIEW_COMMAND)),
+            "{synced:?}"
+        );
+        rulesync_registry::accept_only_tool_proposal(&f.setup, None, fixture_skill_renderer)
+            .unwrap();
+        let completed = f.setup.restore().unwrap();
+        assert!(completed.blocked.is_empty(), "{completed:?}");
+        // Restore puts back the person's original folder as it was before
+        // adoption.
+        assert_eq!(fs::read_to_string(&guide).unwrap(), "Original guide\n");
+        assert_restored_unadopted_store(&f);
     }
 
     #[test]
@@ -14898,12 +15041,17 @@ mod tests {
         }
         assert!(!f.setup.home.join(uninstalled).exists());
         let current = f.text(edited);
+        let home = tree(&f.setup.home);
         let restored = f.setup.restore().unwrap();
         assert_eq!(restored.blocked.len(), 1, "{restored:?}");
         assert_block(&restored, "original rule", Code::RestoreBlocked);
+        // One refused file stops the whole restore: no other tool's file
+        // goes back while this one stays.
         assert_eq!(f.text(edited), current);
-        assert_eq!(f.text(CLAUDE), original_claude);
-        assert_eq!(f.text(CODEX), original_codex);
+        assert_eq!(tree(&f.setup.home), home);
+        assert_ne!(f.text(CLAUDE), original_claude);
+        assert_ne!(f.text(CODEX), original_codex);
+        assert!(f.setup.load().unwrap().unwrap().adopted);
     }
 
     #[cfg(unix)]
@@ -17372,7 +17520,7 @@ mod tests {
     }
 
     #[test]
-    fn run9_recovery_reports_one_post_crash_edit_and_restores_the_other_paths() {
+    fn run9_recovery_reports_one_post_crash_edit_and_restore_changes_nothing() {
         let f = Fixture::new();
         let original = f.text(CLAUDE);
         f.adopt_from_plan();
@@ -17395,10 +17543,14 @@ mod tests {
         }
         f.write(CODEX, "editor saved while the daemon was down\n");
         let receipt = f.setup.restore().unwrap();
-        assert_eq!(receipt.written, [CLAUDE]);
+        // Recovery settles the write that landed; restore then refuses as a
+        // whole, so the other path keeps that delivery until the edit is
+        // settled.
+        assert!(receipt.written.is_empty(), "{receipt:?}");
         assert_eq!(receipt.blocked.len(), 1, "{receipt:?}");
         assert!(receipt.blocked[0].starts_with(CODEX));
-        assert_eq!(f.text(CLAUDE), original);
+        assert_eq!(f.text(CLAUDE), "next release\n");
+        assert_ne!(f.text(CLAUDE), original);
         assert_eq!(f.text(CODEX), "editor saved while the daemon was down\n");
         let manifest = f.setup.load().unwrap().unwrap();
         assert_eq!(manifest.pending.len(), 1);
