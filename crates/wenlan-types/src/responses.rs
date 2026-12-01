@@ -2342,6 +2342,7 @@ mod mutation_response_tests {
             skipped_tools: vec![crate::personal_rules::SkippedTool {
                 tool: "codex".into(),
                 reason: "Review Codex first.".into(),
+                reason_code: None,
             }],
         };
         let json = serde_json::to_string(&r).unwrap();

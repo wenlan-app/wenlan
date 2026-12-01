@@ -3,7 +3,7 @@
 //! The yes counts only from the host's own prompt or the card's button.
 
 use serde_json::{json, Value};
-use wiremock::matchers::{body_json, header, method, path};
+use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::plan_answer::{AI_TOOL_MARKER, ASK_TOOL_NAME, CARD_ANSWER_TOOL_NAME};
@@ -41,6 +41,8 @@ async fn daemon_with_waiting_plan() -> MockServer {
     let daemon = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(WAITING))
+        // It asks for the skipped tools; an older daemon ignores the query.
+        .and(query_param("with_skipped", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body()))
         .mount(&daemon)
@@ -464,17 +466,43 @@ fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
     assert_eq!(
         copy::question(&plan, "Codex"),
         "Send your 2 rules to Claude Code and keep them in sync? \
-         Codex is not changed by this: it has something to review."
+         Codex is not changed by this: it has something to review. \
+         Your other tools get the change."
     );
     plan.skipped_tools.push("Cursor".into());
     let question = copy::question(&plan, "Cursor");
     assert!(
         question
-            .ends_with("Codex and Cursor are not changed by this: they have something to review."),
+            .ends_with("Codex and Cursor are not changed by this: they have something to review. Your other tools get the change."),
         "{question}"
     );
     assert!(
         !question.starts_with("Send your 2 rules to Claude Code and Cursor"),
         "{question}"
+    );
+}
+
+/// UX-SKILL-39: a waiting change every tool would skip reaches no tool, so it
+/// is never asked about ("Keep your rules in sync? Codex is not changed").
+#[tokio::test]
+async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": PLAN_ID,
+            "expires_at": 4_102_444_800_i64,
+            "rule_count": 2,
+            "tools": [],
+            "fingerprint": FINGERPRINT,
+            "skipped_tools": ["Codex"],
+        }])))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.call_tool(ASK_TOOL_NAME, json!({})).await;
+    assert_eq!(
+        text_of(&reply),
+        "No rule change is waiting for your answer."
     );
 }

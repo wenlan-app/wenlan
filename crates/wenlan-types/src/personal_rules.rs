@@ -242,6 +242,9 @@ pub struct SkippedTool {
     pub tool: String,
     /// Why it was left out and the one step, as the Rules page says it.
     pub reason: String,
+    /// The same reason as the app localizes it, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<crate::rulesync::RulesSetupCode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

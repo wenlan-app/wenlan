@@ -13,6 +13,7 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff } from "./RulesSetupDiff";
+import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
 import { useRulesOverview } from "./RulesStoreList";
@@ -238,6 +239,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
       ))}</ul>
     </>}
     {!!skipped.length && <p>{t("rulesSetup.skippedToolsUnchanged", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped.map(targetDisplayName)) })}</p>}
+    <SkippedToolReasons skipped={plan.skipped_tools ?? []} />
     {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
     {!move && !plan.removes_heading && <p>{t(effect)}</p>}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}

@@ -172,8 +172,8 @@ export function createRulesSetupFixture() {
       } });
     }
     if ((state === "skipped1" || state === "skipped2") && !resolved.has("preview-skipped")) {
-      const skipped = [{ tool: "codexcli", reason: "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again." }];
-      if (state === "skipped2") skipped.push({ tool: "cursor", reason: "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again." });
+      const skipped = [{ tool: "codexcli", reason: "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again.", reason_code: "rule_file_credential" }];
+      if (state === "skipped2") skipped.push({ tool: "cursor", reason: "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again.", reason_code: "rule_file_unreadable" });
       items.push({ id: "preview-skipped", kind: "personal_plan", answers: [], plan: {
         id: "preview-skipped", proposer: "claude-code", blocked_tools: [], skipped_tools: skipped, changes: [{
           layer: { kind: "shared" }, affected_tools: ["claudecode", "opencode", "geminicli"], diff:

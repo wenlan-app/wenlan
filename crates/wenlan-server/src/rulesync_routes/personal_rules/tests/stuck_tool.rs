@@ -391,3 +391,77 @@ fn ux_skill_39_stuck_tool_reviewed_after_the_preview_must_be_proposed_again() {
     );
     assert!(!f.text(CLAUDE).contains(LINE));
 }
+
+/// A shared change no tool would get, because every tool needs review, is
+/// refused with each tool's reason and step, and nothing is written.
+#[test]
+fn ux_skill_39_stuck_tool_a_shared_change_when_every_tool_needs_review_is_refused() {
+    let f = adopted_fixture();
+    f.write(CLAUDE, &format!("{}Claude hand edit.\n", f.text(CLAUDE)));
+    f.write(CODEX, &format!("{}Codex hand edit.\n", f.text(CODEX)));
+    let status = f.sync_with("");
+    pullback_file(&status, CLAUDE);
+    pullback_file(&status, CODEX);
+    let (claude, codex) = (f.text(CLAUDE), f.text(CODEX));
+    let shared = f.setup.load().unwrap().unwrap().master.shared;
+    let error = refused(
+        &f,
+        vec![super::PersonalRuleEdit {
+            layer: super::PersonalRuleLayer::Shared,
+            text: format!("{shared}{LINE}\n"),
+            remove: false,
+        }],
+    );
+    assert!(
+        error.contains("need review first, so this change can't reach any tool."),
+        "{error}"
+    );
+    for name in ["Claude Code: ", "Codex: "] {
+        assert!(error.contains(name), "names each tool's reason: {error}");
+    }
+    assert_eq!(error.matches(REVIEW_STEP).count(), 2, "{error}");
+    assert!(
+        !error.contains("Your other tools get the change"),
+        "{error}"
+    );
+    assert_eq!((f.text(CLAUDE), f.text(CODEX)), (claude, codex));
+}
+
+/// Apply after a tool started needing review since the preview (its file
+/// was edited) gives the generic refusal, not "a tool was reviewed".
+#[test]
+fn ux_skill_39_stuck_tool_needing_review_after_the_preview_must_be_proposed_again() {
+    let f = adopted_fixture();
+    let plan = add_shared_line(&f, LINE);
+    assert!(plan.skipped_tools.is_empty(), "{plan:?}");
+    f.write(CODEX, &format!("{}Codex hand edit.\n", f.text(CODEX)));
+    pullback_file(&f.sync_with(""), CODEX);
+    let error = apply(&f, &plan).expect_err("out of date");
+    assert_eq!(
+        error.to_string(),
+        "The rules or tool files changed after the preview. Propose the change again."
+    );
+    assert!(!f.text(CLAUDE).contains(LINE));
+}
+
+/// Once its card is answered, the skipped tool gets the shared line it
+/// missed, once.
+#[test]
+fn ux_skill_39_stuck_tool_gets_the_skipped_line_once_its_card_is_answered() {
+    let f = adopted_fixture();
+    f.write(CODEX, &format!("{}Codex hand edit.\n", f.text(CODEX)));
+    let card = pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    assert!(
+        plan.skipped_tools.iter().any(|s| s.tool == "codexcli"),
+        "{plan:?}"
+    );
+    apply(&f, &plan).unwrap();
+    assert!(!f.text(CODEX).contains(LINE));
+    review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+    f.sync_with("");
+    let codex = f.text(CODEX);
+    assert_eq!(codex.matches(LINE).count(), 1, "{codex}");
+    assert_eq!(codex.matches("Codex hand edit.").count(), 1, "{codex}");
+    assert_eq!(f.text(CLAUDE).matches(LINE).count(), 1);
+}

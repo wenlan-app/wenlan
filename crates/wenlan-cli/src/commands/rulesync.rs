@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Subcommand, ValueEnum};
@@ -745,10 +745,14 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
 /// starts with the tool's file, so the label is never said twice.
 fn skipped_tool_line(skipped: &wenlan_types::personal_rules::SkippedTool) -> String {
     let reason = printable(&skipped.reason);
-    let names_its_file = reason
-        .split_whitespace()
-        .next()
-        .is_some_and(|first| first.contains('/'));
+    // A reason that opens with the tool's rule file already names it. Paths
+    // are compared as paths, so either separator matches.
+    let names_its_file = reason.split_whitespace().next().is_some_and(|first| {
+        let first = Path::new(first.trim_end_matches(':'));
+        rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .any(|target| first == Path::new(target.rules.destination))
+    });
     if names_its_file {
         reason
     } else {
@@ -2748,6 +2752,24 @@ pub(super) fn file_label(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
+    /// as it is; any other gets the tool's name, whatever the separator.
+    #[test]
+    fn ux_skill_39_skipped_tool_line_names_the_tool_once() {
+        let line = |reason: &str| {
+            super::skipped_tool_line(&wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: reason.into(),
+                reason_code: None,
+            })
+        };
+        let file = super::named_target("codexcli").unwrap().rules.destination;
+        let with_file = format!("{file}: the rule file is a link.");
+        assert_eq!(line(&with_file), with_file);
+        let words = "Edited/removed outside Wenlan. Answer it with `wenlan rules review`.";
+        assert_eq!(line(words), format!("Codex: {words}"));
+    }
+
     use super::*;
     use wenlan_types::personal_rules::PersonalRuleLayer;
     use wenlan_types::rulesync::{
@@ -3100,6 +3122,7 @@ mod tests {
             skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
                 tool: "codexcli".into(),
                 reason: ".codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.".into(),
+                reason_code: None,
             }],
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),

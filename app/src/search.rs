@@ -5920,7 +5920,7 @@ pub enum UpdatePageOutcome {
         basis_confirm: Option<wenlan_types::page_basis::BasisConfirmOutcome>,
         /// AI tools this save's rule change left as they are (UX-SKILL-39).
         #[serde(rename = "skippedTools", skip_serializing_if = "Vec::is_empty")]
-        skipped_tools: Vec<String>,
+        skipped_tools: Vec<wenlan_types::personal_rules::SkippedTool>,
     },
     UpgradeRequired {
         #[serde(rename = "reportedVersion")]
@@ -5980,11 +5980,7 @@ fn map_page_update_result(
     match result {
         Ok(response) if response.ok => Ok(UpdatePageOutcome::Saved {
             basis_confirm: response.basis_confirm,
-            skipped_tools: response
-                .skipped_tools
-                .into_iter()
-                .map(|skipped| skipped.tool)
-                .collect(),
+            skipped_tools: response.skipped_tools,
         }),
         Ok(_) => Ok(UpdatePageOutcome::Failure {
             kind: UpdatePageFailureKind::Other,
@@ -6195,12 +6191,18 @@ mod update_page_outcome_tests {
         );
         let skipped = serde_json::to_value(UpdatePageOutcome::Saved {
             basis_confirm: None,
-            skipped_tools: vec!["codexcli".into()],
+            skipped_tools: vec![wenlan_types::personal_rules::SkippedTool {
+                tool: "codexcli".into(),
+                reason: "Edited outside Wenlan.".into(),
+                reason_code: None,
+            }],
         })
         .unwrap();
         assert_eq!(
             skipped,
-            serde_json::json!({ "outcome": "saved", "skippedTools": ["codexcli"] })
+            serde_json::json!({ "outcome": "saved", "skippedTools": [
+                { "tool": "codexcli", "reason": "Edited outside Wenlan." }
+            ] })
         );
     }
 

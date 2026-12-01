@@ -20,12 +20,14 @@ import {
   type SkillBorrowRecord,
   type SkillLine,
   type SkillSuggestion,
+  type SkippedTool,
 } from "../../../lib/tauri";
 import { HowIWorkLines } from "./HowIWorkLines";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { RulesToolsHeader, targetDisplayName, usePageRules } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { SkippedToolReasons } from "./SkippedToolReasons";
 import {
   HOW_I_WORK_QUERY_KEYS,
   howIWorkSpaceName,
@@ -104,7 +106,7 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
   const [writeBusy, setWriteBusy] = useState(false);
   const [writeError, setWriteError] = useState(false);
   // Tools the last save's rule change left as they are (UX-SKILL-39).
-  const [skippedTools, setSkippedTools] = useState<string[]>([]);
+  const [skippedTools, setSkippedTools] = useState<SkippedTool[]>([]);
   const [suggestionStates, setSuggestionStates] = useState<Record<string, SuggestionState>>({});
 
   const enabled = useQuery({
@@ -316,7 +318,10 @@ export function HowIWorkPage({ page, onOpenPage, titleActionsHost }: Props) {
       ) : null}
 
       {actionFailed ? <p className="how-i-work-error" role="alert">{t("howIWork.page.actionFailed")}</p> : null}
-      {skippedTools.length ? <p role="status">{t("rulesSetup.skippedToolsUnchanged", { count: skippedTools.length, tools: toolList(locale, skippedTools.map(targetDisplayName)) })}</p> : null}
+      {skippedTools.length ? <div role="status">
+        <p>{t("rulesSetup.skippedToolsUnchanged", { count: skippedTools.length, tools: toolList(locale, skippedTools.map(({ tool }) => targetDisplayName(tool))) })}</p>
+        <SkippedToolReasons skipped={skippedTools} />
+      </div> : null}
     </section>
   );
 }

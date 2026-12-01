@@ -5945,3 +5945,48 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
         );
     }
 }
+
+/// UX-SKILL-39: a `wenlan-mcp` from before `skipped_tools` refuses unknown
+/// fields, so the waiting list leaves them out unless the caller asks; and a
+/// plan no tool would get is never offered.
+#[test]
+fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
+    use wenlan_types::personal_rules::AiToolWaitingPlan;
+    /// The waiting plan as a `wenlan-mcp` from before skipped tools reads it.
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct OlderPlan {
+        id: String,
+        expires_at: i64,
+        rule_count: usize,
+        tools: Vec<String>,
+        fingerprint: String,
+    }
+    let plan = |tools: &[&str], skipped: &[&str]| AiToolWaitingPlan {
+        id: format!("plan-{}", tools.len()),
+        expires_at: 1,
+        rule_count: 2,
+        tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+        fingerprint: "0".repeat(64),
+        skipped_tools: skipped.iter().map(|tool| (*tool).to_owned()).collect(),
+    };
+    let plans = vec![
+        plan(&["Claude Code"], &["Codex"]),
+        plan(&[], &["Codex"]),
+        plan(&[], &[]),
+    ];
+
+    let older = ai_tool::for_caller(plans.clone(), false);
+    assert_eq!(older.len(), 2, "the plan that skips every tool is left out");
+    let body = serde_json::to_vec(&older).unwrap();
+    let parsed: Vec<OlderPlan> = serde_json::from_slice(&body).expect("an older client parses it");
+    assert_eq!(parsed[0].tools, ["Claude Code"]);
+
+    let newer = ai_tool::for_caller(plans, true);
+    assert_eq!(newer.len(), 2);
+    assert_eq!(newer[0].skipped_tools, ["Codex"]);
+    assert!(
+        serde_json::from_slice::<Vec<OlderPlan>>(&serde_json::to_vec(&newer).unwrap()).is_err()
+    );
+}

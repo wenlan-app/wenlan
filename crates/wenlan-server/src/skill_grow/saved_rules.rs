@@ -804,22 +804,14 @@ pub(super) async fn remove_rule_in(
                 Vec::new()
             };
             Ok(RemoveRuleResponse {
-                status: if pending.is_some() { SavedRuleStatus::Waiting } else { SavedRuleStatus::Removed },
+                status: if pending.is_some() {
+                    SavedRuleStatus::Waiting
+                } else {
+                    SavedRuleStatus::Removed
+                },
                 id: id.to_string(),
                 page_id: written.id,
-                message: [
-                    Some(pending.map_or_else(|| format!(
-                        "Removed. AI tools are no longer told this rule; it was taken off the page \
-                         {:?}, whose history keeps it.",
-                        written.title
-                    ), |plan| format!("This removal waits for the person to confirm personal-rule plan {plan}."))),
-                    // A tool that needs review is left as it is (UX-SKILL-39).
-                    skipped,
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" "),
+                message: removed_message(&written.title, pending.as_deref(), skipped),
                 page_title: written.title,
                 revision_card_id: None,
                 sent_to,
@@ -866,4 +858,45 @@ pub async fn handle_remove_rule(
     )
     .await
     .map(Json)
+}
+
+/// What a removal says. A tool that needs review is left as it is
+/// (UX-SKILL-39), so it is still told the rule until then.
+fn removed_message(title: &str, pending: Option<&str>, skipped: Option<String>) -> String {
+    let first = match pending {
+        Some(plan) => {
+            format!("This removal waits for the person to confirm personal-rule plan {plan}.")
+        }
+        None if skipped.is_some() => {
+            format!("Removed. It was taken off the page {title:?}, whose history keeps it.")
+        }
+        None => format!(
+            "Removed. AI tools are no longer told this rule; it was taken off the page \
+             {title:?}, whose history keeps it."
+        ),
+    };
+    [Some(first), skipped]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod removed_message_tests {
+    /// UX-SKILL-39: with a tool skipped, the removal never says every AI
+    /// tool stopped being told the rule.
+    #[test]
+    fn ux_skill_39_removal_with_a_skipped_tool_does_not_claim_every_tool() {
+        let note = "Codex is not changed by this: it has something to review. \
+                    Your other tools get the change.";
+        let message = super::removed_message("Rules", None, Some(note.into()));
+        assert_eq!(
+            message,
+            format!("Removed. It was taken off the page \"Rules\", whose history keeps it. {note}")
+        );
+        assert!(!message.contains("AI tools are no longer told"));
+        assert!(super::removed_message("Rules", None, None)
+            .starts_with("Removed. AI tools are no longer told this rule"));
+    }
 }

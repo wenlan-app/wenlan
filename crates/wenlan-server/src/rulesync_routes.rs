@@ -7286,38 +7286,48 @@ struct Pullback {
 }
 
 /// What the Rules page says about each rule file that needs review: its
-/// reason and the one step, keyed by path. A rule change that leaves such a
-/// tool out names it in the same words.
+/// reason code and its reason with the one step, keyed by path. A rule change
+/// that leaves such a tool out names it in the same words.
 fn stuck_rule_files(
     home: &Path,
     data: &Path,
     root: &FileRoot,
     manifest: &Manifest,
-) -> Result<BTreeMap<PathBuf, String>> {
+) -> Result<BTreeMap<PathBuf, (Option<Code>, String)>> {
     let Pullback {
         cards,
         blocked,
         credentials,
         ..
     } = inspect(home, data, root, manifest)?;
-    let mut said: BTreeMap<PathBuf, String> = blocked
+    let mut said: BTreeMap<PathBuf, (Option<Code>, String)> = blocked
         .into_iter()
-        .map(|(path, (_, reason))| {
+        .map(|(path, (code, reason))| {
             let note = format!("{}: {reason}", path.display());
-            (path, note)
+            (path, (Some(code), note))
         })
         .collect();
     // A key in the file is the reason to give, also when the file is held
     // for another reason: taking it out comes first.
     for path in credentials.keys() {
-        said.insert(path.clone(), credential_reason(manifest, path));
+        said.insert(
+            path.clone(),
+            (
+                Some(Code::RuleFileCredential),
+                credential_reason(manifest, path),
+            ),
+        );
     }
     for card in &cards {
         let reason = card.wire.reason.trim_end();
         let stop = if reason.ends_with('.') { "" } else { "." };
         for path in &card.paths {
-            said.entry(path.clone())
-                .or_insert_with(|| format!("{reason}{stop} Answer it with `{TO_REVIEW_COMMAND}`."));
+            said.entry(path.clone()).or_insert_with(|| {
+                (
+                    card.wire.reason_code,
+                    format!("{reason}{stop} Answer it with `{TO_REVIEW_COMMAND}`."),
+                )
+            });
         }
     }
     Ok(said)

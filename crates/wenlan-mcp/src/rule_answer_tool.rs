@@ -30,7 +30,9 @@ use crate::plan_answer::{
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
 
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting";
+/// `with_skipped` asks for the tools a change leaves alone; a daemon from
+/// before it ignores the query.
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -87,25 +89,36 @@ pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
         }
     }
     tools.retain(|tool| !skipped.contains(tool));
-    if tools.is_empty() && skipped.is_empty() {
+    if tools.is_empty() {
+        // Only a plan no tool is named for: one that skips every tool is
+        // never asked about (`waiting_rule_plan`).
         tools.push(this_tool.to_string());
     }
-    let ask = if tools.is_empty() {
-        format!("Keep your {rules} in sync?")
-    } else {
-        format!(
-            "Send your {rules} to {} and keep {them} in sync?",
-            join_names(&tools)
-        )
-    };
+    let ask = format!(
+        "Send your {rules} to {} and keep {them} in sync?",
+        join_names(&tools)
+    );
     match skipped.as_slice() {
         [] => ask,
-        [one] => format!("{ask} {one} is not changed by this: it has something to review."),
+        [one] => format!(
+            "{ask} {one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
+        ),
         _ => format!(
-            "{ask} {} are not changed by this: they have something to review.",
+            "{ask} {} are not changed by this: they have something to review. {OTHERS_GET_IT}",
             join_names(&skipped)
         ),
     }
+}
+
+/// Said after the skipped tools, as the CLI and the app say it.
+const OTHERS_GET_IT: &str = "Your other tools get the change.";
+
+/// A plan whose every tool is skipped reaches no one, and Apply refuses it.
+fn reaches_a_tool(plan: &AiToolWaitingPlan) -> bool {
+    plan.tools
+        .iter()
+        .any(|tool| !plan.skipped_tools.contains(tool))
+        || plan.skipped_tools.is_empty()
 }
 
 fn join_names(names: &[String]) -> String {
@@ -153,7 +166,10 @@ impl WenlanMcpServer {
             .client
             .get_with_header(WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
             .await?;
-        Ok(plans.into_iter().max_by_key(|plan| plan.expires_at))
+        Ok(plans
+            .into_iter()
+            .filter(reaches_a_tool)
+            .max_by_key(|plan| plan.expires_at))
     }
 
     /// Relay the person's yes. Only called once `plan_answer_source` said

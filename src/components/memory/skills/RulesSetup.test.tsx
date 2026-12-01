@@ -297,8 +297,8 @@ it.each([
 it.each([
   ["en", ["codexcli"], "Codex is not changed by this: it has something to review. Your other tools get the change."],
   ["en", ["codexcli", "cursor"], "Codex and Cursor are not changed by this: they have something to review. Your other tools get the change."],
-  ["zh-Hant", ["codexcli"], "Codex 這次不會改動：它有待確認的項目。其他工具會收到這次變更。"],
-  ["zh-Hans", ["codexcli"], "Codex 这次不会改动：它有待确认的项目。其他工具会收到这次变更。"],
+  ["zh-Hant", ["codexcli"], "Codex 這次不會改動：有待確認的項目。其他工具會收到這次變更。"],
+  ["zh-Hans", ["codexcli"], "Codex 这次不会改动：有待确认的项目。其他工具会收到这次变更。"],
 ])("UX-SKILL-39: a rule change names the tools it leaves for review and still reaches the others (%s, %j)", async (locale, skipped, line) => {
   await i18n.changeLanguage(locale);
   mount(<RulesSetupReviews review={{ items: [{ id: "skip-plan", kind: "personal_plan", answers: [], plan: {
@@ -307,6 +307,10 @@ it.each([
   } }], review_tools: {} } as never} />);
   const card = await screen.findByRole("article");
   expect(card).toHaveTextContent(line);
+  // Each skipped tool says why and what to do.
+  for (const tool of skipped) {
+    expect(card).toHaveTextContent(i18n.t("rulesSetup.skippedToolReview", { tool: tool === "codexcli" ? "Codex" : "Cursor" }));
+  }
   // It never claims every AI tool while one is left as it is.
   expect(card).toHaveTextContent(i18n.t("rulesSetup.personalRuleEffectOthers"));
   expect(card).not.toHaveTextContent(i18n.t("rulesSetup.personalRuleEffect"));
