@@ -756,6 +756,97 @@ fn ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines() {
     assert_kept(&f, &manifest, pointer, &[gemini]);
 }
 
+/// Claude keeps its own version of its rule file (UX-SKILL-37) with a rule
+/// line pointing to a Markdown file that exists. Returns Claude's bytes.
+fn keep_claude_with_a_pointer(f: &Fixture) -> Vec<u8> {
+    use super::super::tests::{pullback_file, review_file};
+    use wenlan_types::rulesync::PullbackAction;
+
+    put(
+        f,
+        ".claude/rules/deploy.md",
+        b"Check the dashboard first.\n",
+    );
+    let own = lines(&["@~/.agents/AGENTS.md", "Claude only.", DEPLOY_POINTER]);
+    f.write(CLAUDE, &own);
+    let card = pullback_file(&f.sync_generated(&[]), CLAUDE);
+    let kept = review_file(f, &card, PullbackAction::ToolOnly, None).unwrap();
+    assert!(kept.blocked.is_empty(), "{kept:?}");
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert!(
+        manifest.master.kept_own_rule_files.contains("claudecode"),
+        "{:?}",
+        manifest.master.kept_own_rule_files
+    );
+    assert_eq!(f.text(CLAUDE), own);
+    fs::read(f.setup.home.join(CLAUDE)).unwrap()
+}
+
+/// A full Bring in after the first one (here, for a tool added later) never
+/// reads a file a tool keeps as its own version, so its pointer lines are
+/// not followed.
+#[test]
+fn ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers() {
+    let f = pointing_fixture("", "", &[]);
+    bring_in(&f);
+    let claude = keep_claude_with_a_pointer(&f);
+    let gemini = personal_target("geminicli").unwrap().rules.destination;
+    put(&f, gemini, b"Gemini only.\n");
+
+    let plan = preview(&f);
+    assert!(plan.read_when_needed.is_empty(), "{plan:?}");
+    no_pointer_rows(&plan);
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|file| file.path == CLAUDE || file.path.starts_with(".wenlan")),
+        "{plan:?}"
+    );
+    f.setup
+        .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert_no_items(&f, &manifest);
+    assert!(manifest.master.kept_own_rule_files.contains("claudecode"));
+    assert_eq!(fs::read(f.setup.home.join(CLAUDE)).unwrap(), claude);
+}
+
+/// "Use the shared rules again" reads the kept file with the saved shared
+/// rules, as a later Bring in does: its pointer line stays a rule as written.
+#[test]
+fn ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers() {
+    let f = pointing_fixture("", "", &[]);
+    bring_in(&f);
+    keep_claude_with_a_pointer(&f);
+    let only = ("claudecode", &crate::skill_grow::tfl(&[]));
+
+    let plan = f
+        .setup
+        .preview_adoption_of(Some(only), fixture_rule_renderer, fixture_skill_renderer)
+        .unwrap();
+    assert!(plan.read_when_needed.is_empty(), "{plan:?}");
+    no_pointer_rows(&plan);
+    assert_eq!(plan.files.len(), 1, "only Claude's rule file: {plan:?}");
+    assert_eq!(plan.files[0].path, CLAUDE, "{plan:?}");
+    f.setup
+        .adopt_of(
+            Some(only),
+            &plan.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert!(manifest.master.kept_own_rule_files.is_empty());
+    assert_no_items(&f, &manifest);
+    assert_kept(&f, &manifest, DEPLOY_POINTER, &[CLAUDE]);
+    assert_eq!(
+        f.text(".claude/rules/deploy.md"),
+        "Check the dashboard first.\n"
+    );
+}
+
 #[test]
 fn ux_skill_29_import_leaves_no_home_path_in_item_text() {
     let f = pointing_fixture(

@@ -2310,7 +2310,9 @@ and wait for evidence that people need them.
   not there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot
   tell, and another line pointing to a file already brought in with another
   "when" stay as text with no row. A pointed file's own pointers stay as
-  text, and a tool added later keeps its lines as written. Each other refusal
+  text, and a tool added later keeps its lines as written, as does a tool
+  that keeps its own version of its rule file (UX-SKILL-37), also when it
+  uses the shared rules again. Each other refusal
   is a row under "Left as they are: files your rules point to", which says
   once that the lines pointing to them stay as written. A row is the file name
   and a short reason, without the file's text: missing, unreadable, a folder,
@@ -2362,6 +2364,8 @@ and wait for evidence that people need them.
   `ux_skill_29_import_keeps_a_second_pointer_with_a_different_when`,
   `ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk`,
   `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
+  `ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers`,
+  `ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers`,
   `ux_skill_29_import_follows_markdown_links_and_see_lines`,
   `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
   `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
