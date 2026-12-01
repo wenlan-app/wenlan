@@ -490,18 +490,28 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             std::io::stdin().is_terminal(),
             std::io::stdout().is_terminal(),
         ) {
-            let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
-            let said = commands::page_tools::confirm_memory_as_person(
-                &client,
-                id,
-                &mut std::io::stdin().lock(),
-                &mut std::io::stdout(),
-            )
-            .await?;
-            if !cli.quiet {
-                println!("{said}");
+            // A daemon on another computer has no person key to check, so
+            // the command stays an AI tool's confirm there.
+            if let Ok(client) = client::WenlanClient::for_local_rules_with_identity(None, None) {
+                let result = commands::page_tools::confirm_memory_as_person(
+                    &client,
+                    id,
+                    &mut std::io::stdin().lock(),
+                    &mut std::io::stdout(),
+                )
+                .await?;
+                commands::page_tools::show_person_confirm(
+                    cli.format.resolve(),
+                    cli.quiet,
+                    id,
+                    &result,
+                )?;
+                return Ok(if result.confirmed {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
             }
-            return Ok(ExitCode::SUCCESS);
         }
     }
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,

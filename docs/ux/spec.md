@@ -620,9 +620,13 @@ and wait for evidence that people need them.
   tools only after the person says yes, and names where they say it: on the
   preference's card in the Wenlan app, or their own terminal: `wenlan memories
   confirm <id>` shows the memory and takes their typed yes as the card's yes,
-  before and after their rules live in Wenlan. Run with an AI tool's name or
-  session, or without a terminal to type in, the same command is an AI tool's
-  confirm and is refused for a preference, tool problem or lesson. An AI tool
+  before and after their rules live in Wenlan. It shows the whole memory, with
+  hidden characters made visible, since the yes covers all of it. Run with an
+  AI tool's name or session, without a terminal to type in, or against a
+  Wenlan on another computer, the same command is an AI tool's confirm and is
+  refused for a preference, tool problem or lesson; with no AI tool named,
+  the refusal says no terminal was found and points to a terminal window or
+  the app card. An AI tool
   can never confirm for the person: the refusal it gets from `confirm_memory`
   reaches the tool and the terminal in plain words and names both the app card
   and the terminal command. A preference saved with no Space counts as the
@@ -631,8 +635,10 @@ and wait for evidence that people need them.
   `confirm_memory_of_a_preference_names_the_terminal_step`,
   `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason`,
   `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`,
-  `ux_chat_8_only_the_persons_terminal_confirms_as_the_person` and
-  `ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person`.
+  `ux_chat_8_only_the_persons_terminal_confirms_as_the_person`,
+  `ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person`,
+  `ux_chat_8_the_whole_memory_is_shown_with_hidden_characters_visible` and
+  `ux_chat_8_no_terminal_says_what_works_instead`.
   原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。2026-12-01 實機複查（J2）：人在自己終端機執行 `wenlan memories confirm` 仍得到 HTTP 403，因為指令走 AI 工具的路徑；改成人在終端機打 yes 即算數，app 不是唯一途徑（AGENTS.md：CLI 不需要 app）。
 
 - **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
