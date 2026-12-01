@@ -68,7 +68,7 @@ fn real_shape_home_with(shape: &Shape, codex: fn(&Path)) -> Fixture {
         }
         None => fixture.write(CLAUDE, shape.claude),
     }
-    fixture.adopt_from_plan();
+    fixture.adopt_from_plan_with(&lines(shape.page_rules));
     let synced = fixture.sync_generated(&lines(shape.page_rules));
     assert!(synced.blocked.is_empty(), "{synced:?}");
     fixture
@@ -640,4 +640,209 @@ fn real_shapes_a_page_rule_that_matches_a_hand_written_line_leaves_it_the_person
             "the line stays where the person put it: {text}"
         );
     }
+}
+
+/// Claude's file as Wenlan writes it for `claude` and `page_rules`.
+fn rendered(claude: &'static str, page_rules: &'static [&'static str]) -> &'static str {
+    let fixture = real_shape_home(&Shape {
+        claude,
+        files: &[],
+        linked_from: None,
+        page_rules,
+        keep: |delivered| delivered.to_owned(),
+        page_rules_again: &[],
+        first: &[],
+        own: &[],
+    });
+    Box::leak(fixture.text(CLAUDE).into_boxed_str())
+}
+
+/// Claude's delivery record: its base and where the person's lines end.
+fn claude_record(fixture: &Fixture) -> (String, usize) {
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .delivered
+        .values()
+        .find_map(|delivery| match &delivery.kind {
+            Kind::Rule {
+                target,
+                base,
+                authored_ends: Some([_, end]),
+                ..
+            } if target == CLAUDE_RULES => Some((base.clone(), *end)),
+            _ => None,
+        })
+        .expect("Claude's rule file is delivered")
+}
+
+fn claude_overlay(fixture: &Fixture) -> String {
+    fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES].clone()
+}
+
+/// Codex's rule file is a link to the shared rules.
+#[cfg(unix)]
+fn codex_linked_to_the_shared_rules(home: &Path) {
+    std::fs::remove_file(home.join(CODEX)).unwrap();
+    std::os::unix::fs::symlink(home.join(SHARED_RULES), home.join(CODEX)).unwrap();
+}
+
+/// A file that already reads as Wenlan writes it (synced from another
+/// computer, or brought in again): bringing it in takes Wenlan's part out of
+/// the person's lines at once, so keeping it and using the shared rules
+/// again never makes that part the person's.
+#[cfg(unix)]
+#[test]
+fn real_shapes_bringing_in_a_file_already_as_wenlan_writes_it() {
+    let claude = rendered("@~/.agents/AGENTS.md\nMine.\n", &["Page rule."]);
+    assert!(
+        claude.ends_with("Mine.\n\n## My rules\n\n- Page rule.\n"),
+        "{claude}"
+    );
+    let shape = Shape {
+        claude,
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| delivered.replace("Second rule.\n", ""),
+        page_rules_again: &["Other rule."],
+        first: &[("Mine.", 1)],
+        own: &[("Mine.", 1), ("- Page rule.", 0)],
+    };
+    let fixture = real_shape_home_with(&shape, codex_linked_to_the_shared_rules);
+    assert_eq!(fixture.text(CLAUDE), claude, "nothing to write");
+    assert_eq!(claude_overlay(&fixture), "Mine.\n");
+    let (base, end) = claude_record(&fixture);
+    assert!(!base[..end].contains("Page rule."), "{base:?} {end}");
+    run_journey_with(&shape, codex_linked_to_the_shared_rules);
+}
+
+/// The history version a bring-in records holds the person's lines without
+/// Wenlan's part: restoring it writes each line once.
+#[test]
+fn real_shapes_restoring_the_version_a_bring_in_recorded() {
+    let claude = rendered("@~/.agents/AGENTS.md\nMine.\n", &["Page rule."]);
+    // Codex first; Claude Code is added to the setup later.
+    let fixture = Fixture::plain();
+    for dir in [".agents", ".codex"] {
+        std::fs::create_dir(fixture.setup.home.join(dir)).unwrap();
+    }
+    let shared = "# Shared\n\nOne rule.\nSecond rule.\n";
+    fixture.write(SHARED_RULES, shared);
+    fixture.write(CODEX, &format!("{shared}Codex only.\n"));
+    fixture.adopt_from_plan_with(&lines(&["Page rule."]));
+    fixture.sync_generated(&lines(&["Page rule."]));
+    std::fs::create_dir(fixture.setup.home.join(".claude")).unwrap();
+    fixture.write(CLAUDE, claude);
+    let added = fixture.adopt_from_plan_with(&lines(&["Page rule."]));
+    assert!(added.written.iter().any(|path| path == CLAUDE), "{added:?}");
+    fixture.sync_generated(&lines(&["Page rule."]));
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let recorded = read_version(
+        &fixture.setup,
+        &manifest,
+        manifest.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    let claude_layer = PersonalRuleLayer::Tool {
+        tool: CLAUDE_RULES.into(),
+    };
+    let recorded_lines = &recorded
+        .rules
+        .iter()
+        .find(|rule| rule.layer == claude_layer)
+        .unwrap()
+        .text;
+    assert!(!recorded_lines.contains("Page rule."), "{recorded_lines}");
+    // Restoring it changes Claude's lines only when they moved on since.
+    if *recorded_lines != claude_overlay(&fixture) {
+        let edits = restore_edits(&manifest, &recorded).unwrap();
+        let plan = propose_with_origin(&fixture, edits, None, Some(recorded));
+        apply(&fixture, &plan).unwrap();
+    }
+    fixture.sync_generated(&lines(&["Page rule."]));
+    let text = fixture.text(CLAUDE);
+    assert_each_line_once(&[("Mine.", 1)], &["Page rule."], &text, "restored", 1);
+    assert!(!claude_overlay(&fixture).contains("Page rule."));
+}
+
+/// The first sync after bringing in is held by a card. "Use tabs." becomes
+/// a page rule, and the person keeps their own "Use tabs." under "My rules"
+/// through the card: it stays the person's line at that answer and after.
+#[test]
+fn real_shapes_a_line_kept_through_a_card_before_the_first_sync() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan_with(&[]);
+    let edited = format!("{}\n## My rules\n\n- Use tabs.\n", fixture.text(CLAUDE));
+    fixture.write(CLAUDE, &edited);
+    let card = pullback_file(&fixture.sync_generated(&[]), CLAUDE);
+    let page_rules = lines(&["Use tabs."]);
+    let kept = fixture
+        .setup
+        .review_using(
+            &wenlan_types::rulesync::PullbackDecision {
+                id: card.id.clone(),
+                action: PullbackAction::ToolOnly,
+                file: None,
+            },
+            |root, manifest| {
+                fixture.setup.sync_locked(
+                    root,
+                    manifest,
+                    &crate::skill_grow::tfl(&page_rules),
+                    fixture_rule_renderer,
+                    fixture_skill_renderer,
+                )
+            },
+        )
+        .unwrap();
+    assert!(kept.blocked.is_empty(), "{kept:?}");
+    let before = claude_overlay(&fixture);
+    assert!(before.contains("## My rules\n\n- Use tabs.\n"), "{before}");
+    for _ in 0..2 {
+        let synced = fixture.sync_generated(&page_rules);
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert_eq!(
+            claude_overlay(&fixture),
+            before,
+            "a sync leaves the own lines"
+        );
+    }
+}
+
+/// Keeping Claude's own version saves the part Wenlan wrote into it;
+/// restoring the setup forgets it, and saving keeps it.
+#[test]
+fn real_shapes_the_part_saved_at_keeping_is_stored_and_forgotten_at_restore() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan_with(&lines(&["Page rule."]));
+    fixture.sync_generated(&lines(&["Page rule."]));
+    let own = fixture.text(CLAUDE).replace("Second rule.\n", "");
+    fixture.write(CLAUDE, &own);
+    let card = pullback_file(&fixture.sync_generated(&lines(&["Page rule."])), CLAUDE);
+    review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    let part = manifest.kept_written_parts.get(CLAUDE_RULES).cloned();
+    assert!(
+        part.as_deref()
+            .is_some_and(|part| part.contains("- Page rule.")),
+        "{part:?}"
+    );
+    manifest
+        .kept_written_parts
+        .insert("codexcli".into(), "\n## My rules\n\n- Saved.\n".into());
+    fixture.setup.save(&manifest).unwrap();
+    let loaded = fixture.setup.load().unwrap().unwrap();
+    assert_eq!(loaded.kept_written_parts, manifest.kept_written_parts);
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert!(
+        fixture
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .kept_written_parts
+            .is_empty(),
+        "restore forgets the saved parts"
+    );
 }
