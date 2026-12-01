@@ -28,7 +28,7 @@ import "./archivedNotes.css";
 import { useShares } from "../sharing/sharing";
 import { useScope } from "../team/scope";
 import { TeamChanges, TeamWaiting } from "../team/TeamPage";
-import { JoinedTeamPages } from "../team/joinedLibrary";
+import { JoinedTeamPages, shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
 import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
 import { isTeamMemberMode } from "../../../web/team";
 import { HomeLookView, useHomeLook } from "./HomeLook";
@@ -184,7 +184,10 @@ export function PagesOverview({
   const lookShown = homeLook.shown;
   const howIWorkPages = pages.filter(isHowIWorkPage);
   // With pages to list, "open a page" has nothing to add.
-  const listsPages = lookShown || (newPages !== null && recentPages(pages).length > 0);
+  const joinedSide = useShownJoinedSide();
+  const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
+  const listsTeamPages = shownJoinedTeamPages(joinedLibrary.data, joinedSide).length > 0;
+  const listsPages = lookShown || listsTeamPages || (newPages !== null && recentPages(pages).length > 0);
 
   return (
     <section
