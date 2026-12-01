@@ -758,6 +758,26 @@ and wait for evidence that people need them.
   `skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands` and
   `ux_chat_18_the_terminal_names_the_tools_a_rule_reached`.
   原文：Qi-Xuan 2026-12-01（yes to naming each tool on the card）。
+- **UX-CHAT-19** `shipped` When an AI tool on this computer proposes a change
+  to the person's own rules (`propose_personal_rules`) and that AI tool has
+  its own question box, the box asks "Change your rules?" and shows every
+  line the change removes and adds, under the name of the rules it touches,
+  with "Only you can answer this." A yes applies it and shows in history as
+  "answered in the AI tool"; no, a closed box or no box leaves it waiting to
+  be answered in Wenlan, and the AI tool says so. The model cannot answer it,
+  and the web card button never does: over the web it waits for Wenlan. A
+  restore, a change that would replace newer lines, a change that drops a
+  heading, an edit to page rules, and a change too long to read whole in one
+  box (over 4,000 characters of changed lines) are answered in Wenlan only.
+  Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
+  `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
+  `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
+  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change` and
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`.
+  原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
+  gap 1: OK each rule inside the AI tool）。
 
 ## The big map
 

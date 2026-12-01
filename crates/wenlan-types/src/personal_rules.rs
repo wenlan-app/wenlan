@@ -284,6 +284,56 @@ pub struct AiToolWaitingPlan {
     pub tools: Vec<String>,
     /// sha256 hex of the plan as the daemon holds it; the answer must name it.
     pub fingerprint: String,
+    /// What the person is asked: Wenlan's own offer to keep their rules in
+    /// sync, or one change an AI tool proposed.
+    #[serde(default)]
+    pub kind: AiToolPlanKind,
+    /// For a proposed change, each change exactly as it would apply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<PersonalRulePlanChange>,
+}
+
+impl PersonalRulePlanChange {
+    /// The lines this change takes out and the lines it puts in, as the
+    /// person reads them: blank lines are left out, and a line that only
+    /// moved counts as neither.
+    pub fn changed_lines(&self) -> (Vec<&str>, Vec<&str>) {
+        let lines = |text: &'_ str| -> Vec<String> {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let before = lines(&self.before);
+        let after = lines(&self.after);
+        let removed = self
+            .before
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !after.iter().any(|kept| kept == line))
+            .collect();
+        let added = self
+            .after
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !before.iter().any(|had| had == line))
+            .collect();
+        (removed, added)
+    }
+}
+
+/// Which waiting rule change an AI tool may put in front of the person.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiToolPlanKind {
+    /// Wenlan's offer to send the rules from the person's pages to their
+    /// tools and keep them in sync.
+    #[default]
+    SyncOffer,
+    /// A change to the person's rules an AI tool proposed. It is asked only
+    /// in the host's own question box on this computer, never from the web.
+    Change,
 }
 
 /// The person's yes from their AI tool, bound to the plan they were shown.

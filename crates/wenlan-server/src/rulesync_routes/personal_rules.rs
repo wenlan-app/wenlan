@@ -22,7 +22,9 @@ use wenlan_core::rulesync_rule_plan::{
     preview_personal_rule_edits,
 };
 use wenlan_types::personal_rules::refusal;
-use wenlan_types::personal_rules::{AiToolAnswerRequest, AiToolWaitingPlan, AnsweredVia};
+use wenlan_types::personal_rules::{
+    AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, AnsweredVia,
+};
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
     PersonalRuleOrigin, PersonalRulePlan, PersonalRuleProposeRequest, PersonalRuleReadWhenNeeded,

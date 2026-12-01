@@ -3856,6 +3856,8 @@ fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, plan.id);
     assert_eq!(listed[0].rule_count, 2);
+    assert_eq!(listed[0].kind, AiToolPlanKind::SyncOffer);
+    assert!(listed[0].changes.is_empty());
     assert_eq!(listed[0].expires_at, plan.expires_at);
     assert!(!listed[0].tools.is_empty(), "{listed:?}");
     assert!(listed[0].tools.iter().all(|tool| !tool.contains('/')));
@@ -3937,19 +3939,110 @@ fn ux_chat_17_ai_tool_answer_refuses_wrong_fingerprint_unknown_and_expired() {
     );
 }
 
-/// UX-CHAT-17: a change an AI tool proposed is never relayed: it is not
-/// listed, and an answer naming it is told to answer in Wenlan.
+/// UX-CHAT-19: a small change an AI tool proposed is listed for the AI tool
+/// with every change, and a yes bound to its fingerprint applies it once,
+/// recorded as answered in the AI tool.
 #[test]
-fn ux_chat_17_ai_tool_cannot_answer_a_change_an_ai_proposed() {
+fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
     let fixture = adopted_fixture();
     let (edits, _, _) = shared_and_claude_edits(&fixture);
     let plan = propose(&fixture, edits);
-    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
-    let error = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(&plan)).unwrap_err();
-    assert!(matches!(error, ServerError::ValidationError(_)), "{error}");
-    assert!(error.to_string().contains("answer it in Wenlan"), "{error}");
-    // Still waiting for the person in Wenlan.
-    assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
+    let listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].id, plan.id);
+    assert_eq!(listed[0].kind, AiToolPlanKind::Change);
+    assert_eq!(listed[0].changes, plan.changes);
+    assert_eq!(listed[0].rule_count, plan.changes.len());
+    assert_eq!(listed[0].fingerprint, ai_tool::fingerprint(&plan).unwrap());
+    let (_, added) = listed[0].changes[0].changed_lines();
+    assert_eq!(added, ["Added shared rule."]);
+
+    let request = ai_tool_answer(&plan);
+    let shown = ai_tool::shown_plan(&fixture.setup, &request).unwrap();
+    assert_eq!(shown, plan);
+    let version = fixture
+        .setup
+        .apply_plan_answered(
+            &shown.id,
+            Some(&shown),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            Some(AnsweredVia::AiTool),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(version.summary.answered_via, Some(AnsweredVia::AiTool));
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    assert!(manifest.master.shared.contains("Added shared rule."));
+    // Counts once.
+    let again = ai_tool::shown_plan(&fixture.setup, &request).unwrap_err();
+    assert!(matches!(again, ServerError::NotFound(_)), "{again}");
+}
+
+/// UX-CHAT-19: a restore, a change that would replace newer lines, a change
+/// that drops a heading and one too long to read in one question box are
+/// answered in Wenlan only, and stay waiting there.
+#[test]
+fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
+    let in_wenlan_only = |fixture: &Fixture, plan: &PersonalRulePlan| {
+        assert!(
+            ai_tool::relayable_plans(&fixture.setup)
+                .unwrap()
+                .iter()
+                .all(|listed| listed.id != plan.id),
+            "{plan:?}"
+        );
+        let error = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(plan)).unwrap_err();
+        assert!(matches!(error, ServerError::ValidationError(_)), "{error}");
+        assert!(error.to_string().contains("answer it in Wenlan"), "{error}");
+        assert!(find_plan(&fixture.setup, &plan.id, false).is_ok());
+    };
+
+    // A restore.
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    apply(&fixture, &propose(&fixture, edits)).unwrap();
+    let changed = fixture.setup.load().unwrap().unwrap();
+    let baseline =
+        read_version(&fixture.setup, &changed, &changed.personal_rule_history[0]).unwrap();
+    let restore = propose_with_origin(
+        &fixture,
+        restore_edits(&changed, &baseline).unwrap(),
+        None,
+        Some(baseline),
+    );
+    in_wenlan_only(&fixture, &restore);
+
+    // Too long to read whole.
+    let fixture = adopted_fixture();
+    let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+    let long = format!("{shared}{}\n", "Read every line. ".repeat(300));
+    let plan = propose(
+        &fixture,
+        vec![PersonalRuleEdit {
+            layer: PersonalRuleLayer::Shared,
+            text: long,
+            remove: false,
+        }],
+    );
+    in_wenlan_only(&fixture, &plan);
+
+    // A change that would replace newer lines.
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits);
+    let plans_file = fixture.setup.data.join(PLANS_FILE);
+    let mut plans: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&plans_file).unwrap()).unwrap();
+    plans[&plan.id]["response"]["base_conflict"] = true.into();
+    std::fs::write(&plans_file, serde_json::to_vec(&plans).unwrap()).unwrap();
+    let held = find_plan(&fixture.setup, &plan.id, false).unwrap().response;
+    in_wenlan_only(&fixture, &held);
+
+    // A change that drops the old heading.
+    let (fixture, _) = merged_with_old_heading();
+    let plan = heading_drop_plan(&fixture);
+    in_wenlan_only(&fixture, &plan);
 }
 
 /// UX-CHAT-17: only `wenlan-mcp` on this computer gets past the door: the

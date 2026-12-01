@@ -8656,7 +8656,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Nothing changes until the person types yes in `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move. No MCP apply.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. Nothing changes until the person says yes: in this app's own question box, which only they can answer and which may open right after you call this, or with `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move. You cannot apply it.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -8674,10 +8674,20 @@ impl WenlanMcpServer {
         let mut result = self
             .propose_personal_rules_from(params, &extensions)
             .await?;
-        // A plan changes nothing until the person applies it.
+        // A plan changes nothing until the person applies it: in Wenlan, or
+        // in this app's own question box on this computer (UX-CHAT-19).
         if let Some(plan) =
             typed_structured::<wenlan_types::personal_rules::PersonalRulePlan>(&result)
         {
+            let answer = self.ask_about_proposed_change(&peer, &plan.id).await;
+            let applied =
+                matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED);
+            if let Some(answer) = answer {
+                let words = match answer {
+                    Ok(words) | Err(words) => words,
+                };
+                result.content.push(ContentBlock::text(words));
+            }
             let from = self.updated_from(&peer);
             let items: Vec<_> = plan
                 .changes
@@ -8690,7 +8700,7 @@ impl WenlanMcpServer {
                     );
                     item.before = Some(change.before.trim().to_string()).filter(|t| !t.is_empty());
                     item.after = Some(change.after.trim().to_string()).filter(|t| !t.is_empty());
-                    item.waiting = true;
+                    item.waiting = !applied;
                     item
                 })
                 .collect();

@@ -14,11 +14,15 @@
 //!
 //! Why this is safe:
 //!
-//! - Only Wenlan's own page-move offer is relayed. Its text is the person's
-//!   own rules from their own pages, so an AI tool can never use this route
-//!   to apply a change it wrote itself; every other plan answers "answer in
-//!   Wenlan". The AI tool cannot make such an offer either: only
-//!   [`merge_preview`] does, from the pages.
+//! - Two kinds of plan are relayed ([`relayable`]). Wenlan's own page-move
+//!   offer, whose text is the person's own rules from their own pages; the
+//!   AI tool cannot make one, only [`merge_preview`] does. And a change an
+//!   AI tool proposed (`propose_personal_rules`), small enough for the person
+//!   to read whole: `wenlan-mcp` asks about it only in the host's own
+//!   question box on this computer, showing every change, never on the web
+//!   card, and the answer is bound to that exact plan by its fingerprint.
+//!   A restore, a change that would replace newer lines, and an edit to page
+//!   rules answer "answer in Wenlan".
 //! - The caller must be this computer: the daemon listens on loopback, the
 //!   connection's peer address is loopback, and the request carries no
 //!   browser (`Origin`, `Sec-Fetch-Site`), proxy or team-gate header.
@@ -41,10 +45,11 @@
 //!   (`relay/src/proxy.ts`, `CARD_BUTTON_TOOL`).
 //!
 //! What it does not stop, said plainly: a program on this computer that
-//! writes the AI-tool marker itself can turn on a waiting page-move offer
-//! without the person. That offer only sends the person's own rules, and
-//! `wenlan-mcp` asks the person before it relays a yes
-//! (`wenlan_mcp::plan_answer::plan_answer_source`).
+//! writes the AI-tool marker itself can apply a waiting relayable plan,
+//! including one it proposed, without the person. Such a program can already
+//! confirm through the CLI, which holds the person's key on this computer, so
+//! this adds no new way in; `wenlan-mcp` itself always asks the person before
+//! it relays a yes (`wenlan_mcp::plan_answer::plan_answer_source`).
 
 use std::net::SocketAddr;
 
@@ -157,14 +162,44 @@ pub(super) fn fingerprint(plan: &PersonalRulePlan) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(plan)?)))
 }
 
-/// How many rules a plan the AI tool may relay sends, or `None` when the
-/// person must answer it in Wenlan.
-fn relayable(held: &HeldPlan) -> Option<usize> {
-    let merge = held.response.page_merge.as_ref()?;
-    held.pages
-        .as_ref()
-        .is_some_and(PagePlan::is_merge)
-        .then_some(merge.rule_count)
+/// The most text a proposed change may hold for the AI tool to ask about it:
+/// the person must be able to read all of it in one question box.
+const MOST_ASKED_TEXT: usize = 4_000;
+
+/// What the AI tool may ask about a plan, or `None` when the person must
+/// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or
+/// a proposed change small enough to read whole. A restore, a change that
+/// would replace newer lines, and an edit to page rules are answered in
+/// Wenlan only.
+fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
+    if let Some(merge) = held.response.page_merge.as_ref() {
+        return held
+            .pages
+            .as_ref()
+            .is_some_and(PagePlan::is_merge)
+            .then_some((AiToolPlanKind::SyncOffer, merge.rule_count));
+    }
+    let plan = &held.response;
+    let text: usize = plan
+        .changes
+        .iter()
+        .map(|change| {
+            let (removed, added) = change.changed_lines();
+            removed
+                .iter()
+                .chain(&added)
+                .map(|line| line.len())
+                .sum::<usize>()
+        })
+        .sum();
+    (held.pages.is_none()
+        && held.restore.is_none()
+        && !plan.base_conflict
+        && !plan.removes_heading
+        && !plan.changes.is_empty()
+        && text > 0
+        && text <= MOST_ASKED_TEXT)
+        .then_some((AiToolPlanKind::Change, plan.changes.len()))
 }
 
 fn tool_names(plan: &PersonalRulePlan) -> Vec<String> {
@@ -188,13 +223,18 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
     plans
         .values()
         .filter_map(|held| Some((held, relayable(held)?)))
-        .map(|(held, rule_count)| {
+        .map(|(held, (kind, rule_count))| {
             Ok(AiToolWaitingPlan {
                 id: held.response.id.clone(),
                 expires_at: held.response.expires_at,
                 rule_count,
                 tools: tool_names(&held.response),
                 fingerprint: fingerprint(&held.response)?,
+                kind,
+                changes: match kind {
+                    AiToolPlanKind::SyncOffer => Vec::new(),
+                    AiToolPlanKind::Change => held.response.changes.clone(),
+                },
             })
         })
         .collect()
