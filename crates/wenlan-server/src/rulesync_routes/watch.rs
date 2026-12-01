@@ -254,7 +254,7 @@ impl RulesWatch {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use crate::rulesync_routes::tests::{
         fixture_rule_renderer, fixture_skill_renderer, Fixture, CLAUDE, CODEX,
@@ -265,22 +265,7 @@ pub(super) mod tests {
     };
     use std::{collections::BTreeMap, fs, path::PathBuf, time::SystemTime};
 
-    pub(in crate::rulesync_routes) fn round(watch: &mut RulesWatch, f: &Fixture) -> Result<bool> {
-        watch.round(
-            true,
-            &f.setup.data,
-            || Ok(f.setup.home.clone()),
-            |setup, root, manifest| {
-                setup.watch_delivery(
-                    root,
-                    manifest,
-                    &crate::skill_grow::tfl(&[]),
-                    fixture_rule_renderer,
-                    fixture_skill_renderer,
-                )
-            },
-        )
-    }
+    use super::test_round as round;
 
     fn edit(f: &Fixture) {
         f.write(
@@ -940,4 +925,27 @@ pub(super) mod tests {
         assert_eq!(MANIFEST_SAVES.get(), saves);
         assert_eq!(files(&f.setup.home), before);
     }
+}
+
+/// One watch round over a test fixture, for tests in other rules modules too.
+#[cfg(test)]
+pub(in crate::rulesync_routes) fn test_round(
+    watch: &mut RulesWatch,
+    f: &crate::rulesync_routes::tests::Fixture,
+) -> Result<bool> {
+    use crate::rulesync_routes::tests::{fixture_rule_renderer, fixture_skill_renderer};
+    watch.round(
+        true,
+        &f.setup.data,
+        || Ok(f.setup.home.clone()),
+        |setup, root, manifest| {
+            setup.watch_delivery(
+                root,
+                manifest,
+                &crate::skill_grow::tfl(&[]),
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+        },
+    )
 }

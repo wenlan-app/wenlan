@@ -1256,7 +1256,7 @@ fn real_shapes_a_generated_note_saved_by_an_older_build_shared_to_every_tool() {
 /// note comes back with neither the saved lines nor the file.
 #[test]
 fn real_shapes_a_generated_note_saved_by_an_older_build_then_a_watched_edit() {
-    use super::super::super::watch::{tests::round, RulesWatch};
+    use super::super::super::watch::{test_round as round, RulesWatch};
     let fixture = Fixture::new();
     brought_in_by_an_older_build(&fixture);
     fixture.write(CODEX, &fixture.text(CODEX).replace("Codex only.", EDITED));
