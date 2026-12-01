@@ -4,6 +4,8 @@ use super::super::tests::{fixture_rule_renderer, fixture_skill_renderer, Fixture
 use super::*;
 use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
+mod real_shapes;
+
 const CLAUDE_RULES: &str = "claudecode";
 
 #[test]

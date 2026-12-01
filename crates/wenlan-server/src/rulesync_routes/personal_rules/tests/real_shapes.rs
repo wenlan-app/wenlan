@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! A fake home made of the shapes the walks on real setups found, as small
+//! made-up files, and the whole journey run on each: bring in, sync, keep the
+//! tool's own version, a shared change, use the shared rules again, restore.
+
+use super::super::super::tests::{pullback_file, review_file, CLAUDE};
+use super::*;
+use wenlan_types::rulesync::PullbackAction;
+
+/// A shared line the person adds after the tool kept its own version.
+const SHARED_LATER: &str = "Shared later.";
+
+/// One shape of a real setup, as the journey meets it.
+pub(super) struct Shape {
+    /// Claude's rule file before the setup is brought in.
+    pub claude: &'static str,
+    /// Other files in the home before the setup is brought in.
+    pub files: &'static [(&'static str, &'static str)],
+    /// Claude's rule file is a link to this file, which holds `claude`.
+    pub linked_from: Option<&'static str>,
+    /// The page rules Wenlan writes before the tool keeps its own version.
+    pub page_rules: &'static [&'static str],
+    /// Claude's own version, made from the file as Wenlan wrote it.
+    pub keep: fn(&str) -> String,
+    /// The page rules when the tool uses the shared rules again.
+    pub page_rules_again: &'static [&'static str],
+    /// The person's lines right after the setup is brought in, each with
+    /// how often it is in Claude's file.
+    pub first: &'static [(&'static str, usize)],
+    /// The person's lines once Claude keeps its own version.
+    pub own: &'static [(&'static str, usize)],
+}
+
+fn lines(rules: &[&str]) -> Vec<String> {
+    rules.iter().map(|rule| (*rule).to_owned()).collect()
+}
+
+fn count(text: &str, line: &str) -> usize {
+    text.lines().filter(|current| *current == line).count()
+}
+
+/// The home of `shape`, brought in and synced with its page rules.
+pub(super) fn real_shape_home(shape: &Shape) -> Fixture {
+    let fixture = Fixture::new();
+    let home = &fixture.setup.home;
+    for (path, text) in shape.files {
+        let path = home.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    match shape.linked_from {
+        Some(target) => {
+            let target = home.join(target);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(&target, shape.claude).unwrap();
+            std::fs::remove_file(home.join(CLAUDE)).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, home.join(CLAUDE)).unwrap();
+            #[cfg(not(unix))]
+            panic!("a linked rule file is a unix shape");
+        }
+        None => fixture.write(CLAUDE, shape.claude),
+    }
+    fixture.adopt_from_plan();
+    let synced = fixture.sync_generated(&lines(shape.page_rules));
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    fixture
+}
+
+/// Every line Wenlan or the person put in Claude's file is there as often
+/// as it should be, and no blank lines pile up.
+fn assert_each_line_once(
+    own: &[(&str, usize)],
+    page_rules: &[&str],
+    text: &str,
+    step: &str,
+    blank_lines_allowed: usize,
+) {
+    for (line, times) in own {
+        assert_eq!(count(text, line), *times, "{step}: {line:?} in\n{text}");
+    }
+    let typed = |line: &str| {
+        own.iter()
+            .filter(|(own, _)| *own == line)
+            .map(|(_, times)| times)
+            .sum::<usize>()
+    };
+    for line in ["# Shared", "One rule.", "Second rule."] {
+        assert_eq!(
+            count(text, line),
+            1 + typed(line),
+            "{step}: {line:?} in\n{text}"
+        );
+    }
+    if !page_rules.is_empty() {
+        assert_eq!(count(text, "## My rules"), 1, "{step}: in\n{text}");
+    }
+    for rule in page_rules {
+        let line = format!("- {rule}");
+        assert_eq!(
+            count(text, &line),
+            1 + typed(&line),
+            "{step}: {line:?} in\n{text}"
+        );
+    }
+    assert!(
+        longest_blank_run(text) <= blank_lines_allowed,
+        "{step}: blank lines in {text:?}"
+    );
+}
+
+/// The most blank lines in a row in `text`.
+fn longest_blank_run(text: &str) -> usize {
+    let (mut longest, mut run) = (0, 0);
+    for line in text.lines() {
+        run = if line.trim().is_empty() { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+/// Runs the whole journey on `shape`.
+pub(super) fn run_journey(shape: &Shape) {
+    let fixture = real_shape_home(shape);
+    let delivered = fixture.text(CLAUDE);
+    assert_each_line_once(shape.first, shape.page_rules, &delivered, "brought in", 1);
+
+    // The person keeps Claude's own version.
+    let own = (shape.keep)(&delivered);
+    fixture.write(CLAUDE, &own);
+    let card = pullback_file(&fixture.sync_generated(&lines(shape.page_rules)), CLAUDE);
+    let kept = review_file(&fixture, &card, PullbackAction::ToolOnly, None).unwrap();
+    assert!(kept.blocked.is_empty(), "{kept:?}");
+    assert_eq!(fixture.text(CLAUDE), own, "keeping writes nothing");
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .master
+        .kept_own_rule_files
+        .contains(CLAUDE_RULES));
+
+    // A shared change reaches the others and leaves the kept file.
+    let plan = add_shared_line(&fixture, SHARED_LATER);
+    apply(&fixture, &plan).unwrap();
+    assert_eq!(fixture.text(CLAUDE), own, "a kept file is never written");
+
+    // Using the shared rules again: the preview is the whole change.
+    let again = crate::skill_grow::tfl(&lines(shape.page_rules_again));
+    let before = fixture.text(CLAUDE);
+    let before_bytes = std::fs::read(fixture.setup.home.join(CLAUDE)).unwrap();
+    let plan = fixture
+        .setup
+        .preview_adoption_of(
+            Some((CLAUDE_RULES, &again)),
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    let change = plan
+        .files
+        .iter()
+        .find(|file| file.path == CLAUDE)
+        .unwrap_or_else(|| panic!("{plan:?}"))
+        .clone();
+    let used = fixture
+        .setup
+        .adopt_of(
+            Some((CLAUDE_RULES, &again)),
+            &plan.token,
+            fixture_rule_renderer,
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    assert!(used.blocked.is_empty(), "{used:?}");
+    let written = fixture.text(CLAUDE);
+    let (_, _, diff) =
+        wenlan_core::rulesync_personal::describe_change(&change.path, &before, &written);
+    assert_eq!(change.diff, diff, "the preview is the whole change");
+    // Blank lines the person typed stay; Wenlan adds no longer run.
+    assert_each_line_once(
+        shape.own,
+        shape.page_rules_again,
+        &written,
+        "used again",
+        longest_blank_run(&before).max(1),
+    );
+    assert_eq!(count(&written, SHARED_LATER), 1, "{written}");
+
+    // The next round changes nothing more.
+    let synced = fixture.sync_generated(&lines(shape.page_rules_again));
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert_eq!(fixture.text(CLAUDE), written, "the next sync");
+
+    // Restore gives back the file from right before, once.
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert_eq!(
+        std::fs::read(fixture.setup.home.join(CLAUDE)).unwrap(),
+        before_bytes,
+        "{}",
+        restored.message
+    );
+    assert!(!fixture.setup.load().unwrap().unwrap().adopted);
+    for (path, text) in shape.files {
+        assert_eq!(fixture.text(path), *text, "{path} is never written");
+    }
+}
+
+/// Claude's file as kept: a shared rule dropped and `own` typed after
+/// `after`.
+fn kept_with(delivered: &str, after: &str, own: &str) -> String {
+    assert!(delivered.contains(after), "{delivered}");
+    delivered
+        .replace("Second rule.\n", "")
+        .replacen(after, &format!("{after}{own}"), 1)
+}
+
+#[test]
+fn real_shapes_a_kept_file_with_the_part_wenlan_wrote_and_a_line_under_it() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| kept_with(delivered, "- Page rule.\n", "- Mine under my rules.\n"),
+        page_rules_again: &["Page rule."],
+        first: &[("Claude only.", 1)],
+        own: &[("Claude only.", 1), ("- Mine under my rules.", 1)],
+    });
+}
+
+#[test]
+fn real_shapes_a_kept_file_with_a_spacing_edit_and_runs_of_blank_lines() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| {
+            kept_with(delivered, "Claude only.\n", "\n\n\nMine.\n\n\n")
+                .replace("One rule.", "One   rule.")
+        },
+        page_rules_again: &["Page rule."],
+        first: &[("Claude only.", 1)],
+        own: &[("Claude only.", 1), ("Mine.", 1), ("One   rule.", 0)],
+    });
+}
+
+#[test]
+fn real_shapes_page_rules_changed_since_the_file_was_kept() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule.", "Old page rule."],
+        keep: |delivered| kept_with(delivered, "Claude only.\n", "Mine.\n"),
+        page_rules_again: &["Page rule.", "New page rule."],
+        first: &[("Claude only.", 1)],
+        // The old page rule stays: it was in the file the person kept.
+        own: &[("Claude only.", 1), ("Mine.", 1), ("- Old page rule.", 1)],
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn real_shapes_a_rule_file_whose_original_was_a_link() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nNotes only.\n",
+        files: &[],
+        linked_from: Some("notes/claude.md"),
+        page_rules: &["Page rule."],
+        keep: |delivered| kept_with(delivered, "- Page rule.\n", "- Mine.\n"),
+        page_rules_again: &["Page rule."],
+        first: &[("Notes only.", 1)],
+        own: &[("Notes only.", 1), ("- Mine.", 1)],
+    });
+}
+
+#[test]
+fn real_shapes_first_import_of_a_file_holding_my_rules_wenlan_did_not_deliver() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n\n## My rules\n\n- Page rule.\n- Mine under my rules.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| delivered.replace("Second rule.\n", ""),
+        page_rules_again: &["Page rule."],
+        first: &[("Claude only.", 1), ("- Mine under my rules.", 1)],
+        own: &[("Claude only.", 1), ("- Mine under my rules.", 1)],
+    });
+}
+
+#[test]
+fn real_shapes_first_import_of_a_file_holding_the_older_how_i_work_part() {
+    run_journey(&Shape {
+        claude: "@~/.agents/AGENTS.md\nClaude only.\n\n## How I work\n\n- Page rule.\n- Mine under it.\n",
+        files: &[],
+        linked_from: None,
+        page_rules: &["Page rule."],
+        keep: |delivered| delivered.replace("Second rule.\n", ""),
+        page_rules_again: &["Page rule."],
+        first: &[("Claude only.", 1), ("- Mine under it.", 1), ("## How I work", 0)],
+        own: &[("Claude only.", 1), ("- Mine under it.", 1), ("## How I work", 0)],
+    });
+}
+
+/// Claude's command and skill in a fake home, brought in.
+fn command_and_skill_home() -> Fixture {
+    let fixture = Fixture::new();
+    let home = &fixture.setup.home;
+    std::fs::create_dir_all(home.join(".claude/commands")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/skills/notes")).unwrap();
+    fixture.write(COMMAND, "Review the changes.\n");
+    fixture.write(
+        SKILL,
+        "---\nname: notes\ndescription: Notes\n---\nTake notes.\n",
+    );
+    fixture.adopt_from_plan();
+    assert!(fixture.sync_generated(&[]).blocked.is_empty());
+    fixture
+}
+
+const COMMAND: &str = ".claude/commands/check.md";
+const SKILL: &str = ".claude/skills/notes/SKILL.md";
+
+/// Answers every waiting change the way restore's refusal says: sync
+/// raises it and review keeps the tool's version.
+fn answer_waiting_changes(fixture: &Fixture) {
+    let synced = fixture.sync_generated(&[]);
+    for card in &synced.proposals {
+        review_file(fixture, card, PullbackAction::ToolOnly, None).unwrap();
+    }
+    if synced
+        .blocked
+        .iter()
+        .any(|block| block.contains("Skill changes"))
+    {
+        crate::rulesync_registry::accept_only_tool_proposal(
+            &fixture.setup,
+            Some(wenlan_types::rulesync_skill::SavedSkillScope::Tool {
+                tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode,
+            }),
+            fixture_skill_renderer,
+        )
+        .unwrap();
+    }
+}
+
+/// Restore goes through once the refusal's steps are followed, and a
+/// second restore writes nothing.
+fn assert_restore_finishes(fixture: &Fixture, refused: &RulesSyncReport) {
+    for block in &refused.blocked {
+        assert!(block.ends_with("then run restore again."), "{block}");
+    }
+    let restored = fixture.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    assert!(!fixture.setup.load().unwrap().unwrap().adopted);
+    let again = fixture.setup.restore().unwrap();
+    assert!(
+        again.blocked.is_empty() && again.written.is_empty(),
+        "{again:?}"
+    );
+    assert_eq!(fixture.text(COMMAND), "Review the changes.\n");
+    assert_eq!(
+        fixture.text(SKILL),
+        "---\nname: notes\ndescription: Notes\n---\nTake notes.\n"
+    );
+}
+
+#[test]
+fn real_shapes_command_edited_with_a_card_waiting_and_skill_edited_with_none() {
+    let fixture = command_and_skill_home();
+    fixture.write(COMMAND, "Review the changes twice.\n");
+    let synced = fixture.sync_generated(&[]);
+    pullback_file(&synced, COMMAND);
+    fixture.write(
+        SKILL,
+        "---\nname: notes\ndescription: Notes\n---\nTake short notes.\n",
+    );
+
+    let refused = fixture.setup.restore().unwrap();
+    for path in [COMMAND, ".claude/skills/notes"] {
+        assert!(
+            refused.blocked.iter().any(|block| block.starts_with(path)),
+            "{refused:?}"
+        );
+    }
+    answer_waiting_changes(&fixture);
+    assert_restore_finishes(&fixture, &refused);
+}
+
+#[test]
+fn real_shapes_off_with_its_backup_kept_and_an_edited_command() {
+    let fixture = command_and_skill_home();
+    fixture.write(COMMAND, "Review the changes twice.\n");
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest.adopted = false;
+    fixture.setup.save(&manifest).unwrap();
+
+    let refused = fixture.setup.restore().unwrap();
+    assert!(
+        refused.message.contains("Wenlan turned it back on"),
+        "{refused:?}"
+    );
+    assert!(fixture.setup.load().unwrap().unwrap().adopted);
+    answer_waiting_changes(&fixture);
+    assert_restore_finishes(&fixture, &refused);
+}
+
+#[cfg(unix)]
+#[test]
+fn real_shapes_a_linked_skill_folder_with_files_the_person_added() {
+    let fixture = Fixture::new();
+    let home = &fixture.setup.home;
+    let source = home.join(".agents/skills/notes");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join("SKILL.md"),
+        "---\nname: notes\ndescription: Notes\n---\nTake notes.\n",
+    )
+    .unwrap();
+    let folder = home.join(".claude/skills/notes");
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../../.agents/skills/notes", &folder).unwrap();
+    fixture.adopt_from_plan();
+    std::fs::create_dir_all(folder.join("deep")).unwrap();
+    std::fs::write(folder.join("mine.md"), "Mine.\n").unwrap();
+    std::fs::write(folder.join("deep/mine.md"), "Deep mine.\n").unwrap();
+
+    // Each refusal names what to move; doing that lets restore finish.
+    let moved = home.join("moved");
+    std::fs::create_dir_all(&moved).unwrap();
+    let mut steps = 0;
+    let restored = loop {
+        let restored = fixture.setup.restore().unwrap();
+        if restored.blocked.is_empty() {
+            break restored;
+        }
+        steps += 1;
+        assert!(steps <= 2, "restore keeps refusing: {restored:?}");
+        let block = &restored.blocked[0];
+        let named = block
+            .split("Move ")
+            .nth(1)
+            .and_then(|rest| rest.split(" out of ").next())
+            .unwrap_or_else(|| panic!("{restored:?}"));
+        let from = home.join(named);
+        std::fs::rename(&from, moved.join(from.file_name().unwrap())).unwrap();
+    };
+    assert!(restored.blocked.is_empty());
+    assert_eq!(
+        std::fs::read_link(&folder).unwrap(),
+        std::path::Path::new("../../.agents/skills/notes")
+    );
+    // Nothing the person added is gone.
+    let find = |name: &str, text: &str| {
+        [folder.join(name), moved.join(name)]
+            .iter()
+            .any(|path| std::fs::read_to_string(path).ok().as_deref() == Some(text))
+    };
+    assert!(find("mine.md", "Mine.\n"), "mine.md");
+    assert!(find("deep/mine.md", "Deep mine.\n"), "deep/mine.md");
+}

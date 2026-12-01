@@ -2607,11 +2607,9 @@ impl Setup {
         // The kept file still holds the part Wenlan writes after the own
         // lines; it is written once, after them.
         if let Some(own) = adoption.overlays.get_mut(tool) {
-            *own = wenlan_core::rulesync_adopt::kept_own_lines(
-                &master.with_generated(tool, "", &generated, &self.home),
-                own,
-            );
             master.overlays.insert(tool.to_owned(), own.clone());
+            master.settle_written_part(tool, &generated, &self.home);
+            own.clone_from(&master.overlays[tool]);
         }
         let source = master.rule_text(tool, &generated, &self.home)?;
         let bytes = render_rule(tool, &source)?
@@ -4677,8 +4675,14 @@ impl Setup {
                     seen = actual;
                 }
             }
+            // A file brought in that already held Wenlan's part keeps only
+            // its own lines; the part is written once, after them.
+            let target = target.clone();
+            manifest
+                .master
+                .settle_written_part(&target, generated, &self.home);
             let master = read_when_needed::pointing_to_bodies(&manifest.master, held);
-            let source = match master.rule_text(target, generated, &self.home) {
+            let source = match master.rule_text(&target, generated, &self.home) {
                 Ok(text) => text,
                 Err(error) => {
                     manifest
@@ -4693,7 +4697,7 @@ impl Setup {
                     continue;
                 }
             };
-            let output = match render_rule(target, &source) {
+            let output = match render_rule(&target, &source) {
                 Ok(output) => output,
                 Err(error) => {
                     manifest
@@ -4753,7 +4757,7 @@ impl Setup {
                 path,
                 seen,
                 desired,
-                kind: Some(Kind::rule(&master, target, generated, source, &self.home)),
+                kind: Some(Kind::rule(&master, &target, generated, source, &self.home)),
                 allow_link: false,
             });
         }

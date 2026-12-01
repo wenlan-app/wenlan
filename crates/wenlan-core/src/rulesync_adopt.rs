@@ -1894,7 +1894,9 @@ pub fn without_shared_kept(shared: &str, tool: &str) -> String {
 /// part Wenlan writes after them (`generated`), which a kept file still holds
 /// from before it was kept. That part goes only where it is anchored: copied
 /// as one block, or from the first of its headings onward. Lines before that
-/// heading are the person's, even one that reads like a generated line.
+/// heading are the person's, even one that reads like a generated line. The
+/// older heading over page rules is Wenlan's too (UX-SKILL-31): it anchors
+/// the part as "My rules" does and is never kept.
 pub fn kept_own_lines(generated: &str, own: &str) -> String {
     let keys = |text: &str| {
         text.split_inclusive('\n')
@@ -1912,9 +1914,19 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
     {
         return without_shared_kept(generated, own);
     }
+    let older = generated_keys
+        .iter()
+        .filter(|line| line.trim_start().starts_with('#'))
+        .filter_map(|line| {
+            let level = line.trim_end_matches(|c: char| c != '#');
+            (line[level.len()..].trim() == crate::skill_grow::TOOL_RULES_HEADING)
+                .then(|| format!("{level} {}", crate::skill_grow::HOW_I_WORK_HEADING))
+        })
+        .collect::<BTreeSet<_>>();
     let headings = generated_keys
         .iter()
         .filter(|line| line.trim_start().starts_with('#'))
+        .chain(&older)
         .collect::<BTreeSet<_>>();
     let lines = own.split_inclusive('\n').collect::<Vec<_>>();
     let Some(at) = lines
@@ -1928,7 +1940,12 @@ pub fn kept_own_lines(generated: &str, own: &str) -> String {
         .iter()
         .rposition(|line| !blank(line))
         .map_or(0, |last| last + 1)];
-    let after = without_shared_kept(generated, &lines[at..].concat());
+    let after = lines[at..]
+        .iter()
+        .filter(|line| !older.contains(&kept_key(line)))
+        .copied()
+        .collect::<String>();
+    let after = without_shared_kept(generated, &after);
     let after = after
         .split_inclusive('\n')
         .skip_while(|line| line.trim().is_empty())
@@ -3006,6 +3023,19 @@ mod tests {
             without_shared_kept(shared, tool),
             "## Mine\n  - Run tests\n"
         );
+    }
+
+    #[test]
+    fn kept_own_lines_take_the_older_how_i_work_heading_as_wenlans() {
+        let generated = "\n## My rules\n\n- Page rule.\n";
+        let own = "Claude only.\n\n## How I work\n\n- Page rule.\n- Mine under it.\n";
+        assert_eq!(
+            kept_own_lines(generated, own),
+            "Claude only.\n\n- Mine under it.\n"
+        );
+        // The older heading at another level is the person's own.
+        let own = "Claude only.\n\n# How I work\n\n- Mine.\n";
+        assert_eq!(kept_own_lines(generated, own), own);
     }
 
     #[test]

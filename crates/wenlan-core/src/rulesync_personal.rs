@@ -1962,6 +1962,23 @@ impl PersonalMaster {
         base
     }
 
+    /// Take out of `target`'s own lines the part Wenlan writes after them,
+    /// which a file kept, or brought in, may already hold under "My rules"
+    /// (or the older "How I work"): that part is written once, after them.
+    /// Says whether the own lines changed.
+    pub fn settle_written_part(&mut self, target: &str, generated: &[String], home: &Path) -> bool {
+        let Some(own) = self.overlays.get(target) else {
+            return false;
+        };
+        let settled =
+            rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), own);
+        if settled == *own {
+            return false;
+        }
+        self.overlays.insert(target.to_owned(), settled);
+        true
+    }
+
     /// Strip the delivered shared and generated layers by occurrence, while
     /// retaining authored changes and their surrounding Markdown. Pointers
     /// and the page rules are generated, so neither is part of the authored base.
