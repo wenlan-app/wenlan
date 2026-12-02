@@ -58,7 +58,7 @@ class ClassifyTests(unittest.TestCase):
         jobs = [
             job(1, "merge-group-fail-fast", "cancelled", end="T19:22:35Z"),
             job(2, "test (windows-2022)", "cancelled", steps=29, end="T19:22:51Z"),
-            job(3, "linux-nextest (slice:1/3)", "cancelled", steps=11, end="T19:22:40Z"),
+            job(3, "linux-nextest (slice:1/5)", "cancelled", steps=11, end="T19:22:40Z"),
             starved(4, "native-platform-contracts (macos-15)"),
             job(5, "macos-nextest (${{ matrix.partition }})", "cancelled", runner=None, steps=0,
                 start="T19:23:04Z", end="T19:23:03Z"),
@@ -73,12 +73,12 @@ class ClassifyTests(unittest.TestCase):
     def test_a_real_failure_is_never_retried(self):
         jobs = [
             starved(1, "macos-nextest (slice:1/3)"),
-            job(2, "linux-nextest (slice:2/3)", "failure", end="T19:20:00Z"),
+            job(2, "linux-nextest (slice:2/5)", "failure", end="T19:20:00Z"),
             job(3, "conclusion", "failure"),
         ]
         retry, reason = classify(jobs, {})
         self.assertFalse(retry)
-        self.assertIn("linux-nextest (slice:2/3)", reason)
+        self.assertIn("linux-nextest (slice:2/5)", reason)
 
     def test_a_job_cancelled_before_the_starved_one_finished_blocks(self):
         # Cancelled with steps before any runner shortage showed: its own

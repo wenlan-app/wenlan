@@ -884,6 +884,10 @@ def required_suite_outputs(plan: object) -> dict[str, bool]:
             "canonical-smokes-required",
         )
     )
+    required["linux-integration-required"] = (
+        required["cli-server-integration-required"]
+        or required["core-integration-required"]
+    )
     required["rust-ci-required"] = (
         required["workspace-lib-required"]
         or required["canonical-acceptance-required"]
