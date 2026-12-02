@@ -9,6 +9,12 @@
 //! refresh was discarded. Both checks are fixed; this resets the rows they
 //! stranded so the background work picks them up again. Nothing here touches
 //! a memory's or a page's text.
+//!
+//! The stored rows do not say which check threw an item out, so every
+//! given-up title and every citation-gate page gets the one retry, plus pages
+//! still carrying the retired `has_basis` label (nothing sets it any more).
+//! An item that fails again for its own reason gives up again after the usual
+//! three tries; the cost is a few extra model calls once.
 
 use super::MemoryDB;
 use crate::error::WenlanError;

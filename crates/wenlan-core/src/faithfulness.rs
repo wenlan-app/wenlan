@@ -85,11 +85,21 @@ fn push_latin(tokens: &mut Vec<String>, latin: &mut String) {
     latin.clear();
 }
 
+/// Two-character pieces of a CJK run. A piece made only of kana is dropped:
+/// Japanese grammar pairs (して, ます, てい) sit in almost every sentence and
+/// would let an unrelated sentence reach the overlap floor.
 fn push_cjk(tokens: &mut Vec<String>, run: &mut Vec<char>) {
     for pair in run.windows(2) {
+        if pair.iter().all(|c| is_kana(*c)) {
+            continue;
+        }
         tokens.push(pair.iter().collect());
     }
     run.clear();
+}
+
+fn is_kana(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF)
 }
 
 /// Chinese, Japanese kana and Korean Hangul.
@@ -98,12 +108,29 @@ pub(crate) fn is_cjk_char(c: char) -> bool {
         0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
+/// A Latin token as a whole word, where a CJK character next to it also ends
+/// the word ("用Wenlan發布" holds "wenlan"). Only used when the source has CJK
+/// text; pure Latin sources keep the regex `\b` match exactly as before.
+fn latin_word_beside_cjk(token: &str, lowered_source: &str) -> bool {
+    let edge = |c: Option<char>| match c {
+        None => true,
+        Some(c) => is_cjk_char(c) || !(c.is_alphanumeric() || c == '_'),
+    };
+    lowered_source.match_indices(token).any(|(start, found)| {
+        edge(lowered_source[..start].chars().next_back())
+            && edge(lowered_source[start + found.len()..].chars().next())
+    })
+}
+
 /// Whether one [`content_tokens`] token occurs in `lowered_source` (already
 /// ASCII-lowercased): a whole word for Latin tokens, anywhere for CJK pieces,
 /// since CJK text has no word boundaries to match against.
 pub fn token_found(token: &str, lowered_source: &str) -> bool {
     if token.chars().any(is_cjk_char) {
         return lowered_source.contains(token);
+    }
+    if lowered_source.chars().any(is_cjk_char) {
+        return latin_word_beside_cjk(token, lowered_source);
     }
     let pattern = format!(r"\b{}\b", regex::escape(token));
     regex::Regex::new(&pattern)
@@ -154,6 +181,27 @@ mod tests {
         // Latin tokens still need a whole-word match.
         assert!(!token_found("wenlan", "wenlanx"));
         assert!(token_found("wenlan", "the wenlan app"));
+        // A CJK character next to a Latin word ends the word.
+        assert!(token_found("wenlan", "用wenlan發布"));
+        assert!(!token_found("wenlan", "用wenlanx發布"));
+    }
+
+    #[test]
+    fn japanese_grammar_pieces_do_not_carry_an_unrelated_sentence() {
+        let claim = "東京で会議をしています";
+        let unrelated = "大阪で食事をしています";
+        assert!(
+            overlap_fraction(claim, unrelated) < 0.5,
+            "{}",
+            overlap_fraction(claim, unrelated)
+        );
+        assert!(overlap_fraction(unrelated, claim) < 0.5);
+        let related = "昨日、東京で大事な会議をしていました";
+        assert!(
+            overlap_fraction(claim, related) >= 0.5,
+            "{}",
+            overlap_fraction(claim, related)
+        );
     }
 
     #[test]
