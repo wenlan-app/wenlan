@@ -68,9 +68,6 @@ def lost(job_id, name, *, start="T05:49:19Z", end="T06:38:19Z"):
 class LostRunnerTests(unittest.TestCase):
     def test_a_runner_that_died_mid_step_counts_as_starved(self):
         self.assertTrue(is_starved(lost(1, "linux-nextest archive"), [LOST]))
-        self.assertTrue(
-            is_starved(lost(1, "linux-nextest archive"), ["The runner has received a shutdown signal."])
-        )
 
     def test_without_the_annotation_a_failed_job_is_a_real_failure(self):
         self.assertFalse(is_starved(lost(1, "linux-nextest archive"), []))
@@ -82,6 +79,14 @@ class LostRunnerTests(unittest.TestCase):
         self.assertFalse(is_starved(dead, [LOST]))
         dead["steps"][1] = {"name": "Build workspace-lib nextest archive", "conclusion": "timed_out"}
         self.assertFalse(is_starved(dead, [LOST]))
+
+    def test_a_runner_shut_down_mid_step_counts_even_though_the_step_failed(self):
+        # Run 46871075330: the build was killed (exit 143), so the step failed.
+        dead = lost(1, "linux-nextest archive", start="T11:27:48Z", end="T11:33:00Z")
+        dead["steps"][1] = {"name": "Build workspace-lib nextest archive", "conclusion": "failure"}
+        shutdown = "2026-12-02T11:32:59.1331206Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled."
+        self.assertTrue(is_starved(dead, ["Process completed with exit code 143.", shutdown]))
+        self.assertFalse(is_starved(dead, ["Process completed with exit code 143."]))
 
     def test_merge_queue_drop_from_2026_12_02_is_retried(self):
         jobs = [

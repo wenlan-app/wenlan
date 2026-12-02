@@ -15,8 +15,9 @@ acquired by Runner of type hosted", and the run fails although no code ran.
 A run is retried only when every failed job is starved: no runner, no steps,
 and either the "not acquired" annotation or at least ten minutes in the queue.
 A job whose runner died mid-step counts the same: GitHub says "The hosted
-runner lost communication with the server" (or that the runner got a shutdown
-signal), and no step of the job reported a failure of its own.
+runner lost communication with the server" and no step of the job reported a
+failure of its own, or a step was killed (exit 143) and the job log ends with
+the runner's "received a shutdown signal" line.
 Any job that ran and failed blocks the retry. A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (`merge-group-fail-fast`, matrix fail-fast), not a failure of its own.
@@ -36,10 +37,9 @@ MAX_RETRIES = 2
 STARVED_MIN_WAIT = timedelta(minutes=10)
 QUEUE_WINDOW = timedelta(hours=6)
 NOT_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
-RUNNER_LOST = re.compile(
-    r"runner lost communication with the server|runner has received a shutdown signal",
-    re.IGNORECASE,
-)
+RUNNER_LOST = re.compile(r"runner lost communication with the server", re.IGNORECASE)
+RUNNER_SHUT_DOWN = re.compile(r"##\[error\]The runner has received a shutdown signal", re.IGNORECASE)
+KILLED = re.compile(r"exit code 143\b")
 QUEUE_BRANCH = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/[^/]+/pr-([0-9]+)-[0-9a-f]{40}$")
 # Aggregates and watchers fail or cancel because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion", "merge-group-fail-fast"})
@@ -54,10 +54,17 @@ def _time(value: str | None) -> datetime | None:
 
 
 def lost_its_runner(job: dict, annotations: list[str]) -> bool:
-    """The machine died under the job: GitHub says so, and no step failed."""
+    """The machine died under the job, and GitHub says so.
+
+    A lost runner leaves no failed step. A runner shut down mid-step kills that
+    step (exit 143), so the step reads as failed; the runner's own shutdown line
+    at the end of the job log is what tells it from the job's own failure.
+    """
 
     if job.get("conclusion") != "failure":
         return False
+    if any(RUNNER_SHUT_DOWN.search(message) for message in annotations):
+        return True
     if not any(RUNNER_LOST.search(message) for message in annotations):
         return False
     return not any(
@@ -159,12 +166,18 @@ def _annotations(repo: str, job: dict) -> list[str]:
     if ran and job.get("conclusion") != "failure":
         return []
     try:
-        return [
+        messages = [
             item.get("message", "")
             for item in _gh_lines(
                 "api", f"repos/{repo}/check-runs/{job['id']}/annotations?per_page=100", "--jq", ".[]"
             )
         ]
+        if any(KILLED.search(message) for message in messages):
+            # A killed step: the annotation does not say who killed it, the
+            # last lines of the job log do.
+            tail = _gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs").splitlines()[-20:]
+            messages += [line for line in tail if RUNNER_SHUT_DOWN.search(line)]
+        return messages
     except subprocess.CalledProcessError as error:
         # Could not read is not "no annotation": say so. The run is then not
         # retried, which is the safe side.

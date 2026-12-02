@@ -3,13 +3,13 @@
 # Record a CI machine's memory, disk and load while a step runs.
 #
 # The Linux test archive build sometimes takes its hosted runner down with it
-# ("lost communication with the server"); the log of such a run is lost. This
-# samples every 15 seconds into a file and prints it afterwards, so every run
-# that survives shows how close the machine came: the lowest free memory and
-# disk, and what was using them.
+# ("lost communication with the server", or a shutdown signal mid-build), and
+# no later step runs on a dead machine. So this prints a sample every 15
+# seconds into the log of the step it watches, where the lines survive the
+# machine, and a later step sums up the lowest free memory and disk.
 #
-#   ci-vitals.sh start     start sampling in the background
-#   ci-vitals.sh report    stop, then print the lowest points and every sample
+#   ci-vitals.sh watch     print a sample every 15 seconds until killed
+#   ci-vitals.sh report    print the lowest points of the samples so far
 #
 # Evidence only: it needs no token, never fails, and never changes the result
 # of the step it watches.
@@ -43,29 +43,27 @@ lowest() {
 }
 
 case "${1:-}" in
-  start)
-    mkdir -p "$state" || exit 0
-    : >"$state/samples"
-    (
-      while true; do
-        sample >>"$state/samples"
-        sleep 15
-      done
-    ) >/dev/null 2>&1 &
-    echo "$!" >"$state/pid"
+  watch)
+    mkdir -p "$state" 2>/dev/null && : >"$state/samples"
+    trap 'kill "$nap" 2>/dev/null; exit 0' TERM INT
+    while true; do
+      line="$(sample)"
+      echo "ci-vitals: $line"
+      echo "$line" >>"$state/samples" 2>/dev/null
+      sleep 15 &
+      nap=$!
+      wait "$nap"
+    done
     ;;
   report)
-    [ -f "$state/samples" ] || { echo "ci-vitals: no samples were recorded"; exit 0; }
-    kill "$(cat "$state/pid" 2>/dev/null)" 2>/dev/null || true
+    [ -s "$state/samples" ] || { echo "ci-vitals: no samples were recorded"; exit 0; }
     sample >>"$state/samples"
     echo "lowest free memory: $(lowest mem_free_mb)"
     echo "lowest free swap:   $(lowest swap_free_mb)"
     echo "lowest free disk:   $(lowest disk_free_mb)"
-    echo "all samples:"
-    cat "$state/samples"
     ;;
   *)
-    echo "usage: ci-vitals.sh start | report" >&2
+    echo "usage: ci-vitals.sh watch | report" >&2
     exit 2
     ;;
 esac

@@ -1505,14 +1505,16 @@ jobs:
           sudo swapon "$swap"
           swapon --show
           free -m
-      - name: Record machine vitals while the archive builds
-        continue-on-error: true
-        run: bash scripts/ci-vitals.sh start
       - name: Build workspace-lib nextest archive
         timeout-minutes: 20
         env:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: |
+          # Machine vitals go into this step's own log: when the runner dies
+          # mid-build no later step runs, but these lines survive.
+          bash scripts/ci-vitals.sh watch &
+          vitals=$!
+          trap 'kill "$vitals" 2>/dev/null || true' EXIT
           python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
