@@ -49,6 +49,7 @@ RUST_SUITE_OUTPUTS = (
     "contract-integration-required",
     "canonical-smokes-required",
     "canonical-acceptance-required",
+    "linux-integration-required",
     "rust-ci-required",
 )
 MACOS_ARCHIVE_CONTRACT_PATHS = (
@@ -1427,6 +1428,7 @@ class SuiteOutputTests(unittest.TestCase):
                 "contract-integration-required": True,
                 "canonical-smokes-required": True,
                 "canonical-acceptance-required": True,
+                "linux-integration-required": True,
                 "rust-ci-required": True,
             },
         )
@@ -1442,7 +1444,21 @@ class SuiteOutputTests(unittest.TestCase):
         self.assertFalse(outputs["contract-integration-required"])
         self.assertFalse(outputs["canonical-smokes-required"])
         self.assertTrue(outputs["canonical-acceptance-required"])
+        self.assertTrue(outputs["linux-integration-required"])
         self.assertTrue(outputs["rust-ci-required"])
+
+    def test_linux_integration_output_requires_core_or_cli_suite(self) -> None:
+        cli_only = required_suite_outputs(plan_for("crates/wenlan-cli/tests/distribution.rs"))
+        core_only = required_suite_outputs(
+            plan_for("crates/wenlan-core/tests/folder_ingest_e2e.rs")
+        )
+
+        self.assertTrue(cli_only["cli-server-integration-required"])
+        self.assertFalse(cli_only["core-integration-required"])
+        self.assertTrue(cli_only["linux-integration-required"])
+        self.assertFalse(core_only["cli-server-integration-required"])
+        self.assertTrue(core_only["core-integration-required"])
+        self.assertTrue(core_only["linux-integration-required"])
 
     def test_isolated_and_plugin_paths_do_not_require_canonical_acceptance(
         self,

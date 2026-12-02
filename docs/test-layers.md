@@ -100,6 +100,15 @@ A real test failure is never retried.
 Skipped lanes are expected skipped by `conclusion`. `app-frontend` also runs
 `pnpm build:web`, the bundle the daemon embeds.
 
+**Linux Rust lanes split by ownership.** `linux-nextest` compiles the selected
+workspace-lib inventory once and fans it out to five archive-only slices.
+`linux-integration` independently owns the planner-selected CLI/server and
+core integration tests, while `canonical-acceptance` owns only the page-lint
+receipt and end-to-end background, ingest, CLI, and MCP smokes. `conclusion`
+requires each job from its own planner output, so an integration-only change
+does not schedule the smoke lane and a smoke-only change does not schedule the
+integration lane.
+
 The Linux desktop bundle (`linux-app-bundle.yml`, about 90 minutes) follows the
 same rule on PRs: it runs for the app, updater, dependency graph, build scripts
 and packaging, not for frontend source or crate source alone.

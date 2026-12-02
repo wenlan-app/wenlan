@@ -1909,6 +1909,7 @@ def trusted_candidate_gate_violations(
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ]:
         body = job_body(ci, job)
