@@ -85,7 +85,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
       ["Claude Code changed the skill Harness retro", "Share it with all tools, or undo it in Claude Code."],
       ["Muse Code’s rules file was deleted outside Wenlan", "If you leave it, Muse Code gets no rules."],
       ["New skill: Ship", "From Claude Code, the only tool with it so far."],
-      ["20 Spaces have rules from your pages", "Each set applies only in its own Space."],
+      ["20 Spaces have rules from your pages", "Each set applies only in its own Space, except rules marked Every Space."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
@@ -93,7 +93,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
       ["Claude Code 改了技能 Harness retro", "可以给所有工具都用，或在 Claude Code 里撤销。"],
       ["Muse Code 的规则文件在 Wenlan 之外被删掉了", "不放回的话，Muse Code 就收不到规则。"],
       ["新技能：Ship", "来自 Claude Code，目前只有它有。"],
-      ["20 个空间有来自页面的规则", "每组规则只用在自己的空间。"],
+      ["20 个空间有来自页面的规则", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
@@ -101,7 +101,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
       ["Claude Code 改了技能 Harness retro", "可以給所有工具都用，或在 Claude Code 裡復原。"],
       ["Muse Code 的規則檔在 Wenlan 之外被刪掉了", "不放回的話，Muse Code 就收不到規則。"],
       ["新技能：Ship", "來自 Claude Code，目前只有它有。"],
-      ["20 個空間有來自頁面的規則", "每組規則只用在自己的空間。"],
+      ["20 個空間有來自頁面的規則", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
     ]],
   ] as const)("UX-SKILL-25: every closed row says what yes does and, in one line, its outcome or where it came from, in %s", async (locale, expected) => {
@@ -204,7 +204,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     ]);
     // Each read-when-needed rule: its title once, then its text; no "All your tools" for every tool.
     expect(within(plan).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
-      "Add “Before you say a PR works”", "Add “Before writing release notes”", "Add “Before a screen review”", "Add “Before testing on real data”",
+      "Add “PR proof”", "Add “Release notes”", "Add “UI verification”", "Add “Data copy”",
     ]);
     expect(within(plan).queryByText("All your tools")).toBeNull();
     expect(within(plan).getAllByText(/Before you say a PR works/)).toHaveLength(1);
@@ -346,7 +346,9 @@ describe("UX-SKILL-19: busy is never empty", () => {
     expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Used by/ })).toBeNull();
     const list = await screen.findByRole("region", { name: "To review" }, { timeout: 10_000 });
-    await waitFor(() => expect(rowTitles(list)).toHaveLength(6), { timeout: 10_000 });
+    // Each read tries again on its own clock; the Spaces row loads in place until its read answers.
+    await waitFor(() => expect(rowTitles(list)).toContain("20 Spaces have rules from your pages"), { timeout: 10_000 });
+    expect(rowTitles(list)).toHaveLength(6);
     expect(screen.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeInTheDocument();
     expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
     expect(screen.queryByText("No rules yet")).toBeNull();
@@ -548,10 +550,18 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
     const spaces = row(await needList(), "20 Spaces have rules from your pages");
     await user.click(within(spaces).getByRole("button", { name: "Review" }));
     const writing = within(spaces).getByRole("listitem", { name: "writing · 18 rules" });
-    // Two source pages, each named once over its own rules.
-    expect([...writing.querySelectorAll(".rules-need-space-source")].map((source) => source.textContent)).toEqual(["from “Writing notes”", "from “Style guide”"]);
-    expect(writing.querySelectorAll(".rules-need-rules > li")).toHaveLength(18);
+    // Its two source pages, named once under its name; then its rules, bare.
+    expect(writing.querySelectorAll(".rules-need-space-sources")).toHaveLength(1);
+    expect(writing.querySelector(".rules-need-space-sources")).toHaveTextContent("from “Writing notes”, “Style guide”");
+    expect(writing.querySelectorAll(".rules-need-rules")).toHaveLength(1);
+    const rules = [...writing.querySelectorAll(".rules-need-rules > li")];
+    expect(rules).toHaveLength(18);
     expect(writing).not.toHaveTextContent("writing:");
+    // No Decision or Pitfall badges here; a rule for every Space has a short tag that matches the row's line.
+    expect(writing.querySelector(".how-i-work-chip")).toBeNull();
+    expect(writing).not.toHaveTextContent(/Decision|Pitfall/u);
+    expect(rules.map((rule) => rule.querySelector(".rules-need-every")?.textContent ?? null).slice(0, 3)).toEqual(["Every Space", "Every Space", null]);
+    expect(spaces).toHaveTextContent("except rules marked Every Space");
     const work = within(spaces).getByRole("listitem", { name: /^work-notes · / });
     expect(work).toHaveTextContent("from “Work notes”");
     expect(work).not.toHaveTextContent("work-notes notes");
@@ -668,5 +678,114 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     await user.click(within(spaces).getByRole("button", { name: "Review" }));
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     expect(await within(spaces).findByRole("alert")).toHaveTextContent("Accepted 3 of 20. Wenlan got busy; try the rest in a minute.");
+  });
+});
+
+describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
+  /** A fixture whose `command` answers only after `release()`. */
+  function gated(command: string, base: Fixture = createOwnerRulesFixture(), change: (answer: unknown) => unknown = (answer) => answer) {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fixture: Fixture = (name, args, clear) => {
+      const answer = base(name, args, clear);
+      return name === command ? gate.then(() => change(answer)) : answer;
+    };
+    return { fixture, release: () => release() };
+  }
+
+  it("UX-SKILL-19: a slow first load shows a quiet line and never No rules yet before the rules arrive", async () => {
+    const { fixture, release } = gated("rules_setup_status");
+    mount(false, fixture);
+    expect(await screen.findByText("Loading rules…")).toBeInTheDocument();
+    // Pages have loaded by now; the rules have not, so nothing claims there are none.
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("list_pages_explicit_browse", expect.anything()));
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Used by/ })).toBeNull();
+    release();
+    await needList();
+    expect(screen.getByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading rules…")).toBeNull();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
+  it("UX-SKILL-19: the rules list waits for its own read with the same quiet line", async () => {
+    const { fixture, release } = gated("rules_setup_personal_overview");
+    mount(false, fixture);
+    await needList();
+    expect(screen.getByText("Loading rules…")).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    release();
+    expect(await screen.findByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-19: No rules yet shows only once the read has answered with nothing", async () => {
+    const owner = createOwnerRulesFixture();
+    const empty: Fixture = (command, args, clear) => {
+      if (command === "list_pages" || command === "list_pages_explicit_browse" || command === "list_space_rules_suggestions") return [];
+      if (command === "get_skills_from_library_enabled") return false;
+      return owner(command, args, clear);
+    };
+    const { fixture, release } = gated("rules_setup_status", empty, (answer) => ({ ...(answer as object), enabled: false }));
+    mount(false, fixture);
+    expect(await screen.findByText("Loading rules…")).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    release();
+    expect(await screen.findByText("No rules yet")).toBeInTheDocument();
+    expect(screen.queryByText("Loading rules…")).toBeNull();
+  });
+
+  it("UX-SKILL-25: Apply takes its row and the card it puts back off the list at once, before the list is read again", async () => {
+    const owner = createOwnerRulesFixture();
+    let hold: Promise<void> | null = null;
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      // After the answer, the next read of the list is slow.
+      return command === "rules_setup_review_list" && hold ? hold.then(() => answer) : answer;
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const list = await needList();
+    expect(rowTitles(list)).toHaveLength(6);
+    let release: () => void = () => {};
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(rowTitles(list)).not.toContain("Claude Code proposes new rules"));
+    expect(list.querySelector('[data-row="item:owner-codex-gone"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeInTheDocument();
+    release();
+    // Move them leaves at once too.
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    await user.click(within(row(list, "Move 2 rules from pages to every tool")).getByRole("button", { name: "Move them" }));
+    await waitFor(() => expect(rowTitles(list)).not.toContain("Move 2 rules from pages to every tool"));
+    release();
+  });
+
+  it("UX-SKILL-16: a saved skill's row leaves at once and checks the old proposal no more", async () => {
+    const owner = createOwnerRulesFixture();
+    let saved = false;
+    const fixture: Fixture = (command, args, clear) => {
+      const request = (args as { request?: { action: string } } | undefined)?.request;
+      // The daemon no longer knows an answered proposal.
+      if (command === "rules_setup_skill_review" && saved && request?.action === "preview") throw new Error("no such proposal");
+      const answer = owner(command, args, clear);
+      if (command === "rules_setup_skill_review" && request?.action === "accept") saved = true;
+      return answer;
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const list = await needList();
+    const skill = row(list, "New skill: Ship");
+    await within(skill).findByText("Replaces Cursor’s own version of Ship");
+    await user.click(within(skill).getByRole("button", { name: "Use in all tools" }));
+    expect(await within(list).findByText("Saved the skill Ship.")).toBeInTheDocument();
+    expect(rowTitles(list)).not.toContain("New skill: Ship");
+    const previews = () => mock.mock.calls.filter(([command, args]) => command === "rules_setup_skill_review"
+      && (args as { request: { action: string } }).request.action === "preview").length;
+    const after = previews();
+    // Another answer refreshes the page; the answered proposal is not checked again, and no error shows.
+    await user.click(within(row(list, "Muse Code’s rules file was deleted outside Wenlan")).getByRole("button", { name: "Put it back" }));
+    await waitFor(() => expect(rowTitles(list)).not.toContain("Muse Code’s rules file was deleted outside Wenlan"));
+    expect(previews()).toBe(after);
+    expect(screen.queryByText(/Couldn’t check/u)).toBeNull();
   });
 });

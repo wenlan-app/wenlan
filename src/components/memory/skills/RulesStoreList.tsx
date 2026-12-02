@@ -79,6 +79,8 @@ export function RulesStoreList() {
   // Busy is never empty: say so while it tries again; a busy refresh keeps the
   // last list. A read that failed otherwise shows its error, not an old list.
   const health = readHealth(overview);
+  // The first read is on its way: a quiet line, never an empty list.
+  if (health === "ok" && overview.data === undefined && !overview.isError) return <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>;
   if (health !== "ok" || overview.data === undefined) return <RulesReadState health={health} retry={() => void overview.refetch()}
     className="section-list-state" failed={t("rulesSetup.store.loadFailed")} />;
   // A group with no text at all (an empty General) is not listed; one with

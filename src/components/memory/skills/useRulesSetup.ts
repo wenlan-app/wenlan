@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesSetupStatus } from "../../../lib/tauri";
+import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
@@ -94,9 +94,22 @@ export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
 
 /** Where the setup status read stands ({@link ReadHealth}), whether any answer
  *  is on screen, and Try again. */
-export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; retry: () => void } {
+export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
   const { on, status } = useStatusQuery(enabled);
-  return { health: on ? readHealth(status) : "ok", hasData: status.data !== undefined, retry: () => void status.refetch() };
+  return {
+    health: on ? readHealth(status) : "ok", hasData: status.data !== undefined,
+    // The first read is still on its way: nothing is known yet, so nothing reads as empty.
+    loading: on && status.data === undefined && !status.isError,
+    retry: () => void status.refetch(),
+  };
+}
+
+/** Takes answered items off the review list at once, so a row leaves as soon
+ *  as its answer went through; the refetch that follows confirms it. A refetch
+ *  already on its way with the old list is cancelled first. */
+export async function dropAnswered(client: QueryClient, answered: (item: RulesReviewItem, list: RulesReviewList) => boolean) {
+  await client.cancelQueries({ queryKey: REVIEW });
+  client.setQueryData<RulesReviewList>(REVIEW, (list) => list && { ...list, items: list.items.filter((item) => !answered(item, list)) });
 }
 
 export function useRulesSetupReview(enabled: boolean) {

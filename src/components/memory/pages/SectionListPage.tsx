@@ -88,7 +88,9 @@ export function SectionListPage({
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
   // Busy, still busy or failed: say so (with Try again), never read as empty.
   const rulesRead = useRulesSetupRead(section !== "docs" && !member);
-  const rulesSetupUnknown = section === "rules" && rulesRead.health !== "ok" && !rulesRead.hasData;
+  // Until the first status read answers, whether there is a setup (and its
+  // rules) is unknown: the page makes no claim, least of all "No rules yet".
+  const rulesSetupUnknown = section === "rules" && (rulesRead.health !== "ok" || rulesRead.loading) && !rulesRead.hasData;
   const skillUpdates = useRulesSkillUpdates(section === "skills" && !!rulesSetup?.adopted);
   // The rules every tool gets live in the shared store, not in pages, so the
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
@@ -376,6 +378,8 @@ export function SectionListPage({
         menuSlot={section === "rules" ? menuSlot : undefined} onOpenPageId={onOpenPageId} />}
       {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
+      {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
+        && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}
       {/* The Spaces don't need the setup: only a busy setup read holds them back. */}
       {section === "rules" && !rulesSetup && !(rulesSetupUnknown && rulesRead.health !== "failed") && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
       {section === "docs" && folder === null && !exampleWiki && <SpaceFoldersPrompt noteCount={sections.loaded ? sections.pages.length : null} />}

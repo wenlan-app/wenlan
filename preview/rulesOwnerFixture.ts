@@ -53,7 +53,7 @@ const MUSE_SKIPPED = { tool: "musecode", reason: "This rules file was removed ou
 const READ_WHEN_NEEDED = [
   ["pr-proof", "Before you say a PR works", "Run the narrow test; attach screenshots."],
   ["release-notes", "Before writing release notes", "Lead with what people will notice."],
-  ["screen-review", "Before a screen review", "Shoot each screen at 400 and 1600 px."],
+  ["ui-verification", "Before changing or claiming completion for visible UI, check every changed screen at 400 and 1600 px in both themes", "Shoot each screen at 400 and 1600 px."],
   ["data-copy", "Before testing on real data", "Work on a copy, not the real folders."],
 ] as const;
 
@@ -134,8 +134,11 @@ const line = (space: string, index: number): SkillLine => {
   // writing's later rules come from its style guide: two sources, each named once.
   const guide = space === "writing" && index >= 9;
   const text = guide ? GUIDE_RULES[(index - 9) % GUIDE_RULES.length] : SPACE_RULES[index % SPACE_RULES.length];
+  // As real Spaces hold: a decision and a pitfall among the rules, and two
+  // lines of writing's that hold in every Space.
   return {
-    id: `${space}-${index}`, kind: "rule", text,
+    id: `${space}-${index}`, kind: index === 2 ? "decision" : index === 3 ? "pitfall" : "rule", text,
+    ...(space === "writing" && index < 2 ? { general: true } : {}),
     source_page_id: guide ? `page-${space}-guide` : `page-${space}`, source_page_title: guide ? "Style guide" : notesTitle(space),
     source_revision: 1, source_revision_at: 1794211200, source_quote: text,
   };

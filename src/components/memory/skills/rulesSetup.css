@@ -320,7 +320,17 @@
 .rules-need-summary { color: var(--mem-text); }
 .rules-need-rules { display: grid; gap: 2px; margin: 0; padding: 0 0 0 18px; color: var(--mem-text); list-style: disc; overflow-wrap: anywhere; }
 .rules-need-rules > li::marker { color: var(--mem-text-secondary); }
-.rules-need-general { color: var(--mem-text-secondary); }
+/* A Space rule used in every Space: a small tag that never breaks. */
+.rules-need-every {
+  display: inline-block; padding: 0 6px; border-radius: var(--mem-radius-full);
+  background: var(--mem-indigo-bg); color: var(--mem-accent-indigo); font: 600 11px/1.6 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need-space-sources { margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A read-when-needed rule's When line, under its short name: two lines at most. */
+.rules-need-when {
+  margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
 .rules-need-subhead { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
 .rules-need-rwn > h4 { margin: 0; color: var(--mem-text); font: 500 12.5px/1.4 var(--mem-font-body); overflow-wrap: anywhere; }
 .rules-read-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }

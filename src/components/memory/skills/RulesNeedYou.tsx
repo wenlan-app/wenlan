@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -13,13 +13,13 @@ import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS, visibleSourceTitle } from "./howIWorkModel";
 import {
-  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
+  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
   reviewItemWhy, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { useRulesOverview } from "./RulesStoreList";
-import { BUSY_RETRY, SKILL_PREVIEW_KEY, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
+import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolList, toolListsToFit } from "./rulesSetupText";
 import "./rulesSetup.css";
@@ -114,28 +114,6 @@ function SkipLines({ plan, review, ownId }: { readonly plan: PersonalRulePlan; r
   return <>{[...byLine].map(([line, names]) => (
     <p key={line} className="rules-need-sub rules-need-skip">{t(`rulesSetup.need.${line}`, { count: names.length, tools: toolList(i18n.resolvedLanguage, names) })}</p>
   ))}</>;
-}
-
-/** One path spelling on every system: Windows writes `\`, the others `/`. */
-const slashed = (path: string) => path.replace(/\\/g, "/");
-
-/** Whether a plan's "Also does" puts back this card's removed file: the same
- *  tool, and its line names the same file as a whole word. The step carries
- *  no path of its own, so the line is read with either slash. Another removed
- *  file of that tool keeps its own row. */
-function putsBackFile(plan: PersonalRulePlan, file: string, toolId: string | undefined): boolean {
-  const name = slashed(file);
-  return (plan.also_does ?? []).some((step) => {
-    if (step.kind !== "put_back_removed_file" || targetAgentId(step.tool) !== toolId) return false;
-    const line = slashed(step.line);
-    let at = line.indexOf(name);
-    for (; at >= 0; at = line.indexOf(name, at + 1)) {
-      const before = at === 0 ? " " : line[at - 1];
-      const after = line[at + name.length] ?? " ";
-      if (/\s/.test(before) && /\s/.test(after)) return true;
-    }
-    return false;
-  });
 }
 
 /** The rows of the one list, in order: plans an AI tool proposed (each with
@@ -367,6 +345,7 @@ function RemovedRow({ rowKey, item, review, onNote }: {
     try {
       const result = await applyRulesReview({ id: item.card.id, action });
       if (result.blocked.length) onNote({ failed: false, message: t("rulesSetup.reviewRemaining") });
+      else await dropAnswered(client, (other) => other.id === item.id);
     } catch (error) {
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed"));
     } finally {
@@ -514,6 +493,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         await reviewRulesSkill({ id: proposal.id, action: "accept", scope: toolScope, token: result.delivery.token });
       }
       setKeep(null);
+      // Answered: nothing checks the old proposal again, and its row leaves now.
+      await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
+      client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
+      await dropAnswered(client, (other) => other.id === item.id);
       onNote({ failed: false, message: t(action === "dismiss" ? "rulesSetup.need.skillDismissed" : "rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
@@ -610,6 +593,9 @@ function SpacesReadRow({ rowKey, read }: { readonly rowKey: string; readonly rea
   );
 }
 
+/** How many source pages a Space names before "and N more". */
+const MAX_SOURCES = 2;
+
 /** A Space's rules grouped by the page they came from, so each source is
  *  named once. */
 function bySource(lines: readonly SkillLine[]): { id: string; title: string; lines: SkillLine[] }[] {
@@ -663,7 +649,11 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
         ? t(isRulesBusy(error) ? "rulesSetup.need.spacesPartlyBusy" : "rulesSetup.need.spacesPartly", { done: done.length, count: list.length })
         : isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
     } finally {
-      if (accept && done.length) changedPages(done);
+      if (accept && done.length) {
+        changedPages(done);
+        // Accepted Space rules can join the move and change the totals.
+        void refreshRulesSetup(client);
+      }
       setProgress(null);
       setBusy(false);
     }
@@ -671,7 +661,8 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   return (
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spaces", { count: spaces.length })} open={open}
       extra={<>
-        <FitText className="rules-need-sub rules-need-why" texts={[t("rulesSetup.need.whySpaces")]} />
+        <FitText className="rules-need-sub rules-need-why" texts={spaces.some((space) => space.lines.some((line) => line.general))
+          ? [t("rulesSetup.need.whySpacesEvery"), t("rulesSetup.need.whySpacesEveryShort")] : [t("rulesSetup.need.whySpaces")]} />
         {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.accepting", progress)}</p>}
         {failed && !open && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}
@@ -679,11 +670,9 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
       <ul className="rules-need-spaces" aria-labelledby={titleId}>
         {spaces.map((space) => {
           const label = `${space.space_name} · ${t("rulesSetup.ruleCount", { count: space.lines.length })}`;
+          // The pages its rules come from, named once under its name; the rules follow bare.
           const sources = bySource(space.lines);
-          const source = (group: (typeof sources)[number]) => (
-            <button type="button" className="rules-need-space-source" onClick={() => onOpenPage(group.id)}>
-              {t("howIWork.from", { title: visibleSourceTitle(group.title, t) })}</button>
-          );
+          const named = sources.slice(0, MAX_SOURCES);
           return <li key={space.space_id} aria-label={label}>
             <div className="rules-need-space-head">
               <span className="rules-need-space" title={space.space_name}>
@@ -697,13 +686,20 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
                   onClick={() => void run([space], false)}>{t("rulesSetup.no")}</Button>
               </span>
             </div>
-            {sources.map((group) => <div key={group.id} className="rules-need-space-lines">
-              {source(group)}
-              <ul className="rules-need-rules">{group.lines.map((line) => <li key={line.id} data-kind={line.kind}>
-                {line.kind !== "rule" && <span className="how-i-work-chip">{t(`howIWork.kind.${line.kind}`)}</span>}{line.text}
-                {line.general && <span className="rules-need-general"> · {t("howIWork.general")}</span>}
+            <div className="rules-need-space-lines">
+              <p className="rules-need-space-sources">
+                {named.map((group, index) => <Fragment key={group.id}>
+                  {index > 0 && t("rulesSetup.need.sourceSep")}
+                  <button type="button" className="rules-need-space-source" onClick={() => onOpenPage(group.id)}>
+                    {t(index === 0 ? "howIWork.from" : "rulesSetup.need.sourceTitle", { title: visibleSourceTitle(group.title, t) })}</button>
+                </Fragment>)}
+                {sources.length > named.length && ` ${t("rulesSetup.need.moreSources", { count: sources.length - named.length })}`}
+              </p>
+              <ul className="rules-need-rules">{sources.flatMap((group) => group.lines).map((line) => <li key={line.id}>
+                {line.text}
+                {line.general && <> <span className="rules-need-every">{t("rulesSetup.need.everySpace")}</span></>}
               </li>)}</ul>
-            </div>)}
+            </div>
           </li>;
         })}
       </ul>

@@ -11,7 +11,7 @@ import {
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -113,6 +113,7 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     setBusy(chosen.id);
     try {
       const result = await chosen.apply();
+      await dropAnswered(client, (item) => item.id === chosen.id);
       if (result && typeof result === "object") {
         const report = "delivery" in result ? result.delivery : result;
         if (report && typeof report === "object" && "blocked" in report &&
@@ -152,7 +153,10 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     try {
       const result = await applyRulesReview(decision);
       if (result.blocked.length) setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
-      else confirmation = done;
+      else {
+        confirmation = done;
+        await dropAnswered(client, (item) => item.id === decision.id);
+      }
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.changeFailed") });
     } finally {
@@ -302,6 +306,36 @@ function sectionsChanged(change: PersonalRulePlan["changes"][number]): number {
 }
 
 /** Apply or decline one plan. The app shows a plan's "Also does" steps, so Apply takes them too. */
+/** One path spelling on every system: Windows writes `\`, the others `/`. */
+const slashed = (path: string) => path.replace(/\\/g, "/");
+
+/** Whether a plan's "Also does" puts back this card's removed file: the same
+ *  tool, and its line names the same file as a whole word. The step carries
+ *  no path of its own, so the line is read with either slash. Another removed
+ *  file of that tool keeps its own row. */
+export function putsBackFile(plan: PersonalRulePlan, file: string, toolId: string | undefined): boolean {
+  const name = slashed(file);
+  return (plan.also_does ?? []).some((step) => {
+    if (step.kind !== "put_back_removed_file" || targetAgentId(step.tool) !== toolId) return false;
+    const line = slashed(step.line);
+    let at = line.indexOf(name);
+    for (; at >= 0; at = line.indexOf(name, at + 1)) {
+      const before = at === 0 ? " " : line[at - 1];
+      const after = line[at + name.length] ?? " ";
+      if (/\s/.test(before) && /\s/.test(after)) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether answering this plan answers that item too: the plan itself, and on
+ *  Apply each removed file its "Also does" steps put back. */
+function answeredWithPlan(plan: PersonalRulePlan, apply: boolean, item: RulesReviewItem, list: RulesReviewList): boolean {
+  if (item.kind === "personal_plan") return item.plan.id === plan.id;
+  return apply && item.kind === "tool_edit" && item.card.reason_code === "rule_file_removed" && item.card.files.length > 0
+    && item.card.files.every((file) => putsBackFile(plan, file, list.review_tools[file]?.id));
+}
+
 export function usePlanAnswer(plan: PersonalRulePlan) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -312,6 +346,8 @@ export function usePlanAnswer(plan: PersonalRulePlan) {
     try {
       if (apply) await applyPersonalRulePlan(plan, true);
       else await declinePageRuleMerge(plan.id);
+      // Answered: the row leaves now, not after the next read.
+      await dropAnswered(client, (item, list) => answeredWithPlan(plan, apply, item, list));
     } catch (error) {
       // A tool reviewed after the preview changes who gets the change, so the
       // card says that instead of the generic failure (UX-SKILL-39).
@@ -437,9 +473,12 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
   if (labelled) {
     // On a row: the group's heading says "Read when needed" once; each rule is
     // its title, the tools only when not every tool, then its text.
+    // Its short name in the heading; the full When line under it, at most two lines.
+    const name = change.layer.name ? humanName(change.layer.name) : when;
     return <section className="rules-need-change rules-need-rwn">
-      <h4>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}
+      <h4>{name ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when: name }) : t("rulesSetup.store.readWhenNeeded")}
         {only.length > 0 && ` · ${readWhenNeededScope(t, i18n.resolvedLanguage, only)}`}</h4>
+      {when && when !== name && <p className="rules-need-when" title={when}>{when}</p>}
       {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
     </section>;
   }

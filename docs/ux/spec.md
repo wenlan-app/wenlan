@@ -1139,9 +1139,12 @@ and wait for evidence that people need them.
   opened. Opened, every Space shows all its rules with its Accept and No beside
   its name, so nothing is accepted unseen; each answer is for that Space only,
   and Accept all, after the last Space's rules, runs that Accept for each
-  listed Space. Each Space and each page its rules come from are named once,
-  as headers ("from “Writing notes”"), and its rules follow bare, with no
-  Space prefix and no repeated "from". While Accept all runs it says which
+  listed Space. Under each Space's name one line names the pages its rules
+  come from ("from “Writing notes”, “Style guide”", then "and N more
+  pages"), and its rules follow bare: no Space prefix, no repeated "from",
+  no Decision or Pitfall badge. A rule used in every Space (UX-SKILL-5)
+  carries a short "Every Space" tag, and the row's line says so ("Each set
+  applies only in its own Space, except rules marked Every Space."). While Accept all runs it says which
   Space it is on ("Accepting 3 of 19…") and the rest of the page stays
   usable. If it stops partway it says how many Spaces were accepted; when
   Wenlan got busy, "Accepted 3 of 20. Wenlan got busy; try the rest in a
@@ -2169,6 +2172,9 @@ and wait for evidence that people need them.
   says Wenlan is busy, a list or total already on screen stays; before the
   first answer one line reads "Wenlan is busy. Trying again…" while the page
   tries again with growing waits, and no pill, list or "No rules yet" shows.
+  Loading is never empty either: until the first status read and the rules
+  read answer, a quiet "Loading rules…" line stands in for them, and "No
+  rules yet" shows only once the reads have answered with nothing.
   The tries stop after about two minutes, and the line then reads "Wenlan is
   still busy. Try again in a minute." with Try again. Only busy keeps what is
   on screen: any other failed refresh shows its error with Try again even
@@ -2271,7 +2277,9 @@ and wait for evidence that people need them.
   groups of the rules every tool gets", one line per "Also does" step and
   one line per reason for the tools it skips; See changes shows the exact
   text, each part under where it goes ("Shared rules", "Claude Code only",
-  "Read when needed", with each read-when-needed rule named once), and Apply
+  "Read when needed", with each read-when-needed rule named once by its short
+  name, "Add “UI verification”", and its When line under it, at most two
+  lines), and Apply
   takes the steps too, so the card of a removed file a step puts back folds
   into the plan's row and is not listed twice, while another removed file of
   that tool keeps its own row. A rules file deleted outside Wenlan ("Muse
@@ -2302,7 +2310,10 @@ and wait for evidence that people need them.
   file ("Skips Muse Code until its review is answered."), and otherwise how
   its file is held ("Skips Cursor: its rules file links elsewhere."). Its
   why line says where the rules come from ("From your pages and accepted
-  Space rules."), so accepting Spaces can raise its count. With saved rules that can't be read, the list still shows
+  Space rules."), so accepting Spaces can raise its count. An answer that
+  went through takes its row off the list at once (with any card it answers
+  too), then the list, the status and the rules are read again; an answered
+  skill proposal is not checked again. With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes
   wait and opens them.
