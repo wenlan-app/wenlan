@@ -118,7 +118,7 @@ impl Fetch for ReqwestFetch {
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum RegistryError {
     #[error("skill search is unavailable right now")]
     SearchUnavailable,
@@ -1415,6 +1415,7 @@ pub async fn adopted_updates(
     skills: &[crate::rulesync_adopt::AdoptedSkill],
 ) -> Vec<AdoptedSkillUpdate> {
     let mut updates = Vec::new();
+    let mut archives = BTreeMap::new();
     for skill in skills {
         let Some(upstream) = &skill.upstream else {
             continue;
@@ -1451,10 +1452,40 @@ pub async fn adopted_updates(
                 }
             }
             SkillUpstream::Npm {
-                package, version, ..
-            } => newer_npm_release(http, package, version)
-                .await
-                .map(|newer| newer.map(|version| (version, None))),
+                package,
+                version,
+                directory,
+            } => match newer_npm_release(http, package, version).await {
+                Ok(Some(release)) => {
+                    // One download serves every skill the package holds.
+                    let key = (package.clone(), release.version.clone());
+                    if !archives.contains_key(&key) {
+                        let archive = npm_archive(http, package, &release).await;
+                        archives.insert(key.clone(), archive);
+                    }
+                    let files = match &archives[&key] {
+                        Ok(archive) => npm_skill_files(archive, directory),
+                        Err(error) => Err(error.clone()),
+                    };
+                    // A package Wenlan cannot read is still offered, for the
+                    // person to update with npm. A download that failed is
+                    // not an answer about the package, so nothing is offered
+                    // until it works.
+                    match files {
+                        Err(RegistryError::Network(reason)) => Err(RegistryError::Network(reason)),
+                        Ok(files) => {
+                            let same = files.len() == skill.files.len()
+                                && files.iter().all(|file| {
+                                    skill.files.get(Path::new(&file.path)) == Some(&file.bytes)
+                                });
+                            Ok((!same).then(|| (release.version, Some(hash_files(&files)))))
+                        }
+                        Err(_) => Ok(Some((release.version, None))),
+                    }
+                }
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            },
         };
         let status = match result {
             Ok(Some((revision, content))) => SkillUpdateStatus::Available { revision, content },
@@ -1521,7 +1552,31 @@ pub async fn adopted_update_files(
                 },
             ))
         }
-        Some(SkillUpstream::Npm { .. }) => refused(UPDATE_FROM_NPM),
+        Some(SkillUpstream::Npm {
+            package,
+            version,
+            directory,
+        }) => {
+            let Some(release) = newer_npm_release(http, package, version).await? else {
+                return refused(UPDATE_ALREADY_CURRENT);
+            };
+            let files = match npm_archive(http, package, &release).await {
+                Ok(archive) => npm_skill_files(&archive, directory),
+                Err(error) => Err(error),
+            };
+            match files {
+                Ok(files) => Ok((
+                    files,
+                    SkillUpstream::Npm {
+                        package: package.clone(),
+                        version: release.version,
+                        directory: directory.clone(),
+                    },
+                )),
+                Err(RegistryError::Network(reason)) => Err(RegistryError::Network(reason)),
+                Err(_) => refused(UPDATE_FROM_NPM),
+            }
+        }
         None => refused(UPDATE_NOT_DOWNLOADABLE),
     }
 }
@@ -1544,13 +1599,21 @@ pub const UPDATE_ALREADY_CURRENT: &str = "This skill is already on its newest ve
 pub const UPDATE_NOT_DOWNLOADABLE: &str =
     "Wenlan can't download this skill's new version. Update it with the tool that installed it.";
 pub const UPDATE_FROM_NPM: &str =
-    "This skill came with an npm package. Update that package with npm to get the new version.";
+    "Wenlan can't read this skill from its npm package. Update that package with npm to get the new version.";
+
+/// A published version of an npm package and where its files are.
+struct NpmRelease {
+    version: String,
+    /// The package's archive on the npm registry and its checksum, when the
+    /// registry names them and the archive is one Wenlan reads.
+    tarball: Option<(String, String)>,
+}
 
 async fn newer_npm_release(
     http: &dyn Fetch,
     package: &str,
     installed: &str,
-) -> Result<Option<String>, RegistryError> {
+) -> Result<Option<NpmRelease>, RegistryError> {
     if !valid_npm_name(package) {
         return Err(RegistryError::Refused("invalid npm package name".into()));
     }
@@ -1572,10 +1635,224 @@ async fn newer_npm_release(
     }
     let latest = semver::Version::parse(release["version"].as_str().ok_or_else(invalid)?)
         .map_err(|_| invalid())?;
+    let version = latest.to_string();
+    // The registry keeps an archive at one address: the package's name,
+    // then its name without the scope and the version.
+    let file = package.rsplit('/').next().unwrap_or(package);
+    let address = format!("https://registry.npmjs.org/{package}/-/{file}-{version}.tgz");
+    let dist = &release["dist"];
+    let tarball = dist["integrity"].as_str().filter(|_| {
+        dist["tarball"].as_str() == Some(address.as_str())
+            && dist["unpackedSize"]
+                .as_u64()
+                .is_none_or(|size| size <= MAX_NPM_UNPACKED_BYTES)
+    });
+    let tarball = tarball.map(|integrity| (address.clone(), integrity.to_owned()));
     Ok(latest
         .cmp_precedence(&current)
         .is_gt()
-        .then(|| latest.to_string()))
+        .then_some(NpmRelease { version, tarball }))
+}
+
+/// The most an npm package's archive may hold once unpacked.
+const MAX_NPM_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// An npm package's release, unpacked from the registry's archive after its
+/// checksum matched. Nothing is installed or run.
+async fn npm_archive(
+    http: &dyn Fetch,
+    package: &str,
+    release: &NpmRelease,
+) -> Result<Vec<u8>, RegistryError> {
+    use base64::Engine as _;
+    let refused = |reason: &str| RegistryError::Refused(reason.into());
+    let (url, integrity) = release.tarball.as_ref().ok_or_else(|| {
+        refused("the npm registry names no archive Wenlan reads for this version")
+    })?;
+    let expected = integrity
+        .split_ascii_whitespace()
+        .find_map(|entry| entry.strip_prefix("sha512-"))
+        .and_then(|digest| {
+            base64::engine::general_purpose::STANDARD
+                .decode(digest)
+                .ok()
+        })
+        .ok_or_else(|| refused("the npm registry gives no sha512 checksum for this version"))?;
+    let response = http.get(url).await.map_err(RegistryError::Network)?;
+    if response.status != 200 {
+        return Err(RegistryError::Network(format!(
+            "npm registry answered {}",
+            response.status
+        )));
+    }
+    if sha2::Sha512::digest(&response.body).as_slice() != expected.as_slice() {
+        return Err(refused(&format!(
+            "the archive of {package} does not match its checksum"
+        )));
+    }
+    let mut unpacked = Vec::new();
+    flate2::read::MultiGzDecoder::new(response.body.as_slice())
+        .take(MAX_NPM_UNPACKED_BYTES + 1)
+        .read_to_end(&mut unpacked)
+        .map_err(|_| refused("the npm archive could not be read"))?;
+    if unpacked.len() as u64 > MAX_NPM_UNPACKED_BYTES {
+        return Err(refused("the npm package is larger than Wenlan reads"));
+    }
+    Ok(unpacked)
+}
+
+/// The skill folder `directory` of an unpacked npm package ("" when the
+/// package itself is the skill). A link, an oversized file or a path written
+/// twice there refuses the whole skill.
+fn npm_skill_files(archive: &[u8], directory: &str) -> Result<Vec<SkillFile>, RegistryError> {
+    let refused = |reason: &str| RegistryError::Refused(reason.into());
+    let too_large = || refused("the skill is larger than Wenlan installs (100 files, 5 MB)");
+    let prefix = if directory.is_empty() {
+        "package/".to_owned()
+    } else {
+        format!("package/{directory}/")
+    };
+    let mut files: Vec<SkillFile> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0u64;
+    for entry in tar_entries(archive).map_err(refused)? {
+        let Some(relative) = entry.path.strip_prefix(&prefix) else {
+            continue;
+        };
+        // What adoption leaves out of a skill (tool state, version control,
+        // caches) is not part of it here either.
+        if relative
+            .split('/')
+            .any(crate::rulesync_adopt::skip_skill_asset)
+        {
+            continue;
+        }
+        // Older packers write a folder as a plain entry whose name ends in `/`.
+        if entry.kind == TarKind::Directory || relative.is_empty() || relative.ends_with('/') {
+            continue;
+        }
+        if entry.kind != TarKind::File {
+            return Err(refused(&format!(
+                "{relative} is a link, which Wenlan does not install"
+            )));
+        }
+        if !safe_relative(relative)
+            || relative
+                .split('/')
+                .any(|part| part.is_empty() || part == ".")
+        {
+            return Err(refused(&format!("unsafe path {relative}")));
+        }
+        if !seen.insert(relative.to_owned()) {
+            return Err(refused(&format!("{relative} is in the package twice")));
+        }
+        if entry.bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(refused(&format!("{relative} is over 1 MB")));
+        }
+        total += entry.bytes.len() as u64;
+        if files.len() >= MAX_FILES || total > MAX_TOTAL_BYTES {
+            return Err(too_large());
+        }
+        files.push(SkillFile {
+            path: relative.to_owned(),
+            bytes: entry.bytes.to_vec(),
+        });
+    }
+    if !files.iter().any(|file| file.path == "SKILL.md") {
+        return Err(RegistryError::NotFound);
+    }
+    Ok(files)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TarKind {
+    File,
+    Directory,
+    Other,
+}
+
+struct TarEntry<'a> {
+    path: String,
+    kind: TarKind,
+    bytes: &'a [u8],
+}
+
+/// The entries of an unpacked tar archive, with the long names npm's own
+/// packer writes (a pax `path` record or a GNU long name before the entry).
+fn tar_entries(archive: &[u8]) -> Result<Vec<TarEntry<'_>>, &'static str> {
+    const BLOCK: usize = 512;
+    const BROKEN: &str = "the npm archive could not be read";
+    let text = |field: &[u8]| {
+        let end = field
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(field.len());
+        std::str::from_utf8(&field[..end])
+            .map(str::to_owned)
+            .map_err(|_| BROKEN)
+    };
+    let mut entries = Vec::new();
+    let mut long_name: Option<String> = None;
+    let mut at = 0;
+    while at + BLOCK <= archive.len() {
+        let header = &archive[at..at + BLOCK];
+        if header.iter().all(|byte| *byte == 0) {
+            break;
+        }
+        let size = usize::from_str_radix(text(&header[124..136])?.trim(), 8).map_err(|_| BROKEN)?;
+        let start = at + BLOCK;
+        let end = start
+            .checked_add(size)
+            .filter(|end| *end <= archive.len())
+            .ok_or(BROKEN)?;
+        let bytes = &archive[start..end];
+        at = start + size.div_ceil(BLOCK) * BLOCK;
+        match header[156] {
+            // A pax header for the next entry: `<length> path=<name>\n` records.
+            b'x' => {
+                let mut rest = bytes;
+                while let Some(space) = rest.iter().position(|byte| *byte == b' ') {
+                    let length: usize = std::str::from_utf8(&rest[..space])
+                        .ok()
+                        .and_then(|digits| digits.parse().ok())
+                        .filter(|length| *length > space && *length <= rest.len())
+                        .ok_or(BROKEN)?;
+                    let record = &rest[space + 1..length];
+                    if let Some(name) = record.strip_prefix(b"path=") {
+                        long_name = Some(text(name.strip_suffix(b"\n").unwrap_or(name))?);
+                    }
+                    rest = &rest[length..];
+                }
+            }
+            b'L' => long_name = Some(text(bytes)?),
+            // Settings for the whole archive carry no file.
+            b'g' => (),
+            kind => {
+                let path = match long_name.take() {
+                    Some(name) => name,
+                    None => {
+                        let name = text(&header[..100])?;
+                        let prefix = text(&header[345..500])?;
+                        if prefix.is_empty() {
+                            name
+                        } else {
+                            format!("{prefix}/{name}")
+                        }
+                    }
+                };
+                entries.push(TarEntry {
+                    path,
+                    kind: match kind {
+                        0 | b'0' => TarKind::File,
+                        b'5' => TarKind::Directory,
+                        _ => TarKind::Other,
+                    },
+                    bytes,
+                });
+            }
+        }
+    }
+    Ok(entries)
 }
 
 // ── Skills already on this computer ─────────────────────────────────────

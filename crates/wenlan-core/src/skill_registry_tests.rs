@@ -232,15 +232,6 @@ async fn ux_skill_41_a_new_version_is_downloaded_from_the_skills_own_folder() {
         refused(adopted_update_files(&fake(), &ep(), &github("old/meeting-notes")).await),
         UPDATE_NOT_DOWNLOADABLE
     );
-    let npm = skill(Some(SkillUpstream::Npm {
-        package: "acpx".into(),
-        version: "0.9.0".into(),
-        directory: "skills".into(),
-    }));
-    assert_eq!(
-        refused(adopted_update_files(&fake(), &ep(), &npm).await),
-        UPDATE_FROM_NPM
-    );
     assert_eq!(
         refused(adopted_update_files(&fake(), &ep(), &skill(None)).await),
         UPDATE_NOT_DOWNLOADABLE
@@ -1379,4 +1370,221 @@ fn ux_skill_13_hidden_characters_are_refused_and_the_kept_file_is_the_original()
         "{refused:?}"
     );
     assert!(find(&root, "hidden-marks").is_none());
+}
+
+/// A gzipped tar archive in the shape `npm pack` writes.
+fn npm_archive(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut tar = Vec::new();
+    for (path, kind, bytes) in entries {
+        let mut header = [0u8; 512];
+        header[..path.len()].copy_from_slice(path.as_bytes());
+        let size = format!("{:011o}", bytes.len());
+        header[124..135].copy_from_slice(size.as_bytes());
+        header[156] = *kind;
+        tar.extend_from_slice(&header);
+        tar.extend_from_slice(bytes);
+        tar.resize(tar.len().div_ceil(512) * 512, 0);
+    }
+    tar.extend_from_slice(&[0; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&tar).unwrap();
+    gz.finish().unwrap()
+}
+
+fn npm_release(version: &str, archive: &[u8]) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let integrity = base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(archive));
+    format!(
+        r#"{{"name":"acpx","version":"{version}","dist":{{"tarball":"https://registry.npmjs.org/acpx/-/acpx-{version}.tgz","integrity":"sha512-{integrity}"}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn ux_skill_41_a_new_version_is_read_from_the_skills_npm_package() {
+    use crate::rulesync_adopt::AdoptedSkill;
+
+    let adopted = AdoptedSkill {
+        name: "acpx".into(),
+        shared: true,
+        targets: Default::default(),
+        locations: Default::default(),
+        files: [(PathBuf::from("SKILL.md"), SKILL_MD.as_bytes().to_vec())].into(),
+        upstream: Some(SkillUpstream::Npm {
+            package: "acpx".into(),
+            version: "0.14.0".into(),
+            directory: "skills/acpx".into(),
+        }),
+    };
+    let long = format!("package/skills/acpx/{}guide.md", "deep/".repeat(30));
+    let pax = format!("path={long}\n");
+    let pax = format!("{} {pax}", pax.len() + 4);
+    assert_eq!(
+        pax.len(),
+        pax.split(' ').next().unwrap().parse::<usize>().unwrap()
+    );
+    let archive = npm_archive(&[
+        ("package/package.json", b'0', b"{}"),
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/.git/config", b'0', b"left out"),
+        ("PaxHeader/guide.md", b'x', pax.as_bytes()),
+        ("package/skills/acpx/short.md", b'0', b"Guide"),
+        ("package/skills/other/SKILL.md", b'0', b"Another skill"),
+    ]);
+    let fake = |archive: &[u8], release: String| {
+        Fake::default()
+            .with("https://registry.npmjs.org/acpx/latest", 200, release)
+            .with(
+                "https://registry.npmjs.org/acpx/-/acpx-0.23.0.tgz",
+                200,
+                archive.to_vec(),
+            )
+    };
+    let http = fake(&archive, npm_release("0.23.0", &archive));
+    let (files, next) = adopted_update_files(&http, &ep(), &adopted).await.unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.bytes.as_slice()))
+            .collect::<Vec<_>>(),
+        [
+            ("SKILL.md", b"New skill text".as_slice()),
+            (
+                long.strip_prefix("package/skills/acpx/").unwrap(),
+                b"Guide".as_slice()
+            ),
+        ]
+    );
+    assert_eq!(
+        next,
+        SkillUpstream::Npm {
+            package: "acpx".into(),
+            version: "0.23.0".into(),
+            directory: "skills/acpx".into(),
+        }
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let offered =
+        adopted_updates(&http, &ep(), scratch.path(), std::slice::from_ref(&adopted)).await;
+    assert!(matches!(
+        &offered[0].status,
+        SkillUpdateStatus::Available { revision, content: Some(_) } if revision == "0.23.0"
+    ));
+
+    // A new package version with the same skill files is not an update.
+    let same = npm_archive(&[("package/skills/acpx/SKILL.md", b'0', SKILL_MD.as_bytes())]);
+    let http = fake(&same, npm_release("0.23.0", &same));
+    assert_eq!(
+        adopted_updates(&http, &ep(), scratch.path(), std::slice::from_ref(&adopted)).await[0]
+            .status,
+        SkillUpdateStatus::Current
+    );
+
+    // An archive that is not the one the registry named, or holds a link in
+    // the skill, is not taken; the offer stays for the person to update with npm.
+    let linked = npm_archive(&[
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/run", b'2', b""),
+    ]);
+    let twice = npm_archive(&[
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/SKILL.md", b'0', b"Another text"),
+    ]);
+    let dotted = npm_archive(&[
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/docs/./a.md", b'0', b"A"),
+    ]);
+    // An archive at any other address than the registry's own for this
+    // version is never fetched.
+    let elsewhere = npm_release("0.23.0", &archive).replace(
+        "acpx/-/acpx-0.23.0.tgz",
+        "acpx/-/../../other/-/acpx-0.23.0.tgz",
+    );
+    for http in [
+        fake(&archive, npm_release("0.23.0", b"another archive")),
+        fake(&linked, npm_release("0.23.0", &linked)),
+        fake(&twice, npm_release("0.23.0", &twice)),
+        fake(&dotted, npm_release("0.23.0", &dotted)),
+        fake(&archive, elsewhere).with(
+            "https://registry.npmjs.org/acpx/-/../../other/-/acpx-0.23.0.tgz",
+            200,
+            archive.clone(),
+        ),
+    ] {
+        assert!(matches!(
+            adopted_update_files(&http, &ep(), &adopted).await,
+            Err(RegistryError::Refused(reason)) if reason == UPDATE_FROM_NPM
+        ));
+        assert_eq!(
+            adopted_updates(&http, &ep(), scratch.path(), std::slice::from_ref(&adopted)).await[0]
+                .status,
+            SkillUpdateStatus::Available {
+                revision: "0.23.0".into(),
+                content: None
+            }
+        );
+    }
+
+    // A download that failed says nothing about the package: no offer, so
+    // one the person skipped does not come back under another name.
+    let http = Fake::default()
+        .with(
+            "https://registry.npmjs.org/acpx/latest",
+            200,
+            npm_release("0.23.0", &archive),
+        )
+        .with("https://registry.npmjs.org/acpx/-/acpx-0.23.0.tgz", 503, "");
+    assert!(matches!(
+        adopted_updates(&http, &ep(), scratch.path(), std::slice::from_ref(&adopted)).await[0]
+            .status,
+        SkillUpdateStatus::Unavailable { .. }
+    ));
+    assert!(matches!(
+        adopted_update_files(&http, &ep(), &adopted).await,
+        Err(RegistryError::Network(_))
+    ));
+
+    // A package that is itself the skill, and two skills from one package:
+    // the archive is downloaded once.
+    let root = AdoptedSkill {
+        name: "whole".into(),
+        upstream: Some(SkillUpstream::Npm {
+            package: "acpx".into(),
+            version: "0.14.0".into(),
+            directory: String::new(),
+        }),
+        ..adopted.clone()
+    };
+    let whole = npm_archive(&[
+        ("package/SKILL.md", b'0', b"The package is the skill"),
+        ("package/docs/", b'0', b""),
+        ("package/docs/a.md", b'0', b"A"),
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+    ]);
+    let http = fake(&whole, npm_release("0.23.0", &whole));
+    let (files, _) = adopted_update_files(&http, &ep(), &root).await.unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md", "docs/a.md", "skills/acpx/SKILL.md"]
+    );
+    let http = fake(&whole, npm_release("0.23.0", &whole));
+    let both = adopted_updates(&http, &ep(), scratch.path(), &[adopted.clone(), root]).await;
+    assert!(both.iter().all(|update| matches!(
+        update.status,
+        SkillUpdateStatus::Available {
+            content: Some(_),
+            ..
+        }
+    )));
+    assert_eq!(
+        http.seen()
+            .iter()
+            .filter(|url| url.ends_with(".tgz"))
+            .count(),
+        1
+    );
 }
