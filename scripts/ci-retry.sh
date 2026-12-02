@@ -26,24 +26,35 @@ fi
 
 # `timeout` stops the command it started, but an `apt-get` that command ran
 # through sudo (Playwright's --with-deps) is outside its reach and keeps going.
-# The next attempt then fails at once on the dpkg lock, so one slow mirror
-# used to spend every attempt. Before a retry, wait (bounded by the same
-# limit) for any apt-get or dpkg still running to finish. Without pgrep there
-# is nothing to measure, and the retry goes ahead as before.
+# The next attempt then fails at once on the apt lock, so one stuck apt-get
+# used to spend every attempt (2026-12-02, run 46893388000: 16 minutes and a
+# dropped merge-queue entry). Before a retry, give a leftover apt-get or dpkg a
+# short grace to finish. An apt-get still running after that, with no dpkg at
+# work, has already outlived the attempt's own limit: print what it is doing,
+# then stop it so the lock is free. A running dpkg is never stopped, since that
+# could leave packages half installed; it gets the full limit instead. Without
+# pgrep there is nothing to measure, and the retry goes ahead as before.
+APT_GRACE_SECONDS=30
+
 wait_for_leftover_apt() {
   command -v pgrep >/dev/null 2>&1 || return 0
   [[ -d /var/lib/dpkg ]] || return 0
   local waited=0
   while pgrep -x apt-get >/dev/null 2>&1 || pgrep -x dpkg >/dev/null 2>&1; do
-    if [[ $waited -ge $limit ]]; then
-      echo "::warning title=Setup retried::apt-get or dpkg still running after ${limit}s" >&2
-      # An apt-get stuck on a dead mirror keeps the lists lock, so every later
-      # attempt fails at once. Stop it; a running dpkg is never touched, since
-      # stopping that could leave packages half installed.
-      if ! pgrep -x dpkg >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
-        sudo -n pkill -x apt-get >/dev/null 2>&1 || true
-        sleep 5
+    if pgrep -x dpkg >/dev/null 2>&1; then
+      if [[ $waited -ge $limit ]]; then
+        echo "::warning title=Setup retried::dpkg still running after ${limit}s" >&2
+        return 0
       fi
+    elif [[ $waited -ge $APT_GRACE_SECONDS ]]; then
+      echo "::warning title=Setup retried::stopping an apt-get still running ${waited}s after its attempt timed out" >&2
+      ps -eo pid,etimes,args 2>/dev/null | grep -E 'apt-get|/usr/lib/apt/methods/' | grep -v grep >&2 || true
+      if command -v sudo >/dev/null 2>&1; then
+        sudo -n pkill -x apt-get >/dev/null 2>&1 || true
+      else
+        pkill -x apt-get >/dev/null 2>&1 || true
+      fi
+      sleep 5
       return 0
     fi
     sleep 5
