@@ -27,7 +27,8 @@ pub async fn run(client: &WenlanClient) -> anyhow::Result<()> {
     // Only the person's own terminal asks for a pass; anything else opens
     // the page as an unnamed caller, which can do all but the person's
     // own actions.
-    let pass = if client.names_an_agent() {
+    let agent = client.names_an_agent();
+    let pass = if agent {
         None
     } else {
         client.browser_pass_as_person().await.ok()
@@ -51,7 +52,14 @@ pub async fn run(client: &WenlanClient) -> anyhow::Result<()> {
             open::that_detached(&plain)
                 .with_context(|| format!("open {plain} in the default browser"))?;
             println!("{OPENED}");
-            println!("{NOT_CONNECTED}");
+            println!(
+                "{}",
+                if agent {
+                    MAY_NOT_BE_CONNECTED
+                } else {
+                    NOT_CONNECTED
+                }
+            );
         }
     }
     Ok(())
@@ -62,14 +70,17 @@ fn running_line(plain: &str) -> String {
     format!("Wenlan is running at {plain}")
 }
 const OPENED: &str = "Opened it in your browser.";
-const NOT_OPENED: &str = "No browser opened it. Open the address above in a browser yourself.";
+const NOT_OPENED: &str = "No browser opened it. Run `wenlan open` again once a browser is open.";
 const NO_DESKTOP: &str =
     "No desktop session was found here, so no browser was opened. Open the address above in a browser.";
-/// Only when this terminal could not connect the tab (an AI tool ran it, or
-/// the daemon gave no pass). There are no accounts: the fix is opening it
-/// from Wenlan, never signing in.
-const NOT_CONNECTED: &str = "That tab isn't connected to your Wenlan, so installing skills and \
-     accepting cards stay in the Wenlan app. Run `wenlan open` in your own terminal to connect one.";
+/// The person's own terminal, but Wenlan gave no pass for the tab. There
+/// are no accounts: the fix is opening it from Wenlan, never signing in.
+const NOT_CONNECTED: &str = "Wenlan could not connect that tab, so installing skills and \
+     accepting cards stay in the Wenlan app.";
+/// An AI tool ran it: the browser may already be connected from an earlier
+/// `wenlan open`, so this only says what to do if it is not.
+const MAY_NOT_BE_CONNECTED: &str = "If that tab says it isn't connected, run `wenlan open` \
+     in your own terminal.";
 
 /// Whether a browser can be started from here. On Linux that needs a display
 /// or a `BROWSER` command, or WSL (where opening goes through Windows);
@@ -248,6 +259,7 @@ mod tests {
             super::NOT_OPENED,
             super::NO_DESKTOP,
             super::NOT_CONNECTED,
+            super::MAY_NOT_BE_CONNECTED,
         ] {
             let lower = line.to_ascii_lowercase();
             for word in ["sign", "log in", "login", "account"] {

@@ -59,12 +59,12 @@ export function NotConnectedNote() {
   );
 }
 
-/** The web build's frame: the note above the workspace when not connected. */
+/** The web build's frame: the note floats over the workspace when not connected. */
 export function WebFrame({ children }: { readonly children: ReactNode }) {
   const notConnected = useNotConnected();
   return (
     <div
-      className={`w-screen min-h-screen bg-[var(--bg-secondary)]${notConnected ? " web-not-connected-frame" : ""}`}
+      className="w-screen min-h-screen bg-[var(--bg-secondary)]"
     >
       {notConnected && <NotConnectedNote />}
       {children}
