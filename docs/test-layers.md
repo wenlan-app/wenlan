@@ -98,7 +98,12 @@ tests; they had grown from 16 to 38 minutes and set the pace of every PR.
 CI runs. When every failed job is one GitHub never gave a runner (no steps, a
 "was not acquired by Runner" annotation), it re-runs the failed jobs of a PR or
 main run, or puts a dropped merge-queue entry back in the queue, at most twice.
-A real test failure is never retried.
+A job whose machine died mid-step ("The hosted runner lost communication with
+the server", with no failed step of its own; or a step killed with exit 143
+where the job log ends with the runner's shutdown line) is retried the same way; on
+2026-12-02 that dropped three green PRs from the queue. A PR whose own code
+kills the machine looks the same and is retried too; the two-retry limit is
+what stops it. A real test failure is never retried.
 
 Skipped lanes are expected skipped by `conclusion`. `app-frontend` also runs
 `pnpm build:web`, the bundle the daemon embeds.

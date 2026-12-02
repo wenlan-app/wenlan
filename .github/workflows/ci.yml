@@ -1481,15 +1481,42 @@ jobs:
         if: steps.nextest-install.outcome == 'failure'
         shell: bash
         run: bash scripts/ci-install-nextest.sh
-      # This build takes 5 to 9 minutes. Three merge-queue runs sat here about
-      # 50 minutes and then lost their runner with no log (PR #1439 on
-      # 2026-11-30, PR #1466 twice on 2026-12-02). Stop at 20 minutes while
-      # the runner can still report, and say what the machine looked like.
+      # This build takes 5 to 9 minutes. Now and then it takes its runner down
+      # instead: the job sits until GitHub gives up (about 50 minutes in the
+      # merge queue and on main, the 30-minute job limit on a PR) and leaves
+      # no log. Seen on PR #1439's queue run (2026-11-30), two PR runs on
+      # 2026-12-01, and on 2026-12-02 PR #1466's queue runs twice, PR #1467's
+      # once and a main push. The 20-minute step stop below did not fire on
+      # the later ones, so the runner is gone before then. ci-runner-retry
+      # re-runs or re-queues such a run. The cause is not known: record
+      # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
+      # that survive show how close the machine comes.
+      # Measured 2026-12-02 on a passing run (46860733063): free memory fell
+      # to 1.2 GB and free swap to 4 MB, with one rustc at 8.5 GB and two more
+      # above 3 GB. The runner has 16 GB and about 4 GB of swap, so a slightly
+      # worse moment takes the machine down. The disk has about 80 GB free:
+      # add 12 GB of swap there. A slow minute is better than a dead run.
+      - name: Add swap for the archive build
+        continue-on-error: true
+        run: |
+          swap=/mnt/ci-archive-swap
+          [ -d /mnt ] || swap="$RUNNER_TEMP/ci-archive-swap"
+          sudo fallocate -l 12G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          swapon --show
+          free -m
       - name: Build workspace-lib nextest archive
         timeout-minutes: 20
         env:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: |
+          # Machine vitals go into this step's own log: when the runner dies
+          # mid-build no later step runs, but these lines survive.
+          bash scripts/ci-vitals.sh watch &
+          vitals=$!
+          trap 'kill "$vitals" 2>/dev/null || true' EXIT
           python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
@@ -1501,6 +1528,10 @@ jobs:
           df -h || true
           ps -eo pid,etimes,rss,comm --sort=-rss | head -15 || true
           sccache --show-stats || true
+      - name: Report machine vitals
+        if: always()
+        continue-on-error: true
+        run: bash scripts/ci-vitals.sh report
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

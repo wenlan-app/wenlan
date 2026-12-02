@@ -8907,19 +8907,18 @@ mod tests {
         // server stays managed in place, so its edits wait as a card.
         let mut manifest = f.setup.load().unwrap().unwrap();
         let root = FileRoot::open_home(home).unwrap();
-        for path in [".cursor/mcp.json"] {
-            manifest.delivered.insert(
-                PathBuf::from(path),
-                Delivery {
-                    kind: Kind::Settings,
-                    delivered: root.read(Path::new(path), false).unwrap(),
-                    observed: None,
-                    reviewed: false,
-                    at: 1,
-                    rule_revision: None,
-                },
-            );
-        }
+        let path = ".cursor/mcp.json";
+        manifest.delivered.insert(
+            PathBuf::from(path),
+            Delivery {
+                kind: Kind::Settings,
+                delivered: root.read(Path::new(path), false).unwrap(),
+                observed: None,
+                reviewed: false,
+                at: 1,
+                rule_revision: None,
+            },
+        );
         f.setup.save(&manifest).unwrap();
         let status = f.setup.status().unwrap();
         assert!(!status.sync_needed, "{status:?}");
