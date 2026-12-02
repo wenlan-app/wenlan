@@ -30,8 +30,11 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
       onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section="rules" {...handlers} />
   </QueryClientProvider>);
-  return handlers;
+  return { ...handlers, client };
 }
+
+const BUSY = 'HTTP POST /api/rules/personal/apply returned 409 Conflict: {"error":"Wenlan is busy and could not prepare this in time. Try again in a minute; nothing changed."}';
+const rowTitles = (list: HTMLElement) => [...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent);
 
 async function needList() {
   const list = await screen.findByRole("region", { name: "To review" });
@@ -78,21 +81,21 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
       ["Muse Code rules file was removed", "Deleted outside Wenlan. Your other tools are not affected."],
       ["New skill: ship", "Written in Claude Code. Only Claude Code has it so far."],
       ["20 Spaces have rules from your pages", "Drawn from what you wrote in each Space. Each applies only in its own Space."],
-      ["Move 2 rules from pages to every tool", "They sit on pages but apply in every Space, so they belong with the rules every tool gets."],
+      ["Move 2 rules from pages to every tool", "Lines on your pages, including Space rules you accepted, that apply in every Space, not just one."],
     ]],
     ["zh-Hans", [
       ["Claude Code 改了 harness-retro", "在 Claude Code 里直接改的，不是在 Wenlan 改的。"],
       ["Muse Code 的规则文件被删除了", "在 Wenlan 之外被删掉了，其他工具不受影响。"],
       ["新技能：ship", "在 Claude Code 里写的，目前只有 Claude Code 有。"],
       ["20 个空间有来自页面的规则", "从你在各个空间写的内容整理出来，每条只用在自己的空间。"],
-      ["把页面上的 2 条规则移到每个工具都会收到的规则", "它们写在页面上，却适用于每个空间，所以该放进每个工具都会收到的规则。"],
+      ["把页面上的 2 条规则移到每个工具都会收到的规则", "页面上（包括你接受的空间规则）适用于每个空间、不只一个空间的规则。"],
     ]],
     ["zh-Hant", [
       ["Claude Code 改了 harness-retro", "在 Claude Code 裡直接改的，不是在 Wenlan 改的。"],
       ["Muse Code 的規則檔被刪除了", "在 Wenlan 之外被刪掉了，其他工具不受影響。"],
       ["新技能：ship", "在 Claude Code 裡寫的，目前只有 Claude Code 有。"],
       ["20 個空間有來自頁面的規則", "從你在各個空間寫的內容整理出來，每條只用在自己的空間。"],
-      ["把頁面上的 2 條規則移到每個工具都會收到的規則", "它們寫在頁面上，卻適用於每個空間，所以該放進每個工具都會收到的規則。"],
+      ["把頁面上的 2 條規則移到每個工具都會收到的規則", "頁面上（包括你接受的空間規則）適用於每個空間、不只一個空間的規則。"],
     ]],
   ] as const)("UX-SKILL-25: every closed row says what changes and, in one line, why or where it came from, in %s", async (locale, expected) => {
     await i18n.changeLanguage(locale);
@@ -315,5 +318,103 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByText(/need you|needs you/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  });
+});
+
+describe("UX-SKILL-19: busy is never empty", () => {
+  it("UX-SKILL-19: a busy first load says it tries again, never reads as no rules, then shows the list", async () => {
+    const owner = createOwnerRulesFixture();
+    const busyOnce = new Set(["rules_setup_status", "rules_setup_review_list", "list_space_rules_suggestions", "rules_setup_personal_overview"]);
+    const fixture: Fixture = (command, args, clear) => {
+      if (busyOnce.delete(command)) throw new Error(BUSY);
+      return owner(command, args, clear);
+    };
+    mount(false, fixture);
+    expect(await screen.findByText("Wenlan is busy. Trying again…")).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Used by/ })).toBeNull();
+    const list = await screen.findByRole("region", { name: "To review" }, { timeout: 10_000 });
+    await waitFor(() => expect(rowTitles(list)).toHaveLength(6), { timeout: 10_000 });
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeInTheDocument();
+    expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  }, 20_000);
+
+  it("UX-SKILL-19: a busy refresh keeps the list already on screen", async () => {
+    const owner = createOwnerRulesFixture();
+    let busy = false;
+    const fixture: Fixture = (command, args, clear) => {
+      if (busy && (command.startsWith("rules_setup_") || command === "list_space_rules_suggestions")) throw new Error(BUSY);
+      return owner(command, args, clear);
+    };
+    const { client } = mount(false, fixture);
+    const list = await needList();
+    const before = rowTitles(list);
+    expect(before).toHaveLength(6);
+    busy = true;
+    const calls = mock.mock.calls.length;
+    // Busy keeps retrying, so the refetch never settles here; the list must stay meanwhile.
+    void client.invalidateQueries();
+    await waitFor(() => expect(mock.mock.calls.slice(calls).some(([command]) => command === "rules_setup_review_list")).toBe(true));
+    expect(rowTitles(screen.getByRole("region", { name: "To review" }))).toEqual(before);
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+    expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
+  });
+
+  it("UX-SKILL-19: a busy answer says nothing changed and leaves the row in place", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      if (command === "rules_setup_apply_personal_plan") throw new Error(BUSY);
+      return owner(command, args, clear);
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const list = await needList();
+    await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText("Wenlan is busy, so nothing changed. Try again in a minute.")).toBeInTheDocument();
+    expect(row(list, "Claude Code proposes new rules")).toBeInTheDocument();
+    expect(rowTitles(list)).toHaveLength(6);
+  });
+});
+
+describe("UX-SKILL-25: one tap answers on the Rules page", () => {
+  it("UX-SKILL-25: a skill's answer is the one tap: no second confirm", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      if (command !== "rules_setup_skill_review") return owner(command, args, clear);
+      const request = (args as { request: { action: string } }).request;
+      return request.action === "preview"
+        ? { status: "review_preview", proposal: {}, delivery: { token: "t", blocked: [], files: [{ after: { permissions: "0644" } }] } }
+        : { status: "saved" };
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const skill = row(await needList(), "New skill: ship");
+    await user.click(within(skill).getByRole("button", { name: "Review" }));
+    await user.click(within(skill).getByRole("button", { name: i18n.t("rulesSetup.allTools") }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
+      { request: { id: "owner-ship", action: "accept", scope: { kind: "shared" }, token: "t" } }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
+    const owner = createOwnerRulesFixture();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mount(false, owner);
+    mock.mockImplementation(async (command, args) => {
+      if (command === "accept_space_rules") await gate;
+      return owner(command, args as Record<string, unknown> | undefined, false);
+    });
+    const user = userEvent.setup();
+    const spaces = row(await needList(), "20 Spaces have rules from your pages");
+    await user.click(within(spaces).getByRole("button", { name: "Review" }));
+    await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
+    expect(await within(spaces).findByText("Accepting 1 of 20…")).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(within(spaces).queryByText(/^Accepting /)).toBeNull());
   });
 });

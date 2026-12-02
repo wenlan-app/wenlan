@@ -11,7 +11,7 @@ import {
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { refreshRulesSetup } from "./useRulesSetup";
+import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -50,9 +50,13 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
   const feedback = embedded ? null : ownFeedback;
   const answered = embedded ? null : ownAnswered;
 
-  const [otherPreview, setOtherPreview] = useState<{
-    id: string; label: string; details?: React.ReactNode; apply: () => Promise<unknown>;
-  } | null>(null);
+  type OtherPreview = { id: string; label: string; details?: React.ReactNode; apply: () => Promise<unknown> };
+  const [otherPreview, setOtherPreviewState] = useState<OtherPreview | null>(null);
+  // On the Rules page the button the person pressed is the answer: no second
+  // confirm. Elsewhere the preview still asks first.
+  const setOtherPreview = (next: OtherPreview) => { if (embedded) void applyOther(next); else setOtherPreviewState(next); };
+  const failure = (error: unknown, fallback: "rulesSetup.previewFailed" | "rulesSetup.changeFailed") =>
+    t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : fallback);
 
   async function prepareOther(item: OtherReviewItem, action: PullbackAction, label: string) {
     setBusy(item.id);
@@ -88,8 +92,8 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
         }
         setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) });
       }
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.previewFailed") });
+    } catch (error) {
+      setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });
       await refreshRulesSetup(client, true);
     } finally {
       setBusy(null);
@@ -98,10 +102,15 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
 
   async function confirmOther() {
     if (!otherPreview) return;
-    setBusy(otherPreview.id);
-    setOtherPreview(null);
+    const chosen = otherPreview;
+    setOtherPreviewState(null);
+    await applyOther(chosen);
+  }
+
+  async function applyOther(chosen: OtherPreview) {
+    setBusy(chosen.id);
     try {
-      const result = await otherPreview.apply();
+      const result = await chosen.apply();
       if (result && typeof result === "object") {
         const report = "delivery" in result ? result.delivery : result;
         if (report && typeof report === "object" && "blocked" in report &&
@@ -109,8 +118,8 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
         }
       }
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.changeFailed") });
+    } catch (error) {
+      setFeedback({ failed: true, message: failure(error, "rulesSetup.changeFailed") });
     } finally {
       await refreshRulesSetup(client, true);
       setBusy(null);
@@ -123,8 +132,8 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     setAnswered(null);
     try {
       setPreview({ decision, result: await previewRulesReview(decision), label, done });
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.previewFailed") });
+    } catch (error) {
+      setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });
       await refreshRulesSetup(client);
     } finally {
       setBusy(null);
@@ -142,8 +151,8 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
       const result = await applyRulesReview(decision);
       if (result.blocked.length) setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
       else confirmation = done;
-    } catch {
-      setFeedback({ failed: true, message: t("rulesSetup.changeFailed") });
+    } catch (error) {
+      setFeedback({ failed: true, message: failure(error, "rulesSetup.changeFailed") });
     } finally {
       await refreshRulesSetup(client);
       setBusy(null);
@@ -173,7 +182,7 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
       {currentOther && otherPreview && createPortal(
         <ConfirmDialog tone="neutral" message={t("rulesSetup.reviewTitle")} details={otherPreview.details}
           confirmLabel={otherPreview.label} cancelLabel={t("rulesSetup.cancel")}
-          onAnswer={(yes) => { if (yes) void confirmOther(); else setOtherPreview(null); }} />, document.body,
+          onAnswer={(yes) => { if (yes) void confirmOther(); else setOtherPreviewState(null); }} />, document.body,
       )}
       {feedback && <p className="rules-setup-note" role={feedback.failed ? "alert" : "status"}>{feedback.message}</p>}
       {preview && currentReview && createPortal(
@@ -286,7 +295,7 @@ function sectionsChanged(change: PersonalRulePlan["changes"][number]): number {
 export function usePlanAnswer(plan: PersonalRulePlan) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | false>(false);
+  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | "rulesSetup.busyNothingChanged" | false>(false);
   async function answer(apply: boolean) {
     setBusy(true);
     setFailed(false);
@@ -296,7 +305,8 @@ export function usePlanAnswer(plan: PersonalRulePlan) {
     } catch (error) {
       // A tool reviewed after the preview changes who gets the change, so the
       // card says that instead of the generic failure (UX-SKILL-39).
-      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview" : "rulesSetup.changeFailed");
+      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview"
+        : isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed");
     } finally {
       await refreshRulesSetup(client);
       setBusy(false);

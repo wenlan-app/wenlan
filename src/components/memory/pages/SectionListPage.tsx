@@ -18,7 +18,7 @@ import { SpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { targetDisplayName } from "../skills/RulesToolsHeader";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
-import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
+import { useRulesSetup, useRulesSetupBusy, useRulesSkillUpdates } from "../skills/useRulesSetup";
 import { useScope } from "../team/scope";
 import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
 import { archivePageFromList, canArchivePage } from "./archiveWikiPage";
@@ -85,6 +85,8 @@ export function SectionListPage({
   const member = teamAccess.member;
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
+  // Busy before the first answer: say so and try again, never read as empty.
+  const rulesSetupBusy = useRulesSetupBusy(section !== "docs" && !member);
   const skillUpdates = useRulesSkillUpdates(section === "skills" && !!rulesSetup?.adopted);
   // The rules every tool gets live in the shared store, not in pages, so the
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
@@ -96,7 +98,8 @@ export function SectionListPage({
   const overview = useRulesOverview(showStore);
   const storeHasRules = showStore && overviewHasRules(overview.data);
   // "No rules yet" waits for the overview, and never sits beside its load error.
-  const storeSettledEmpty = !showStore || (overview.isSuccess && !storeHasRules);
+  // A failed or busy refresh keeps the last overview, so only an answer can settle it.
+  const storeSettledEmpty = !(section === "rules" && rulesSetupBusy) && (!showStore || (overview.data !== undefined && !storeHasRules));
   const pinnedPages = usePinnedPages();
   const sections = useSectionPages(true);
   const folders = useKnowledgeFolders();
@@ -368,7 +371,8 @@ export function SectionListPage({
 
       {rulesSetup && <RulesSetupSettings skillUpdates={section === "skills" ? skillUpdates?.size : undefined} onSkills={section === "skills"}
         menuSlot={section === "rules" ? menuSlot : undefined} onOpenPageId={onOpenPageId} />}
-      {section === "rules" && !rulesSetup && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
+      {section === "rules" && rulesSetupBusy && <p className="section-list-state" role="status">{t("rulesSetup.busyRetrying")}</p>}
+      {section === "rules" && !rulesSetup && !rulesSetupBusy && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
       {section === "docs" && folder === null && !exampleWiki && <SpaceFoldersPrompt noteCount={sections.loaded ? sections.pages.length : null} />}
 
       {creating && (

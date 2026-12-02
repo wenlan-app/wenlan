@@ -11,20 +11,52 @@ const SKILL_UPDATES = ["rules-setup-skill-updates"] as const;
 export const RULES_DELIVERY_QUERY_KEY = ["rules-delivery"] as const;
 export const RULES_OVERVIEW_QUERY_KEY = ["rules-setup", "personal-overview"] as const;
 
-export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
+/** The daemon refused a rules read or step because another rules step held
+ *  the rules (409, "Wenlan is busy…"). Nothing was read or changed. */
+export function isRulesBusy(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /Wenlan is busy/iu.test(text) || (/\b409\b/u.test(text) && /busy/iu.test(text));
+}
+
+/** A busy read is tried again, waiting longer each time (2 s, 4 s, … 30 s);
+ *  any other failure is not. The last answer stays on screen meanwhile. */
+export const BUSY_RETRY = {
+  retry: (_count: number, error: unknown) => isRulesBusy(error),
+  retryDelay: (attempt: number) => Math.min(2000 * 2 ** attempt, 30_000),
+} as const;
+
+/** Whether a read has no answer yet because the daemon keeps answering busy. */
+export function waitsOnBusy(query: { data: unknown; error: unknown; failureReason: unknown }): boolean {
+  return query.data === undefined && isRulesBusy(query.failureReason ?? query.error);
+}
+
+function useStatusQuery(enabled: boolean) {
   const example = useExampleWikiActive();
   const { team } = useScope();
+  const on = enabled && !__WENLAN_REVIEW__ && !example && !team;
   const status = useQuery({
     queryKey: STATUS,
     queryFn: () => getRulesSetupStatus(),
-    enabled: enabled && !__WENLAN_REVIEW__ && !example && !team,
+    enabled: on,
     staleTime: 15_000,
     refetchInterval: ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
     refetchOnWindowFocus: "always",
-    retry: false,
+    ...BUSY_RETRY,
   });
-  if (!enabled || __WENLAN_REVIEW__ || example || team || !status.isSuccess) return undefined;
-  return status.data?.enabled ? status.data : undefined;
+  return { on, status };
+}
+
+export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
+  const { on, status } = useStatusQuery(enabled);
+  // A busy or failed refresh keeps the last answer: it never reads as no setup.
+  if (!on || status.data === undefined) return undefined;
+  return status.data.enabled ? status.data : undefined;
+}
+
+/** No setup status yet because Wenlan is busy: the page says so and tries again. */
+export function useRulesSetupBusy(enabled = true): boolean {
+  const { on, status } = useStatusQuery(enabled);
+  return on && waitsOnBusy(status);
 }
 
 export function useRulesSetupReview(enabled: boolean) {
@@ -34,7 +66,7 @@ export function useRulesSetupReview(enabled: boolean) {
     enabled,
     staleTime: 15_000,
     refetchInterval: enabled ? 15_000 : false,
-    retry: false,
+    ...BUSY_RETRY,
   });
 }
 

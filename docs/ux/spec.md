@@ -1139,7 +1139,9 @@ and wait for evidence that people need them.
   opened. Opened, every Space shows all its rules with its Accept and No beside
   its name, so nothing is accepted unseen; each answer is for that Space only,
   and Accept all, after the last Space's rules, runs that Accept for each
-  listed Space. If it stops partway it says how many Spaces were accepted.
+  listed Space. While it runs it says which Space it is on ("Accepting 3 of
+  19…") and the rest of the page stays usable. If it stops partway it says
+  how many Spaces were accepted.
   One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
   from pages; a rule the person wrote themselves needs none of them
@@ -2140,7 +2142,12 @@ and wait for evidence that people need them.
   without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
   Reading the page makes no tool changes. An amber exclamation mark on a tool
   that needs review opens that tool's row on Rules. Turning setup off
-  hides the setup controls and cards.
+  hides the setup controls and cards. Busy is never empty: when the daemon
+  says Wenlan is busy, a list or total already on screen stays; before the
+  first answer one line reads "Wenlan is busy. Trying again…" while the page
+  tries again with growing waits, and no pill, list or "No rules yet" shows.
+  An answer that meets busy says "Wenlan is busy, so nothing changed. Try
+  again in a minute." and leaves its row in place.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers Use in all tools first and Keep in that tool
@@ -2233,7 +2240,9 @@ and wait for evidence that people need them.
   into the plan's row and is not listed twice, while another removed file of
   that tool keeps its own row); each tool edit, skill proposal, skill update
   and settings change ("Claude Code changed harness-retro" · Review) with its
-  card and the answers it supports; all Spaces with rules from pages as one
+  card and the answers it supports (on this page a skill proposal's, skill
+  update's or settings change's answer is the one tap, with no second
+  confirm: the open card already shows what it changes); all Spaces with rules from pages as one
   row ("20 Spaces have rules from your pages" · Review), which opens every
   Space ("writing · 18 rules" · Accept · No) with all its rules shown under
   it, and Accept all after them, which only runs that Space's Accept for each
@@ -2243,7 +2252,10 @@ and wait for evidence that people need them.
   reason who won't get them: "has something to review first" only for a
   tool with a card waiting or a removed file ("Muse Code won't get them yet:
   it has something to review first."), and otherwise how its file is held
-  ("Cursor won't get them: its rules file is linked elsewhere."). With saved rules that can't be read, the list still shows
+  ("Cursor won't get them: its rules file is linked elsewhere."). Its why
+  line says where the rules come from: lines on pages, including the Space
+  rules the person accepted, that apply in every Space, so accepting Spaces
+  can raise its count. With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes
   wait and opens them.

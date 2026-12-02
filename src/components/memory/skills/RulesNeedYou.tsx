@@ -15,6 +15,7 @@ import {
   usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { useRulesOverview } from "./RulesStoreList";
+import { BUSY_RETRY, isRulesBusy, waitsOnBusy } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import "./rulesSetup.css";
@@ -42,11 +43,23 @@ const NO_SPACES: SpaceRulesSuggestion[] = [];
 
 /** The Spaces whose rules the AI drew from pages and nobody answered yet;
  *  they count only after Accept (UX-SKILL-1). */
-export function useSpaceRulesWaiting(enabled: boolean): readonly SpaceRulesSuggestion[] {
+function useSpaceRulesQuery(enabled: boolean) {
   const example = useExampleWikiActive();
   const on = useQuery({ queryKey: HOW_I_WORK_QUERY_KEYS.enabled, queryFn: skillsFromLibraryEnabled, enabled: enabled && !example, staleTime: 30_000, retry: false });
-  const waiting = useQuery({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions, queryFn: listSpaceRulesSuggestions, enabled: enabled && !example && on.data === true, retry: false });
-  return enabled && !example && on.data === true ? waiting.data ?? NO_SPACES : NO_SPACES;
+  const live = enabled && !example && on.data === true;
+  const waiting = useQuery({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions, queryFn: listSpaceRulesSuggestions, enabled: live, ...BUSY_RETRY });
+  return { live, waiting };
+}
+
+export function useSpaceRulesWaiting(enabled: boolean): readonly SpaceRulesSuggestion[] {
+  const { live, waiting } = useSpaceRulesQuery(enabled);
+  return live ? waiting.data ?? NO_SPACES : NO_SPACES;
+}
+
+/** The Spaces waiting have no answer yet because Wenlan is busy. */
+export function useSpaceRulesBusy(enabled: boolean): boolean {
+  const { live, waiting } = useSpaceRulesQuery(enabled);
+  return live && waitsOnBusy(waiting);
 }
 
 /** The Rules page without a rules setup still lists the Spaces waiting for an answer. */
@@ -296,6 +309,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ at: number; count: number } | null>(null);
   const answered = (spaceId: string) => client.setQueryData<SpaceRulesSuggestion[]>(
     HOW_I_WORK_QUERY_KEYS.spaceSuggestions, (current) => current?.filter((item) => item.space_id !== spaceId) ?? []);
   const changedPages = (names: readonly string[]) => {
@@ -303,29 +317,35 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
     void client.invalidateQueries({ queryKey: ["pages"] });
   };
   // Accept all is the same per-Space Accept, once for each Space listed, in order.
+  // Each Space can take a while, so Accept all says which one it is on.
   async function run(list: readonly SpaceRulesSuggestion[], accept: boolean) {
     setBusy(true);
     setFailed(null);
     const done: string[] = [];
     try {
-      for (const space of list) {
+      for (const [index, space] of list.entries()) {
+        if (accept && list.length > 1) setProgress({ at: index + 1, count: list.length });
         await (accept ? acceptSpaceRules(space.space_id, true) : declineSpaceRules(space.space_id, true));
         answered(space.space_id);
         done.push(space.space_name);
       }
       if (accept && list.length > 1) onNote({ failed: false, message: t("rulesSetup.need.spacesAccepted", { count: list.length }) });
-    } catch {
+    } catch (error) {
       setFailed(accept && list.length > 1 && done.length
         ? t("rulesSetup.need.spacesPartly", { done: done.length, count: list.length })
-        : t("howIWork.ask.failed"));
+        : isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
     } finally {
       if (accept && done.length) changedPages(done);
+      setProgress(null);
       setBusy(false);
     }
   }
   return (
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spaces", { count: spaces.length })} open={open}
-      extra={<p className="rules-need-sub rules-need-why">{t("rulesSetup.need.whySpaces")}</p>}
+      extra={<>
+        <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.whySpaces")}</p>
+        {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.accepting", progress)}</p>}
+      </>}
       actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <ul className="rules-need-spaces" aria-labelledby={titleId}>
         {spaces.map((space) => {
