@@ -3576,8 +3576,18 @@ jobs:
       # A timed-out install attempt can leave its apt-get running (a slow
       # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
       # instead of failing the next attempt at once.
-      - name: Let apt wait for a held lock
-        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
+      # A mirror that stops answering used to hold apt for minutes per file
+      # (2026-12-02: three attempts, 16 minutes, a dropped merge-queue entry).
+      # Give up on a silent mirror after 20 seconds so apt moves to the next
+      # one in the runner's mirror list.
+      - name: Let apt wait for a held lock and leave a silent mirror
+        run: |
+          printf '%s\n' \
+            'DPkg::Lock::Timeout "300";' \
+            'Acquire::http::Timeout "20";' \
+            'Acquire::https::Timeout "20";' \
+            'Acquire::Retries "1";' \
+            | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Review e2e
@@ -3619,8 +3629,18 @@ jobs:
       # A timed-out install attempt can leave its apt-get running (a slow
       # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
       # instead of failing the next attempt at once.
-      - name: Let apt wait for a held lock
-        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
+      # A mirror that stops answering used to hold apt for minutes per file
+      # (2026-12-02: three attempts, 16 minutes, a dropped merge-queue entry).
+      # Give up on a silent mirror after 20 seconds so apt moves to the next
+      # one in the runner's mirror list.
+      - name: Let apt wait for a held lock and leave a silent mirror
+        run: |
+          printf '%s\n' \
+            'DPkg::Lock::Timeout "300";' \
+            'Acquire::http::Timeout "20";' \
+            'Acquire::https::Timeout "20";' \
+            'Acquire::Retries "1";' \
+            | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Frontend e2e

@@ -37,6 +37,13 @@ wait_for_leftover_apt() {
   while pgrep -x apt-get >/dev/null 2>&1 || pgrep -x dpkg >/dev/null 2>&1; do
     if [[ $waited -ge $limit ]]; then
       echo "::warning title=Setup retried::apt-get or dpkg still running after ${limit}s" >&2
+      # An apt-get stuck on a dead mirror keeps the lists lock, so every later
+      # attempt fails at once. Stop it; a running dpkg is never touched, since
+      # stopping that could leave packages half installed.
+      if ! pgrep -x dpkg >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
+        sudo -n pkill -x apt-get >/dev/null 2>&1 || true
+        sleep 5
+      fi
       return 0
     fi
     sleep 5
