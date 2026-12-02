@@ -28,18 +28,17 @@ test("UX-SKILL-25 Bring in shows settings in the same confirmation, then the sta
   await expect(dialog.getByText("+ [mcp_servers.calendar]")).toBeVisible();
   await expect(dialog).not.toContainText("config.toml");
   await dialog.getByRole("button", { name: "Bring in" }).click();
-  // Brought in: OpenCode is still not managed, so its row says so and offers
-  // Bring in; the "⋯" menu holds Bring in and Restore. Everything is current,
-  // so no Sync now. The line counts only the managed tools.
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("Used by 4 tools · 1 tool needs attention");
-  const opencode = setup.locator(".rules-setup-problems").getByRole("listitem").filter({ hasText: "OpenCode" });
-  await expect(opencode).toContainText("Not managed · Bring in");
-  await expect(opencode.getByRole("button", { name: "Bring in" })).toBeVisible();
-  await expect(setup.locator(".rules-setup-problems").getByRole("listitem").filter({ hasText: "Claude Code" })).toHaveCount(0);
+  // Brought in: OpenCode is still not managed, but that is no row on Rules; the
+  // "⋯" menu holds Bring in and Restore. Nothing waits, so no list, no pill and
+  // no Sync now. The line counts only the managed tools.
+  await expect(setup.locator(".rules-setup-line-toggle")).toHaveText("Used by 4 tools");
+  await expect(setup.getByRole("region", { name: "To review" })).toHaveCount(0);
+  await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
-  await setup.getByRole("button", { name: "More rules actions" }).click();
-  await expect(setup.getByRole("menuitem", { name: "Bring in" })).toBeVisible();
-  await setup.getByRole("menuitem", { name: "Restore" }).click();
+  // The "⋯" sits in the page header, beside New.
+  await page.getByRole("button", { name: "More rules actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Bring in" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Restore" }).click();
   await expect(dialog.getByText("Edits you made since then stay where they are for review.")).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
   await expect(setup.getByRole("button", { name: "Bring in" })).toBeVisible();
@@ -47,38 +46,55 @@ test("UX-SKILL-25 Bring in shows settings in the same confirmation, then the sta
   expect(errors.pageErrors).toEqual([]);
 });
 
-test("UX-SKILL-25 the review banner and a tool chip open every kind in the shared queue", async ({ page }) => {
+test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts the rows, and a tool chip opens its row", async ({ page }) => {
   const errors = collectBrowserErrors(page);
   const setup = await openSetup(page, "merged");
-  const banner = setup.getByRole("region", { name: "To review" });
-  await expect(banner).toContainText("5 changes are waiting for you");
-  // Each tool that needs review offers Review on its own row, which opens the same list.
-  const cursorRow = setup.locator(".rules-setup-problems li").filter({ hasText: "Cursor" });
-  await expect(cursorRow).toContainText("Needs review · Review");
-  await cursorRow.getByRole("button", { name: "Review" }).click();
-  await expect(setup.getByRole("article")).toHaveCount(5);
-  await banner.getByRole("button", { name: "Hide" }).click();
+  const list = setup.getByRole("region", { name: "To review" });
+  const rows = list.locator(".rules-need-row");
+  await expect(rows).toHaveCount(5);
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("5 need you");
+  await expect(setup).not.toContainText(/changes are waiting/);
+  await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
+  // Each row opens its own card in place, one at a time.
+  for (let index = 0; index < 5; index += 1) {
+    await rows.nth(index).getByRole("button", { name: "Review" }).click();
+    await expect(setup.getByRole("article")).toHaveCount(1);
+    await expect(rows.nth(index).getByRole("article")).toHaveCount(1);
+  }
+  await expect(list).toContainText("Skill proposal: summarize");
+  await expect(list).toContainText("New version of release-notes");
+  await expect(list).toContainText("MCP servers, hooks and permissions");
+  await rows.nth(4).getByRole("button", { name: "Hide" }).click();
   await expect(setup.getByRole("article")).toHaveCount(0);
-  await banner.getByRole("button", { name: "Review" }).click();
-  await expect(setup.getByRole("article")).toHaveCount(5);
-  await banner.getByRole("button", { name: "Hide" }).click();
-  await expect(setup.getByRole("article")).toHaveCount(0);
-  // The tool chip, behind the status line, opens the same list.
+  // The tool chip, behind the status line, opens that tool's row.
   await setup.locator(".rules-setup-line-toggle").click();
   await setup.getByRole("button", { name: "Cursor needs review" }).click();
-  await expect(setup.getByRole("article")).toHaveCount(5);
-  await expect(setup.getByRole("heading", { name: "Skill proposal for summarize" })).toBeVisible();
-  await expect(setup.getByRole("heading", { name: "New version of release-notes" })).toBeVisible();
-  await expect(setup.getByRole("heading", { name: "MCP servers, hooks and permissions" })).toBeVisible();
+  await expect(setup.getByRole("article")).toHaveCount(1);
   await expect(setup.locator('[data-change="removed"]').first()).toBeVisible();
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
   await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
+  expect(errors.pageErrors).toEqual([]);
+});
 
-  await setup.getByRole("button", { name: "No", exact: true }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Restore" }).click();
-  await expect(setup.getByRole("article")).toHaveCount(4);
+test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply takes its steps, the Spaces are one row and no skills show", async ({ page }) => {
+  const errors = collectBrowserErrors(page);
+  const setup = await openSetup(page, "owner");
+  const list = setup.getByRole("region", { name: "To review" });
+  const rows = list.locator(".rules-need-row");
+  await expect(rows).toHaveCount(5);
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeVisible();
+  const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
+  await expect(plan).toContainText("Puts back the Codex rules file");
+  await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
+  const spaces = rows.filter({ hasText: "20 Spaces have rules from your pages" });
+  await expect(spaces.getByRole("button", { name: "Accept all" })).toHaveCount(0);
+  await spaces.getByRole("button", { name: "Review" }).click();
+  await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
+  const directory = page.getByTestId("section-list");
+  await expect(directory.getByRole("region", { name: "Rules every tool gets · 55" })).toBeVisible();
+  await expect(directory).not.toContainText("owner-skill-");
+  await plan.getByRole("button", { name: "Apply" }).click();
+  await expect(rows).toHaveCount(4);
   expect(errors.pageErrors).toEqual([]);
 });
 

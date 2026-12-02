@@ -1134,8 +1134,11 @@ and wait for evidence that people need them.
   non-private Space, including later ones, gets its page on the night it first
   has lines, with no further ask; No stops asking everywhere and stops looking
   for candidates; the ask leaves every Space's page at once. Cleared, the
-  answer is for this Space only and other Spaces still ask. One Settings switch
-  changes the answer later. Suggested edits to the person's own skills are still
+  answer is for this Space only and other Spaces still ask. On the Rules page
+  every Space still asking is one row of the list (UX-SKILL-25), closed until
+  opened; there each Space's Accept and No is for that Space only, and Accept
+  all, at the bottom of the opened row, runs that Accept for each listed Space.
+  One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
   from pages; a rule the person wrote themselves needs none of them
   (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
@@ -2103,17 +2106,32 @@ and wait for evidence that people need them.
   `rulesync_round4_` and `rulesync_round5_` regression groups.
 
 - **UX-SKILL-19** `shipped` When local rules setup is enabled, the Rules and
-  Skills pages have no tabs. Under the title one line shows the logos of the
-  tools that use the rules and says whether they are up to date, have changes
-  to sync, or how many need attention. Pressing the line shows each tool's
-  chip and the last background check. The line counts only managed tools.
-  Only tools that need attention get a row; a tool with a waiting change
-  counts as needing review, as its chip shows. A row offers its next step
-  itself (Review, or Bring in for a tool not managed yet). Sync now appears
-  only when a sync is needed.
+  Skills pages have no tabs. The Rules page header reads Rules · New · "⋯".
+  Under the title one line shows the logos of the tools that use the rules,
+  "Used by 8 tools", and a pill "N need you" whose N is exactly the number of
+  rows in the one list under it (UX-SKILL-25); with nothing waiting the pill
+  and the list are gone and the line reads only "Used by 8 tools". Pressing
+  the line shows each tool's chip and the last background check. The line
+  counts only managed tools. A tool that needs the person is no row of its
+  own: its waiting change is a row of the list, and a tool with no card to
+  answer gets a row only when its rules file is held as it is (a link, a key,
+  unreadable), with the reason and its one step. A tool not managed yet is no
+  row: Bring in sits in the "⋯" beside New, with Restore. A tool that
+  keeps its own version needs nothing and keeps its line under the list
+  (UX-SKILL-37). Sync now appears only when a sync is needed and can work: not
+  while any tool waits for an answer or is held. Under the list, "Rules every
+  tool gets · 55" and "Only for one tool · 32" (one closed row per tool) carry
+  their totals, so the page adds up to the sidebar's count; groups start
+  closed with their counts, and a group with no rule (an empty General) is not
+  listed. "Only for one Space" lists one line per Space with accepted rules,
+  opening that Space's "How I work" page. Skills never show on the Rules page;
+  they are listed on Skills only, and skill proposals stay in the list. The
+  overview has no per-rule source yet, so an open group shows its rules
+  without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
   Reading the page makes no tool changes. An amber exclamation mark on a tool
-  that needs review opens the waiting changes on Rules. Turning setup off
+  that needs review opens that tool's row on Rules. Turning setup off
   hides the setup controls and cards.
+  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers Use in all tools first and Keep in that tool
   only second; Use in all tools is left out when it would share the tool's
@@ -2189,10 +2207,24 @@ and wait for evidence that people need them.
   the app, Bring in is a button only before the first adoption; afterwards
   it sits with Restore in a "⋯" menu, and Bring in shows there only while a
   tool is not managed. Status is the line under the title (UX-SKILL-19).
-  When something waits for review, one banner says how many changes wait and
-  opens them; with nothing waiting, nothing shows. The waiting changes list
-  tool edits, skill proposals, skill updates and settings changes with the
-  answers each supports, and the banner counts that whole merged queue.
+  On the Rules page what waits is one list with no heading of its own, and
+  its count is the pill on the status line, equal to its rows. One row per
+  thing to answer, one open at a time, opening in place: a plan an AI tool
+  proposed ("Claude Code proposes new rules" · See changes · Apply · No, with
+  short lines from the plan, such as "Shared rules: 3 sections rewritten", and
+  one line per "Also does" step; See changes shows the exact text, and Apply
+  takes the steps too, so a tool card a step answers folds into the plan's
+  row and is not listed twice); each tool edit, skill proposal, skill update
+  and settings change ("Claude Code changed harness-retro" · Review) with its
+  card and the answers it supports; all Spaces with rules from pages as one
+  row ("20 Spaces have rules from your pages" · Review), which opens one line
+  per Space ("writing · 18 rules" · Accept · No, its rules shown on press)
+  and Accept all at the bottom, which only runs that Space's Accept for each
+  listed Space; and "Move 2 rules from pages to your rules", only while the
+  move can work (no tool it needs is held or waiting). With nothing waiting,
+  nothing shows. The Skills page keeps one banner that says how many changes
+  wait and opens them.
+  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
   Tests `UX-SKILL-25: names and orders the setup actions` and
   `ux_skill_25_rulesync_action_hints_parse_with_the_real_cli`.
 
@@ -2485,9 +2517,9 @@ and wait for evidence that people need them.
   file it points to included; the Rules page row says Wenlan is not updating
   it because the file now points to another file elsewhere on the computer,
   and offers no review, since there is nothing to review; `wenlan rules
-  status` says the same. The tools line counts tools ("3 tools need
-  attention", one row each below it), so it never reads as a second count of
-  the changes waiting for the person. Put it back restores the file with its
+  status` says the same. On the Rules page the removed file's card is a row
+  of the one list, counted once in its pill (UX-SKILL-25), never as a second
+  count of tools beside the changes waiting for the person. Put it back restores the file with its
   earlier permissions. A file kept removed counts no rules for that tool. In
   the terminal the answers are `put-back` and `keep-removed`, the same words
   as the buttons. Tests
@@ -2796,8 +2828,11 @@ and wait for evidence that people need them.
   UX-SKILL-39. If the tool changed after the plan was shown, Apply is refused
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
-  only for a client that says it showed them; the app does not show them yet,
-  so it gets and applies such a plan without them. A step is listed only
+  only for a client that says it showed them. The app shows them, one line
+  each in the person's language ("Puts back the Codex rules file", the
+  daemon's own line with paths hidden for a step it does not know), and its
+  Apply takes them (UX-SKILL-25); it offers no "Apply without these", so a
+  plan that needs its steps shows only Apply and No. A step is listed only
   when its write is part of the plan; a file that cannot be put back is
   skipped and listed as before. When no tool would get the change without the
   steps, "Apply without these" is not offered, and a client that does not

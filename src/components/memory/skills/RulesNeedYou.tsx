@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import {
+  acceptSpaceRules, declineSpaceRules, listSpaceRulesSuggestions, skillsFromLibraryEnabled,
+  type PersonalRulePlan, type RulesReviewItem, type RulesReviewList, type SpaceRulesSuggestion,
+} from "../../../lib/tauri";
+import { Button } from "../settings/primitives";
+import { HowIWorkLines } from "./HowIWorkLines";
+import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
+import {
+  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, planAnswers, planParts, reviewItemTitle, reviewItemTools,
+  usePlanAnswer, type ReviewNote,
+} from "./RulesSetupReviews";
+import { useRulesOverview } from "./RulesStoreList";
+import "./rulesSetup.css";
+
+/** A tool that needs the person but has no card to answer: its rules file is
+ *  held as it is (a link, a key, unreadable). A tool not managed yet is no row:
+ *  Bring in sits in the page's "⋯". */
+export interface NeedToolRow {
+  readonly id: string;
+  readonly name: string;
+  readonly label: string;
+  /** Why, with the one step; opened in place. */
+  readonly reason?: string;
+}
+
+/** One thing the person must answer, as one row of the Rules page's list. */
+export type NeedRow =
+  | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[] }
+  | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" } }
+  | { readonly key: string; readonly kind: "item"; readonly item: RulesReviewItem; readonly tools: string[] }
+  | { readonly key: string; readonly kind: "spaces"; readonly spaces: readonly SpaceRulesSuggestion[] }
+  | { readonly key: string; readonly kind: "tool"; readonly tool: NeedToolRow };
+
+const NO_SPACES: SpaceRulesSuggestion[] = [];
+
+/** The Spaces whose rules the AI drew from pages and nobody answered yet;
+ *  they count only after Accept (UX-SKILL-1). */
+export function useSpaceRulesWaiting(enabled: boolean): readonly SpaceRulesSuggestion[] {
+  const example = useExampleWikiActive();
+  const on = useQuery({ queryKey: HOW_I_WORK_QUERY_KEYS.enabled, queryFn: skillsFromLibraryEnabled, enabled: enabled && !example, staleTime: 30_000, retry: false });
+  const waiting = useQuery({ queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions, queryFn: listSpaceRulesSuggestions, enabled: enabled && !example && on.data === true, retry: false });
+  return enabled && !example && on.data === true ? waiting.data ?? NO_SPACES : NO_SPACES;
+}
+
+/** The Rules page without a rules setup still lists the Spaces waiting for an answer. */
+export function SpaceRulesWaiting({ onOpenPage }: { readonly onOpenPage: (pageId: string) => void }) {
+  const spaces = useSpaceRulesWaiting(true);
+  return <RulesNeedYou rows={needRows(undefined, spaces, [])} review={undefined} focusTool={null}
+    onFocused={() => undefined} onOpenPage={onOpenPage} />;
+}
+
+/** A move of page rules into the shared rules that can't fully work yet: a tool
+ *  it needs is held or has something to review first. It stays out of the list. */
+export function moveCanWork(plan: PersonalRulePlan): boolean {
+  return !plan.blocked_tools.length && !plan.skipped_tools?.length;
+}
+
+/** The rows of the one list, in order: plans an AI tool proposed (each with
+ *  the tool cards its "Also does" steps answer folded in), every other waiting
+ *  item, the Spaces with rules from pages as one row, the move of page rules
+ *  when it can work, then tools with nothing to answer but a step to take. */
+export function needRows(
+  review: RulesReviewList | undefined,
+  spaces: readonly SpaceRulesSuggestion[],
+  tools: readonly NeedToolRow[],
+): NeedRow[] {
+  const items = review?.items ?? [];
+  const plans = items.filter((item): item is RulesReviewItem & { kind: "personal_plan" } => item.kind === "personal_plan" && !item.plan.page_merge);
+  const folded = new Map<string, string>();
+  for (const { plan } of plans) {
+    const also = planAlsoTools(plan);
+    if (!also.size) continue;
+    for (const item of items) {
+      if (item.kind !== "tool_edit" || item.card.reason_code !== "rule_file_removed" || folded.has(item.id) || !review) continue;
+      const itemTools = reviewItemTools(item, review);
+      if (itemTools.length && itemTools.every((tool) => also.has(tool))) folded.set(item.id, plan.id);
+    }
+  }
+  const rows: NeedRow[] = plans.map(({ id, plan }) => ({
+    key: `plan:${id}`, kind: "plan", plan,
+    tools: [...planAlsoTools(plan), ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])],
+  }));
+  for (const item of items) {
+    if (item.kind === "personal_plan" || folded.has(item.id) || !review) continue;
+    rows.push({ key: `item:${item.id}`, kind: "item", item, tools: reviewItemTools(item, review) });
+  }
+  if (spaces.length) rows.push({ key: "spaces", kind: "spaces", spaces });
+  for (const item of items) {
+    if (item.kind === "personal_plan" && item.plan.page_merge && moveCanWork(item.plan)) rows.push({ key: `move:${item.id}`, kind: "move", item });
+  }
+  // A held file is its own step even while another file of that tool has a card.
+  for (const tool of tools) rows.push({ key: `tool:${tool.id}`, kind: "tool", tool });
+  return rows;
+}
+
+/** The one list of what waits for the person on the Rules page (UX-SKILL-19,
+ *  UX-SKILL-25). One row per thing to answer; one row opens at a time, in place. */
+export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage }: {
+  readonly rows: readonly NeedRow[];
+  readonly review: RulesReviewList | undefined;
+  /** A tool chip's Review: open the row that answers that tool. */
+  readonly focusTool: string | null;
+  readonly onFocused: () => void;
+  readonly onOpenPage: (pageId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState<string | null>(null);
+  const [note, setNote] = useState<ReviewNote | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (!focusTool) return;
+    const row = rows.find((candidate) => (candidate.kind === "tool" ? [candidate.tool.id] : "tools" in candidate ? candidate.tools : []).includes(focusTool));
+    if (!row) return;
+    if (row.kind !== "plan") setOpen(row.key);
+    const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.key)}"]`);
+    element?.scrollIntoView?.({ block: "nearest" });
+    element?.focus({ preventScroll: true });
+    onFocused();
+  }, [focusTool, onFocused, rows]);
+  const toggle = (key: string) => { setNote(null); setOpen((current) => current === key ? null : key); };
+  const onNote = (next: ReviewNote) => setNote(next);
+  if (!rows.length) return note ? <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p> : null;
+  return (
+    <section className="rules-need" aria-label={t("rulesSetup.reviewAction")}>
+      <ul className="rules-need-list" ref={listRef}>
+        {rows.map((row) => {
+          const isOpen = open === row.key;
+          const onToggle = () => toggle(row.key);
+          if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} open={isOpen} onToggle={onToggle} />;
+          if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onOpenPage={onOpenPage} onNote={onNote} />;
+          if (row.kind === "tool") return <ToolRow key={row.key} rowKey={row.key} tool={row.tool} />;
+          return <ItemRow key={row.key} rowKey={row.key} item={row.item} review={review} open={isOpen} onToggle={onToggle} onNote={onNote} />;
+        })}
+      </ul>
+      {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
+    </section>
+  );
+}
+
+function Row({ rowKey, titleId, title, actions, open, children, extra }: {
+  readonly rowKey: string;
+  readonly titleId: string;
+  readonly title: string;
+  readonly actions?: ReactNode;
+  readonly open: boolean;
+  /** Shown when the row is open, right under it. */
+  readonly children?: ReactNode;
+  /** Always shown under the title. */
+  readonly extra?: ReactNode;
+}) {
+  return (
+    <li className="rules-need-row" data-row={rowKey} data-open={open || undefined} tabIndex={-1}>
+      <div className="rules-need-head">
+        <span className="rules-need-title" id={titleId} title={title}>{title}</span>
+        <span className="rules-need-actions">{actions}</span>
+      </div>
+      {extra}
+      {open && <div className="rules-need-body">{children}</div>}
+    </li>
+  );
+}
+
+function ReviewToggle({ open, onToggle, label }: { readonly open: boolean; readonly onToggle: () => void; readonly label?: string }) {
+  const { t } = useTranslation();
+  return <Button type="button" size="sm" variant={open ? "secondary" : "primary"} aria-expanded={open} aria-label={label}
+    onClick={onToggle}>{t(open ? "rulesSetup.banner.hide" : "rulesSetup.banner.review")}</Button>;
+}
+
+/** A plan an AI tool proposed: its parts and "Also does" steps under it, See
+ *  changes for the exact text, and Apply, which takes the steps too. */
+function PlanRow({ rowKey, plan, open, onToggle }: { readonly rowKey: string; readonly plan: PersonalRulePlan; readonly open: boolean; readonly onToggle: () => void }) {
+  const { t, i18n } = useTranslation();
+  const titleId = useId();
+  const { busy, failed, answer } = usePlanAnswer(plan);
+  const labels = planAnswers(t, plan, true);
+  const parts = planParts(t, i18n.resolvedLanguage, plan);
+  const title = reviewItemTitle(t, { id: plan.id, kind: "personal_plan", plan, answers: [] }, { items: [], review_tools: {} });
+  return (
+    <Row rowKey={rowKey} titleId={titleId} title={title} open={open}
+      actions={<>
+        <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>
+        <Button type="button" size="sm" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>{labels.apply}</Button>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void answer(false)}>{labels.no}</Button>
+      </>}
+      extra={<>
+        {parts.length > 0 && <ul className="rules-need-parts">
+          {parts.map((part) => <li key={part}>{part}</li>)}
+        </ul>}
+        <AlsoDoesLines plan={plan} className="rules-need-parts rules-need-also" />
+        {!!plan.blocked_tools.length && <p className="rules-need-sub">{t("rulesSetup.reviewRemaining")}</p>}
+        {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
+      </>}>
+      <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+        <PersonalRuleDetails plan={plan} alsoDoes={false} />
+      </article>
+    </Row>
+  );
+}
+
+/** Any other waiting item: its card opens in place under the row. */
+function ItemRow({ rowKey, item, review, open, onToggle, onNote }: {
+  readonly rowKey: string; readonly item: RulesReviewItem; readonly review: RulesReviewList | undefined;
+  readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
+}) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const edited = item.kind === "tool_edit" && item.card.reason_code === "read_when_needed_edit";
+  const overview = useRulesOverview(edited);
+  if (!review) return null;
+  const title = reviewItemTitle(t, item, review, overview.data);
+  return (
+    <Row rowKey={rowKey} titleId={titleId} title={title} open={open} actions={<ReviewToggle open={open} onToggle={onToggle} />}>
+      <RulesSetupReviews review={{ ...review, items: [item] }} embedded={{ labelledBy: titleId, onNote }} />
+    </Row>
+  );
+}
+
+/** A tool held as it is: the reason and its one step. */
+function ToolRow({ rowKey, tool }: { readonly rowKey: string; readonly tool: NeedToolRow }) {
+  const titleId = useId();
+  // A held file has nothing to review: the row says why and the one step (UX-SKILL-30).
+  return (
+    <Row rowKey={rowKey} titleId={titleId} title={`${tool.name} · ${tool.label}`} open={false}
+      extra={tool.reason && <p className="rules-need-sub">{tool.reason}</p>} />
+  );
+}
+
+/** Every Space with rules the AI drew from its pages, as one row. Opened, one
+ *  line per Space with Accept and No, its rules shown on press, and Accept all
+ *  at the bottom. Each answer is for that Space only (UX-SKILL-1). */
+function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
+  readonly rowKey: string; readonly spaces: readonly SpaceRulesSuggestion[]; readonly open: boolean;
+  readonly onToggle: () => void; readonly onOpenPage: (pageId: string) => void; readonly onNote: (note: ReviewNote) => void;
+}) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const client = useQueryClient();
+  const [shown, setShown] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const answered = (spaceId: string) => client.setQueryData<SpaceRulesSuggestion[]>(
+    HOW_I_WORK_QUERY_KEYS.spaceSuggestions, (current) => current?.filter((item) => item.space_id !== spaceId) ?? []);
+  const changedPages = (names: readonly string[]) => {
+    for (const name of names) void client.invalidateQueries({ queryKey: ["space-pages", name] });
+    void client.invalidateQueries({ queryKey: ["pages"] });
+  };
+  // Accept all is the same per-Space Accept, once for each Space listed, in order.
+  async function run(list: readonly SpaceRulesSuggestion[], accept: boolean) {
+    setBusy(true);
+    setFailed(false);
+    const done: string[] = [];
+    try {
+      for (const space of list) {
+        await (accept ? acceptSpaceRules(space.space_id, true) : declineSpaceRules(space.space_id, true));
+        answered(space.space_id);
+        done.push(space.space_name);
+      }
+      if (accept && list.length > 1) onNote({ failed: false, message: t("rulesSetup.need.spacesAccepted", { count: list.length }) });
+    } catch {
+      setFailed(true);
+    } finally {
+      if (accept && done.length) changedPages(done);
+      setBusy(false);
+    }
+  }
+  return (
+    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spaces", { count: spaces.length })} open={open}
+      actions={<ReviewToggle open={open} onToggle={onToggle} />}>
+      <ul className="rules-need-spaces" aria-labelledby={titleId}>
+        {spaces.map((space) => {
+          const lines = shown === space.space_id;
+          return <li key={space.space_id}>
+            <div className="rules-need-head">
+              <button type="button" className="rules-need-space" aria-expanded={lines} title={space.space_name}
+                aria-label={`${space.space_name} · ${t("rulesSetup.ruleCount", { count: space.lines.length })}`}
+                onClick={() => setShown(lines ? null : space.space_id)}>
+                <span className="rules-need-space-name">{space.space_name}</span>
+                <span className="rules-need-space-count">{t("rulesSetup.ruleCount", { count: space.lines.length })}</span>
+              </button>
+              <span className="rules-need-actions">
+                <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
+                  onClick={() => void run([space], true)}>{t("rulesSetup.need.accept")}</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={t("rulesSetup.need.declineSpace", { space: space.space_name })}
+                  onClick={() => void run([space], false)}>{t("rulesSetup.no")}</Button>
+              </span>
+            </div>
+            {lines && <div className="rules-need-space-lines"><HowIWorkLines lines={space.lines} onOpenPage={onOpenPage} showEdited={false} /></div>}
+          </li>;
+        })}
+      </ul>
+      {/* After the person has seen them; one Space has its own Accept. */}
+      {spaces.length > 1 && <div className="rules-setup-actions">
+        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void run(spaces, true)}>{t("rulesSetup.need.acceptAll")}</Button>
+      </div>}
+      {failed && <p className="rules-setup-note" role="alert">{t("howIWork.ask.failed")}</p>}
+    </Row>
+  );
+}

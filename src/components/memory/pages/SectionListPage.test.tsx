@@ -97,7 +97,9 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    const line = await screen.findByRole("button", { name: "Used by 2 tools · up to date" });
+    // Rules says only who uses the rules; Muse Code, not managed yet, is no row there (Bring in is in "⋯").
+    const line = await screen.findByRole("button", { name: section === "rules" ? "Used by 2 tools" : "Used by 2 tools · up to date" });
+    if (section === "rules") expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(line).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/Last check/)).toBeNull();
     await userEvent.click(line);
@@ -137,6 +139,14 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
+    if (section === "rules") {
+      // Rules lists only what there is to answer: a tool with no card is no row and no pill.
+      expect(await screen.findByRole("button", { name: "Used by 2 tools" })).toBeInTheDocument();
+      expect(screen.queryByText("Needs review · Nothing to answer yet")).toBeNull();
+      expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+      expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
+      return;
+    }
     expect(await screen.findByText("Needs review · Nothing to answer yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Used by 2 tools · 1 tool needs attention" })).toBeInTheDocument();
     const row = screen.getByText("Needs review · Nothing to answer yet").closest("li")!;
@@ -219,11 +229,13 @@ describe("personal rules setup in the section lists", () => {
     expect(chip.querySelector('[data-dot="problem"]')).toBeVisible();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     await user.click(chip);
-    expect(await screen.findByRole("article", { name: "Cursor changed a rule" })).toBeInTheDocument();
+    // The chip opens that tool's row in the one list, in place; no banner counts it again.
+    const list = screen.getByRole("region", { name: "To review" });
+    expect(await within(list).findByRole("article", { name: "Cursor changed a rule" })).toBeInTheDocument();
     expect(screen.queryByText("1 change to review")).not.toBeInTheDocument();
-    const banner = screen.getByRole("region", { name: "To review" });
-    expect(banner).toHaveTextContent("1 change is waiting for you");
-    expect(within(banner).getByRole("button", { name: "Hide" })).toBeInTheDocument();
+    expect(screen.queryByText(/is waiting for you|are waiting for you/)).not.toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "Hide" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: / · 1 needs you$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Codex" }).querySelector('.rules-tools-dot')).toBeNull();
     cleanup();
     setup({ section: "skills" });
@@ -339,7 +351,7 @@ describe("section list page", () => {
   it("UX-FIND-4: Skills and Rules list their pages wherever the file is, with no folder cards", async () => {
     setup({ section: "rules" });
     expect(await screen.findByRole("heading", { level: 1, name: "Rules" })).toBeInTheDocument();
-    expect((await screen.findAllByRole("button", { name: /^Open / })).map((row) => row.getAttribute("aria-label"))).toEqual(["Open Git rules", "Open How I work · Wenlan"]);
+    expect((await screen.findAllByRole("button", { name: /^Open / })).map((row) => row.getAttribute("aria-label"))).toEqual(["Open Wenlan", "Open Git rules"]);
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
 
@@ -480,7 +492,7 @@ describe("section list page", () => {
     vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [{ path: "Rules", name: "Rules", parent_path: "" }], truncated: false });
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Open How I work · Wenlan" });
+    await screen.findByRole("button", { name: "Open Wenlan" });
     // The Space's page is a Docs page, so it is not listed under Rules.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Open Plan" })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "New" }));
@@ -528,33 +540,48 @@ describe("section list page", () => {
     expect(readPinnedPages()).toEqual([]);
   });
 
-  it("UX-SKILL-11, UX-SKILL-1: rules the AI drew from pages wait in their own box on the Rules list, with Accept and No", async () => {
+  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: rules the AI drew from pages wait in one closed row on the Rules list, with Accept and No per Space", async () => {
     vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
     vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([{ space_id: "s1", space_name: "Wenlan", lines: [{ id: "l1", kind: "rule", text: "Thank the customer first", source_page_id: "src", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: "Thank the customer first" }] }]);
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    const box = await screen.findByTestId("space-rules-ask");
-    expect(box).toHaveTextContent("WenlanAI drew 1 rule from your pages. Not counted yet.");
-    expect(within(box).getByRole("button", { name: "Accept" })).toBeInTheDocument();
-    expect(within(box).getByRole("button", { name: "No" })).toBeInTheDocument();
-    expect(box.textContent).not.toMatch(/follow|obey/i);
-    await user.click(within(box).getByRole("button", { name: "from “Replies”" }));
+    const list = await screen.findByRole("region", { name: "To review" });
+    const row = (await within(list).findByText("1 Space has rules from your pages")).closest("li")!;
+    // Closed by default: no Space, no Accept until it opens.
+    expect(within(row).queryByRole("button", { name: /Accept/ })).toBeNull();
+    await user.click(within(row).getByRole("button", { name: "Review" }));
+    expect(within(row).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "No to the rules for Wenlan" })).toBeInTheDocument();
+    // One Space needs no Accept all.
+    expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
+    expect(row.textContent).not.toMatch(/follow|obey/i);
+    // The rules show on press, each with the page it came from.
+    expect(within(row).queryByText("Thank the customer first")).toBeNull();
+    await user.click(within(row).getByRole("button", { name: "Wenlan · 1 rule", expanded: false }));
+    expect(within(row).getByText("Thank the customer first")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "from “Replies”" }));
     expect(handlers.onOpenPageId).toHaveBeenCalledWith("src");
   });
 
-  it("UX-SKILL-11, UX-SKILL-1: every Space with rules waiting shows its own box on the Rules list, not only the first", async () => {
+  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: every Space with rules waiting is one line in the Spaces row, and Accept all answers each Space for itself", async () => {
     vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
     const line = (id: string, text: string) => ({ id, kind: "rule" as const, text, source_page_id: "src", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: text });
     vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([
       { space_id: "s1", space_name: "Wenlan", lines: [line("l1", "Thank the customer first")] },
       { space_id: "s2", space_name: "Support", lines: [line("l2", "Answer within a day"), line("l3", "Never promise a date")] },
     ]);
+    vi.mocked(invoke).mockImplementation(async () => undefined);
     setup({ section: "rules" });
-    await waitFor(() => expect(screen.getAllByTestId("space-rules-ask")).toHaveLength(2));
-    const [first, second] = screen.getAllByTestId("space-rules-ask");
-    expect(first).toHaveTextContent("WenlanAI drew 1 rule from your pages. Not counted yet.");
-    expect(second).toHaveTextContent("SupportAI drew 2 rules from your pages. Not counted yet.");
-    expect(within(second).getByText("Never promise a date")).toBeInTheDocument();
+    const user = userEvent.setup();
+    const list = await screen.findByRole("region", { name: "To review" });
+    const row = (await within(list).findByText("2 Spaces have rules from your pages")).closest("li")!;
+    expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
+    await user.click(within(row).getByRole("button", { name: "Review" }));
+    expect(within(row).getByRole("button", { name: "Wenlan · 1 rule" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Support · 2 rules" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Accept all" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: true }));
+    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
   });
 });
 
@@ -583,9 +610,12 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules();
     setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    // Each section heading carries its total; a tool's own lines sit under "Only for one tool".
+    const store = await screen.findByRole("region", { name: "Rules every tool gets · 3" });
     const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
-    expect(groups).toEqual(["Working together2 rules", "Evidence1 rule", "Only for Claude Code1 rule"]);
+    expect(groups).toEqual(["Working together2 rules", "Evidence1 rule", "Claude Code1 rule"]);
+    expect(within(store).getByRole("group", { name: "Only for one tool · 1" })).toHaveTextContent("Claude Code");
+    expect(store.querySelectorAll("details[open]")).toHaveLength(0);
     expect(store).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor/);
     expect(within(store).queryByRole("link")).toBeNull();
@@ -604,13 +634,13 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules({ ...overview, read_when_needed: readWhenNeeded });
     setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    const store = await screen.findByRole("region", { name: /^Rules every tool gets/ });
     const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
     expect(groups).toEqual([
-      "Working together2 rules", "Evidence1 rule", "Only for Claude Code1 rule",
+      "Working together2 rules", "Evidence1 rule", "Claude Code1 rule",
       "Before opening a pull request", "Before editing Codex configOnly for Codex and Cursor",
     ]);
-    const section = within(store).getByRole("group", { name: "Read when needed" });
+    const section = within(store).getByRole("group", { name: "Read when needed · 2" });
     expect(section).toHaveTextContent("AI tools see only these titles. They read the full rule when that moment comes.");
     // The text is in the page for the reader to open; nothing is editable.
     expect(section).toHaveTextContent("Show the evidence.");
@@ -623,7 +653,9 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules({ shared: "<!-- generated -->\n", tools: [], read_when_needed: readWhenNeeded.slice(0, 1) });
     setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    // No shared rule: the list is named by the section it has.
+    const store = await screen.findByRole("region", { name: "Read when needed · 1" });
+    expect(screen.queryByText(/^Rules every tool gets/)).toBeNull();
     expect(store.querySelectorAll("details")).toHaveLength(1);
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
@@ -632,16 +664,34 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules({ ...overview, read_when_needed: readWhenNeeded.slice(0, 1) });
     setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: "Rules every tool gets" });
+    const store = await screen.findByRole("region", { name: /^Rules every tool gets/ });
     expect(store).not.toHaveTextContent(/read .*pr-proof\.md/);
   });
 
-  it("labels page rules separately when the store and pages both hold rules", async () => {
+  it("UX-SKILL-19: lists a Space's accepted rules under Only for one Space and other rules pages under their own label", async () => {
     mockRules();
-    setup({ section: "rules" });
-    expect(await screen.findByRole("region", { name: "Rules every tool gets" })).toBeInTheDocument();
+    const handlers = setup({ section: "rules" });
+    expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toBeInTheDocument();
+    // One line per Space with accepted rules, opening that Space's page.
+    const spaces = await screen.findByRole("list", { name: "Only for one Space" });
+    expect(within(spaces).getAllByRole("button").map((line) => line.textContent)).toEqual(["Wenlan"]);
+    await userEvent.click(within(spaces).getByRole("button", { name: "Open Wenlan" }));
+    expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
     expect(await screen.findByRole("heading", { name: "Rules on pages" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Git rules/ })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-19: hides a group with no rule in it and keeps the totals equal to the sidebar's count", async () => {
+    active.mockResolvedValue([]);
+    const { storeRuleCount } = await import("../skills/RulesStoreList");
+    const store = { ...overview, shared: `An opening line that is not a rule.\n\n${overview.shared}` };
+    mockRules(store);
+    setup({ section: "rules" });
+    const list = await screen.findByRole("region", { name: "Rules every tool gets · 3" });
+    expect([...list.querySelectorAll("details > summary")].map((summary) => summary.textContent)).not.toContain("General");
+    // 3 every tool gets + 1 for one tool: what the sidebar counts.
+    expect(storeRuleCount(store)).toBe(4);
+    expect(within(list).getByRole("group", { name: "Only for one tool · 1" })).toBeInTheDocument();
   });
 
   it("still says No rules yet when the store is empty", async () => {
@@ -649,14 +699,14 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules({ shared: "<!-- generated -->\n", tools: [] });
     setup({ section: "rules" });
     expect(await screen.findByText("No rules yet")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Rules every tool gets" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Rules every tool gets/ })).toBeNull();
   });
 
   it("keeps listing stored rules after a restore turns delivery off", async () => {
     active.mockResolvedValue([]);
     mockRules(overview, [], { ...synced, adopted: false, in_sync: false });
     setup({ section: "rules" });
-    expect(await screen.findByRole("region", { name: "Rules every tool gets" })).toHaveTextContent("Act on a clear request.");
+    expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toHaveTextContent("Act on a clear request.");
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
@@ -684,7 +734,7 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules();
     setup({ section: "skills" });
     await openToolsLine();
-    expect(screen.queryByRole("region", { name: "Rules every tool gets" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Rules every tool gets/ })).toBeNull();
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
   });
 

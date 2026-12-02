@@ -139,3 +139,6 @@
   .section-list-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-list-back { margin-top: -12px; }
 }
+/* New and, on Rules, the setup's "⋯" sit together at the end of the title row. */
+.section-list-header-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.section-list-more:empty { display: none; }

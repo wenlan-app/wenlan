@@ -76,24 +76,36 @@ export function RulesStoreList() {
   const overview = useRulesOverview();
   if (overview.isError) return <p className="section-list-state" role="alert">{t("rulesSetup.store.loadFailed")}</p>;
   if (!overview.isSuccess) return null;
-  const shared = ruleGroups(overview.data.shared);
+  // A group with no rule in it (an opening paragraph, an empty General) is not listed.
+  const shared = ruleGroups(overview.data.shared).filter((group) => group.rules > 0);
   const tools = overview.data.tools
     .map((tool) => ({ name: toolDisplayName(tool.tool), groups: ruleGroups(tool.text) }))
-    .filter((tool) => tool.groups.length > 0);
+    .map((tool) => ({ ...tool, rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }))
+    .filter((tool) => tool.rules > 0);
   const readWhenNeeded = overview.data.read_when_needed ?? [];
   if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
+  // Each heading carries its total, so the page adds up to the sidebar's count.
+  const sharedTotal = shared.reduce((sum, group) => sum + group.rules, 0);
+  const toolTotal = tools.reduce((sum, tool) => sum + tool.rules, 0);
   return (
-    <section className="rules-store" aria-labelledby="rules-store-title">
-      <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.title")}</h2>
-      <p className="rules-store-hint">{t("rulesSetup.store.hint")}</p>
-      {shared.map((group, index) => <RuleGroupView key={`shared-${index}`} group={group} label={group.heading ?? t("rulesSetup.store.general")} />)}
-      {tools.map((tool) => (
-        <RuleGroupView key={tool.name} label={t("rulesSetup.store.onlyFor", { tool: tool.name })}
-          group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }} />
-      ))}
+    <section className="rules-store" aria-labelledby={shared.length ? "rules-store-title" : tools.length ? "rules-store-one-tool" : "rules-store-read-when-needed"}>
+      {shared.length > 0 && <>
+        <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.everyTool", { count: sharedTotal })}</h2>
+        <p className="rules-store-hint">{t("rulesSetup.store.hint")}</p>
+        {shared.map((group, index) => <RuleGroupView key={`shared-${index}`} group={group} label={group.heading ?? t("rulesSetup.store.general")} />)}
+      </>}
+      {tools.length > 0 && (
+        <div className="rules-store-section" role="group" aria-labelledby="rules-store-one-tool">
+          <h2 className="section-list-label rules-store-subhead" id="rules-store-one-tool">{t("rulesSetup.store.oneTool", { count: toolTotal })}</h2>
+          {tools.map((tool) => (
+            <RuleGroupView key={tool.name} label={tool.name}
+              group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.rules }} />
+          ))}
+        </div>
+      )}
       {readWhenNeeded.length > 0 && (
         <div className="rules-store-section" role="group" aria-labelledby="rules-store-read-when-needed">
-          <h3 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeeded")}</h3>
+          <h2 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeededCount", { count: readWhenNeeded.length })}</h2>
           <p className="rules-store-hint">{t("rulesSetup.store.readWhenNeededHint")}</p>
           {readWhenNeeded.map((item) => (
             <RuleGroupView key={item.name} label={item.when} group={{ heading: null, body: item.body, rules: 0 }}

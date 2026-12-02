@@ -291,3 +291,49 @@
 /* A tool's Review brings its card into view and focus; a keyboard press shows where. */
 .rules-setup-review:focus { outline: none; }
 .rules-setup-review:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+
+/* The Rules page's one list of what waits for the person (UX-SKILL-25): rows
+   set apart by space and a quiet fill, never by divider lines or stripes. */
+.rules-need-pill {
+  flex: none; padding: 1px 9px; border-radius: 999px;
+  color: var(--mem-accent-amber);
+  background: color-mix(in srgb, var(--mem-accent-amber) 14%, transparent);
+  font: 600 12.5px/1.5 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need { display: grid; gap: 6px; }
+.rules-need-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rules-need-row {
+  display: grid; gap: 4px; min-width: 0; padding: 8px 12px;
+  border-radius: var(--mem-r-10); background: var(--mem-hover);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body);
+}
+.rules-need-row[data-open] { background: var(--mem-hover-strong); }
+.rules-need-row:focus { outline: none; }
+.rules-need-row:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+.rules-need-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.rules-need-title {
+  flex: 1 1 16rem; min-width: 0; overflow: hidden;
+  color: var(--mem-text); font: 500 14px/1.5 var(--mem-font-body);
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.rules-need-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.rules-need-actions button { white-space: nowrap; }
+.rules-need-parts { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.rules-need-parts > li { overflow-wrap: anywhere; }
+.rules-need-parts > li::before { content: "+ "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
+.rules-need-also > li::before { content: "↺ "; color: var(--mem-accent-amber); }
+.rules-need-sub { margin: 0; overflow-wrap: anywhere; }
+.rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
+/* A card opened in place is part of its row, not a card inside a card. */
+.rules-setup-review.is-embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.rules-need-spaces { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rules-need-spaces > li { display: grid; gap: 4px; min-width: 0; }
+.rules-need-space {
+  display: inline-flex; flex: 1 1 12rem; align-items: baseline; gap: 8px; min-width: 0;
+  padding: 2px 6px; margin-inline-start: -6px; border-radius: var(--mem-radius-sm);
+  color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-need-space:hover, .rules-need-space[aria-expanded="true"] { background: var(--mem-hover); }
+.rules-need-space-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-need-space-count { flex: none; color: var(--mem-text-secondary); font-variant-numeric: tabular-nums; }
+.rules-need-space-lines { padding-inline-start: 12px; }

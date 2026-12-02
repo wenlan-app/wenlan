@@ -7,14 +7,14 @@ import type { TFunction } from "i18next";
 import {
   applyPersonalRulePlan, applyRulesReview, applyRulesSettings, declinePageRuleMerge, dismissRulesSkillUpdate, previewRulesReview, reviewRulesSkill,
   type PullbackAction, type PullbackCard, type PullbackDecision, type PullbackPreview, type RulesSettingsPlan,
-  type PersonalRulePlan, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillReviewRequest,
+  type PersonalRulePlan, type PersonalRulesOverview, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus, type RulesSkillReviewRequest,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { refreshRulesSetup } from "./useRulesSetup";
-import { RulesSetupDiff } from "./RulesSetupDiff";
+import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
-import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
+import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
 import { useRulesOverview } from "./RulesStoreList";
 import "./rulesSetup.css";
@@ -24,14 +24,31 @@ const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
 
-export function RulesSetupReviews({ review }: { readonly review: RulesReviewList }) {
+/** What an answer did, or why it failed, for a list that shows it where the answered row was. */
+export interface ReviewNote { readonly failed: boolean; readonly message: string }
+
+/** A card opened in place inside a row of the Rules page's one list (UX-SKILL-25):
+ *  the row's own title names it, and what an answer did goes to the list. */
+export interface ReviewEmbedding {
+  readonly labelledBy: string;
+  readonly onNote: (note: ReviewNote) => void;
+}
+
+export function RulesSetupReviews({ review, embedded }: { readonly review: RulesReviewList; readonly embedded?: ReviewEmbedding }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ decision: PullbackDecision; result: PullbackPreview; label: string; done?: string } | null>(null);
-  const [feedback, setFeedback] = useState<{ failed: boolean; message: string } | null>(null);
+  const [ownFeedback, setOwnFeedback] = useState<ReviewNote | null>(null);
   // What an answer did, shown where its card was, since the card itself goes away.
-  const [answered, setAnswered] = useState<{ index: number; message: string } | null>(null);
+  const [ownAnswered, setOwnAnswered] = useState<{ index: number; message: string } | null>(null);
+  // Opened in place, the row goes away with its answer: the list keeps the note.
+  const setFeedback = (note: ReviewNote | null) => { if (embedded && note) embedded.onNote(note); else setOwnFeedback(note); };
+  const setAnswered = (note: { index: number; message: string } | null) => {
+    if (embedded && note) embedded.onNote({ failed: false, message: note.message }); else setOwnAnswered(note);
+  };
+  const feedback = embedded ? null : ownFeedback;
+  const answered = embedded ? null : ownAnswered;
 
   const [otherPreview, setOtherPreview] = useState<{
     id: string; label: string; details?: React.ReactNode; apply: () => Promise<unknown>;
@@ -143,12 +160,12 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
       {review.items.map((item, index) => <Fragment key={item.id}>
         {answered?.index === index && confirmation}
         {item.kind === "personal_plan" ? (
-          <PersonalRuleReview plan={item.plan} />
+          <PersonalRuleReview plan={item.plan} labelledBy={embedded?.labelledBy} />
         ) : item.kind === "tool_edit" ? (
-          <ReviewCard card={item.card} answers={item.answers} tools={review.review_tools} toolIds={reviewItemTools(item, review)}
+          <ReviewCard card={item.card} answers={item.answers} tools={review.review_tools} toolIds={reviewItemTools(item, review)} labelledBy={embedded?.labelledBy}
             busy={busy !== null || !!currentReview || !!currentOther} onChoice={(decision, label, done) => void prepare(decision, label, done)} />
         ) : (
-          <OtherReviewCard item={item} toolName={review.review_tools[item.id]?.name} toolIds={reviewItemTools(item, review)} busy={busy !== null || !!currentReview || !!currentOther}
+          <OtherReviewCard item={item} toolName={review.review_tools[item.id]?.name} toolIds={reviewItemTools(item, review)} labelledBy={embedded?.labelledBy} busy={busy !== null || !!currentReview || !!currentOther}
             onChoice={(action, label) => void prepareOther(item, action, label)} />
         )}
       </Fragment>)}
@@ -183,16 +200,135 @@ export function RulesSetupReviews({ review }: { readonly review: RulesReviewList
   );
 }
 
-export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }) {
-  const { t, i18n } = useTranslation();
-  const client = useQueryClient();
-  const heading = useId();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | false>(false);
-  const move = plan.page_merge;
+/** How a plan reads: its kind of change, and the one rule a single read-when-needed change is about. */
+function planShape(plan: PersonalRulePlan) {
   const onlyReadWhenNeeded = plan.changes.length > 0 && plan.changes.every(({ layer }) => layer?.kind === "read_when_needed");
   const single = onlyReadWhenNeeded && plan.changes.length === 1 ? readWhenNeededKind(plan.changes[0]) : undefined;
   const singleWhen = single ? readWhenNeededWhen(single === "remove" ? plan.changes[0].before : plan.changes[0].after) : "";
+  return { onlyReadWhenNeeded, single, singleWhen };
+}
+
+/** A plan's title, on its card and on its row in the one list. */
+export function planTitle(t: TFunction, plan: PersonalRulePlan, row = false): string {
+  const { single, singleWhen } = planShape(plan);
+  if (plan.page_merge) return t(row ? "rulesSetup.need.movePages" : "rulesSetup.movePageRules", { count: plan.page_merge.rule_count });
+  if (plan.removes_heading) return t("rulesSetup.removeHeadingTitle");
+  if (single && singleWhen) return t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen });
+  // On its row, a plan an AI tool made says which tool; the card says it under its title.
+  if (row && plan.proposer) return t("rulesSetup.need.proposes", { tool: toolDisplayName(plan.proposer) });
+  return t("rulesSetup.reviewPersonalRule");
+}
+
+/** The yes and no of a plan, named for what it does. */
+export function planAnswers(t: TFunction, plan: PersonalRulePlan, row = false): { apply: string; no: string } {
+  const { single } = planShape(plan);
+  const move = !!plan.page_merge;
+  return {
+    apply: t(move ? "rulesSetup.moveRules" : plan.removes_heading ? "rulesSetup.removeHeading" : single === "add" ? "rulesSetup.addRule"
+      : single === "remove" ? "rulesSetup.removeRule" : row ? "rulesSetup.need.apply" : "rulesSetup.applyPersonalRule"),
+    no: t(move ? "rulesSetup.keepPageRules" : plan.removes_heading ? "rulesSetup.keepHeading" : "rulesSetup.no"),
+  };
+}
+
+/** The tools a plan's "Also does" steps reach, by the id review items and tool chips use. */
+export function planAlsoTools(plan: PersonalRulePlan): Set<string> {
+  return new Set((plan.also_does ?? []).map((step) => targetAgentId(step.tool)));
+}
+
+/** One line per "Also does" step. A step the app knows reads in the person's
+ *  language; any other shows the daemon's own line, its paths hidden (UX-SKILL-40). */
+export function AlsoDoesLines({ plan, className = "rules-setup-files" }: { readonly plan: PersonalRulePlan; readonly className?: string }) {
+  const { t } = useTranslation();
+  if (!plan.also_does?.length) return null;
+  return <ul className={className} data-testid="also-does">{plan.also_does.map((step, index) => (
+    <li key={`${step.tool}:${index}`} data-also="">{step.kind === "put_back_removed_file"
+      ? t("rulesSetup.need.alsoPutBack", { tool: targetDisplayName(step.tool) })
+      : <RulesSetupPathText text={step.line} />}</li>
+  ))}</ul>;
+}
+
+/** Short lines that say what a plan changes, from the plan's own changes. */
+export function planParts(t: TFunction, language: string | undefined, plan: PersonalRulePlan): string[] {
+  const { single } = planShape(plan);
+  if (plan.page_merge || plan.removes_heading || single) return [];
+  const shared = plan.changes.filter(({ layer }) => !layer || layer.kind === "shared")
+    .reduce((sum, change) => sum + sectionsChanged(change), 0);
+  const tools = [...new Set(plan.changes.flatMap(({ layer }) => layer?.kind === "tool" ? [targetDisplayName(layer.tool)] : []))];
+  const readWhenNeeded = plan.changes.filter(({ layer }) => layer?.kind === "read_when_needed").length;
+  return [
+    ...(shared ? [t("rulesSetup.need.partShared", { count: shared })] : []),
+    ...(tools.length ? [t("rulesSetup.need.partTools", { tools: toolList(language, tools) })] : []),
+    ...(readWhenNeeded ? [t("rulesSetup.need.partReadWhenNeeded", { count: readWhenNeeded })] : []),
+  ];
+}
+
+/** How many `## ` sections of the rules one change touches; without the
+ *  texts before and after, how many places its diff changes. */
+function sectionsChanged(change: PersonalRulePlan["changes"][number]): number {
+  if (change.before !== undefined && change.after !== undefined) {
+    const sections = (text: string) => {
+      const found = new Map<string, string>();
+      for (const part of text.replace(/\r\n?/gu, "\n").split(/^(?=## )/mu)) {
+        const key = part.startsWith("## ") ? part.split("\n", 1)[0].trim() : "";
+        found.set(key, `${found.get(key) ?? ""}${part}`.trim());
+      }
+      return found;
+    };
+    const before = sections(change.before);
+    const after = sections(change.after);
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter((key) => before.get(key) !== after.get(key)).length;
+    if (changed) return changed;
+  }
+  return change.diff.match(/^@@/gmu)?.length ?? (change.diff.trim() ? 1 : 0);
+}
+
+/** Apply or decline one plan. The app shows a plan's "Also does" steps, so Apply takes them too. */
+export function usePlanAnswer(plan: PersonalRulePlan) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<"rulesSetup.skippedChangedAfterPreview" | "rulesSetup.changeFailed" | false>(false);
+  async function answer(apply: boolean) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (apply) await applyPersonalRulePlan(plan, true);
+      else await declinePageRuleMerge(plan.id);
+    } catch (error) {
+      // A tool reviewed after the preview changes who gets the change, so the
+      // card says that instead of the generic failure (UX-SKILL-39).
+      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview" : "rulesSetup.changeFailed");
+    } finally {
+      await refreshRulesSetup(client);
+      setBusy(false);
+    }
+  }
+  return { busy, failed, answer };
+}
+
+export function PersonalRuleReview({ plan, labelledBy }: { readonly plan: PersonalRulePlan; readonly labelledBy?: string }) {
+  const { t } = useTranslation();
+  const heading = useId();
+  const { busy, failed, answer } = usePlanAnswer(plan);
+  const labels = planAnswers(t, plan);
+  return <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? heading}>
+    {!labelledBy && <h2 id={heading}>{planTitle(t, plan)}</h2>}
+    <PersonalRuleDetails plan={plan} />
+    {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
+    <div className="rules-setup-actions">
+      <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>{labels.apply}</Button>
+      <Button type="button" disabled={busy} onClick={() => void answer(false)}>{labels.no}</Button>
+    </div>
+    {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
+  </article>;
+}
+
+/** What a plan's card shows between its title and its buttons: who proposed
+ *  it, who it reaches, the exact text, its "Also does" steps, and the tools it
+ *  leaves as they are. */
+export function PersonalRuleDetails({ plan, alsoDoes = true }: { readonly plan: PersonalRulePlan; readonly alsoDoes?: boolean }) {
+  const { t, i18n } = useTranslation();
+  const move = plan.page_merge;
+  const { onlyReadWhenNeeded, single, singleWhen } = planShape(plan);
   // How many AI tools the change reaches: the union of what each change says it affects.
   const reach = new Set(plan.changes.flatMap((change) => change.affected_tools ?? [])).size;
   // Tools that keep their own version get no shared change; the card names them
@@ -204,26 +340,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
     : !kept.length && !skipped.length ? "rulesSetup.personalRuleEffect"
     : reach > 0 ? "rulesSetup.personalRuleEffectOthers" : "rulesSetup.personalRuleEffectNone";
 
-  async function answer(apply: boolean) {
-    setBusy(true);
-    setFailed(false);
-    try {
-      if (apply) await applyPersonalRulePlan(plan);
-      else await declinePageRuleMerge(plan.id);
-    } catch (error) {
-      // A tool reviewed after the preview changes who gets the change, so the
-      // card says that instead of the generic failure (UX-SKILL-39).
-      setFailed(String(error).includes(SKIPPED_CHANGED_AFTER_PREVIEW) ? "rulesSetup.skippedChangedAfterPreview" : "rulesSetup.changeFailed");
-    } finally {
-      await refreshRulesSetup(client);
-      setBusy(false);
-    }
-  }
-
-  return <article className="rules-setup-review" aria-labelledby={heading}>
-    <h2 id={heading}>{move ? t("rulesSetup.movePageRules", { count: move.rule_count })
-      : plan.removes_heading ? t("rulesSetup.removeHeadingTitle")
-      : single && singleWhen ? t(`rulesSetup.readWhenNeededTitle.${single}`, { when: singleWhen }) : t("rulesSetup.reviewPersonalRule")}</h2>
+  return <>
     {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {plan.base_changed && <p>{t("rulesSetup.baseChanged", { agent: toolDisplayName(plan.proposer ?? "") })}</p>}
     {plan.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
@@ -232,6 +349,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
     {/* The heading card says first that every rule stays, then shows only the heading going. */}
     {plan.removes_heading && !move && <p>{t("rulesSetup.removeHeadingEffect")}</p>}
     {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} />)}
+    {alsoDoes && <AlsoDoesLines plan={plan} />}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
       <ul className="rules-setup-files">{move.excluded.map(({ page_id, line }) => (
@@ -242,15 +360,7 @@ export function PersonalRuleReview({ plan }: { readonly plan: PersonalRulePlan }
     <SkippedToolReasons skipped={plan.skipped_tools ?? []} />
     {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
     {!move && !plan.removes_heading && <p>{t(effect)}</p>}
-    {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
-    <div className="rules-setup-actions">
-      <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>
-        {t(move ? "rulesSetup.moveRules" : plan.removes_heading ? "rulesSetup.removeHeading" : single === "add" ? "rulesSetup.addRule" : single === "remove" ? "rulesSetup.removeRule" : "rulesSetup.applyPersonalRule")}
-      </Button>
-      <Button type="button" disabled={busy} onClick={() => void answer(false)}>{t(move ? "rulesSetup.keepPageRules" : plan.removes_heading ? "rulesSetup.keepHeading" : "rulesSetup.no")}</Button>
-    </div>
-    {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
-  </article>;
+  </>;
 }
 
 /** The `When:` sentence of a read-when-needed rule's canonical document. */
@@ -291,12 +401,39 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false }: { read
   </section>;
 }
 
-function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
+/** A waiting item's title, on its own card and on its row in the one list. */
+export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
+  if (item.kind === "personal_plan") return planTitle(t, item.plan, true);
+  if (item.kind === "settings") return t("rulesSetup.settingsChanges");
+  if (item.kind === "skill_update") return t("rulesSetup.updateFor", { name: item.update.name });
+  if (item.kind === "skill_proposal") return t("rulesSetup.need.skillProposal", { name: item.proposal.name });
+  const { card } = item;
+  const tools = review.review_tools;
+  const [file] = card.files;
+  const tool = rulesSetupName(tools[file]?.name) || t("rulesSetup.thisTool");
+  const names = [...new Set(card.files.map((path) => rulesSetupName(tools[path]?.name)).filter(Boolean))];
+  const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
+  // A row's line stays short; the card under it says where it was removed.
+  if (card.reason_code === "rule_file_removed") return t("rulesSetup.need.fileRemoved", { file: fileLabel || tool });
+  if (card.reason_code === "read_when_needed_edit") {
+    const rule = overview?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]);
+    return rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited");
+  }
+  if (names.length !== 1) return t("rulesSetup.reviewTitle");
+  if (card.kind === "scope") return t("rulesSetup.ruleChanged", { tool: names[0] });
+  // "Claude Code changed harness-retro": the skill, command or agent by its name.
+  const prefix = `${names[0]} · `;
+  const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
+  return itemName ? t("rulesSetup.need.toolChangedItem", { tool: names[0], item: itemName }) : t("rulesSetup.toolChanged", { tool: names[0] });
+}
+
+function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy }: {
   readonly card: PullbackCard;
   readonly answers: PullbackAction[];
   readonly tools: RulesSetupStatus["review_tools"];
   readonly toolIds: string[];
   readonly busy: boolean;
+  readonly labelledBy?: string;
   readonly onChoice: (decision: PullbackDecision, label: string, done?: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -325,10 +462,10 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice }: {
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
 
   return (
-    <article className="rules-setup-review" aria-labelledby={headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
-      <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
+    <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
+      {!labelledBy && <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
         ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
-        : t("rulesSetup.reviewTitle")}</h2>
+        : t("rulesSetup.reviewTitle")}</h2>}
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
@@ -371,11 +508,12 @@ export function SettingsChanges({ plan }: { readonly plan: RulesSettingsPlan }) 
   </>;
 }
 
-function OtherReviewCard({ item, toolName, toolIds, busy, onChoice }: {
+function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }: {
   readonly item: OtherReviewItem;
   readonly toolName?: string;
   readonly toolIds: string[];
   readonly busy: boolean;
+  readonly labelledBy?: string;
   readonly onChoice: (action: PullbackAction, label: string) => void;
 }) {
   const { t } = useTranslation();
@@ -388,10 +526,10 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice }: {
     return t("rulesSetup.dismiss");
   };
   return (
-    <article className="rules-setup-review" aria-labelledby={heading} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
-      <h2 id={heading}>{item.kind === "settings" ? t("rulesSetup.settingsChanges")
+    <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? heading} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
+      {!labelledBy && <h2 id={heading}>{item.kind === "settings" ? t("rulesSetup.settingsChanges")
         : item.kind === "skill_update" ? t("rulesSetup.updateFor", { name: item.update.name })
-        : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>
+        : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>}
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <><p>{item.update.status.revision}</p><p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
