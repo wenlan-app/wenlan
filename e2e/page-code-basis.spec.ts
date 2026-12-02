@@ -21,6 +21,7 @@ import type { Page as KnowledgePage } from "../src/lib/tauri";
  */
 
 const LOCALES: readonly AppLocale[] = ["en", "zh-Hant", "zh-Hans"];
+const FLOW_LOCALES: readonly AppLocale[] = ["en", "zh-Hant"];
 
 /** Copy comes from the shipped resources, so a rename cannot slip past this spec. */
 function copyFor(locale: AppLocale) {
@@ -117,6 +118,7 @@ for (const locale of LOCALES) {
   const span = { file: FILE, from: 10, to: 13 };
 
   test.describe(`code basis (${locale})`, () => {
+    // Layout and geometry: line wrapping differs by language, so every locale runs these.
     test("tells the person the code changed and confirms no impact", async ({ page }, testInfo) => {
       const errors = collectBrowserErrors(page);
       const controller = await install(page, locale, { codeBasis: withFile([row("page-architecture")]) });
@@ -143,58 +145,6 @@ for (const locale of LOCALES) {
       const reread = await page.evaluate(async () =>
         window.__TAURI_INTERNALS__!.invoke("get_page", { id: "page-architecture" })) as { code_basis?: { state: string }[] };
       expect(reread.code_basis?.map((entry) => entry.state)).toEqual(["ok"]);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
-
-    test("asks for another look when the code changed again, then confirms", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        codeBasis: withFile([row("page-architecture", { changesAgain: true })]),
-      });
-      await openNote(page);
-
-      await openReview(page, t);
-      const dialog = page.getByRole("dialog");
-      const confirm = dialog.getByRole("button", { name: t("codeBasis.confirmNoImpact"), exact: true });
-      await confirm.click();
-      await expect(dialog.getByText(t("codeBasis.changedAgain"), { exact: true })).toBeVisible();
-      await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toBeVisible();
-
-      await confirm.click();
-      await expect(dialog).toHaveCount(0);
-      await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toHaveCount(0);
-      expect(callsOf(controller, "confirm_page_code_basis")).toHaveLength(2);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
-
-    test("calls out code that cannot be found and lets the person stop relying on it", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        codeBasis: {
-          rows: [row("page-architecture", { path: "src/gone.rs", state: "unavailable", reason: "file_missing", lineStart: 4, lineEnd: 9 })],
-        },
-      });
-      await openNote(page);
-
-      const line = page.getByText(t("codeBasis.notice.missingOne", { file: "src/gone.rs" }), { exact: true });
-      await expect(line).toBeVisible();
-      await openReview(page, t);
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.getByText(t("codeBasis.missingFile", { file: "src/gone.rs" }), { exact: true })).toBeVisible();
-      // Nothing to confirm or show for code that is gone: only a way out.
-      await expect(dialog.getByRole("button", { name: t("codeBasis.confirmNoImpact"), exact: true })).toHaveCount(0);
-      await expect(dialog.getByTestId("code-basis-after")).toHaveCount(0);
-      expect(callsOf(controller, "get_page_code_basis_lines")).toEqual([]);
-      await page.screenshot({ path: testInfo.outputPath(`code-missing-${locale}.png`) });
-
-      await dialog.getByRole("button", { name: t("codeBasis.stopRelying"), exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(line).toHaveCount(0);
-      expect(callsOf(controller, "remove_page_code_basis")).toEqual([
-        { pageId: "page-architecture", locator: locatorOf({ path: "src/gone.rs", line_start: 4, line_end: 9 }) },
-      ]);
       expect(errors.pageErrors).toEqual([]);
       expect(errors.consoleErrors).toEqual([]);
     });
@@ -285,37 +235,6 @@ for (const locale of LOCALES) {
       expect(errors.pageErrors).toEqual([]);
     });
 
-    test("follows lines an insertion pushed past the cited span, and folds the unchanged ones", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      const cited = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
-      const now = [...cited.slice(0, 5), "inserted();", ...cited.slice(5), "after the span"];
-      await install(page, locale, {
-        codeBasis: {
-          rows: [row("page-architecture", { lineStart: 1, lineEnd: 30 })],
-          files: { [`${REPO}/${FILE}`]: `${now.join("\n")}\n` },
-          blobs: { [CITED_BLOB]: `${cited.join("\n")}\n` },
-        },
-      });
-      await openNote(page);
-      await openReview(page, t);
-      const dialog = page.getByRole("dialog");
-      const before = dialog.getByTestId("code-basis-before");
-      const after = dialog.getByTestId("code-basis-after");
-      // Only the inserted line is marked: line 30, now line 31, is not taken for removed.
-      await expect(after.locator("[data-change]")).toHaveCount(1);
-      await expect(after.locator("[data-change]")).toContainText("inserted();");
-      await expect(before.locator("[data-change]")).toHaveCount(0);
-      await expect(after).not.toContainText("after the span");
-      // The 22 equal lines after the change fold to three of context and one row.
-      const fold = before.getByRole("button", { name: t("codeBasis.dialog.unchanged", { count: 22 }) });
-      await expect(fold).toBeVisible();
-      await expect(after.locator(".code-basis__line")).toHaveCount(5 + 1 + 3);
-      await fold.click();
-      await expect(after.locator(".code-basis__line")).toHaveCount(31);
-      await expect(before.locator(".code-basis__line")).toHaveCount(30);
-      expect(errors.pageErrors).toEqual([]);
-    });
-
     test("sizes the one column to its lines when there is nothing to compare", async ({ page }) => {
       await install(page, locale, {
         codeBasis: { rows: [row("page-architecture", { citedBlob: null })], files: { [`${REPO}/${FILE}`]: NOW } },
@@ -332,102 +251,190 @@ for (const locale of LOCALES) {
       expect(boxHeight - lines).toBeLessThan(30);
     });
 
-    test("says there is nothing to compare when the lines were never committed, and the file cannot be read when that is so", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      await install(page, locale, {
-        // No file in the fixture: reading it fails, as it does for a file that is gone.
-        codeBasis: { rows: [row("page-architecture", { citedBlob: null })] },
+    // Flows: English and Traditional Chinese only. Simplified Chinese renders the same
+    // components from the same keys (src/i18n/resources.test.ts keeps the key sets in
+    // parity), so a third run repeated these assertions word for word.
+    if (FLOW_LOCALES.includes(locale)) {
+      test("asks for another look when the code changed again, then confirms", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          codeBasis: withFile([row("page-architecture", { changesAgain: true })]),
+        });
+        await openNote(page);
+
+        await openReview(page, t);
+        const dialog = page.getByRole("dialog");
+        const confirm = dialog.getByRole("button", { name: t("codeBasis.confirmNoImpact"), exact: true });
+        await confirm.click();
+        await expect(dialog.getByText(t("codeBasis.changedAgain"), { exact: true })).toBeVisible();
+        await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toBeVisible();
+
+        await confirm.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toHaveCount(0);
+        expect(callsOf(controller, "confirm_page_code_basis")).toHaveLength(2);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      await openReview(page, t);
-      const dialog = page.getByRole("dialog", { name: t("codeBasis.dialog.title", span) });
-      await expect(dialog.getByText(t("codeBasis.dialog.noBefore"), { exact: true })).toBeVisible();
-      await expect(dialog.getByText(t("codeBasis.dialog.unavailable"), { exact: true })).toBeVisible();
-      expect(errors.pageErrors).toEqual([]);
-    });
+      test("calls out code that cannot be found and lets the person stop relying on it", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          codeBasis: {
+            rows: [row("page-architecture", { path: "src/gone.rs", state: "unavailable", reason: "file_missing", lineStart: 4, lineEnd: 9 })],
+          },
+        });
+        await openNote(page);
 
-    test("says the same when git has lost the cited version", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      await install(page, locale, {
-        codeBasis: { rows: [row("page-architecture")], files: { [`${REPO}/${FILE}`]: NOW } },
+        const line = page.getByText(t("codeBasis.notice.missingOne", { file: "src/gone.rs" }), { exact: true });
+        await expect(line).toBeVisible();
+        await openReview(page, t);
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByText(t("codeBasis.missingFile", { file: "src/gone.rs" }), { exact: true })).toBeVisible();
+        // Nothing to confirm or show for code that is gone: only a way out.
+        await expect(dialog.getByRole("button", { name: t("codeBasis.confirmNoImpact"), exact: true })).toHaveCount(0);
+        await expect(dialog.getByTestId("code-basis-after")).toHaveCount(0);
+        expect(callsOf(controller, "get_page_code_basis_lines")).toEqual([]);
+        await page.screenshot({ path: testInfo.outputPath(`code-missing-${locale}.png`) });
+
+        await dialog.getByRole("button", { name: t("codeBasis.stopRelying"), exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(line).toHaveCount(0);
+        expect(callsOf(controller, "remove_page_code_basis")).toEqual([
+          { pageId: "page-architecture", locator: locatorOf({ path: "src/gone.rs", line_start: 4, line_end: 9 }) },
+        ]);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      await openReview(page, t);
-      const dialog = page.getByRole("dialog", { name: t("codeBasis.dialog.title", span) });
-      await expect(dialog.getByText(t("codeBasis.dialog.noBefore"), { exact: true })).toBeVisible();
-      await expect(dialog.getByTestId("code-basis-after")).toContainText("lex_v2(input)");
-      expect(errors.pageErrors).toEqual([]);
-    });
-
-    test("lists the code in the Info rail and copies a location", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        codeBasis: withFile([
-          row("page-architecture"),
-          row("page-architecture", { path: "src/lex.rs", lineStart: 3, lineEnd: 3, state: "ok", citedBlob: null }),
-        ]),
+      test("follows lines an insertion pushed past the cited span, and folds the unchanged ones", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        const cited = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
+        const now = [...cited.slice(0, 5), "inserted();", ...cited.slice(5), "after the span"];
+        await install(page, locale, {
+          codeBasis: {
+            rows: [row("page-architecture", { lineStart: 1, lineEnd: 30 })],
+            files: { [`${REPO}/${FILE}`]: `${now.join("\n")}\n` },
+            blobs: { [CITED_BLOB]: `${cited.join("\n")}\n` },
+          },
+        });
+        await openNote(page);
+        await openReview(page, t);
+        const dialog = page.getByRole("dialog");
+        const before = dialog.getByTestId("code-basis-before");
+        const after = dialog.getByTestId("code-basis-after");
+        // Only the inserted line is marked: line 30, now line 31, is not taken for removed.
+        await expect(after.locator("[data-change]")).toHaveCount(1);
+        await expect(after.locator("[data-change]")).toContainText("inserted();");
+        await expect(before.locator("[data-change]")).toHaveCount(0);
+        await expect(after).not.toContainText("after the span");
+        // The 22 equal lines after the change fold to three of context and one row.
+        const fold = before.getByRole("button", { name: t("codeBasis.dialog.unchanged", { count: 22 }) });
+        await expect(fold).toBeVisible();
+        await expect(after.locator(".code-basis__line")).toHaveCount(5 + 1 + 3);
+        await fold.click();
+        await expect(after.locator(".code-basis__line")).toHaveCount(31);
+        await expect(before.locator(".code-basis__line")).toHaveCount(30);
+        expect(errors.pageErrors).toEqual([]);
       });
-      await openNote(page);
 
-      await page.getByRole("button", { name: t("pageInspector.info"), exact: true }).click();
-      const group = page.getByRole("region", { name: t("codeBasis.groupLabel") });
-      await expect(group).toBeVisible();
-      await expect(group.getByRole("heading", { name: t("codeBasis.group"), exact: true })).toBeVisible();
-      await expect(group.getByRole("listitem")).toHaveCount(2);
-      await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toBeVisible();
-      // The range is set in the UI face, so its en dash does not look like a hyphen; the path stays mono.
-      const range = group.locator(".note-info-code-range").first();
-      await expect(range).toHaveText(":10\u201313");
-      expect(await range.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("Instrument Sans");
-      expect(await group.locator(".note-info-code-path").first().evaluate((el) => getComputedStyle(el).fontFamily)).toContain("JetBrains Mono");
-      await expect(group.getByText("src/lex.rs:3", { exact: true })).toBeVisible();
-      await expect(group.getByText(t("codeBasis.state.pending"), { exact: true })).toBeVisible();
-      await expect(group.getByText(t("codeBasis.state.ok"), { exact: true })).toBeVisible();
-      // Only shown and removed here: there is no way to add code from the app.
-      await expect(group.getByRole("button", { name: /add|新增|添加|加入/i })).toHaveCount(0);
-      // The count joins the other parts of what the note is built on, in the Info summary.
-      await expect(page.getByText(t("codeBasis.codeCount", { count: 2 })).first()).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`code-info-${locale}.png`) });
+      test("says there is nothing to compare when the lines were never committed, and the file cannot be read when that is so", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        await install(page, locale, {
+          // No file in the fixture: reading it fails, as it does for a file that is gone.
+          codeBasis: { rows: [row("page-architecture", { citedBlob: null })] },
+        });
+        await openNote(page);
 
-      await group.getByRole("button", { name: `${FILE}:10\u201313` }).click();
-      await expect(group.getByText(t("codeBasis.copied"), { exact: true })).toBeVisible();
-      expect(lastCopied(controller)).toContain(`${FILE}:10`);
+        await openReview(page, t);
+        const dialog = page.getByRole("dialog", { name: t("codeBasis.dialog.title", span) });
+        await expect(dialog.getByText(t("codeBasis.dialog.noBefore"), { exact: true })).toBeVisible();
+        await expect(dialog.getByText(t("codeBasis.dialog.unavailable"), { exact: true })).toBeVisible();
+        expect(errors.pageErrors).toEqual([]);
+      });
 
-      await group.getByRole("button", { name: t("codeBasis.moreActions"), exact: true }).first().click();
-      await page.getByRole("menuitem", { name: t("codeBasis.stopRelying"), exact: true }).click();
-      await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toHaveCount(0);
-      expect(callsOf(controller, "remove_page_code_basis")).toHaveLength(1);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+      test("says the same when git has lost the cited version", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        await install(page, locale, {
+          codeBasis: { rows: [row("page-architecture")], files: { [`${REPO}/${FILE}`]: NOW } },
+        });
+        await openNote(page);
 
-    test("home says nothing about code that changed: the note that relies on it does (UX-HOME-4)", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      await install(page, locale, { codeBasis: withFile([row("page-architecture")]) });
-      await page.goto("/");
+        await openReview(page, t);
+        const dialog = page.getByRole("dialog", { name: t("codeBasis.dialog.title", span) });
+        await expect(dialog.getByText(t("codeBasis.dialog.noBefore"), { exact: true })).toBeVisible();
+        await expect(dialog.getByTestId("code-basis-after")).toContainText("lex_v2(input)");
+        expect(errors.pageErrors).toEqual([]);
+      });
 
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-      await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
-      await expect(page.locator(".note-review-notice")).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath(`code-home-${locale}.png`) });
+      test("lists the code in the Info rail and copies a location", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          codeBasis: withFile([
+            row("page-architecture"),
+            row("page-architecture", { path: "src/lex.rs", lineStart: 3, lineEnd: 3, state: "ok", citedBlob: null }),
+          ]),
+        });
+        await openNote(page);
 
-      await openWikiNote(page, NOTE);
-      await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toBeVisible();
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        await page.getByRole("button", { name: t("pageInspector.info"), exact: true }).click();
+        const group = page.getByRole("region", { name: t("codeBasis.groupLabel") });
+        await expect(group).toBeVisible();
+        await expect(group.getByRole("heading", { name: t("codeBasis.group"), exact: true })).toBeVisible();
+        await expect(group.getByRole("listitem")).toHaveCount(2);
+        await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toBeVisible();
+        // The range is set in the UI face, so its en dash does not look like a hyphen; the path stays mono.
+        const range = group.locator(".note-info-code-range").first();
+        await expect(range).toHaveText(":10\u201313");
+        expect(await range.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("Instrument Sans");
+        expect(await group.locator(".note-info-code-path").first().evaluate((el) => getComputedStyle(el).fontFamily)).toContain("JetBrains Mono");
+        await expect(group.getByText("src/lex.rs:3", { exact: true })).toBeVisible();
+        await expect(group.getByText(t("codeBasis.state.pending"), { exact: true })).toBeVisible();
+        await expect(group.getByText(t("codeBasis.state.ok"), { exact: true })).toBeVisible();
+        // Only shown and removed here: there is no way to add code from the app.
+        await expect(group.getByRole("button", { name: /add|新增|添加|加入/i })).toHaveCount(0);
+        // The count joins the other parts of what the note is built on, in the Info summary.
+        await expect(page.getByText(t("codeBasis.codeCount", { count: 2 })).first()).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`code-info-${locale}.png`) });
 
-    test("home says nothing about code when none changed", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      await install(page, locale, { codeBasis: withFile([row("page-architecture", { state: "ok" })]) });
-      await page.goto("/");
+        await group.getByRole("button", { name: `${FILE}:10\u201313` }).click();
+        await expect(group.getByText(t("codeBasis.copied"), { exact: true })).toBeVisible();
+        expect(lastCopied(controller)).toContain(`${FILE}:10`);
 
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-      await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        await group.getByRole("button", { name: t("codeBasis.moreActions"), exact: true }).first().click();
+        await page.getByRole("menuitem", { name: t("codeBasis.stopRelying"), exact: true }).click();
+        await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toHaveCount(0);
+        expect(callsOf(controller, "remove_page_code_basis")).toHaveLength(1);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
+      });
+
+      test("home says nothing about code that changed: the note that relies on it does (UX-HOME-4)", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        await install(page, locale, { codeBasis: withFile([row("page-architecture")]) });
+        await page.goto("/");
+
+        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
+        await expect(page.locator(".note-review-notice")).toHaveCount(0);
+        await page.screenshot({ path: testInfo.outputPath(`code-home-${locale}.png`) });
+
+        await openWikiNote(page, NOTE);
+        await expect(page.getByText(t("codeBasis.notice.changedOne", { file: FILE }), { exact: true })).toBeVisible();
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
+      });
+
+      test("home says nothing about code when none changed", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        await install(page, locale, { codeBasis: withFile([row("page-architecture", { state: "ok" })]) });
+        await page.goto("/");
+
+        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await expect(page.getByRole("list", { name: t("codeBasis.review.group") })).toHaveCount(0);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
+      });
+    }
   });
 }
