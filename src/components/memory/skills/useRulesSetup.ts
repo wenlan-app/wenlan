@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesSetupStatus } from "../../../lib/tauri";
+import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
@@ -11,20 +11,105 @@ const SKILL_UPDATES = ["rules-setup-skill-updates"] as const;
 export const RULES_DELIVERY_QUERY_KEY = ["rules-delivery"] as const;
 export const RULES_OVERVIEW_QUERY_KEY = ["rules-setup", "personal-overview"] as const;
 
-export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
+/** The daemon refused a rules read or step because another rules step held
+ *  the rules (409, "Wenlan is busy…"). Nothing was read or changed. */
+export function isRulesBusy(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /Wenlan is busy/iu.test(text) || (/\b409\b/u.test(text) && /busy/iu.test(text));
+}
+
+/** The daemon refused a skill answer because what it showed changed since
+ *  (a token from an older preview, or a newer saved skill). */
+export function isSkillReviewStale(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /changed or hasn't been previewed|Review (?:it|this proposal|this skill) again/iu.test(text);
+}
+
+/** The query key of a skill proposal's delivery preview, by proposal and scope. */
+export const SKILL_PREVIEW_KEY = ["rules-skill-preview"] as const;
+
+/** How many times a busy read is tried again: 2 s, 4 s, 8 s, 16 s, then 30 s
+ *  each, about two minutes in all. Then the page says Wenlan is still busy and
+ *  offers Try again. */
+const BUSY_TRIES = 7;
+
+/** A busy read is tried again, waiting longer each time, for about two
+ *  minutes; any other failure is not. The last answer stays on screen meanwhile. */
+export const BUSY_RETRY = {
+  retry: (count: number, error: unknown) => isRulesBusy(error) && count < BUSY_TRIES,
+  retryDelay: (attempt: number) => Math.min(2000 * 2 ** attempt, 30_000),
+} as const;
+
+/** Where a rules read stands for the page:
+ *  - `ok`: it has an answer, or a busy refresh keeps the last one;
+ *  - `busy`: no answer yet, and it is trying again;
+ *  - `stillBusy`: still busy after about two minutes; Try again asks once more;
+ *  - `failed`: it failed for another reason. Its last answer, if any, is out
+ *    of date and must not be acted on. */
+export type ReadHealth = "ok" | "busy" | "stillBusy" | "failed";
+
+interface ReadQuery {
+  readonly data: unknown;
+  readonly error: unknown;
+  readonly failureReason: unknown;
+  readonly isError: boolean;
+  readonly isFetching: boolean;
+}
+
+export function readHealth(query: ReadQuery): ReadHealth {
+  if (query.isError && !query.isFetching) return isRulesBusy(query.error) ? (query.data === undefined ? "stillBusy" : "ok") : "failed";
+  if (query.data === undefined && (query.isFetching || query.isError) && isRulesBusy(query.failureReason ?? query.error)) return "busy";
+  return "ok";
+}
+
+/** Whether a read has no answer yet because the daemon keeps answering busy. */
+export function waitsOnBusy(query: ReadQuery): boolean {
+  return readHealth(query) === "busy";
+}
+
+function useStatusQuery(enabled: boolean) {
   const example = useExampleWikiActive();
   const { team } = useScope();
+  const on = enabled && !__WENLAN_REVIEW__ && !example && !team;
   const status = useQuery({
     queryKey: STATUS,
     queryFn: () => getRulesSetupStatus(),
-    enabled: enabled && !__WENLAN_REVIEW__ && !example && !team,
+    enabled: on,
     staleTime: 15_000,
     refetchInterval: ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
     refetchOnWindowFocus: "always",
-    retry: false,
+    ...BUSY_RETRY,
   });
-  if (!enabled || __WENLAN_REVIEW__ || example || team || !status.isSuccess) return undefined;
-  return status.data?.enabled ? status.data : undefined;
+  return { on, status };
+}
+
+export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
+  const { on, status } = useStatusQuery(enabled);
+  // A busy refresh keeps the last answer: it never reads as no setup. A refresh
+  // that failed for another reason keeps it too, but says so
+  // (useRulesSetupRead), and the page does not act on it.
+  if (!on || status.data === undefined) return undefined;
+  return status.data.enabled ? status.data : undefined;
+}
+
+/** Where the setup status read stands ({@link ReadHealth}), whether any answer
+ *  is on screen, and Try again. */
+export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
+  const { on, status } = useStatusQuery(enabled);
+  return {
+    health: on ? readHealth(status) : "ok", hasData: status.data !== undefined,
+    // The first read is still on its way: nothing is known yet, so nothing reads as empty.
+    loading: on && status.data === undefined && !status.isError,
+    retry: () => void status.refetch(),
+  };
+}
+
+/** Takes answered items off the review list at once, so a row leaves as soon
+ *  as its answer went through; the refetch that follows confirms it. A refetch
+ *  already on its way with the old list is cancelled first. */
+export async function dropAnswered(client: QueryClient, answered: (item: RulesReviewItem, list: RulesReviewList) => boolean) {
+  await client.cancelQueries({ queryKey: REVIEW });
+  client.setQueryData<RulesReviewList>(REVIEW, (list) => list && { ...list, items: list.items.filter((item) => !answered(item, list)) });
 }
 
 export function useRulesSetupReview(enabled: boolean) {
@@ -34,7 +119,7 @@ export function useRulesSetupReview(enabled: boolean) {
     enabled,
     staleTime: 15_000,
     refetchInterval: enabled ? 15_000 : false,
-    retry: false,
+    ...BUSY_RETRY,
   });
 }
 
@@ -59,6 +144,8 @@ export async function refreshRulesSetup(client: QueryClient, refreshSkills = fal
     // Adopting, restoring or reviewing a saved skill changes what Wenlan holds.
     client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
     client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
+    // Another answer can change what a waiting skill's answers would write.
+    client.invalidateQueries({ queryKey: SKILL_PREVIEW_KEY }),
     ...(refreshSkills ? [client.invalidateQueries({ queryKey: SKILL_UPDATES })] : []),
   ]);
 }

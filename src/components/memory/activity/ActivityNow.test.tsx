@@ -93,7 +93,7 @@ describe("ActivityNow", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("reports the actual failed count with the unit counted by that step", async () => {
+  it("leaves given-up items to the calm row sentence, with no separate failure line", async () => {
     renderNow(activity({
       state: "blocked",
       assets: [{
@@ -106,9 +106,9 @@ describe("ActivityNow", () => {
       }],
     }));
 
-    expect(await screen.findByTestId("activity-now-failed")).toHaveTextContent(
-      "2 pages could not be updated.",
-    );
+    expect(await screen.findByTestId("activity-now")).toBeInTheDocument();
+    expect(screen.queryByTestId("activity-now-failed")).toBeNull();
+    expect(screen.queryByText(/could not be/i)).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
   });
 
@@ -182,7 +182,7 @@ describe("ActivityNow", () => {
     }));
 
     expect(await screen.findByTestId("activity-now-running")).toBeInTheDocument();
-    expect(screen.getByTestId("activity-now-failed")).toHaveTextContent("1 memory could not be linked.");
+    expect(screen.queryByTestId("activity-now-failed")).toBeNull();
     expect(screen.getByRole("heading", { name: "Memories" })).toBeInTheDocument();
     expect(screen.getByText("Summarize")).toBeInTheDocument();
     expect(screen.getByText("Link")).toBeInTheDocument();

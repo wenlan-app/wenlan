@@ -232,7 +232,8 @@ test("an import hands background work to Activity after returning to the workspa
   await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
 
   // The sidebar's Activity status now reflects the background work handed off
-  // by this import. Its summary preserves the actual memory count and units.
+  // by this import. Its summary shows Pages only (no Memories row: the app has
+  // no Memories view anywhere else).
   await expect(statusLine).toHaveAttribute("data-state", "organizing", { timeout: 15_000 });
   await expect(statusLine).toHaveAccessibleName("Activity, Steeping");
   await expect(page.getByTestId("activity-status-icon")).toHaveAttribute(
@@ -242,9 +243,8 @@ test("an import hands background work to Activity after returning to the workspa
   await statusLine.click();
   const popover = page.getByRole("dialog", { name: "Background activity" });
   await expect(popover).toBeVisible();
-  await expect(popover.getByTestId("activity-asset-memories")).toContainText(
-    "1 of 3 summarized and linked",
-  );
+  await expect(popover.getByTestId("activity-asset-pages")).toBeVisible();
+  await expect(popover.getByTestId("activity-asset-memories")).toHaveCount(0);
 
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);

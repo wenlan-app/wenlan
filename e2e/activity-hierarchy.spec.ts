@@ -23,7 +23,7 @@ for(const locale of ['en','zh-Hant','zh-Hans'] as const) for(const theme of ['li
  const {errors,runtime,tr}=await start(page,locale,theme,width);
  const order=['pages','memories','entities'];
  const summary=page.getByTestId('activity-summary');await expect(page.getByTestId('activity-asset-pages')).toBeVisible();
- expect(await summary.locator('[data-testid^="activity-asset-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')).filter(id=>/^activity-asset-(pages|memories|entities)$/.test(id??'')))).toEqual(order.map(k=>'activity-asset-'+k));
+ expect(await summary.locator('[data-testid^="activity-asset-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')).filter(id=>/^activity-asset-(pages|memories|entities)$/.test(id??'')))).toEqual(['activity-asset-pages']); // the summary shows Pages only
  await page.screenshot({path:info.outputPath('summary.png')});
  await page.getByTestId('activity-summary-open').click();await expect(page.getByTestId('activity-now')).toBeVisible();
  expect(await page.locator('.mem-activity-asset-heading h3').allTextContents()).toEqual(order.map(k=>tr.activityStatus.rowAsset[k as keyof typeof tr.activityStatus.rowAsset]));
