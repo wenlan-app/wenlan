@@ -2821,7 +2821,11 @@ and wait for evidence that people need them.
   from a public GitHub repository or from the skill's npm package on the npm
   registry (the archive is read after its checksum matched; the package on
   the computer is not touched and nothing is installed or run). A new
-  package version whose skill files did not change is not offered. A skill
+  package version whose skill files did not change is not offered. Wenlan
+  looks for new versions at most once an hour. The To review list never
+  waits more than three seconds for that look: it answers with what the last
+  look found, and a look that could not reach a skill's source keeps the
+  offer that skill already had. A skill
   in the person's own Git checkout, or a package Wenlan cannot read, shows
   Skip only.
   Tests named `ux_skill_41_*`.

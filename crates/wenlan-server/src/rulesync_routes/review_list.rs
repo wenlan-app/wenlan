@@ -34,29 +34,121 @@ struct CachedUpdates {
     source: String,
     at: Instant,
     rows: Vec<AdoptedSkillUpdate>,
+    /// An offer in `rows` is from an earlier look, because this one failed.
+    kept: bool,
 }
 
 static UPDATES: Mutex<Option<CachedUpdates>> = Mutex::const_new(None);
+/// One look at the network at a time; readers of `UPDATES` never wait for it.
+static CHECKING: Mutex<()> = Mutex::const_new(());
+/// A new version is not urgent, and each look costs requests that GitHub
+/// counts against the computer's hourly allowance.
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How long the review list waits for a look before answering without it.
+const LIST_WAITS: Duration = Duration::from_secs(3);
 
+/// A look that could not reach some skill's source is tried again sooner.
+const CHECK_AGAIN_AFTER_A_FAILURE: Duration = Duration::from_secs(5 * 60);
+
+async fn checked(source: &str, fresh: bool) -> Option<Vec<AdoptedSkillUpdate>> {
+    UPDATES
+        .lock()
+        .await
+        .as_ref()
+        .filter(|cached| {
+            let failed = cached
+                .rows
+                .iter()
+                .any(|row| matches!(row.status, SkillUpdateStatus::Unavailable { .. }));
+            let lasts = if failed || cached.kept {
+                CHECK_AGAIN_AFTER_A_FAILURE
+            } else {
+                CHECK_EVERY
+            };
+            cached.source == source && (!fresh || cached.at.elapsed() < lasts)
+        })
+        .map(|cached| cached.rows.clone())
+}
+
+/// A look that failed for a skill says nothing about it, so the offer the
+/// last look found for that skill stays.
+fn keeping_offers(
+    previous: Option<Vec<AdoptedSkillUpdate>>,
+    mut rows: Vec<AdoptedSkillUpdate>,
+) -> Vec<AdoptedSkillUpdate> {
+    for row in &mut rows {
+        if !matches!(row.status, SkillUpdateStatus::Unavailable { .. }) {
+            continue;
+        }
+        if let Some(kept) = previous.iter().flatten().find(|kept| {
+            kept.name == row.name
+                && kept.upstream == row.upstream
+                && matches!(kept.status, SkillUpdateStatus::Available { .. })
+        }) {
+            row.status = kept.status.clone();
+        }
+    }
+    rows
+}
+
+async fn check(
+    home: &Path,
+    skills: &[AdoptedSkill],
+    source: &str,
+) -> Result<Vec<AdoptedSkillUpdate>> {
+    let _one = CHECKING.lock().await;
+    if let Some(rows) = checked(source, true).await {
+        return Ok(rows);
+    }
+    let http = ReqwestFetch::new().map_err(anyhow::Error::msg)?;
+    let rows = skill_registry::adopted_updates(&http, &Endpoints::default(), home, skills).await;
+    let looked = rows.clone();
+    let rows = keeping_offers(checked(source, false).await, rows);
+    *UPDATES.lock().await = Some(CachedUpdates {
+        source: source.to_owned(),
+        at: Instant::now(),
+        kept: rows != looked,
+        rows: rows.clone(),
+    });
+    Ok(rows)
+}
+
+/// The update check for a step that acts on an offer: it waits for the look.
 async fn updates(home: &Path, skills: &[AdoptedSkill]) -> Result<Vec<AdoptedSkillUpdate>> {
     if skills.iter().all(|skill| skill.upstream.is_none()) {
         return Ok(Vec::new());
     }
     let source = fingerprint(&(home, skills))?;
-    let mut cache = UPDATES.lock().await;
-    if let Some(cached) = cache.as_ref().filter(|cached| {
-        cached.source == source && cached.at.elapsed() < Duration::from_secs(5 * 60)
-    }) {
-        return Ok(cached.rows.clone());
+    match checked(&source, true).await {
+        Some(rows) => Ok(rows),
+        None => check(home, skills, &source).await,
     }
-    let http = ReqwestFetch::new().map_err(anyhow::Error::msg)?;
-    let rows = skill_registry::adopted_updates(&http, &Endpoints::default(), home, skills).await;
-    *cache = Some(CachedUpdates {
-        source,
-        at: Instant::now(),
-        rows: rows.clone(),
-    });
-    Ok(rows)
+}
+
+/// The update check for the review list. A slow or hanging network must not
+/// hold the list: after `LIST_WAITS` it answers with what the last look
+/// found, and the look goes on for the next read.
+async fn updates_for_list(home: &Path, skills: &[AdoptedSkill]) -> Result<Vec<AdoptedSkillUpdate>> {
+    if skills.iter().all(|skill| skill.upstream.is_none()) {
+        return Ok(Vec::new());
+    }
+    let source = fingerprint(&(home, skills))?;
+    if let Some(rows) = checked(&source, true).await {
+        return Ok(rows);
+    }
+    let look = {
+        let (home, skills, source) = (home.to_owned(), skills.to_vec(), source.clone());
+        tokio::spawn(async move { check(&home, &skills, &source).await })
+    };
+    match within(LIST_WAITS, look).await {
+        Some(rows) => rows,
+        None => Ok(checked(&source, false).await.unwrap_or_default()),
+    }
+}
+
+/// What a started task gives within `limit`; the task goes on after it.
+async fn within<T>(limit: Duration, task: tokio::task::JoinHandle<T>) -> Option<T> {
+    tokio::time::timeout(limit, task).await.ok()?.ok()
 }
 
 pub(super) async fn existing_update_check() -> Result<Vec<AdoptedSkillUpdate>, ServerError> {
@@ -105,7 +197,7 @@ pub(super) async fn list(
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;
-    let rows = updates(&home, &skills).await.map_err(conflict)?;
+    let rows = updates_for_list(&home, &skills).await.map_err(conflict)?;
     if super::require_local_person(&headers).is_ok() {
         let (merge, heading) = offers.unzip();
         match merge {
@@ -654,5 +746,58 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn ux_skill_41_the_review_list_does_not_wait_for_a_slow_update_check() {
+        let offer = |name: &str, status| AdoptedSkillUpdate {
+            name: name.into(),
+            upstream: SkillUpstream::Npm {
+                package: name.into(),
+                version: "1.0.0".into(),
+                directory: String::new(),
+            },
+            status,
+        };
+        let available = || SkillUpdateStatus::Available {
+            revision: "2.0.0".into(),
+            content: Some("files".into()),
+        };
+        let failed = || SkillUpdateStatus::Unavailable {
+            reason: "npm registry answered 503".into(),
+        };
+        // A look that failed for one skill keeps that skill's offer; a skill
+        // found current, or never offered, is taken as the look says.
+        let previous = vec![
+            offer("kept", available()),
+            offer("now-current", available()),
+            offer("never-offered", SkillUpdateStatus::Current),
+        ];
+        let now = vec![
+            offer("kept", failed()),
+            offer("now-current", SkillUpdateStatus::Current),
+            offer("never-offered", failed()),
+        ];
+        assert_eq!(
+            keeping_offers(Some(previous), now.clone()),
+            [
+                offer("kept", available()),
+                offer("now-current", SkillUpdateStatus::Current),
+                offer("never-offered", failed()),
+            ]
+        );
+        assert_eq!(keeping_offers(None, now.clone()), now);
+
+        // The list stops waiting at its limit, and the look still finishes.
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let slow = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            done.send(()).unwrap();
+            7
+        });
+        assert_eq!(within(Duration::from_millis(10), slow).await, None);
+        finished.await.unwrap();
+        let quick = tokio::spawn(async { 7 });
+        assert_eq!(within(Duration::from_secs(5), quick).await, Some(7));
     }
 }
