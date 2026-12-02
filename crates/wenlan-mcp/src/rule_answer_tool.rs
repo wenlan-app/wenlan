@@ -22,6 +22,7 @@ use wenlan_types::personal_rules::{
     AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
     PersonalRuleVersionSummary, ShownRuleLine,
 };
+use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
 use super::WenlanMcpServer;
 use crate::client::WenlanError;
@@ -60,6 +61,13 @@ pub(crate) const CHANGE_LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can answer it in Wenlan.";
 const NOT_CHANGED: &str =
     "Wenlan could not make the change, so nothing changed. Please answer it in Wenlan.";
+/// The proposed skills the question box can show; a daemon from before it
+/// has no such route, and nothing is asked.
+const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
+const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
+pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
+const SKILL_NOT_SAVED: &str =
+    "Wenlan could not save the skill, so nothing changed. Please answer it in Wenlan.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -147,14 +155,7 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
         let Some(shown) = change.shown_lines() else {
             continue;
         };
-        lines.extend(shown.iter().map(|line| match line {
-            ShownRuleLine::Under(place) if place.is_empty() => "  at the top:".to_string(),
-            ShownRuleLine::Under(place) => format!("  under {place}:"),
-            ShownRuleLine::After(kept) => format!("  after: {kept}"),
-            ShownRuleLine::AtStart => "  at the very top:".to_string(),
-            ShownRuleLine::Removed(text) => format!("  remove: {text}"),
-            ShownRuleLine::Added(text) => format!("  add: {text}"),
-        }));
+        lines.extend(shown.iter().map(ShownRuleLine::asked));
     }
     let mut skipped: Vec<String> = Vec::new();
     for tool in &plan.skipped_tools {
@@ -174,6 +175,24 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
         )),
     }
     lines.join("\n")
+}
+
+/// "Add the skill run-tests to Claude Code and Codex?" with every line of
+/// each file it adds or changes, in place. `None` when any file cannot be
+/// shown whole: the person answers it in Wenlan.
+pub(crate) fn skill_question(skill: &AiToolWaitingSkill) -> Option<String> {
+    let tools = join_names(&skill.tools);
+    let mut lines = vec![if skill.new_skill {
+        format!("Add the skill {} to {tools}?", skill.name)
+    } else {
+        format!("Change the skill {} in {tools}?", skill.name)
+    }];
+    for file in &skill.files {
+        lines.push(String::new());
+        lines.push(file.title());
+        lines.extend(file.shown_lines()?);
+    }
+    (!skill.tools.is_empty() && !skill.files.is_empty()).then(|| lines.join("\n"))
 }
 
 fn text(message: &str) -> CallToolResult {
@@ -299,6 +318,66 @@ impl WenlanMcpServer {
                         }
                     }),
                 Err(_) => Ok(CHANGE_LEFT_WAITING),
+            },
+        )
+    }
+
+    /// Ask the person, in the host's own question box on this computer,
+    /// about a skill an AI tool just proposed, and accept it on their yes.
+    /// `None` when the box does not reach the person or the skill is not one
+    /// to ask about here: it waits in Wenlan as before. A no leaves it
+    /// waiting; it is never dismissed for the person.
+    pub(super) async fn ask_about_proposed_skill(
+        &self,
+        peer: &Peer<RoleServer>,
+        id: &str,
+    ) -> Option<Result<&'static str, &'static str>> {
+        if !self.host_prompt_reaches_the_person(peer) {
+            return None;
+        }
+        let skill = self
+            .client
+            .get_with_header::<Vec<AiToolWaitingSkill>>(
+                SKILL_WAITING_PATH,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await
+            .ok()?
+            .into_iter()
+            .find(|skill| skill.id == id)?;
+        let question = skill_question(&skill)?;
+        let Some(answer) = ask_host(peer, &question).await else {
+            return Some(Ok(NO_ANSWER));
+        };
+        let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, Some(answer))
+        else {
+            return Some(Ok(CHANGE_LEFT_WAITING));
+        };
+        tracing::debug!("Relaying the person's answer to a proposed skill");
+        let request = AiToolSkillAnswerRequest {
+            id: skill.id,
+            token: skill.token,
+            source: AiToolAnswerSource::HostPrompt,
+        };
+        Some(
+            match self
+                .client
+                .post_with_header::<_, SaveSkillResult>(
+                    SKILL_ANSWER_PATH,
+                    &request,
+                    AI_TOOL_MARKER.0,
+                    AI_TOOL_MARKER.1,
+                )
+                .await
+            {
+                Ok(SaveSkillResult::Saved { .. }) => Ok(SKILL_SAVED),
+                Ok(_) => Err(SKILL_NOT_SAVED),
+                Err(WenlanError::Api {
+                    status: 404 | 422, ..
+                }) => Err(GONE),
+                Err(WenlanError::Api { status: 409, .. }) => Err(CHANGED),
+                Err(_) => Err(SKILL_NOT_SAVED),
             },
         )
     }

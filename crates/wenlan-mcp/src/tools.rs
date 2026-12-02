@@ -8424,14 +8424,26 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let skill_name = params.name.trim().to_string();
         let mut result = self.save_skill_from(params, &extensions).await?;
+        // A proposed skill reaches no tool until the person accepts it: in
+        // Wenlan, or in this app's own question box on this computer
+        // (UX-CHAT-20).
+        let mut saved = false;
+        if let Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed { proposal }) =
+            typed_structured(&result)
+        {
+            if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
+                saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
+                let (Ok(words) | Err(words)) = answer;
+                result.content.push(ContentBlock::text(words));
+            }
+        }
         if result.is_error != Some(true) {
-            // A proposed skill reaches no tool until the person accepts it.
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Skill,
                 skill_name,
                 self.updated_from(&peer),
             );
-            item.waiting = true;
+            item.waiting = !saved;
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),

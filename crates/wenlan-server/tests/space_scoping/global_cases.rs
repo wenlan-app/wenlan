@@ -504,6 +504,18 @@ pub async fn global_routes_enforce_scope_contracts() {
         ),
         (
             Method::Get,
+            "/api/skills/registry/ai-tool/waiting",
+            "/api/skills/registry/ai-tool/waiting",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/skills/registry/ai-tool/answer",
+            "/api/skills/registry/ai-tool/answer",
+            Some(serde_json::json!({"id":"missing","token":"missing"})),
+        ),
+        (
+            Method::Get,
             "/api/rules/personal/history/missing",
             "/api/rules/personal/history/{id}",
             None,

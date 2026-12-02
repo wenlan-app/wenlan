@@ -12,8 +12,11 @@ use wenlan_types::{rulesync::RulesSyncReport, skill_registry::LocalSkill};
 #[path = "rulesync_skill_routes.rs"]
 mod saved_skills;
 #[cfg(test)]
+pub(crate) use saved_skills::ai_tool as skill_ai_tool;
+#[cfg(test)]
 pub(crate) use saved_skills::{
-    accept_only_tool_proposal, keep_for_test, review_and_settle, review_only_tool_proposal,
+    accept_only_tool_proposal, keep_for_test, propose_for_test, review_and_settle,
+    review_only_tool_proposal,
 };
 pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals,

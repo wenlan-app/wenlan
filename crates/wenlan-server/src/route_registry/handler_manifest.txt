@@ -440,6 +440,8 @@ main|post|/api/rules/setup/checkout|wenlan_server::rulesync_checkout::checkout
 main|post|/api/skills/registry/save|wenlan_server::rulesync_registry::saved_skills::save_skill
 main|get|/api/skills/registry/proposals|wenlan_server::rulesync_registry::saved_skills::proposals
 main|post|/api/skills/registry/review|wenlan_server::rulesync_registry::saved_skills::review_skill
+main|get|/api/skills/registry/ai-tool/waiting|wenlan_server::rulesync_registry::saved_skills::ai_tool::waiting
+main|post|/api/skills/registry/ai-tool/answer|wenlan_server::rulesync_registry::saved_skills::ai_tool::answer
 main|post|/api/spaces/{name}/wiki/rules/team|wenlan_server::repo_wiki_routes::handle_project_team_rules
 main|post|/api/spaces/{name}/wiki/shared-rules/proposals|wenlan_server::repo_wiki_routes::handle_shared_rule_proposals
 main|post|/api/spaces/{name}/wiki/shared-rules/propose|wenlan_server::repo_wiki_routes::handle_propose_shared_rules

@@ -807,6 +807,50 @@ and wait for evidence that people need them.
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）。
+- **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
+  the person (`save_skill`) and that AI tool has its own question box, the box
+  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
+  and then every line after "  |", front matter, headings, blank lines and
+  code blocks included. A changed file is shown by name and then every line
+  it removes and adds, in place as UX-CHAT-19 shows a rule change. The box
+  ends with "Only you can answer this." A yes saves it exactly as accepting
+  it in Wenlan would; no, a closed box or no box leaves it waiting to be
+  answered in Wenlan, and the AI tool says so. Only a yes in the question
+  box counts, never the model asking on its own: Wenlan relays it only from
+  its own connection on this computer, once, for the skill and delivery that
+  were shown. One risk stays, as for UX-CHAT-17: a program on this computer
+  running as the same person could say yes for them, as it already could
+  through the CLI. Answered in Wenlan only: a file that is not Markdown (a
+  script or any other file), a file taken out, a permission change, a
+  delivery with a blocked path or one that would remove a tool's own
+  version, one that would overwrite a file in a tool's folder the question
+  shows as new or does not show (such as one tool's own version of a skill
+  that is shared already), a skill saved again since it was proposed, a
+  skill too long to read whole (about 4,000 characters), a skill from a
+  tool's folder or a web app, front matter holding a `\` escape; in a new
+  file, a character the box may not show as itself, a
+  tab, trailing spaces, an HTML tag or comment, a link, image, table, rule
+  line or link definition outside a code block, a code block left open or
+  opened with more than one word; and in a changed file anything UX-CHAT-19
+  cannot show safely (a heading, blank line or code fence among others).
+  Tests
+  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
+  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
+  `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
+  `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
+  `ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown`,
+  `ux_chat_20_ai_tool_cannot_answer_a_script_a_long_or_unshowable_skill`,
+  `ux_chat_20_ai_tool_cannot_answer_a_permission_change`,
+  `ux_chat_20_router_refuses_everyone_but_the_local_mcp_server`,
+  `ux_chat_20_a_tool_version_over_a_shared_skill_is_answered_in_wenlan`,
+  `ux_chat_20_each_delivery_guard_leaves_it_to_wenlan`,
+  `ux_chat_20_a_new_skill_md_is_shown_whole_and_a_change_in_place` and
+  `ux_chat_20_what_a_skill_question_cannot_show_is_refused`.
+  原文：2026-12-01 design review gap 1: let the person OK each single
+  rule/skill inside Claude Code and Codex via their own question box
+  (direction relayed by the coordinator)。
 
 ## The big map
 

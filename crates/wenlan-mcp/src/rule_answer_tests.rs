@@ -704,3 +704,161 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
          Codex is not changed by this: it has something to review. Your other tools get the change."
     );
 }
+
+// ===== UX-CHAT-20: a skill an AI tool proposed, asked in the host's box =====
+
+const SKILL_ID: &str = "skill_proposal_9c";
+const SKILL_TOKEN: &str = "5b1e0c9d8a7f6e5d4c3b2a1908f7e6d5c4b3a2918f7e6d5c4b3a291807f6e5d4";
+const SKILL_WAITING: &str = "/api/skills/registry/ai-tool/waiting";
+const SKILL_ANSWER: &str = "/api/skills/registry/ai-tool/answer";
+
+fn waiting_skill() -> Value {
+    json!({
+        "id": SKILL_ID,
+        "name": "run-tests",
+        "new_skill": true,
+        "tools": ["Claude Code", "Codex"],
+        "token": SKILL_TOKEN,
+        "files": [{
+            "path": "SKILL.md",
+            "before": "",
+            "after": "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\n# Run tests\n\nBefore you push:\n\n```sh\ncargo test --workspace\n```\n",
+        }],
+    })
+}
+
+/// A daemon that keeps the saved skill waiting and lists it for the
+/// question box. `answers` is how many yeses may arrive.
+async fn daemon_with_proposed_skill(answers: u64) -> MockServer {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "proposed",
+            "proposal": {
+                "id": SKILL_ID,
+                "name": "run-tests",
+                "origin": {"kind": "agent", "agent": "claude-code"},
+                "scope": {"kind": "shared"},
+                "files": [{"path": "SKILL.md", "text": "body", "cut": false, "marked": 0}]
+            }
+        })))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(SKILL_WAITING))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([waiting_skill()])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SKILL_ANSWER))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_json(
+            json!({"id": SKILL_ID, "token": SKILL_TOKEN, "source": "host_prompt"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "saved",
+            "name": "run-tests",
+            "delivery": null,
+        })))
+        .expect(answers)
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+fn save_skill_args() -> Value {
+    json!({
+        "name": "save_skill",
+        "arguments": {
+            "name": "run-tests",
+            "description": "Run the tests.",
+            "body": "Run cargo test before you push.",
+            "scope": {"kind": "shared"}
+        }
+    })
+}
+
+/// Save with a client that offers the host's box, answering it with
+/// `action`. Returns the reply and what the box showed.
+async fn save_skill_answering(daemon: &MockServer, action: Option<&str>) -> (Value, Value) {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Value::Null;
+    let reply = client
+        .request_answering("tools/call", save_skill_args(), |request| {
+            assert_eq!(request["method"], "elicitation/create");
+            shown = request["params"].clone();
+            action.map(|action| json!({"action": action}))
+        })
+        .await;
+    (reply, shown)
+}
+
+#[tokio::test]
+async fn ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes() {
+    let daemon = daemon_with_proposed_skill(1).await;
+    let (reply, shown) = save_skill_answering(&daemon, Some("accept")).await;
+    assert_eq!(
+        shown["message"],
+        "Add the skill run-tests to Claude Code and Codex?\n\nSKILL.md (new):\n  | ---\n  | name: run-tests\n  | description: \"Run the tests.\"\n  | ---\n  | # Run tests\n  |\n  | Before you push:\n  |\n  | ```sh\n  | cargo test --workspace\n  | ```\nOnly you can answer this."
+    );
+    assert!(!is_error(&reply), "{reply}");
+    assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::SKILL_SAVED));
+    assert!(!card_waits(&reply), "a saved skill is not shown as waiting");
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_chat_20_declining_a_proposed_skill_leaves_it_waiting() {
+    for action in ["decline", "cancel"] {
+        let daemon = daemon_with_proposed_skill(0).await;
+        let (reply, _) = save_skill_answering(&daemon, Some(action)).await;
+        assert!(
+            text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_LEFT_WAITING),
+            "{action}: {}",
+            text_of(&reply)
+        );
+        assert!(card_waits(&reply));
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
+async fn ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan() {
+    let daemon = daemon_with_proposed_skill(0).await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client.request("tools/call", save_skill_args()).await;
+    assert!(!is_error(&reply), "{reply}");
+    assert!(card_waits(&reply));
+    assert!(!text_of(&reply).contains("Saved."));
+    daemon.verify().await;
+}
+
+/// A skill the question cannot show whole, or that reaches no tool, is
+/// never asked about, even when a daemon lists it.
+#[test]
+fn ux_chat_20_a_skill_the_question_cannot_show_is_not_asked() {
+    use crate::tools::rule_answer_tool::skill_question;
+    let listed = || -> wenlan_types::rulesync_skill::AiToolWaitingSkill {
+        serde_json::from_value(waiting_skill()).unwrap()
+    };
+    assert!(skill_question(&listed()).is_some());
+    let mut script = listed();
+    script.files[0].path = "run.sh".into();
+    assert_eq!(skill_question(&script), None);
+    for refused in ["```sh\ncargo test\n", "<details>\nHidden.\n</details>\n"] {
+        let mut unshowable = listed();
+        unshowable.files[0].after =
+            format!("---\nname: run-tests\ndescription: \"Run the tests.\"\n---\n{refused}");
+        assert_eq!(skill_question(&unshowable), None, "{refused}");
+    }
+    let mut nowhere = listed();
+    nowhere.tools.clear();
+    assert_eq!(skill_question(&nowhere), None);
+}

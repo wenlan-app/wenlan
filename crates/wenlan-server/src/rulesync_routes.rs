@@ -71,6 +71,8 @@ mod rule_line_layers;
 mod settings;
 mod share;
 mod share_rules;
+#[cfg(test)]
+mod skill_ai_tool_tests;
 mod storage;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
@@ -14503,7 +14505,7 @@ mod tests {
 
     // Fake homes are inside the repository. Give these fixtures the
     // same destination access as a tool home outside a Git worktree.
-    fn allow_fixture_tool_folders(f: &Fixture) {
+    pub(super) fn allow_fixture_tool_folders(f: &Fixture) {
         let _lock = f.setup.lock().unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
         let mut worktrees = DeliveryWorktrees::new(&f.setup.home).unwrap();

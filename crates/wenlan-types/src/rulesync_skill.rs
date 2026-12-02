@@ -220,3 +220,291 @@ pub enum SkillReviewAction {
     Accept,
     Dismiss,
 }
+
+/// A skill an AI tool proposed, waiting for the person, that their AI tool
+/// may ask about in its own question box on this computer: every file it
+/// adds or changes is a Markdown text file the question can show whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolWaitingSkill {
+    pub id: String,
+    pub name: String,
+    /// No saved skill has this name yet.
+    pub new_skill: bool,
+    /// The tools an accepted skill reaches, by display name.
+    pub tools: Vec<String>,
+    /// The delivery preview's token; the answer must name it.
+    pub token: String,
+    /// Each added or changed file, whole, before and after.
+    pub files: Vec<SkillTextChange>,
+}
+
+/// One Markdown file of a proposed skill, as it is and as it would be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillTextChange {
+    pub path: String,
+    /// Empty for a new file.
+    pub before: String,
+    pub after: String,
+}
+
+impl SkillTextChange {
+    /// The line naming this file in the question: "SKILL.md (new):" for a
+    /// new file, shown whole; the path for a changed one.
+    pub fn title(&self) -> String {
+        if self.before.is_empty() {
+            format!("{} (new):", self.path)
+        } else {
+            self.path.clone()
+        }
+    }
+
+    /// The question's lines for this file.
+    ///
+    /// A new file is shown whole and as it is, every line after "  | ",
+    /// blank lines and headings too ([`new_file_lines`]). A changed file
+    /// shows each line taken out or put in, in its place, as
+    /// [`crate::personal_rules::shown_text_lines`] shows a rule change;
+    /// `SKILL.md`'s front matter is shown as its `name:` and `description:`
+    /// lines, the shape Wenlan writes, and the `---` lines around them never
+    /// change.
+    ///
+    /// `None` when the file is not Markdown, is taken out, its front matter
+    /// has another shape, nothing is taken out or put in, or the file cannot
+    /// be shown whole and safely in a plain question.
+    pub fn shown_lines(&self) -> Option<Vec<String>> {
+        // The path is shown as it is, so it holds only plain path characters.
+        let plain_path = self
+            .path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        if !plain_path || !self.path.ends_with(".md") || self.after.is_empty() {
+            return None;
+        }
+        if self.before.is_empty() {
+            return new_file_lines(&self.path, &self.after);
+        }
+        let before = readable(&self.path, &self.before)?;
+        let after = readable(&self.path, &self.after)?;
+        let shown = crate::personal_rules::shown_text_lines(&before, &after)?;
+        shown
+            .iter()
+            .any(|line| line.is_change())
+            .then(|| shown.iter().map(|line| line.asked()).collect())
+    }
+}
+
+/// A new file, every line as it is after "  | " ("  |" for a blank line).
+/// A new file has no place to name, so headings and blank lines are shown
+/// as they are, and so are fenced code blocks, whose lines are shown as
+/// text. `SKILL.md` must start with the front matter Wenlan writes, whose
+/// `---` lines are shown too.
+///
+/// `None` for a character the box may not show as itself, a tab, trailing
+/// spaces, and outside a code block anything a rule question refuses other
+/// than a heading or a blank line: an HTML tag or comment, a link or
+/// footnote definition, a link, an image or a table, a link left open, a
+/// rule or underline line. A fence must open with a plain word or nothing
+/// after its marks, and close.
+fn new_file_lines(path: &str, text: &str) -> Option<Vec<String>> {
+    use crate::personal_rules::{hidden_char, hides_text, shapes_the_text};
+
+    let lines: Vec<&str> = text.lines().collect();
+    let front = if path == "SKILL.md" {
+        readable(path, text)?;
+        4
+    } else {
+        0
+    };
+    // The closing marks of the fence the line is in.
+    let mut fence: Option<&str> = None;
+    for (at, line) in lines.iter().enumerate() {
+        if line.chars().any(|c| c == '\t' || hidden_char(c)) || *line != line.trim_end() {
+            return None;
+        }
+        let marks = ["```", "~~~"]
+            .into_iter()
+            .find(|marks| line.trim_start().starts_with(marks));
+        match (fence, marks) {
+            // Inside a block, only its closing line may hold fence marks.
+            (Some(open), Some(_)) if *line == open => fence = None,
+            (Some(_), Some(_)) => return None,
+            (Some(_), None) => {}
+            (None, Some(marks)) => {
+                let info = line.strip_prefix(marks)?;
+                if !info
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+'))
+                    || info.starts_with(['`', '~'])
+                {
+                    return None;
+                }
+                fence = Some(marks);
+            }
+            (None, None) => {
+                let front_matter_mark = at < front && *line == "---" && (at == 0 || at == 3);
+                if !line.is_empty()
+                    && !front_matter_mark
+                    && (shapes_the_text(line) || hides_text(line))
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    (fence.is_none() && lines.iter().any(|line| !line.is_empty())).then(|| {
+        lines
+            .iter()
+            .map(|line| {
+                if line.is_empty() {
+                    "  |".to_string()
+                } else {
+                    format!("  | {line}")
+                }
+            })
+            .collect()
+    })
+}
+
+/// The text the person reads: for `SKILL.md`, its front matter's two lines
+/// followed by the body, without the fixed `---` lines around them.
+fn readable(path: &str, text: &str) -> Option<String> {
+    if path != "SKILL.md" || text.is_empty() {
+        return Some(text.to_owned());
+    }
+    let rest = text.strip_prefix("---\n")?;
+    let (name, rest) = rest.split_once('\n')?;
+    let (description, rest) = rest.split_once('\n')?;
+    let body = rest.strip_prefix("---\n")?;
+    // A quoted value with an escape is read back decoded, so it would not
+    // say what the question shows.
+    (name.starts_with("name: ")
+        && description.starts_with("description: ")
+        && ![name, description].iter().any(|line| line.contains('\\')))
+    .then(|| format!("{name}\n{description}\n{body}"))
+}
+
+/// The person's yes to a waiting skill, given in their AI tool's own
+/// question box and bound to the delivery they were shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiToolSkillAnswerRequest {
+    pub id: String,
+    pub token: String,
+    /// Where the yes was given. Only the host's own question box answers a
+    /// skill; left out, it counts as the card's button and is refused.
+    #[serde(default)]
+    pub source: crate::personal_rules::AiToolAnswerSource,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(path: &str, before: &str, after: &str) -> SkillTextChange {
+        SkillTextChange {
+            path: path.into(),
+            before: before.into(),
+            after: after.into(),
+        }
+    }
+
+    #[test]
+    fn ux_chat_20_a_new_skill_md_is_shown_whole_and_a_change_in_place() {
+        let new = change(
+            "SKILL.md",
+            "",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\n# Run tests\n\nBefore you push:\n\n```sh\ncargo test --workspace | tee test.log\n```\n",
+        );
+        assert_eq!(new.title(), "SKILL.md (new):");
+        assert_eq!(
+            new.shown_lines().unwrap(),
+            [
+                "  | ---",
+                "  | name: run-tests",
+                "  | description: \"Run the tests.\"",
+                "  | ---",
+                "  | # Run tests",
+                "  |",
+                "  | Before you push:",
+                "  |",
+                "  | ```sh",
+                "  | cargo test --workspace | tee test.log",
+                "  | ```",
+            ]
+        );
+        let changed = change(
+            "SKILL.md",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test.\n",
+            "---\nname: run-tests\ndescription: \"Run the tests.\"\n---\nRun cargo test --all.\n",
+        );
+        assert_eq!(changed.title(), "SKILL.md");
+        assert_eq!(
+            changed.shown_lines().unwrap(),
+            [
+                "  after: description: \"Run the tests.\"",
+                "  remove: Run cargo test.",
+                "  add: Run cargo test --all.",
+            ]
+        );
+    }
+
+    #[test]
+    fn ux_chat_20_what_a_skill_question_cannot_show_is_refused() {
+        for (path, before, after) in [
+            // Not Markdown.
+            ("run.sh", "", "cargo test\n"),
+            ("notes.txt", "", "Plain words.\n"),
+            // A path the box may not show as itself.
+            ("*notes*.md", "", "Plain words.\n"),
+            // Taken out whole.
+            ("notes.md", "Plain words.\n", ""),
+            // Front matter of another shape.
+            ("SKILL.md", "", "---\nname: x\n---\nBody.\n"),
+            ("SKILL.md", "", "Body without front matter.\n"),
+            // A front matter value with an escape, new or changed.
+            (
+                "SKILL.md",
+                "",
+                "---\nname: x\ndescription: \"Say \\\"hi\\\"\\u0021\"\n---\nBody.\n",
+            ),
+            (
+                "SKILL.md",
+                "---\nname: x\ndescription: \"Plain.\"\n---\nBody.\n",
+                "---\nname: x\ndescription: \"Tab\\there.\"\n---\nBody.\n",
+            ),
+            // A changed file still may not add a heading or a blank line.
+            ("notes.md", "One.\n", "# Title\nOne.\n"),
+            ("notes.md", "One.\n", "One.\n\nTwo.\n"),
+            // A new file with a hidden link, an HTML tag or comment, a rule
+            // line, a definition or a table.
+            ("notes.md", "", "See [here](https://example.com).\n"),
+            ("notes.md", "", "<details>\nHidden.\n</details>\n"),
+            ("notes.md", "", "Text <!-- hidden -->\n"),
+            ("notes.md", "", "One.\n\n---\n"),
+            ("notes.md", "", "[x]: https://example.com\n"),
+            ("notes.md", "", "| a | b |\n"),
+            // A fence left open, one with more than a word after its marks,
+            // an indented one, or fence marks inside a block.
+            ("notes.md", "", "```sh\ncargo test\n"),
+            ("notes.md", "", "```sh title=\"x\"\ncargo test\n```\n"),
+            ("notes.md", "", "  ```\ncargo test\n  ```\n"),
+            ("notes.md", "", "```\n~~~\n```\n"),
+            // A tab, trailing spaces or a hidden character.
+            ("notes.md", "", "\tIndented.\n"),
+            ("notes.md", "", "Break here.  \n"),
+            ("notes.md", "", "Zero\u{200b}width.\n"),
+            // Only blank lines.
+            ("notes.md", "", "\n\n"),
+            // Nothing changes.
+            ("notes.md", "Same.\n", "Same.\n"),
+        ] {
+            assert_eq!(
+                change(path, before, after).shown_lines(),
+                None,
+                "{path}: {after:?}"
+            );
+        }
+    }
+}

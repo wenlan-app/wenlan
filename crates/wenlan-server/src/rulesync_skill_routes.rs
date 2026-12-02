@@ -25,9 +25,10 @@ use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryPreview,
-    SkillPermissionChange, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
-    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, PENDING_SKILLS_COMMAND,
+    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryFile,
+    SkillDeliveryPreview, SkillPermissionChange, SkillProposal, SkillProposalChanges,
+    SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction, SkillReviewRequest,
+    PENDING_SKILLS_COMMAND,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -44,11 +45,19 @@ const SKILL_BLOBS: &str = "skills-blobs";
 const SKILL_STATE_FORMAT: u32 = 2;
 const MAX_AGENT_PROPOSALS: usize = 40;
 
+#[path = "rulesync_skill_ai_tool.rs"]
+pub(crate) mod ai_tool;
+
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
         .route("/api/skills/registry/save", post(save_skill))
         .route("/api/skills/registry/proposals", get(proposals))
         .route("/api/skills/registry/review", post(review_skill))
+        .route(
+            "/api/skills/registry/ai-tool/waiting",
+            get(ai_tool::waiting),
+        )
+        .route("/api/skills/registry/ai-tool/answer", post(ai_tool::answer))
 }
 
 fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerError> {
@@ -1687,6 +1696,30 @@ pub(crate) fn keep_for_test(
     store.state.keep(name, scope, files, SkillModes::default());
     store.save()?;
     Ok(())
+}
+
+/// Propose a skill as an AI tool's `save_skill` would, for tests.
+#[cfg(test)]
+pub(crate) fn propose_for_test(
+    setup: &Setup,
+    agent: &str,
+    request: &SaveSkillRequest,
+) -> Result<SkillProposal> {
+    let files = skills::uploaded_files(request)?;
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let proposal = store.state.propose_agent(Draft {
+        base: store.state.revision(&request.name)?,
+        name: request.name.clone(),
+        scope: request.scope,
+        source: Candidate::Agent {
+            agent: agent.into(),
+            files,
+        },
+        web: None,
+    })?;
+    store.save()?;
+    Ok(proposal)
 }
 
 pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {

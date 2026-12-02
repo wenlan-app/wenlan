@@ -108,6 +108,8 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Post,"/api/skills/registry/save","personal_skill_save",NoSelector,CallerAssertedAgentTrust,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/skills/registry/proposals","personal_skill_proposals",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/skills/registry/review","personal_skill_proposals",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Get,"/api/skills/registry/ai-tool/waiting","personal_skill_proposals",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/skills/registry/ai-tool/answer","personal_skill_proposals",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
     row!(Post,"/api/spaces/{name}/wiki/rules/team","project_team_rules",PathOnly,AuthenticatedPerson,MemorySpace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/spaces/{name}/wiki/shared-rules/proposals","shared_rule_proposals",PathOnly,AuthenticatedPerson,MemorySpace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/spaces/{name}/wiki/shared-rules/propose","shared_rule_proposals",PathOnly,AuthenticatedPerson,MemorySpace,NoGate,Rejected,Forbidden),
