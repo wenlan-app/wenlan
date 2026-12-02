@@ -71,6 +71,20 @@ describe("person key (UX-SKILL-13)", () => {
     expect(gesture[1].headers ?? {}).not.toHaveProperty(PERSON_KEY_HEADER);
   });
 
+  it("asks whether this tab is the person as the person, and reads a failure as unknown", async () => {
+    const { askPersonHere, PERSON_KEY_HEADER } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    sessionStorage.setItem("wenlan-person-key", KEY);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ person: false })));
+    vi.stubGlobal("fetch", fetch);
+    await expect(askPersonHere()).resolves.toBe(false);
+    const [[path, init]] = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(path).toBe("/api/person/here");
+    expect(init.headers).toMatchObject({ "x-wenlan-caller": "person", [PERSON_KEY_HEADER]: KEY });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("offline"); }));
+    await expect(askPersonHere()).resolves.toBeNull();
+  });
+
   it("does not cache joined team library reads", async () => {
     const { liveInvoke } = await import("./live-invoke");
     vi.stubGlobal("__WENLAN_WEB__", true);

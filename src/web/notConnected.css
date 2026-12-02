@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The owner's web build when this tab is not connected: one calm line above
+   the workspace, which then takes the rest of the window instead of the full
+   height. Colours come from the `--mem-*` variables, so both themes follow. */
+.web-not-connected-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.web-not-connected-frame > .memory-shell {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.web-not-connected {
+  flex: none;
+  margin: 0;
+  padding: 7px 16px;
+  background: var(--mem-surface);
+  border-bottom: 1px solid var(--mem-border, transparent);
+  color: var(--mem-text-secondary);
+  font: 13px/1.4 var(--mem-font-body);
+  text-align: center;
+}
+
+.web-not-connected code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--mem-hover, transparent);
+  color: var(--mem-text);
+  font-family: var(--mem-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}

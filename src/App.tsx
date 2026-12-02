@@ -35,12 +35,13 @@ import { useInputCompositionGuard } from "./lib/useInputCompositionGuard";
 import { isWebBuild } from "./web/runtime";
 import { isTeamMemberMode } from "./web/team";
 import { TeamMemberApp } from "./web/TeamMemberApp";
+import { WebFrame } from "./web/NotConnectedNote";
 
 export default function App() {
   if (isWebBuild()) {
     const app = (
       <>
-        <div className="w-screen min-h-screen bg-[var(--bg-secondary)]"><Main /></div>
+        <WebFrame><Main /></WebFrame>
         <ThemeDecor />
         <AppToaster />
       </>

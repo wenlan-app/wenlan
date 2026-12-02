@@ -474,6 +474,8 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/skills/rules/{id}/remove",
     // A one-time browser pass for `wenlan open`: no user data, never the key.
     "/api/person/browser-pass",
+    // Whether the asking tab counts as the person: a yes or no only.
+    "/api/person/here",
     "/api/steep", "/api/distill", "/api/distill/{page_id}",
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.

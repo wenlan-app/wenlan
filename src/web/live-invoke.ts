@@ -43,10 +43,11 @@ class HttpError extends Error {
 // handed out. The page `wenlan open` opened carries such a token once in a
 // meta tag, never the key itself; it is kept for this tab only, taken out of
 // the page and the address, and ends when Wenlan stops. That same answer
-// gives the browser an HttpOnly sign-in cookie, so later pages at the same
-// address count as the person too, until the key changes. A browser that
-// never went through `wenlan open` has neither, and the person's own actions
-// are refused there with the daemon's plain sentence.
+// gives the browser an HttpOnly cookie that keeps it connected, so later
+// pages at the same address count as the person too, until the key changes.
+// A tab opened some other way has neither: the person's own actions are
+// refused there, and `askPersonHere` lets the page say to open it from
+// Wenlan instead (there are no accounts here).
 export const PERSON_SESSION_META = "wenlan-person-session";
 export const PERSON_KEY_HEADER = "x-wenlan-person-key";
 const PERSON_KEY_STORE = "wenlan-person-key";
@@ -149,6 +150,20 @@ const del = (p: string) => http("DELETE", p);
 const AS_PERSON = { "x-wenlan-caller": "person" };
 const patch = (p: string, b: unknown = {}, headers?: Record<string, string>) =>
   http("PATCH", p, b, headers);
+
+/**
+ * Whether this tab counts as the person (`GET /api/person/here`), asked the
+ * way the person's own actions are, so the session token goes along. Only
+ * the owner's web build asks; any failure is "don't know" (`null`).
+ */
+export async function askPersonHere(): Promise<boolean | null> {
+  try {
+    const answer = await get("/api/person/here", AS_PERSON);
+    return typeof answer?.person === "boolean" ? answer.person : null;
+  } catch {
+    return null;
+  }
+}
 
 // M5 truth axes: the same two-header marker app/src/api.rs attaches on its
 // `*_explicit_browse` client methods. Only ever pass this to a route the

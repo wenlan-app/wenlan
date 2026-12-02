@@ -50,6 +50,13 @@ pub struct BrowserPassResponse {
     pub pass: String,
 }
 
+/// `GET /api/person/here`: whether the asking tab counts as the person, so
+/// the web page can say "open it from Wenlan" instead of failing quietly.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PersonHereResponse {
+    pub person: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
