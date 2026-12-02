@@ -1298,7 +1298,7 @@ jobs:
       # latter while rust-ci-required is false; do not leave its artifact out.
       - name: Mark FastEmbed model demand
         id: fastembed-demand
-        if: "steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true' && (steps.test-plan.outputs.rust-ci-required == 'true' || ((github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || steps.filter.outputs.release-preflight == 'true') && contains(steps.release-preflight-targets.outputs.release-preflight-targets, 'x86_64-pc-windows-msvc')))"
+        if: "steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true' && (steps.test-plan.outputs.rust-ci-required == 'true' || ((github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && steps.filter.outputs.release-preflight == 'true')) && contains(steps.release-preflight-targets.outputs.release-preflight-targets, 'x86_64-pc-windows-msvc')))"
         run: echo "required=true" >> "$GITHUB_OUTPUT"
       - name: Restore portable FastEmbed model
         id: fastembed-portable-restore
@@ -2532,7 +2532,7 @@ jobs:
   release-preflight:
     name: release-preflight (${{ matrix.target }})
     needs: [detect-changes]
-    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')"
+    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))"
     runs-on: ${{ matrix.os }}
     # 30 minutes is the performance target, not a correctness timeout. Keep
     # non-Windows PR targets at 45 minutes and non-PR backstops at 60. Hosted
@@ -3352,7 +3352,7 @@ jobs:
           expect_job linux-integration "$run_integration" '${{ needs.linux-integration.result }}'
           expect_job contract-integration "$run_contract" '${{ needs.contract-integration.result }}'
           expect_job rulesync-real-renderer '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' }}' '${{ needs.rulesync-real-renderer.result }}'
-          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true') }}' '${{ needs.release-preflight.result }}'
+          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true')) }}' '${{ needs.release-preflight.result }}'
           expect_job docs '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' }}' '${{ needs.docs.result }}'
           expect_job windows-release-contract '${{ needs.detect-changes.outputs.windows-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true' }}' '${{ needs.windows-release-contract.result }}'
           expect_job plugin '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' }}' '${{ needs.plugin.result }}'
@@ -3362,7 +3362,7 @@ jobs:
           expect_job runtime-image '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' }}' '${{ needs.runtime-image.result }}'
           expect_job app-check '${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-check.result }}'
           expect_job app-frontend '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-frontend.result }}'
-          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-e2e.result }}'
+          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) }}' '${{ needs.app-e2e.result }}'
           expect_job native-platform-contracts '${{ needs.detect-changes.outputs.native-contracts == 'true' || github.event_name == 'workflow_dispatch' }}' '${{ needs.native-platform-contracts.result }}'
 
           if [ "$failed" -ne 0 ]; then
@@ -3595,7 +3595,10 @@ jobs:
   app-e2e:
     name: app-e2e (shard ${{ matrix.shard }}/4)
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true'
+    # Browser e2e runs once, in the merge queue (and on main, manual runs and the
+    # Release PR), not on every PR push. `gh workflow run ci.yml --ref <branch>`
+    # runs it on a branch before queueing.
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
