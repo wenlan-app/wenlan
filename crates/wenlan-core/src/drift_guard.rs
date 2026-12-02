@@ -355,7 +355,8 @@ fn fastembed_ci_cache_violations(workflow: &str) -> Vec<String> {
              (steps.test-plan.outputs.rust-ci-required == 'true' || \
              ((github.event_name == 'workflow_dispatch' || \
              startsWith(github.head_ref, '{branch_prefix}') || \
-             steps.filter.outputs.release-preflight == 'true') && \
+             (github.event_name != 'pull_request' && \
+             steps.filter.outputs.release-preflight == 'true')) && \
              contains(steps.release-preflight-targets.outputs.release-preflight-targets, \
              'x86_64-pc-windows-msvc')))"
         )
@@ -2235,7 +2236,7 @@ fn filter_routes_path(patterns: &BTreeSet<String>, path: &str) -> bool {
         })
 }
 
-const RELEASE_PREFLIGHT_CONDITION: &str = "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')";
+const RELEASE_PREFLIGHT_CONDITION: &str = "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))";
 
 fn ci_routing_contract_violations(
     workflow: &str,
@@ -3772,7 +3773,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             1,
         )
         .replacen(
-            "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')\"",
+            "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))\"",
             "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')\"",
             1,
         )
@@ -5412,7 +5413,7 @@ fn release_preflight_contract_rejects_drift_and_side_effects() {
             "          echo release preflight matrix shell contract removed",
         )
         .replace(
-            "          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || false || needs.detect-changes.outputs.release-preflight == 'true') }}' '${{ needs.release-preflight.result }}'",
+            "          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || false || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true')) }}' '${{ needs.release-preflight.result }}'",
             "          echo release-preflight skipped",
         )
         .replace(
