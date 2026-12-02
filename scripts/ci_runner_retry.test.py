@@ -51,6 +51,62 @@ class StarvedTests(unittest.TestCase):
         self.assertFalse(is_starved(starved(1, "mac") | {"conclusion": "success"}, []))
 
 
+LOST = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error."
+
+
+def lost(job_id, name, *, start="T05:49:19Z", end="T06:38:19Z"):
+    # Run 46817231562: the build step never finished and no step failed.
+    dead = job(job_id, name, "failure", start=start, end=end)
+    dead["steps"] = [
+        {"name": "Set up job", "conclusion": "success"},
+        {"name": "Build workspace-lib nextest archive", "status": "in_progress", "conclusion": None},
+        {"name": "Publish workspace-lib nextest archive", "status": "pending", "conclusion": None},
+    ]
+    return dead
+
+
+class LostRunnerTests(unittest.TestCase):
+    def test_a_runner_that_died_mid_step_counts_as_starved(self):
+        self.assertTrue(is_starved(lost(1, "linux-nextest archive"), [LOST]))
+        self.assertTrue(
+            is_starved(lost(1, "linux-nextest archive"), ["The runner has received a shutdown signal."])
+        )
+
+    def test_without_the_annotation_a_failed_job_is_a_real_failure(self):
+        self.assertFalse(is_starved(lost(1, "linux-nextest archive"), []))
+        self.assertFalse(is_starved(lost(1, "linux-nextest archive"), ["Process completed with exit code 1."]))
+
+    def test_a_step_that_failed_on_its_own_blocks_it(self):
+        dead = lost(1, "linux-nextest archive")
+        dead["steps"][1] = {"name": "Build workspace-lib nextest archive", "conclusion": "failure"}
+        self.assertFalse(is_starved(dead, [LOST]))
+        dead["steps"][1] = {"name": "Build workspace-lib nextest archive", "conclusion": "timed_out"}
+        self.assertFalse(is_starved(dead, [LOST]))
+
+    def test_merge_queue_drop_from_2026_12_02_is_retried(self):
+        jobs = [
+            job(1, "merge-group-fail-fast", "success", start="T05:30:52Z", end="T06:38:24Z"),
+            lost(2, "linux-nextest archive"),
+            job(3, "linux integration tests", "success", start="T06:02:53Z", end="T06:16:58Z"),
+            job(4, "linux-nextest (${{ matrix.partition }})", "skipped", runner=None, steps=0,
+                start="T06:38:20Z", end="T06:38:19Z"),
+            job(5, "conclusion", "failure", start="T06:38:26Z", end="T06:38:28Z"),
+        ]
+        retry, reason = classify(jobs, {2: [LOST]})
+        self.assertTrue(retry, reason)
+        self.assertIn("linux-nextest archive", reason)
+
+    def test_a_lost_runner_beside_a_real_failure_is_not_retried(self):
+        jobs = [
+            lost(1, "linux-nextest archive"),
+            job(2, "lint", "failure", start="T05:35:31Z", end="T05:38:59Z"),
+            job(3, "conclusion", "failure", start="T06:38:26Z", end="T06:38:28Z"),
+        ]
+        retry, reason = classify(jobs, {1: [LOST]})
+        self.assertFalse(retry)
+        self.assertIn("lint", reason)
+
+
 class ClassifyTests(unittest.TestCase):
     def test_merge_queue_drop_from_2026_11_18_is_retried(self):
         # Run 44376916467: one macOS leg never got a runner, fail-fast then

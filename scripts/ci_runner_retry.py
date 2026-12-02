@@ -14,6 +14,9 @@ acquired by Runner of type hosted", and the run fails although no code ran.
 
 A run is retried only when every failed job is starved: no runner, no steps,
 and either the "not acquired" annotation or at least ten minutes in the queue.
+A job whose runner died mid-step counts the same: GitHub says "The hosted
+runner lost communication with the server" (or that the runner got a shutdown
+signal), and no step of the job reported a failure of its own.
 Any job that ran and failed blocks the retry. A cancelled job that never got
 a runner, or that was cancelled after the first starved job finished, is the
 cascade (`merge-group-fail-fast`, matrix fail-fast), not a failure of its own.
@@ -33,6 +36,10 @@ MAX_RETRIES = 2
 STARVED_MIN_WAIT = timedelta(minutes=10)
 QUEUE_WINDOW = timedelta(hours=6)
 NOT_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
+RUNNER_LOST = re.compile(
+    r"runner lost communication with the server|runner has received a shutdown signal",
+    re.IGNORECASE,
+)
 QUEUE_BRANCH = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/[^/]+/pr-([0-9]+)-[0-9a-f]{40}$")
 # Aggregates and watchers fail or cancel because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion", "merge-group-fail-fast"})
@@ -46,9 +53,23 @@ def _time(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def lost_its_runner(job: dict, annotations: list[str]) -> bool:
+    """The machine died under the job: GitHub says so, and no step failed."""
+
+    if job.get("conclusion") != "failure":
+        return False
+    if not any(RUNNER_LOST.search(message) for message in annotations):
+        return False
+    return not any(
+        step.get("conclusion") in ("failure", "timed_out") for step in job.get("steps") or []
+    )
+
+
 def is_starved(job: dict, annotations: list[str]) -> bool:
     if job.get("conclusion") not in ("cancelled", "failure"):
         return False
+    if lost_its_runner(job, annotations):
+        return True
     if job.get("runner_name") or job.get("steps"):
         return False
     if any(NOT_ACQUIRED.search(message) for message in annotations):
@@ -81,7 +102,7 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
     if real:
         return False, "jobs failed on their own: " + ", ".join(sorted(real))
     names = ", ".join(sorted(job.get("name", "?") for job in starved))
-    return True, f"no runner picked up: {names}"
+    return True, f"no runner picked up, or the runner died under: {names}"
 
 
 def queue_pr_number(head_branch: str) -> int | None:
@@ -134,7 +155,8 @@ def _run_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
 
 
 def _annotations(repo: str, job: dict) -> list[str]:
-    if job.get("runner_name") or job.get("steps"):
+    ran = job.get("runner_name") or job.get("steps")
+    if ran and job.get("conclusion") != "failure":
         return []
     try:
         return [
