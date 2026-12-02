@@ -20,6 +20,7 @@ import {
 } from "./space-detail/model";
 import { useUnobstructedContentWidth } from "./useUnobstructedContentWidth";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { SpaceRecentChanges } from "./space-detail/SpaceRecentChanges";
 import { spaceShare, useShares } from "./sharing/sharing";
@@ -67,6 +68,7 @@ export default function SpaceDetail({
   spaceName,
 }: SpaceDetailProps) {
   const web = isWebBuild();
+  const canShare = useCanShare();
   const queryClient = useQueryClient();
   const shares = useShares();
   const [sharing, setSharing] = useState(false);
@@ -172,7 +174,7 @@ export default function SpaceDetail({
           onKeep: () => confirmMutation.mutate(),
           onReviewAll,
           onOpenGraph: onOpenGraph ? () => onOpenGraph(space.name) : undefined,
-          onShare: () => setSharing(true),
+          onShare: canShare || share ? () => setSharing(true) : undefined,
           onCreatePage: () => onCreatePage?.(space.name),
           onSaveIdentity: async ({ name, description }) => {
             await renameMutation.mutateAsync({ newName: name, description });

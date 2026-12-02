@@ -146,6 +146,7 @@ import { basisCountLabel } from "./page/format";
 import PageExportDialog from "./page/PageExportDialog";
 import { SummaryViewSwitch } from "./page/SummaryViewSwitch";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { pageShare, sharedWriter, spaceShare, useShares } from "./sharing/sharing";
@@ -507,6 +508,7 @@ export default function PageDetail({
   const clearOpenLostVersion = useCallback(() => setOpenLostVersion(null), []);
   const [, setConcurrentSeen] = useState(0);
   const shares = useShares();
+  const canShare = useCanShare();
   const [actionMenuPlacement, setActionMenuPlacement] = useState<{ top: number; right: number } | null>(null);
   const [redistillNotice, setRedistillNotice] = useState<{
     kind: "success" | "warning" | "error";
@@ -2876,7 +2878,7 @@ export default function PageDetail({
                     ) : null}
                     {/* A page of a shared Space is shared with it: the item opens
                         that Space's members rather than sharing the page alone. */}
-                    {page.status === "active" && !exampleWiki ? (
+                    {page.status === "active" && !exampleWiki && (canShare || spaceOfPageShare || ownPageShare) ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); setSharingOpen(true); }}>
                         {t(spaceOfPageShare || ownPageShare ? "sharing.menuMembers" : "sharing.menuShare")}
                       </button>

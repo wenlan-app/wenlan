@@ -72,6 +72,20 @@ describe("SpacesOverview cards lens", () => {
     expect(cards.querySelector(".spaces-drag-handle")).toBeNull();
   });
 
+  it("counts a Space's pages by its exact name, so 'work' does not borrow Work's pages", async () => {
+    const lower = makeSpace({ id: "lower", name: "work", sort_order: 2 });
+    api.listSpaces.mockResolvedValue([work, lower]);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <SpacesOverview labels={labels} onSelectSpace={() => undefined} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("spaces-cards");
+    await waitFor(() => expect(within(screen.getByTestId("space-card-work")).getByTestId("space-card-pages")).toHaveTextContent("2 pages"));
+    expect(within(screen.getByTestId("space-card-lower")).getByTestId("space-card-pages")).not.toHaveTextContent("2 pages");
+  });
+
   it("opens the space detail from a card", async () => {
     const onSelectSpace = vi.fn();
     renderOverview({ onSelectSpace }, undefined, { lens: "cards" });

@@ -105,8 +105,9 @@ export function SpacesOverview(props: SpacesOverviewProps) {
     for (const page of pagesQuery.data ?? []) {
       const spaceName = page.space === undefined ? page.domain?.trim() : page.space?.trim();
       if (spaceName === undefined || spaceName.length === 0) continue;
-      const key = spaceName.toLocaleLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces,
+      // and opening one lists only its own pages, so its card counts the same.
+      counts.set(spaceName, (counts.get(spaceName) ?? 0) + 1);
     }
     return counts;
   }, [pagesQuery.data]);

@@ -40,7 +40,7 @@ import AtlasInspector from "./AtlasInspector";
 import AtlasSelect from "./AtlasSelect";
 import AtlasTooltip from "./AtlasTooltip";
 import { entityTypeHidden, filterGraphEntityTypes } from "../../lib/graph/typeFilter";
-import { getKnowledgeGraph, getOldMemoryPass, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { getKnowledgeGraph, getOldMemoryPass, listSpaces, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
 import { SteepMoon } from "./things/ThingSteeped";
 import {
   growMs,
@@ -595,10 +595,19 @@ export default function AtlasView({ onNodeClick, onOpenMindMap, focusEntityId, f
   // a partial read. Keyed on ALL known spaces regardless of spaceFilter, so
   // one space's trouble stays visible while another is being viewed; the
   // unscoped half of the badge is read off the filtered model instead (below).
+  // Only Spaces that still exist have a map to read: an entity can keep the
+  // name of a Space that was since removed or renamed, and asking for that
+  // name is refused ("unknown Space") on every refresh.
+  const registeredSpaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  const mappedSpaces = useMemo(() => {
+    if (!registeredSpaces.data) return [];
+    const known = new Set(registeredSpaces.data.map((space) => space.name));
+    return spaces.filter((space) => known.has(space));
+  }, [registeredSpaces.data, spaces]);
   const { data: cartographyBySpace = EMPTY_CARTOGRAPHY } = useQuery({
-    queryKey: ["constellation-cartography", spaces],
-    queryFn: () => fetchCartographyForSpaces(spaces),
-    enabled: spaces.length > 0,
+    queryKey: ["constellation-cartography", mappedSpaces],
+    queryFn: () => fetchCartographyForSpaces(mappedSpaces),
+    enabled: mappedSpaces.length > 0,
     refetchInterval: 120_000,
   });
   // Scoping filters the model INPUTS: the space's own entities and memories,
