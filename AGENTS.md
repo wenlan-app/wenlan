@@ -44,10 +44,12 @@ selected explicitly with `-p wenlan-app`.
   agent review the shots before reporting. Changes nobody sees need no screen.
 - Live testing is in the browser by default, for agents and for the maintainer. Walk
   screens in the web build, and when asking the maintainer to try something, send him
-  a web link: after merge, http://localhost:7878/ (his dev build); before merge, the
-  address `dev-channel.sh try <PR>` prints. No shortcut apps. Use the desktop app only
-  when the change is native (window, tray, menus, installer, updater, file pickers) or
-  the web build cannot show it, and say why.
+  a web link: after merge, http://127.0.0.1:7878/ (his dev build, where his browser is
+  signed in as him); before merge, the address `dev-channel.sh try <PR>` prints. No
+  shortcut apps. Use the desktop app only when the change is native (window, tray,
+  menus, installer, updater, file pickers) or the web build cannot show it, and say why.
+  Agents walk screens in their own browser (headless, on a copy), never in the
+  maintainer's signed-in browser: a page there is him and can answer his own confirms.
 - Work that changes rules, skills, sync or delivery is not done on sample data alone:
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never

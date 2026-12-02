@@ -24,7 +24,11 @@
 //! the daemon forgets the pass and puts a new browser session token in that
 //! one page. The gate believes the token like the key, but it lives only in
 //! this process's memory and dies when the daemon stops. The pass works
-//! once, for a minute.
+//! once, for a minute. That same answer also gives the browser a sign-in
+//! cookie (HttpOnly, SameSite=Strict, derived from the key), so the plain
+//! address keeps working as the person afterwards, across restarts, until
+//! the key changes. The cookie counts only with the person marker, like the
+//! key, and cross-site requests never reach the gate (`security`).
 //!
 //! The limits, said plainly: a program that runs under the same account and
 //! reads the key file on purpose can act as the person, and so can a
@@ -53,6 +57,8 @@ use wenlan_types::requests::{CALLER_HEADER, PERSON_KEY_HEADER};
 const PASS_LIFETIME: Duration = Duration::from_secs(60);
 /// Passes waiting at once; asking for more drops the oldest.
 const MAX_PASSES: usize = 8;
+/// The start of the browser sign-in cookie's name.
+const BROWSER_COOKIE_PREFIX: &str = "wenlan-person-";
 
 /// The refusal for a pass asked by anyone but the person.
 pub(crate) const PASS_NEEDS_THE_PERSON: &str =
@@ -168,6 +174,38 @@ impl PersonKey {
             .is_some_and(|who| who == SESSION_OWNER)
     }
 
+    /// The cookie name and value that keep a browser signed in as the
+    /// person across restarts: derived from the key, so only a page that
+    /// redeemed a pass from this daemon gets it, nothing is stored, and a new
+    /// key ends every such sign-in. The name carries a prefix of the value,
+    /// so a daemon with another key on another port of this host (a tried
+    /// PR, which makes its own key) keeps its own. Cookies ignore ports, so
+    /// every local server this browser visits on the same host sees it; a
+    /// program that can read the key file gains nothing new from that.
+    pub(crate) fn browser_cookie(&self) -> (String, String) {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"wenlan-browser-sign-in-v1\0");
+        hash.update(self.key.as_bytes());
+        let value = hex::encode(hash.finalize());
+        (format!("{BROWSER_COOKIE_PREFIX}{}", &value[..8]), value)
+    }
+
+    /// The `Set-Cookie` value for [`Self::browser_cookie`]: never readable
+    /// by a script, sent only with this site's own requests, kept 400 days
+    /// (the longest a browser keeps one).
+    pub(crate) fn set_browser_cookie(&self) -> String {
+        let (name, value) = self.browser_cookie();
+        format!("{name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000")
+    }
+
+    /// Whether the request carries this daemon's browser sign-in cookie.
+    fn signed_in_browser(&self, headers: &HeaderMap) -> bool {
+        let (name, value) = self.browser_cookie();
+        crate::team_session::cookie_value(headers, &name)
+            .is_some_and(|given| wenlan_core::person_key::matches(&value, given.as_bytes()))
+    }
+
     /// A new one-time browser pass.
     pub(crate) fn new_browser_pass(&self) -> Result<String, ServerError> {
         let pass = wenlan_core::person_key::new_key()
@@ -214,7 +252,12 @@ pub(crate) fn sift(key: Option<&PersonKey>, headers: &mut HeaderMap) {
     // A member's call through the team gate is never the person's.
     let forwarded = headers.contains_key(crate::team_actor::SECRET_HEADER);
     let believed = !forwarded
-        && matches!((key, &given), (Some(key), Some(given)) if key.believes(given.as_bytes()));
+        && match (key, &given) {
+            (Some(key), Some(given)) => key.believes(given.as_bytes()),
+            // A browser that signed in once (`wenlan open`) sends its cookie.
+            (Some(key), None) => key.signed_in_browser(headers),
+            (None, _) => false,
+        };
     let mcp_caller = !forwarded
         && headers.get_all(CALLER_HEADER).iter().count() == 1
         && headers.get(CALLER_HEADER).is_some_and(|value| {
