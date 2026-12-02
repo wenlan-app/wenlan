@@ -36,6 +36,7 @@ async fn personal_rule_apply_rejects_named_and_session_ai_callers() {
         HeaderMap::new(),
         Json(PersonalRuleApplyRequest {
             plan_id: "fixture".into(),
+            with_also: false,
             expected_plan: None,
         }),
     )
@@ -52,6 +53,8 @@ async fn personal_rule_apply_rejects_named_and_session_ai_callers() {
             headers,
             Json(PersonalRuleApplyRequest {
                 plan_id: "fixture".into(),
+                // Apply with the steps passes the same person gate.
+                with_also: true,
                 expected_plan: None,
             }),
         )
@@ -1534,6 +1537,23 @@ fn apply(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersi
     fixture.setup.apply_rule_plan(
         &plan.id,
         &crate::skill_grow::tfl(&[]),
+        &fixture_rule_renderer,
+    )
+}
+
+/// "Apply without these": the plan without its "Also does" steps.
+fn apply_without(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
+    let answer = super::Answer {
+        with_also: false,
+        via: None,
+    };
+    // The plan as the app shows it, without the steps.
+    fixture.setup.apply_plan_answered(
+        &plan.id,
+        Some(&plan.without_steps()),
+        &crate::skill_grow::tfl(&[]),
+        None,
+        answer,
         &fixture_rule_renderer,
     )
 }
@@ -5786,7 +5806,10 @@ fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
             Some(&shown),
             &crate::skill_grow::tfl(&generated),
             Some(snapshot),
-            Some(AnsweredVia::AiTool),
+            super::Answer {
+                with_also: true,
+                via: Some(AnsweredVia::AiTool),
+            },
             &fixture_rule_renderer,
         )
         .unwrap();
@@ -5897,7 +5920,10 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
             Some(&shown),
             &crate::skill_grow::tfl(&[]),
             None,
-            Some(AnsweredVia::AiTool),
+            super::Answer {
+                with_also: true,
+                via: Some(AnsweredVia::AiTool),
+            },
             &fixture_rule_renderer,
         )
         .unwrap();
@@ -6164,6 +6190,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         skipped_tools: skipped.iter().map(|tool| (*tool).to_owned()).collect(),
         kind: Default::default(),
         changes: Vec::new(),
+        also_does: Vec::new(),
     };
     let plans = vec![
         plan(&["Claude Code"], &["Codex"]),
@@ -6174,11 +6201,20 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
             kind: AiToolPlanKind::Change,
             ..plan(&["Claude Code"], &[])
         },
+        // UX-SKILL-40: a plan with "Also does" steps goes only to a caller
+        // that shows them.
+        AiToolWaitingPlan {
+            id: "with-steps".into(),
+            also_does: vec![
+                "Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)".into(),
+            ],
+            ..plan(&["Claude Code", "Codex"], &[])
+        },
     ];
 
     // An older wenlan-mcp would take a proposed change for the sync offer:
     // it gets none, and reads the rest.
-    let older = ai_tool::for_caller(plans.clone(), false, false);
+    let older = ai_tool::for_caller(plans.clone(), &ai_tool::WaitingQuery::default());
     assert_eq!(older.len(), 2, "the plan that skips every tool is left out");
     assert!(older
         .iter()
@@ -6187,8 +6223,14 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
     let parsed: Vec<OlderPlan> = serde_json::from_slice(&body).expect("an older client parses it");
     assert_eq!(parsed[0].tools, ["Claude Code"]);
 
-    let newer = ai_tool::for_caller(plans, true, true);
-    assert_eq!(newer.len(), 3);
+    let all = ai_tool::WaitingQuery {
+        with_skipped: true,
+        with_changes: true,
+        with_also: true,
+    };
+    let newer = ai_tool::for_caller(plans, &all);
+    assert_eq!(newer.len(), 4);
+    assert_eq!(newer[3].also_does.len(), 1);
     assert_eq!(newer[2].kind, AiToolPlanKind::Change);
     assert_eq!(newer[0].skipped_tools, ["Codex"]);
     assert!(

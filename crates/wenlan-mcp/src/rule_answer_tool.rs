@@ -33,9 +33,10 @@ use crate::plan_answer::{
 use crate::updated::{display_client_name, WaitingPlanQuestion};
 
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
-/// for changes an AI tool proposed; a daemon from before them ignores them.
+/// for changes an AI tool proposed, `with_also` for changes with steps under
+/// "Also does"; a daemon from before them ignores them.
 const WAITING_PATH: &str =
-    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true";
+    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -113,7 +114,7 @@ pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
         "Send your {rules} to {} and keep {them} in sync?",
         join_names(&tools)
     );
-    match skipped.as_slice() {
+    let asked = match skipped.as_slice() {
         [] => ask,
         [one] => format!(
             "{ask} {one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
@@ -122,7 +123,20 @@ pub(crate) fn question(plan: &AiToolWaitingPlan, this_tool: &str) -> String {
             "{ask} {} are not changed by this: they have something to review. {OTHERS_GET_IT}",
             join_names(&skipped)
         ),
+    };
+    let mut lines = vec![asked];
+    push_also_does(&mut lines, plan);
+    lines.join("\n")
+}
+
+/// What Apply also does, as the CLI card lists it.
+fn push_also_does(lines: &mut Vec<String>, plan: &AiToolWaitingPlan) {
+    if plan.also_does.is_empty() {
+        return;
     }
+    lines.push(String::new());
+    lines.push("Also does:".to_string());
+    lines.extend(plan.also_does.iter().map(|line| format!("  {line}")));
 }
 
 /// Said after the skipped tools, as the CLI and the app say it.
@@ -174,6 +188,7 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
             join_names(&skipped)
         )),
     }
+    push_also_does(&mut lines, plan);
     lines.join("\n")
 }
 

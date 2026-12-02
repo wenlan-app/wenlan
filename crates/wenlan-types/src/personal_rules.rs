@@ -213,6 +213,15 @@ pub struct PersonalRulePlan {
     /// is and still reaches every other tool. Each says why and the one step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<SkippedTool>,
+    /// Steps Apply also takes so a tool that needs review gets the change
+    /// too, each one losing nothing (UX-SKILL-40). "Apply without these"
+    /// skips those tools as `skipped_tools` does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_does: Vec<AlsoStep>,
+    /// Without its "Also does" steps the change would reach no tool it is
+    /// for, so "Apply without these" is refused and is not offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_steps: bool,
     /// Named or previously enrolled tools that will not receive this change.
     #[serde(default)]
     pub unmanaged_tools: Vec<String>,
@@ -247,10 +256,75 @@ pub struct SkippedTool {
     pub reason_code: Option<crate::rulesync::RulesSetupCode>,
 }
 
+impl PersonalRulePlan {
+    /// The plan "Apply without these" runs, as today's plan shows it: each
+    /// tool its "Also does" steps would have reached is skipped, in its
+    /// place among the others, with the reason today's plan gives and out of
+    /// the changes' affected tools (UX-SKILL-39, UX-SKILL-40).
+    pub fn without_steps(&self) -> PersonalRulePlan {
+        let mut plan = self.clone();
+        for step in self.also_does.iter().rev() {
+            let at = step.skipped_before.min(self.skipped_tools.len());
+            plan.skipped_tools.insert(
+                at,
+                SkippedTool {
+                    tool: step.tool.clone(),
+                    reason: step.reason.clone(),
+                    reason_code: step.reason_code,
+                },
+            );
+            for change in &mut plan.changes {
+                change.affected_tools.retain(|tool| *tool != step.tool);
+            }
+        }
+        plan.also_does.clear();
+        plan.needs_steps = false;
+        plan
+    }
+
+    /// The tools an applied plan leaves out.
+    pub fn skipped_after(&self, skip_also: bool) -> Vec<SkippedTool> {
+        if skip_also {
+            self.without_steps().skipped_tools
+        } else {
+            self.skipped_tools.clone()
+        }
+    }
+}
+
+/// One step Apply takes besides the rule change itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlsoStep {
+    /// The tool's rules id, as in `affected_tools`.
+    pub tool: String,
+    pub kind: AlsoStepKind,
+    /// The line the person reads under "Also does", without indent.
+    pub line: String,
+    /// What "Apply without these" skips the tool with, as `SkippedTool`.
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<crate::rulesync::RulesSetupCode>,
+    /// How many of `skipped_tools` come before it when it is skipped.
+    #[serde(default)]
+    pub skipped_before: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlsoStepKind {
+    /// Write the tool's rule file again after it was removed outside Wenlan.
+    PutBackRemovedFile,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleApplyRequest {
     pub plan_id: String,
+    /// Apply with the plan's "Also does" steps. Sent only by a client that
+    /// showed them; without it those tools are skipped, as before the steps
+    /// existed, so a client that does not know them changes nothing more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_also: bool,
     /// The plan exactly as the person saw it. When given, the apply is
     /// refused unless the waiting plan is still that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -317,6 +391,9 @@ pub struct AiToolWaitingPlan {
     /// by display name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<String>,
+    /// The plan's "Also does" lines, as plain text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_does: Vec<String>,
 }
 
 impl PersonalRulePlanChange {
@@ -1350,5 +1427,22 @@ mod shown_lines_tests {
         assert!(try_shown("a\nb", "a\nb\nc\n").is_none());
         assert_eq!(shown("a\nb\n", "a\nb\nc\n"), ["after b", "add c"]);
         assert_eq!(shown("- a\r\n", "- a\r\n- b\r\n"), ["after - a", "add - b"]);
+    }
+
+    /// UX-SKILL-40: a plan and an apply request from before "Also does"
+    /// still parse, and with no steps they are sent exactly as before.
+    #[test]
+    fn ux_skill_40_old_plan_and_request_round_trip() {
+        let plan = serde_json::json!({
+            "id": "p1", "expires_at": 0, "proposer": null, "changes": [],
+            "blocked_tools": [], "unmanaged_tools": [], "base_changed": false
+        });
+        let parsed: PersonalRulePlan = serde_json::from_value(plan.clone()).unwrap();
+        assert!(parsed.also_does.is_empty());
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), plan);
+        let request = serde_json::json!({"plan_id": "p1"});
+        let parsed: PersonalRuleApplyRequest = serde_json::from_value(request.clone()).unwrap();
+        assert!(!parsed.with_also);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), request);
     }
 }

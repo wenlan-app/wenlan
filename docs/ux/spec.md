@@ -2787,6 +2787,22 @@ and wait for evidence that people need them.
   is refused with the same reason.
   Tests named `ux_skill_39_*` (the server's stuck-tool cases) and the app tests
   named `UX-SKILL-39`.
+- **UX-SKILL-40** `shipped` One Apply also clears a tool that needs review
+  when the fix is known. When a tool's rule file was removed outside Wenlan, a
+  rule change lists it under "Also does" ("Codex: puts back .codex/AGENTS.md
+  (it was removed outside Wenlan)") and counts it among the affected tools.
+  Apply makes the change and puts the file back with the new rules, in one
+  write that changes nothing if any part fails. "Apply without these" is
+  UX-SKILL-39. If the tool changed after the plan was shown, Apply is refused
+  as out of date. Every other reason to review still skips the tool. Only the
+  person answers, in the terminal or the AI tool's question box. The steps run
+  only for a client that says it showed them; the app does not show them yet,
+  so it gets and applies such a plan without them. A step is listed only
+  when its write is part of the plan; a file that cannot be put back is
+  skipped and listed as before. When no tool would get the change without the
+  steps, "Apply without these" is not offered, and a client that does not
+  show steps is not given the plan.
+  Tests named `ux_skill_40_*`.
 
 ## From the terminal
 

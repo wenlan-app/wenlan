@@ -79,6 +79,7 @@ pub(super) async fn existing_update_check() -> Result<Vec<AdoptedSkillUpdate>, S
 pub(super) async fn list(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<super::personal_rules::AlsoQuery>,
 ) -> Result<Json<RulesReviewList>, ServerError> {
     require_local_rules_access(&headers)?;
     if !enabled() {
@@ -126,6 +127,9 @@ pub(super) async fn list(
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
             queue.items.push(skill_update_item(id, update));
         }
+    }
+    if !query.with_also {
+        without_unshown_steps(&mut queue);
     }
     Ok(Json(queue))
 }
@@ -220,6 +224,20 @@ fn settings_item(plan: wenlan_types::rulesync_settings::SettingsPlan) -> RulesRe
         id: format!("settings:{}", plan.token),
         answers: vec![PullbackAction::AllTools],
         content: RulesReviewContent::Settings { plan },
+    }
+}
+
+/// Each plan as a client that does not show "Also does" must see it: the
+/// tools its steps would reach are skipped and listed, as before the steps.
+/// A plan that cannot apply without its steps is not listed for it.
+fn without_unshown_steps(queue: &mut RulesReviewList) {
+    queue.items.retain(|item| {
+        !matches!(&item.content, RulesReviewContent::PersonalPlan { plan } if plan.needs_steps)
+    });
+    for item in &mut queue.items {
+        if let RulesReviewContent::PersonalPlan { plan } = &mut item.content {
+            *plan = plan.without_steps();
+        }
     }
 }
 
@@ -335,6 +353,61 @@ mod tests {
     use super::*;
     use crate::rulesync_routes::tests::{Fixture, CODEX};
     use wenlan_types::rulesync::{PullbackDecision, SkillUpstream};
+
+    /// UX-SKILL-40: a client that does not ask for "Also does" is listed the
+    /// plan without its steps, with those tools skipped and not affected.
+    #[test]
+    fn ux_skill_40_review_list_hides_steps_from_a_client_that_does_not_show_them() {
+        use wenlan_types::personal_rules::{
+            AlsoStep, AlsoStepKind, PersonalRuleLayer, PersonalRulePlan, PersonalRulePlanChange,
+        };
+        let plan: PersonalRulePlan = serde_json::from_value(serde_json::json!({
+            "id": "p1", "expires_at": 0, "proposer": null, "changes": [],
+            "blocked_tools": [], "unmanaged_tools": []
+        }))
+        .unwrap();
+        let plan = PersonalRulePlan {
+            changes: vec![PersonalRulePlanChange {
+                layer: PersonalRuleLayer::Shared,
+                before: String::new(),
+                after: "A rule.\n".into(),
+                diff: "+ A rule.\n".into(),
+                affected_tools: vec!["claudecode".into(), "codexcli".into()],
+            }],
+            also_does: vec![AlsoStep {
+                tool: "codexcli".into(),
+                kind: AlsoStepKind::PutBackRemovedFile,
+                line: "Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)".into(),
+                reason: ".codex/AGENTS.md was removed outside Wenlan.".into(),
+                reason_code: None,
+                skipped_before: 0,
+            }],
+            ..plan
+        };
+        let mut queue = RulesReviewList {
+            items: vec![page_plan_item(plan.clone())],
+            ..Default::default()
+        };
+        without_unshown_steps(&mut queue);
+        let RulesReviewContent::PersonalPlan { plan: shown } = &queue.items[0].content else {
+            panic!("a plan item");
+        };
+        assert_eq!(*shown, plan.without_steps());
+        assert!(shown.also_does.is_empty());
+        assert_eq!(shown.skipped_tools[0].tool, "codexcli");
+        assert_eq!(shown.changes[0].affected_tools, ["claudecode"]);
+
+        // A plan that cannot apply without its steps is not listed at all.
+        let mut queue = RulesReviewList {
+            items: vec![page_plan_item(PersonalRulePlan {
+                needs_steps: true,
+                ..plan
+            })],
+            ..Default::default()
+        };
+        without_unshown_steps(&mut queue);
+        assert!(queue.items.is_empty(), "{queue:?}");
+    }
 
     #[test]
     fn rulesync_review_lists_only_applicable_rule_answers() {

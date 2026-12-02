@@ -724,7 +724,7 @@ fn session_rules_read(args: &[&str], sync: bool, named: bool) {
     }
     let (route, payload) = if args.contains(&"review") {
         (
-            "GET /api/rules/setup/review",
+            "GET /api/rules/setup/review?with_also=true",
             serde_json::to_string(&wenlan_types::rulesync::RulesReviewList::default()).unwrap(),
         )
     } else {
@@ -1710,7 +1710,10 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
         "unmanaged_tools": [],
     })
     .to_string();
-    let (base, _received) = spawn_stub(vec![("POST /api/rules/personal/propose", plan)]);
+    let (base, _received) = spawn_stub(vec![(
+        "POST /api/rules/personal/propose?with_also=true",
+        plan,
+    )]);
     let output = cli(&base)
         .args(["rules", "shared", "propose", "--edit"])
         .arg(format!("shared={}", file.display()))

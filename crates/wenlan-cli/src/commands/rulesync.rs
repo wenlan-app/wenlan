@@ -337,17 +337,23 @@ async fn confirm_and_apply_personal_plan(
     client: &WenlanClient,
     plan: &wenlan_types::personal_rules::PersonalRulePlan,
 ) -> Result<()> {
-    let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
+    let mut request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id: plan.id.clone(),
+        with_also: false,
         expected_plan: Some(plan.clone()),
     };
     let choice = plan_choice(plan);
-    let accepted = if choice == PlanChoice::Confirm {
-        person_types_yes(&mut io::stdin().lock(), &mut io::stdout(), &plan.id)?
-    } else {
-        let answer =
-            person_rule_answer(&mut io::stdin().lock(), &mut io::stdout(), &plan.id, choice)?;
-        if answer == Some(false) {
+    // "Apply without these" is offered only when it could apply.
+    let also = !plan.also_does.is_empty() && !plan.needs_steps;
+    let answer = person_rule_answer(
+        &mut io::stdin().lock(),
+        &mut io::stdout(),
+        &plan.id,
+        choice,
+        also,
+    )?;
+    let accepted = {
+        if answer == Some(PlanAnswer::No) {
             client.decline_merge_page_rules(&request).await?;
             println!(
                 "{}",
@@ -359,15 +365,20 @@ async fn confirm_and_apply_personal_plan(
             );
             return Ok(());
         }
-        answer == Some(true)
+        answer.is_some()
     };
     if !accepted {
         println!("Nothing was changed.");
         return Ok(());
     }
+    // The card above listed the steps, so a yes takes them.
+    request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
-    print!("{}", skipped_tools_block(&plan.skipped_tools));
+    print!(
+        "{}",
+        skipped_tools_block(&plan.skipped_after(!request.with_also))
+    );
     if !plan.unmanaged_tools.is_empty() {
         println!(
             "Not delivered to unmanaged tools: {}.",
@@ -419,12 +430,24 @@ fn require_shared_edit_confirmation(
     Ok(())
 }
 
+#[cfg(test)]
 fn person_types_yes(
     input: &mut dyn io::BufRead,
     output: &mut dyn io::Write,
     plan_id: &str,
 ) -> Result<bool> {
-    Ok(person_rule_answer(input, output, plan_id, PlanChoice::Confirm)? == Some(true))
+    let answer = person_rule_answer(input, output, plan_id, PlanChoice::Confirm, false)?;
+    Ok(answer == Some(PlanAnswer::Yes))
+}
+
+/// What a person typed for a personal rule plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanAnswer {
+    Yes,
+    /// Apply without the steps under "Also does".
+    Without,
+    /// Keep the current page rules delivery or heading.
+    No,
 }
 
 /// What a person can answer for a personal rule plan.
@@ -453,24 +476,41 @@ fn person_rule_answer(
     output: &mut dyn io::Write,
     plan_id: &str,
     choice: PlanChoice,
-) -> Result<Option<bool>> {
-    match choice {
-        PlanChoice::Confirm => write!(output, "Apply plan {plan_id}? Type yes to go on: ")?,
-        PlanChoice::MovePages => write!(
+    also: bool,
+) -> Result<Option<PlanAnswer>> {
+    const WITHOUT: &str = "without the steps under \"Also does\"";
+    match (choice, also) {
+        (PlanChoice::Confirm, false) => {
+            write!(output, "Apply plan {plan_id}? Type yes to go on: ")?
+        }
+        (PlanChoice::Confirm, true) => write!(
+            output,
+            "Apply plan {plan_id}? Type yes to apply with the steps under \"Also does\", or without to apply without them: "
+        )?,
+        (PlanChoice::MovePages, false) => write!(
             output,
             "Apply plan {plan_id}? Type yes to move the rules or no to keep the current delivery: "
         )?,
-        PlanChoice::DropHeading => write!(
+        (PlanChoice::MovePages, true) => write!(
+            output,
+            "Apply plan {plan_id}? Type yes to move the rules, without to move them {WITHOUT}, or no to keep the current delivery: "
+        )?,
+        (PlanChoice::DropHeading, false) => write!(
             output,
             "Take out the heading? Type yes to take it out or no to keep it: "
+        )?,
+        (PlanChoice::DropHeading, true) => write!(
+            output,
+            "Take out the heading? Type yes to take it out, without to take it out {WITHOUT}, or no to keep it: "
         )?,
     }
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
     Ok(match answer.trim().to_ascii_lowercase().as_str() {
-        "yes" => Some(true),
-        "no" if choice != PlanChoice::Confirm => Some(false),
+        "yes" => Some(PlanAnswer::Yes),
+        "without" if also => Some(PlanAnswer::Without),
+        "no" if choice != PlanChoice::Confirm => Some(PlanAnswer::No),
         _ => None,
     })
 }
@@ -707,6 +747,12 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
         output.push_str(&printable(&change.diff));
         if !change.diff.ends_with('\n') {
             output.push('\n');
+        }
+    }
+    if !plan.also_does.is_empty() {
+        output.push_str("\nAlso does:\n");
+        for step in &plan.also_does {
+            writeln!(output, "  {}", printable(&step.line)).unwrap();
         }
     }
     if !plan.blocked_tools.is_empty() {
@@ -2970,8 +3016,9 @@ mod tests {
     fn personal_rules_page_move_requires_an_explicit_yes_or_no() {
         let mut output = Vec::new();
         for (typed, expected) in [
-            ("yes\n", Some(true)),
-            ("no\n", Some(false)),
+            ("yes\n", Some(PlanAnswer::Yes)),
+            ("no\n", Some(PlanAnswer::No)),
+            ("without\n", None),
             ("n\n", None),
             ("", None),
         ] {
@@ -2980,7 +3027,8 @@ mod tests {
                     &mut typed.as_bytes(),
                     &mut output,
                     "fixture",
-                    PlanChoice::MovePages
+                    PlanChoice::MovePages,
+                    false
                 )
                 .unwrap(),
                 expected
@@ -3111,6 +3159,8 @@ mod tests {
             blocked_tools: Vec::new(),
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: vec!["claudecode".into()],
             page_merge: None,
             removes_heading: false,
@@ -3138,6 +3188,8 @@ mod tests {
                 reason_code: None,
             }],
             unmanaged_tools: Vec::new(),
+            also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
@@ -3161,6 +3213,85 @@ mod tests {
         );
     }
 
+    /// UX-SKILL-40: the card lists what Apply also does, and the person
+    /// answers with or without those steps.
+    #[test]
+    fn ux_skill_40_plan_card_lists_also_does_and_both_answers() {
+        use wenlan_types::personal_rules::{AlsoStep, AlsoStepKind, PersonalRulePlanChange};
+        let step = |tool: &str, path: &str, name: &str| AlsoStep {
+            tool: tool.into(),
+            kind: AlsoStepKind::PutBackRemovedFile,
+            line: format!("{name}: puts back {path} (it was removed outside Wenlan)"),
+            reason: format!(
+                "{path} was removed outside Wenlan. Answer it with `wenlan rules review`."
+            ),
+            reason_code: Some(RulesSetupCode::RuleFileRemoved),
+            skipped_before: 0,
+        };
+        let plan = wenlan_types::personal_rules::PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: vec![PersonalRulePlanChange {
+                layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+                before: String::new(),
+                after: "Always run tests before a PR.\n".into(),
+                diff: "+ Always run tests before a PR.\n".into(),
+                affected_tools: ["claudecode", "codexcli", "cursor", "geminicli", "musecode"]
+                    .map(String::from)
+                    .to_vec(),
+            }],
+            blocked_tools: Vec::new(),
+            skipped_tools: Vec::new(),
+            also_does: vec![
+                step("codexcli", ".codex/AGENTS.md", "Codex"),
+                step("musecode", ".config/muse/AGENTS.md", "Muse Code"),
+            ],
+            needs_steps: false,
+            unmanaged_tools: Vec::new(),
+            kept_tools: Vec::new(),
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let shown = personal_rule_plan(&plan);
+        assert!(
+            shown.ends_with(
+                "\nshared\nAffected tools: Claude Code, Codex, Cursor, Gemini CLI, Muse Code\n+ Always run tests before a PR.\n\nAlso does:\n  Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)\n  Muse Code: puts back .config/muse/AGENTS.md (it was removed outside Wenlan)\n"
+            ),
+            "{shown}"
+        );
+        for (typed, expected) in [
+            ("yes\n", Some(PlanAnswer::Yes)),
+            ("without\n", Some(PlanAnswer::Without)),
+            ("no\n", None),
+            ("", None),
+        ] {
+            let mut output = Vec::new();
+            let answer = person_rule_answer(
+                &mut typed.as_bytes(),
+                &mut output,
+                "p1",
+                PlanChoice::Confirm,
+                true,
+            )
+            .unwrap();
+            assert_eq!(answer, expected, "{typed:?}");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                "Apply plan p1? Type yes to apply with the steps under \"Also does\", or without to apply without them: "
+            );
+        }
+        // "Apply without these" lists those tools as today's plan would.
+        let shown = skipped_tools_block(&plan.skipped_after(true));
+        assert!(
+            shown.starts_with("Codex and Muse Code are not changed by this: they have something to review. Your other tools get the change.\n"),
+            "{shown}"
+        );
+        assert!(plan.skipped_after(false).is_empty());
+    }
+
     #[test]
     fn heading_card_can_be_kept_from_the_terminal() {
         let mut output = Vec::new();
@@ -3169,10 +3300,11 @@ mod tests {
                 &mut &b"no\n"[..],
                 &mut output,
                 "p1",
-                PlanChoice::DropHeading
+                PlanChoice::DropHeading,
+                false
             )
             .unwrap(),
-            Some(false)
+            Some(PlanAnswer::No)
         );
         assert_eq!(
             String::from_utf8(output).unwrap(),
@@ -3186,6 +3318,8 @@ mod tests {
             blocked_tools: Vec::new(),
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: true,
@@ -3808,6 +3942,8 @@ mod tests {
             blocked_tools: Vec::new(),
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
+            also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
