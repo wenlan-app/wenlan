@@ -79,14 +79,6 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
     const asset = byKind.get(kind);
     return asset ? [asset] : [];
   });
-  const failed = assets.flatMap((asset) =>
-    asset.steps
-      .filter((step) => step.failed > 0)
-      .map((step) => ({ asset: asset.kind, step: step.name, count: step.failed })),
-  );
-  const anyFailed = activity.assets.some((asset) =>
-    asset.steps.some((step) => step.failed > 0),
-  );
   const state = knownState(activity);
   const unknown = state === undefined || activity.assets.some((asset) =>
     asset.kind === "unknown" || asset.state === "unknown" || asset.steps.some((step) =>
@@ -150,13 +142,6 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
             {t("activityStatus.openSettings")}
           </Button>
         )}
-        {failed.length > 0 ? failed.map((item, index) => (
-          <p key={`${item.asset}-${item.step}-${index}`} data-testid="activity-now-failed">
-            {t(`activityStatus.failedStep.${item.step}`, { count: item.count })}
-          </p>
-        )) : anyFailed ? (
-          <p data-testid="activity-now-failed">{t("activityStatus.failedUnknown")}</p>
-        ) : null}
         {assets.length > 0 && (
           <div className="mem-activity-asset-list">
             {assets.map((asset) => {

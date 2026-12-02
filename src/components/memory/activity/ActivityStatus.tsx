@@ -60,23 +60,19 @@ export default function ActivityStatus({
     };
   }, [expanded]);
   const measuredActivity = isError ? undefined : activity;
-  const failed = measuredActivity?.assets.some((asset) =>
-    asset.steps.some((step) => step.failed > 0),
-  ) ?? false;
+  // The warning shows only when the person has to act: a folder Wenlan cannot
+  // reach. Items background work gave up on need no one, and a library with
+  // no model still works through the person's AI tools, so neither raises it.
   // On demand (`off`) runs nothing in the background, so pending steps there
   // wait for the user's AI tool and must not read as Steeping.
   const running = measuredActivity !== undefined && measuredActivity.state !== "off" && measuredActivity.assets.some((asset) =>
     asset.steps.some((step) => step.state === "running"),
   );
-  const stateWord = failed
-    ? t("activityStatus.state.failed")
-    : running
-      ? t("activityStatus.state.organizing")
-      : undefined;
+  const stateWord = running ? t("activityStatus.state.organizing") : undefined;
   const brokenLabel = broken.length > 0
     ? t("activityStatus.sourcesBroken", { count: broken.length })
     : undefined;
-  const attention = failed || brokenLabel !== undefined;
+  const attention = brokenLabel !== undefined;
   const label = brokenLabel ?? (stateWord === undefined
     ? t("main.activity")
     : t("activityStatus.buttonLabel", { state: stateWord }));
@@ -114,7 +110,7 @@ export default function ActivityStatus({
         ref={triggerRef}
         type="button"
         data-testid="activity-status"
-        data-state={failed ? "failed" : brokenLabel ? "source" : running ? "organizing" : undefined}
+        data-state={brokenLabel ? "source" : running ? "organizing" : undefined}
         aria-current={current ? "page" : undefined}
         aria-label={label}
         title={label}

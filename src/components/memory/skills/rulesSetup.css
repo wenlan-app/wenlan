@@ -291,3 +291,82 @@
 /* A tool's Review brings its card into view and focus; a keyboard press shows where. */
 .rules-setup-review:focus { outline: none; }
 .rules-setup-review:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+
+/* The Rules page's one list of what waits for the person (UX-SKILL-25): rows
+   set apart by space and a quiet fill, never by divider lines or stripes. */
+.rules-need-pill {
+  flex: none; padding: 1px 9px; border-radius: 999px;
+  color: var(--mem-accent-amber);
+  background: color-mix(in srgb, var(--mem-accent-amber) 14%, transparent);
+  font: 600 12.5px/1.5 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need { display: grid; gap: 6px; }
+.rules-need-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rules-need-row {
+  display: grid; gap: 4px; min-width: 0; padding: 8px 12px;
+  border-radius: var(--mem-r-10); background: var(--mem-hover);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body);
+}
+.rules-need-row[data-open] { background: var(--mem-hover-strong); }
+.rules-need-row:focus { outline: none; }
+.rules-need-row:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+/* A line with a shorter wording left never wraps; the last wording may. */
+.rules-fit { display: block; min-width: 0; }
+.rules-fit:not([data-fit="last"]) { overflow: hidden; white-space: nowrap; }
+.rules-need-title { color: var(--mem-text); font: 500 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
+/* The buttons sit in one tidy row under the row's text. */
+.rules-need-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rules-need-actions button { white-space: nowrap; }
+.rules-need-summary { color: var(--mem-text); }
+.rules-need-rules { display: grid; gap: 2px; margin: 0; padding: 0 0 0 18px; color: var(--mem-text); list-style: disc; overflow-wrap: anywhere; }
+.rules-need-rules > li::marker { color: var(--mem-text-secondary); }
+/* A Space rule used in every Space: a small tag that never breaks. */
+.rules-need-every {
+  display: inline-block; padding: 0 6px; border-radius: var(--mem-radius-full);
+  background: var(--mem-indigo-bg); color: var(--mem-accent-indigo); font: 600 11px/1.6 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need-space-sources { margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A read-when-needed rule's When line, under its short name: two lines at most. */
+.rules-need-when {
+  margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.rules-need-subhead { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
+.rules-need-rwn > h4 { margin: 0; color: var(--mem-text); font: 500 12.5px/1.4 var(--mem-font-body); overflow-wrap: anywhere; }
+.rules-read-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.rules-need-space-source {
+  justify-self: start; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-need-space-source:hover { color: var(--mem-text); text-decoration: underline; }
+/* See changes on a row whose answers need the whole button row. */
+.rules-need-link {
+  justify-self: start; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--mem-text-secondary); font: 500 12.5px/1.5 var(--mem-font-body); text-decoration: underline; text-underline-offset: 2px;
+}
+.rules-need-link:hover { color: var(--mem-text); }
+.rules-need-keep { display: grid; gap: 2px; min-width: 0; }
+.rules-need-parts { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.rules-need-parts > li { overflow-wrap: anywhere; }
+.rules-need-parts > li::before { content: "+ "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
+.rules-need-also > li::before { content: "↺ "; color: var(--mem-accent-amber); }
+.rules-need-sub { margin: 0; overflow-wrap: anywhere; }
+.rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
+/* A card opened in place is part of its row, not a card inside a card. */
+.rules-setup-review.is-embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.rules-need-spaces { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rules-need-spaces > li { display: grid; gap: 4px; min-width: 0; }
+/* The Space's name gives way before Accept and No leave its line. */
+.rules-need-space-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rules-need-space-head > .rules-need-actions { flex: none; flex-wrap: nowrap; margin-top: 0; }
+.rules-need-space {
+  display: inline-flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0;
+  color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body);
+}
+.rules-need-space-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-need-space-count { flex: none; color: var(--mem-text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rules-need-space-lines { display: grid; gap: 2px; padding-inline-start: 12px; }
+/* Each part of a plan under its label; the diff sits on the row's fill with no extra band. */
+.rules-need-change { display: grid; gap: 4px; min-width: 0; }
+.rules-need-change > h3 { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
+.rules-need-body .rules-setup-diff { padding: 0; }

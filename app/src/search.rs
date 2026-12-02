@@ -4415,7 +4415,8 @@ pub async fn rules_setup_review_list(
 ) -> Result<wenlan_types::rulesync::RulesReviewList, String> {
     daemon_client(&state)
         .await
-        .get_json_as_person("/api/rules/setup/review")
+        // The app shows each plan's "Also does" steps (UX-SKILL-40).
+        .get_json_as_person("/api/rules/setup/review?with_also=true")
         .await
 }
 
@@ -4446,11 +4447,12 @@ pub async fn rules_setup_apply_personal_plan(
     state: tauri::State<'_, State>,
     plan_id: String,
     expected_plan: Option<wenlan_types::personal_rules::PersonalRulePlan>,
+    with_also: Option<bool>,
 ) -> Result<(), String> {
     let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id,
-        // The app does not show "Also does" yet, so it applies without the steps.
-        with_also: false,
+        // Sent when the person saw the plan's "Also does" steps (UX-SKILL-40).
+        with_also: with_also.unwrap_or(false),
         expected_plan,
     };
     let _: wenlan_types::personal_rules::PersonalRuleVersion = daemon_client(&state)

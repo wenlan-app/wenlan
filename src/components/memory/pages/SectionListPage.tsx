@@ -6,19 +6,20 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
-import { knowledgeFolderCreate, listHeldSkills, listSpaceRulesSuggestions, scanLocalSkills, type HeldSkill, skillsFromLibraryEnabled, type Page } from "../../../lib/tauri";
+import { knowledgeFolderCreate, listHeldSkills, scanLocalSkills, type HeldSkill, type Page } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
-import { HOW_I_WORK_QUERY_KEYS, howIWorkPageTitle } from "../skills/howIWorkModel";
-import { SpaceRulesAsk } from "../skills/SpaceRulesAsk";
+import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
+import { SpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { targetDisplayName } from "../skills/RulesToolsHeader";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
-import { useRulesSetup, useRulesSkillUpdates } from "../skills/useRulesSetup";
+import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSkillUpdates } from "../skills/useRulesSetup";
+import { RulesReadState } from "../skills/RulesReadState";
 import { useScope } from "../team/scope";
 import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
 import { archivePageFromList, canArchivePage } from "./archiveWikiPage";
@@ -85,6 +86,11 @@ export function SectionListPage({
   const member = teamAccess.member;
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
+  // Busy, still busy or failed: say so (with Try again), never read as empty.
+  const rulesRead = useRulesSetupRead(section !== "docs" && !member);
+  // Until the first status read answers, whether there is a setup (and its
+  // rules) is unknown: the page makes no claim, least of all "No rules yet".
+  const rulesSetupUnknown = section === "rules" && (rulesRead.health !== "ok" || rulesRead.loading) && !rulesRead.hasData;
   const skillUpdates = useRulesSkillUpdates(section === "skills" && !!rulesSetup?.adopted);
   // The rules every tool gets live in the shared store, not in pages, so the
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
@@ -94,9 +100,11 @@ export function SectionListPage({
   const savedRulesUnreadable = !!rulesSetup?.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
   const showStore = section === "rules" && !!rulesSetup && !savedRulesUnreadable;
   const overview = useRulesOverview(showStore);
-  const storeHasRules = showStore && overviewHasRules(overview.data);
+  // A busy refresh keeps the last overview; one that failed otherwise is out of date.
+  const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
+  const storeHasRules = showStore && overviewHasRules(overviewData);
   // "No rules yet" waits for the overview, and never sits beside its load error.
-  const storeSettledEmpty = !showStore || (overview.isSuccess && !storeHasRules);
+  const storeSettledEmpty = !rulesSetupUnknown && (!showStore || (overviewData !== undefined && !storeHasRules));
   const pinnedPages = usePinnedPages();
   const sections = useSectionPages(true);
   const folders = useKnowledgeFolders();
@@ -266,22 +274,15 @@ export function SectionListPage({
   };
   const openMenuAt = (page: Page, invoker: HTMLElement, x: number, y: number) => setMenu({ pageId: page.id, invoker, x, y });
 
-  // Rules the AI drew from pages and nobody answered yet stay in their own
-  // box here; they count only after Accept (UX-SKILL-1).
-  const rulesFeature = useQuery({
-    queryKey: HOW_I_WORK_QUERY_KEYS.enabled,
-    queryFn: skillsFromLibraryEnabled,
-    enabled: section === "rules" && !exampleWiki,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const pendingRules = useQuery({
-    queryKey: HOW_I_WORK_QUERY_KEYS.spaceSuggestions,
-    queryFn: listSpaceRulesSuggestions,
-    enabled: section === "rules" && rulesFeature.data === true,
-    retry: false,
-  });
-  const pending = section === "rules" ? pendingRules.data ?? [] : [];
+  // Rules the AI drew from pages and nobody answered yet are one row of the
+  // setup's list (RulesNeedYou); they count only after Accept (UX-SKILL-1).
+  // A Space's own accepted rules live on its pages: one line per Space,
+  // opening that page. Any other rules page stays listed under its own label.
+  const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null);
+  const spaceRulePages = section === "rules" ? rows.filter((page) => page.status === "active" && ruleSpace(page)) : [];
+  const spacePageCount = new Map<string, number>();
+  for (const page of spaceRulePages) spacePageCount.set(ruleSpace(page), (spacePageCount.get(ruleSpace(page)) ?? 0) + 1);
+  const pageRows = section === "rules" ? rows.filter((page) => !spaceRulePages.includes(page)) : rows;
 
   const sectionTitle = t(section === "docs" ? "sidebar.pages" : section === "skills" ? "sidebar.skills" : "sidebar.rules");
   const folderName = folder === null ? null : folder.split("/").pop() ?? folder;
@@ -291,17 +292,20 @@ export function SectionListPage({
   // Adopted skills live in tool folders. An update still gets a row when
   // there is no corresponding Skills page in the library.
   const pageBackedUpdates = new Set(rows.filter((page) => page.status === "active").map((page) => page.title));
-  const localUpdates = [...(skillUpdates ?? [])].filter((name) => !pageBackedUpdates.has(name));
+  const localUpdates = section === "skills" ? [...(skillUpdates ?? [])].filter((name) => !pageBackedUpdates.has(name)) : [];
   // The person's own skills live in Wenlan's skill store, not in pages: list
   // them here too, so the Skills page never reads empty while they exist.
   const ownSkills = section === "skills" && folder === null && !member && !exampleWiki;
   const heldSkills = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: ownSkills, retry: false });
   const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: ownSkills, retry: false });
-  const heldNames = new Set((heldSkills.data ?? []).map((skill) => skill.name));
+  // A disabled query still hands back what another view cached (the sidebar
+  // always loads the held skills), so only the Skills list reads them: skills
+  // never show on Rules or Docs.
+  const heldNames = new Set((ownSkills ? heldSkills.data ?? [] : []).map((skill) => skill.name));
   // One list: a held skill with a page or a new-version row is not listed twice.
   const shownNames = new Set([...pageBackedUpdates, ...localUpdates]);
-  const heldRows = (heldSkills.data ?? []).filter((skill) => !shownNames.has(skill.name));
-  const localLeft = (localSkills.data ?? []).filter((skill) => !heldNames.has(skill.name));
+  const heldRows = (ownSkills ? heldSkills.data ?? [] : []).filter((skill) => !shownNames.has(skill.name));
+  const localLeft = (ownSkills ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name));
   // A joined team's pages live on its server: Docs lists them on its side.
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
@@ -325,6 +329,7 @@ export function SectionListPage({
       )}
       <header className="section-list-header">
         <h1 id={`${id}-title`}>{title}</h1>
+        <div className="section-list-header-actions">
         {canWrite && (
           <div className="section-list-new" ref={newRef}>
             <button
@@ -364,11 +369,20 @@ export function SectionListPage({
             )}
           </div>
         )}
+        {/* The rules setup's "⋯" (Restore, Bring in) sits here, beside New. */}
+        {section === "rules" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
+        </div>
       </header>
 
-      {rulesSetup && <RulesSetupSettings skillUpdates={section === "skills" ? skillUpdates?.size : undefined} onSkills={section === "skills"} />}
+      {rulesSetup && <RulesSetupSettings skillUpdates={section === "skills" ? skillUpdates?.size : undefined} onSkills={section === "skills"}
+        menuSlot={section === "rules" ? menuSlot : undefined} onOpenPageId={onOpenPageId} />}
+      {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
+        failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
+      {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
+        && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}
+      {/* The Spaces don't need the setup: only a busy setup read holds them back. */}
+      {section === "rules" && !rulesSetup && !(rulesSetupUnknown && rulesRead.health !== "failed") && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
       {section === "docs" && folder === null && !exampleWiki && <SpaceFoldersPrompt noteCount={sections.loaded ? sections.pages.length : null} />}
-      {pending.map((item) => <SpaceRulesAsk key={item.space_id} space={{ id: item.space_id, name: item.space_name }} onOpenPage={onOpenPageId} variant="pending" />)}
 
       {creating && (
         <form className="notes-folder-create section-list-folder-form" onSubmit={createFolder} onKeyDown={(event) => { if (event.key === "Escape" && !createPending) { event.preventDefault(); event.stopPropagation(); closeFolderForm(); } }}>
@@ -408,12 +422,32 @@ export function SectionListPage({
               </ul>
             </>
           )}
-          {(rows.length > 0 || localUpdates.length > 0 || heldRows.length > 0) && (
+          {spaceRulePages.length > 0 && (
+            <>
+              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace", { count: spaceRulePages.length })}</h2>
+              <ul className="section-list-pages rules-space-pages" aria-labelledby={`${id}-spaces`}>
+                {spaceRulePages.map((page) => {
+                  const space = ruleSpace(page);
+                  const label = (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space;
+                  return (
+                    <li key={page.id} data-page-id={page.id} data-page-status={page.status} data-folder-path={pageFolderPath(page) ?? ""}>
+                      <button type="button" className="section-list-page" aria-label={t("pages.overview.openPage", { title: label })} title={label}
+                        onClick={() => openRow(page)}
+                        onContextMenu={(event) => { event.preventDefault(); openMenuAt(page, event.currentTarget, event.clientX, event.clientY); }}>
+                        <span className="section-list-page-title">{label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+          {(pageRows.length > 0 || localUpdates.length > 0 || heldRows.length > 0) && (
             <>
               {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
-              {storeHasRules && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules")}</h2>}
-              <ul className="section-list-pages" aria-labelledby={section === "docs" || storeHasRules ? `${id}-pages` : `${id}-title`}>
-                {rows.map((page) => {
+              {section === "rules" && (storeHasRules || spaceRulePages.length > 0) && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules", { count: pageRows.length })}</h2>}
+              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "rules" && (storeHasRules || spaceRulePages.length > 0)) ? `${id}-pages` : `${id}-title`}>
+                {pageRows.map((page) => {
                   const draft = page.status === "draft";
                   const newVersion = page.status === "active" && skillUpdates?.has(page.title);
                   const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
@@ -496,6 +530,11 @@ export function SectionListPage({
       )}
     </section>
   );
+}
+
+/** The Space whose accepted rules a "How I work" page holds; "" for any other page. */
+function ruleSpace(page: Page): string {
+  return isHowIWorkPage(page) ? howIWorkSpaceName(page) : "";
 }
 
 /** Where a held skill is used, in a few words. */

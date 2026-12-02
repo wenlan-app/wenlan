@@ -1159,6 +1159,36 @@ impl WenlanClient {
             .with_context(|| format!("parsing {path} response"))
     }
 
+    pub(crate) async fn rules_skill_update_plan(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdatePlan> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/update-plan",
+            &wenlan_types::rulesync::DismissSkillUpdate { id: id.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn take_rules_skill_update(
+        &self,
+        id: &str,
+        token: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdateTaken> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/take-update",
+            &wenlan_types::rulesync::TakeSkillUpdate {
+                id: id.into(),
+                token: token.into(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn dismiss_rules_skill_update(&self, id: &str) -> Result<()> {
         self.post_json_as_person(
             "/api/rules/setup/review/dismiss-update",

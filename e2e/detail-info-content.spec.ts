@@ -7,7 +7,9 @@ import {resources} from '../src/i18n/resources';
 import {writeFileSync} from 'node:fs';
 
 const content='週末散步前先準備水瓶與雨具。雨天改走展覽與書店路線，保留回程的彈性。';
-for(const locale of ['en','zh-Hant','zh-Hans'] as const)for(const theme of ['light','dark'])for(const width of [1440,375]){
+// Dark runs in English only: the one theme-sensitive check (no stuck menu hover
+// background) does not depend on language, so dark Chinese runs repeated it.
+for(const locale of ['en','zh-Hant','zh-Hans'] as const)for(const theme of locale==='en'?['light','dark']:['light'])for(const width of [1440,375]){
  test(`Info content ${locale} ${theme} ${width}`,async({page},info)=>{
   const t=resources[locale].translation,errors=collectBrowserErrors(page),base=createSpacesNavigationFixture();
   const fixture={...base,memories:base.memories.map((m,i)=>i===0?{...m,content,confirmed:false,stability:'new' as const,structured_fields:JSON.stringify({claim:content,context:'出門前查看天氣；保留一條室內備案。'}),last_modified:Math.floor(Date.now()/1000)-7200}:m),entityDetails:base.entityDetails.map(d=>({...d,entity:{...d.entity,updated_at:Math.floor(Date.now()/1000)-7200}}))};

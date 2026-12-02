@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setExperiment } from "../../../lib/experiments";
 import {
   distillReview,
@@ -104,6 +104,13 @@ function renderOverview({
     ...render(overview),
   };
 }
+
+// One fixed midday clock: these tests seed "last night" with now - 60 and the
+// app asks whether that was today. With the real clock, a run in the first
+// minute after midnight saw the fixtures' night as yesterday.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+afterAll(() => vi.useRealTimers());
 
 describe("PagesOverview reading workspace", () => {
   afterEach(() => setExperiment("things", false));

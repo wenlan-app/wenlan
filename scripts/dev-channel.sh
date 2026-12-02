@@ -14,17 +14,9 @@
 #   scripts/dev-channel.sh try <PR>     run that PR on a copy of your library,
 #                                       on its own port, and open it
 #   scripts/dev-channel.sh try-stop <PR>
-#   scripts/dev-channel.sh open         open the live build's web screens as
-#                                       you (same as the Wenlan Web app)
 #
-# Live testing happens in the browser, not the desktop app. `install` and
-# every good `update` put a small "Wenlan Web" app in ~/Applications (it is
-# searchable in Spotlight and can sit in the Dock). Opening it runs
-# `wenlan open`, which opens http://127.0.0.1:7878/ with a one-time pass, so
-# the page can do the person's own steps (accept a card, read joined team
-# pages). A plain bookmark of that address shows the same screens but cannot
-# do those steps. Each update restarts the service, which ends that browser
-# session: open Wenlan Web again after an update.
+# Live testing happens in the browser at http://localhost:7878/, not in the
+# desktop app.
 #
 # What changes on `update`: the background service (launchd) and the entries
 # in ~/.wenlan/bin point at the newest main build. The web screens
@@ -370,12 +362,7 @@ cmd_update() {
     # Main has not moved. Take the service back if something replaced it.
     local got
     got=$(listener_exe) || rc=$?
-    if [[ $rc -eq 0 && $got == "$BUILDS/$short/wenlan-server" ]]; then
-      # A watcher that took this script from main only after its last update
-      # has not written the launcher yet.
-      [[ -d $WEB_APP ]] || ensure_web_launcher || say "could not write $WEB_APP"
-      exit 0
-    fi
+    if [[ $rc -eq 0 && $got == "$BUILDS/$short/wenlan-server" ]]; then exit 0; fi
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
@@ -416,8 +403,7 @@ cmd_update() {
     fi
     echo "$(date '+%Y-%m-%d %H:%M') $short $what" >>"$DEV_ROOT/changes.log"
     say "live on main $short"
-    ensure_web_launcher || say "could not write $WEB_APP"
-    notify "Now on main: $what. Open Wenlan Web to see it."
+    notify "Now on main: $what"
     prune_builds "$short" "$(link_name previous)"
     # The watcher runs an installed copy of this script; keep it on main's.
     # Only a copy that the system bash can parse replaces it; the old one is
@@ -534,42 +520,6 @@ watcher_path() {
   printf '%s:/usr/bin:/bin:/usr/sbin:/sbin\n' "$path"
 }
 
-WEB_APP="$HOME/Applications/Wenlan Web.app"
-
-# Writes the Wenlan Web launcher. Plain files only: an app folder whose
-# program is a shell script that runs this account's `wenlan open`. Kept out
-# of the Dock (LSUIElement) while `wenlan open` waits for the browser.
-ensure_web_launcher() {
-  local part="$WEB_APP.partial"
-  rm -rf "$part"
-  mkdir -p "$part/Contents/MacOS" || return 1
-  cat >"$part/Contents/Info.plist" <<'PLIST' || return 1
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>Wenlan Web</string>
-  <key>CFBundleIdentifier</key><string>com.wenlan.dev-channel.web</string>
-  <key>CFBundleExecutable</key><string>wenlan-web</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSUIElement</key><true/>
-</dict>
-</plist>
-PLIST
-  cat >"$part/Contents/MacOS/wenlan-web" <<'LAUNCH' || return 1
-#!/bin/bash
-# Opens the live Wenlan build in the browser as you (dev channel).
-exec "$HOME/.wenlan/bin/wenlan" open
-LAUNCH
-  chmod +x "$part/Contents/MacOS/wenlan-web" || return 1
-  rm -rf "$WEB_APP" && mv "$part" "$WEB_APP"
-}
-
-cmd_open() {
-  [[ -x $HOME_STATE/bin/wenlan ]] || die "no wenlan CLI in $HOME_STATE/bin; run install first"
-  exec "$HOME_STATE/bin/wenlan" open
-}
-
 xml_escape() { printf '%s\n' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
 cmd_install() {
@@ -621,7 +571,6 @@ PLIST
   launchctl bootout "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(uid)" "$plist"
   say "watcher on: checks main every 5 minutes"
-  ensure_web_launcher || say "could not write $WEB_APP"
 }
 
 cmd_stable() {
@@ -630,7 +579,6 @@ cmd_stable() {
   [[ -d $STABLE ]] || die "dev channel was never installed"
   launchctl bootout "gui/$(uid)/$WATCH_LABEL" >/dev/null 2>&1 || true
   rm -f "$HOME/Library/LaunchAgents/$WATCH_LABEL.plist"
-  rm -rf "$WEB_APP"
   local rc=0
   stop_service "$HOME_STATE/bin/wenlan" || rc=$?
   [[ $rc -eq 0 ]] || say "the dev daemon did not stop cleanly; restoring stable anyway"
@@ -771,6 +719,5 @@ case "${1:-}" in
   stable) cmd_stable ;;
   try) shift; cmd_try "$@" ;;
   try-stop) shift; cmd_try_stop "$@" ;;
-  open) cmd_open ;;
-  *) sed -n '4,19p' "$0"; exit 2 ;;
+  *) sed -n '4,17p' "$0"; exit 2 ;;
 esac

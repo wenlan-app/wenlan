@@ -214,7 +214,7 @@ describe("assetSentence", () => {
 
     expect(assetSentence(activity(), stuck)).toEqual({
       key: "activityStatus.assetBlockedFailed.memories",
-      params: { count: 3, total: 10 },
+      params: { count: 3, total: 10, done: 7 },
     });
 
     const noModel = activity({
@@ -340,7 +340,7 @@ describe("units", () => {
       steps: [step("detect", 6, 8), step("confirm", 4, 5)],
     });
     // total is the memory population, not the 5 entities found.
-    expect(failed.params).toEqual({ count: 2, total: 8 });
+    expect(failed.params).toEqual({ count: 2, total: 8, done: 0 });
   });
 
   it("keeps the searchable reassurance on blocked memories", () => {

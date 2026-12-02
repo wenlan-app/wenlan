@@ -52,7 +52,10 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
 }
 
 
-for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light","dark"] as const)for(const width of [1280,375])test(`Wiki reading workspace ${locale} ${theme} ${width}`,async({page},info)=>{
+// Light only: nothing here depends on the theme (dark screenshots were saved as
+// evidence and never compared). Dark Info and navigation runs live in
+// detail-info-content.spec.ts and spaces-navigation.visual.spec.ts.
+for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as const)for(const width of [1280,375])test(`Wiki reading workspace ${locale} ${theme} ${width}`,async({page},info)=>{
  await page.setViewportSize({width,height:900});const errors=await openWiki(page,locale,theme,"cards");
  const right=page.locator(".wiki-workspace-reading"),tree=sectionList(page,"docs");
  await expect(right.locator(".wiki-table, .asset-card, .wiki-folder-lenses")).toHaveCount(0);

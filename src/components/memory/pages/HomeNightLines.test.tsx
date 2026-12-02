@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../../i18n";
 import {
   getAiMemoryImport,
@@ -26,6 +26,13 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getAiMemoryImport: vi.fn(() => Promise.resolve({ found: [], ready: false, import: null })),
   stopAiMemoryImport: vi.fn(() => Promise.resolve({ undone: null })),
 }));
+
+// One fixed midday clock: these tests seed "last night" with now - 60 and the
+// app asks whether that was today. With the real clock, a run in the first
+// minute after midnight saw the fixtures' night as yesterday.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+afterAll(() => vi.useRealTimers());
 
 const now = Math.floor(Date.now() / 1000);
 

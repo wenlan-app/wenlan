@@ -2102,14 +2102,7 @@ pub(crate) async fn generate_short_title(
             // Reject if empty, too many words, too long (CJK content has no
             // whitespace so word_count alone misses runaway CJK strings),
             // multiline, or truncated mid-sentence.
-            let truncated = title.ends_with(',')
-                || title.ends_with("including")
-                || title.ends_with("with")
-                || title.ends_with("the")
-                || title.ends_with("and")
-                || title.ends_with("for")
-                || title.ends_with("of")
-                || title.ends_with("in");
+            let truncated = title_looks_cut_off(title);
             if title.is_empty()
                 || word_count > 8
                 || char_count > 80
@@ -2139,6 +2132,20 @@ pub(crate) async fn generate_short_title(
     }
 }
 
+/// A title cut off mid-phrase: it ends in a comma or in one of a few joining
+/// words. The last WHOLE word is compared, so "Build Command" (ends in the
+/// letters "and") or "Dark Mode Reduces Eye Strain" (ends in "in") is kept.
+pub(crate) fn title_looks_cut_off(title: &str) -> bool {
+    if title.ends_with(',') {
+        return true;
+    }
+    let last = title.split_whitespace().last().unwrap_or("").to_lowercase();
+    matches!(
+        last.as_str(),
+        "including" | "with" | "the" | "and" | "for" | "of" | "in"
+    )
+}
+
 #[derive(Debug, Serialize)]
 pub struct SteepResult {
     pub memories_decayed: u64,
@@ -2151,6 +2158,28 @@ pub struct SteepResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_cut_off_compares_the_last_whole_word() {
+        for kept in [
+            "Rerun Timeout Build Command",
+            "Arscontexta Primary Plugin",
+            "Dark Mode Reduces Eye Strain",
+            "Release Gate Thread",
+            "Rust Workspace Proof",
+        ] {
+            assert!(!title_looks_cut_off(kept), "{kept}");
+        }
+        for cut in [
+            "Daemon restart steps for",
+            "Notes on the",
+            "Rules synced with",
+            "Sync, ",
+            "Plan for Search And",
+        ] {
+            assert!(title_looks_cut_off(cut.trim_end()), "{cut}");
+        }
+    }
     use crate::db::tests::{test_db, EVICT_ENV_LOCK};
 
     #[tokio::test]

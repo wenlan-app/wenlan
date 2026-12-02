@@ -2316,18 +2316,48 @@ mod tests {
             .await;
     }
 
+    // One test per corruption so nextest runs them in parallel; together they
+    // cover every invalid version or chunk shape a same-hash retry must replace.
     #[tokio::test]
-    async fn same_hash_retry_replaces_prepared_generation_with_invalid_version_or_chunk_shape() {
-        for corruption in [
-            PreparedGenerationCorruption::NullVersion,
-            PreparedGenerationCorruption::MixedVersion,
+    async fn same_hash_retry_replaces_prepared_generation_with_null_version() {
+        assert_corrupt_prepared_generation_is_replaced(PreparedGenerationCorruption::NullVersion)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn same_hash_retry_replaces_prepared_generation_with_mixed_version() {
+        assert_corrupt_prepared_generation_is_replaced(PreparedGenerationCorruption::MixedVersion)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn same_hash_retry_replaces_prepared_generation_with_duplicate_chunk_index() {
+        assert_corrupt_prepared_generation_is_replaced(
             PreparedGenerationCorruption::DuplicateChunkIndex,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn same_hash_retry_replaces_prepared_generation_with_gapped_chunk_index() {
+        assert_corrupt_prepared_generation_is_replaced(
             PreparedGenerationCorruption::GappedChunkIndex,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn same_hash_retry_replaces_prepared_generation_with_nonzero_start_chunk_index() {
+        assert_corrupt_prepared_generation_is_replaced(
             PreparedGenerationCorruption::NonzeroStartChunkIndex,
-            PreparedGenerationCorruption::ZeroVersion,
-        ] {
-            assert_corrupt_prepared_generation_is_replaced(corruption).await;
-        }
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn same_hash_retry_replaces_prepared_generation_with_zero_version() {
+        assert_corrupt_prepared_generation_is_replaced(PreparedGenerationCorruption::ZeroVersion)
+            .await;
     }
 
     #[tokio::test]
