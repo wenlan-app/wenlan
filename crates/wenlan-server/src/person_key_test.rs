@@ -1114,6 +1114,22 @@ fn signed_in_browser_cookie_counts_as_the_person() {
         Some(&key),
         forwarded
     )));
+    // A tab opened before Wenlan restarted still sends its forgotten session
+    // token: the cookie still counts, and a forgotten token alone does not.
+    let stale = "ef".repeat(32);
+    let mut stale_with_cookie = marked(Some(&stale));
+    stale_with_cookie.insert(
+        axum::http::header::COOKIE,
+        HeaderValue::from_str(&good).unwrap(),
+    );
+    assert!(crate::memory_routes::caller_is_person(&sifted(
+        Some(&key),
+        stale_with_cookie
+    )));
+    assert!(!crate::memory_routes::caller_is_person(&sifted(
+        Some(&key),
+        marked(Some(&stale))
+    )));
     // The cookie the page gets is script-proof and same-site only.
     let set = key.set_browser_cookie();
     assert!(set.starts_with(&format!("{name}={value};")));
