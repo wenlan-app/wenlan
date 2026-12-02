@@ -1489,6 +1489,22 @@ jobs:
       # re-runs or re-queues such a run. The cause is not known: record
       # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
       # that survive show how close the machine comes.
+      # Measured 2026-12-02 on a passing run (46860733063): free memory fell
+      # to 1.2 GB and free swap to 4 MB, with one rustc at 8.5 GB and two more
+      # above 3 GB. The runner has 16 GB and about 4 GB of swap, so a slightly
+      # worse moment takes the machine down. The disk has about 80 GB free:
+      # add 12 GB of swap there. A slow minute is better than a dead run.
+      - name: Add swap for the archive build
+        continue-on-error: true
+        run: |
+          swap=/mnt/ci-archive-swap
+          [ -d /mnt ] || swap="$RUNNER_TEMP/ci-archive-swap"
+          sudo fallocate -l 12G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          swapon --show
+          free -m
       - name: Record machine vitals while the archive builds
         continue-on-error: true
         run: bash scripts/ci-vitals.sh start
