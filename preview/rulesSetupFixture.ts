@@ -3,9 +3,12 @@ import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
   RulesReviewItem, RulesSetupStatus, RulesSyncReport, ToolRulesDelivery,
 } from "../src/lib/tauri";
+import { createOwnerRulesFixture } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
+  { id: "owner", label: "Real-shape setup" },
+  { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -148,7 +151,9 @@ const report: RulesSyncReport = { written: [], blocked: [], proposals: [], messa
 export function createRulesSetupFixture() {
   const resolved = new Set<string>();
   let adoptionChanged: boolean | undefined;
+  const owner = createOwnerRulesFixture();
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
+    if (state === "owner" || state === "ownerclear") return owner(command, args, state === "ownerclear");
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
       : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));
@@ -244,6 +249,9 @@ export function createRulesSetupFixture() {
           can_adopt: true,
           can_restore: adopted,
           in_sync: adopted && cards.length === 0 && state !== "merged" && state !== "removed",
+          // As the daemon says: a card, a skill review, a settings change or a
+          // held or removed file waits for the person, never for a sync.
+          sync_needed: false,
           proposals: cards,
           review_tools: reviewTools,
           last_checked_at: adopted ? 1795266000 : undefined,

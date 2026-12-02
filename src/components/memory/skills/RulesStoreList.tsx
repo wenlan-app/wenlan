@@ -8,7 +8,8 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
-import { RULES_OVERVIEW_QUERY_KEY } from "./useRulesSetup";
+import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
+import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
 
 
@@ -34,7 +35,8 @@ export function ruleGroups(text: string): RuleGroup[] {
     const heading = /^##\s+(.*)$/.exec(line);
     if (heading) { groups.push({ heading: heading[1].trim(), lines: [], rules: 0 }); continue; }
     current.lines.push(line);
-    if (/^\s*[-*]\s+\S/.test(line)) current.rules += 1;
+    // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
   }
   return groups
     .map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }))
@@ -50,7 +52,7 @@ export function useRulesOverview(enabled = true) {
     queryKey: RULES_OVERVIEW_QUERY_KEY,
     queryFn: getPersonalRulesOverview,
     staleTime: 30_000,
-    retry: false,
+    ...BUSY_RETRY,
     // Personal rules live on this computer: the Review fixture, the example
     // wiki and a team's library have none to show.
     enabled: enabled && !__WENLAN_REVIEW__ && !example && !team,
@@ -74,26 +76,45 @@ export function overviewHasRules(overview: PersonalRulesOverview | undefined): b
 export function RulesStoreList() {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview();
-  if (overview.isError) return <p className="section-list-state" role="alert">{t("rulesSetup.store.loadFailed")}</p>;
-  if (!overview.isSuccess) return null;
+  // Busy is never empty: say so while it tries again; a busy refresh keeps the
+  // last list. A read that failed otherwise shows its error, not an old list.
+  const health = readHealth(overview);
+  // The first read is on its way: a quiet line, never an empty list.
+  if (health === "ok" && overview.data === undefined && !overview.isError) return <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>;
+  if (health !== "ok" || overview.data === undefined) return <RulesReadState health={health} retry={() => void overview.refetch()}
+    className="section-list-state" failed={t("rulesSetup.store.loadFailed")} />;
+  // A group with no text at all (an empty General) is not listed; one with
+  // prose and no list item still is, so no written rule goes unseen.
   const shared = ruleGroups(overview.data.shared);
   const tools = overview.data.tools
     .map((tool) => ({ name: toolDisplayName(tool.tool), groups: ruleGroups(tool.text) }))
+    .map((tool) => ({ ...tool, rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }))
     .filter((tool) => tool.groups.length > 0);
   const readWhenNeeded = overview.data.read_when_needed ?? [];
   if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
+  // Each heading carries its total; with the page's "Only for one Space" and
+  // "Rules on pages" counts they add up to the sidebar's Rules count.
+  const sharedTotal = shared.reduce((sum, group) => sum + group.rules, 0);
+  const toolTotal = tools.reduce((sum, tool) => sum + tool.rules, 0);
   return (
-    <section className="rules-store" aria-labelledby="rules-store-title">
-      <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.title")}</h2>
-      <p className="rules-store-hint">{t("rulesSetup.store.hint")}</p>
-      {shared.map((group, index) => <RuleGroupView key={`shared-${index}`} group={group} label={group.heading ?? t("rulesSetup.store.general")} />)}
-      {tools.map((tool) => (
-        <RuleGroupView key={tool.name} label={t("rulesSetup.store.onlyFor", { tool: tool.name })}
-          group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }} />
-      ))}
+    <section className="rules-store" aria-labelledby={shared.length ? "rules-store-title" : tools.length ? "rules-store-one-tool" : "rules-store-read-when-needed"}>
+      {shared.length > 0 && <>
+        <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.everyTool", { count: sharedTotal })}</h2>
+        <p className="rules-store-hint">{t("rulesSetup.store.hint")}</p>
+        {shared.map((group, index) => <RuleGroupView key={`shared-${index}`} group={group} label={group.heading ?? t("rulesSetup.store.general")} />)}
+      </>}
+      {tools.length > 0 && (
+        <div className="rules-store-section" role="group" aria-labelledby="rules-store-one-tool">
+          <h2 className="section-list-label rules-store-subhead" id="rules-store-one-tool">{t("rulesSetup.store.oneTool", { count: toolTotal })}</h2>
+          {tools.map((tool) => (
+            <RuleGroupView key={tool.name} label={tool.name}
+              group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.rules }} />
+          ))}
+        </div>
+      )}
       {readWhenNeeded.length > 0 && (
         <div className="rules-store-section" role="group" aria-labelledby="rules-store-read-when-needed">
-          <h3 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeeded")}</h3>
+          <h2 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeededCount", { count: readWhenNeeded.length })}</h2>
           <p className="rules-store-hint">{t("rulesSetup.store.readWhenNeededHint")}</p>
           {readWhenNeeded.map((item) => (
             <RuleGroupView key={item.name} label={item.when} group={{ heading: null, body: item.body, rules: 0 }}

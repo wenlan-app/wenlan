@@ -19,7 +19,7 @@ for (const locale of locales) {
     await page.goto("/");
     const directory = await openSection(page, "rules");
     const store = directory.locator("section.rules-store");
-    const section = store.getByRole("group", { name: t.rulesSetup.store.readWhenNeeded });
+    const section = store.getByRole("group", { name: t.rulesSetup.store.readWhenNeededCount.replace("{{count}}", "2") });
     await expect(section).toContainText(t.rulesSetup.store.readWhenNeededHint);
     await expect(section.locator("details")).toHaveCount(2);
     await expect(section).toContainText("Before opening a pull request");
@@ -37,17 +37,19 @@ for (const locale of locales) {
       }
     }
 
-    const banner = directory.getByRole("region", { name: t.rulesSetup.reviewAction });
-    await banner.getByRole("button", { name: t.rulesSetup.banner.review }).click();
-    const cards = directory.getByRole("article");
+    // One row per change, opening in place.
+    const list = directory.getByRole("region", { name: t.rulesSetup.reviewAction });
+    const cards = list.locator(".rules-need-row");
     await expect(cards).toHaveCount(3);
-    await expect(cards.nth(0).getByRole("heading", { level: 2 })).toContainText("Before opening a pull request");
+    await expect(cards.nth(0).locator(".rules-need-title")).toContainText("Before opening a pull request");
     await expect(cards.nth(1).getByRole("button", { name: t.rulesSetup.removeRule })).toBeVisible();
-    await expect(cards.nth(2).getByRole("heading", { level: 2 })).toContainText("Before writing release notes");
-    await expect(cards.nth(2)).toContainText(t.rulesSetup.readWhenNeededAllTools);
+    await expect(cards.nth(2).locator(".rules-need-title")).toContainText("Before writing release notes");
+    await cards.nth(0).getByRole("button", { name: t.rulesSetup.need.seeChanges }).click();
     await expect(cards.nth(0)).not.toContainText("Only:");
     await expect(cards.nth(0)).not.toContainText("codexcli");
     await expect(cards.nth(0).locator(".rules-setup-diff > div").filter({ hasText: /^[+−] $/u })).toHaveCount(0);
+    await cards.nth(2).getByRole("button", { name: t.rulesSetup.banner.review }).click();
+    await expect(cards.nth(2).getByRole("article")).toContainText(t.rulesSetup.readWhenNeededAllTools);
     if (shots) {
       for (const [index, name] of ["add", "remove", "hand-edit"].entries()) {
         await cards.nth(index).screenshot({ path: `${shots}/review-card-${name}-${locale}.png` });
