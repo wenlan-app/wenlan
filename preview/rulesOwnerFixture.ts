@@ -140,7 +140,8 @@ export function createOwnerRulesFixture() {
     const removed = (id: string) => items.some((item) => item.kind === "tool_edit" && item.card.reason_code === "rule_file_removed" && reviewTools[item.card.files[0] as keyof typeof reviewTools]?.id === id);
     switch (command) {
       case "rules_setup_status": return {
-        enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: clear,
+        // Not in sync while files are held, but nothing else waits to go out.
+        enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: clear, sync_needed: false,
         proposals: [], review_tools: reviewTools, last_checked_at: 1795266000,
         tools: TOOLS.map(([id, name]) => {
           const gone = removed(id);

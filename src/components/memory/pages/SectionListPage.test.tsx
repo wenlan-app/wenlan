@@ -113,16 +113,15 @@ describe("personal rules setup in the section lists", () => {
   it("never says every tool is up to date while shared rules wait for a sync", async () => {
     const counts = { rules: 2, skills: 0, commands: 0, subagents: 0, mcp: 0 };
     vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return { ...synced, in_sync: false, tools: [
+      if (command === "rules_setup_status") return { ...synced, in_sync: false, sync_needed: true, tools: [
         { id: "cursor", name: "Cursor", state: "up_to_date", counts },
       ] };
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       if (command === "rules_setup_skill_updates") return [];
-      if (command === "get_rules_delivery") return { tools: [{ id: "cursor", display_name: "Cursor", connected: true, method: "file", state: "out_of_date", rule_count: 2 }] };
+      if (command === "get_rules_delivery") return { tools: [{ id: "cursor", display_name: "Cursor", connected: true, method: "file", state: "delivered", rule_count: 2 }] };
       return undefined;
     });
     setup({ section: "rules" });
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_rules_delivery"));
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
     expect(screen.queryByText(/is up to date|are up to date/)).toBeNull();
   });
@@ -674,7 +673,7 @@ describe("rules every tool gets on the Rules page", () => {
     const handlers = setup({ section: "rules" });
     expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toBeInTheDocument();
     // One line per Space with accepted rules, opening that Space's page.
-    const spaces = await screen.findByRole("list", { name: "Only for one Space" });
+    const spaces = await screen.findByRole("list", { name: "Only for one Space · 1" });
     expect(within(spaces).getAllByRole("button").map((line) => line.textContent)).toEqual(["Wenlan"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open Wenlan" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));

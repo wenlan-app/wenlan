@@ -61,7 +61,7 @@ test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts
     await expect(setup.getByRole("article")).toHaveCount(1);
     await expect(rows.nth(index).getByRole("article")).toHaveCount(1);
   }
-  await expect(list).toContainText("Skill proposal: summarize");
+  await expect(list).toContainText("New skill: summarize");
   await expect(list).toContainText("New version of release-notes");
   await expect(list).toContainText("MCP servers, hooks and permissions");
   await rows.nth(4).getByRole("button", { name: "Hide" }).click();
@@ -96,7 +96,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
   await expect(plan).toContainText("Puts back the Codex rules file");
   // The move skips Muse Code, which needs review first, and says so.
-  await expect(rows.filter({ hasText: "Move 2 rules from pages to your rules" }))
+  await expect(rows.filter({ hasText: "Move 2 rules from pages to every tool" }))
     .toContainText("Muse Code won’t get them yet: it has something to review first.");
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);

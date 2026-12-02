@@ -11,7 +11,7 @@ import { Button } from "../settings/primitives";
 import { HowIWorkLines } from "./HowIWorkLines";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
-  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, planAnswers, planParts, reviewItemTitle, reviewItemTools,
+  AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, planAnswers, planParts, reviewItemTitle, reviewItemTools, reviewItemWhy,
   usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { useRulesOverview } from "./RulesStoreList";
@@ -63,12 +63,38 @@ export function moveCanWork(plan: PersonalRulePlan): boolean {
   return !plan.blocked_tools.length;
 }
 
+/** Why a move skips a tool, as one line: a held file says how it is held;
+ *  "something to review first" only for a tool with a card waiting or a
+ *  removed file; anything else is left as it is for now. */
+type SkipLine = "moveSkipsLinked" | "moveSkipsKey" | "moveSkipsUnreadable" | "moveSkips" | "moveSkipsHeld";
+const UNREADABLE_CODES = new Set(["rule_file_unreadable", "read_failed", "rule_encoding", "rule_unavailable", "rule_compare_failed"]);
+function skipLine(code: string | undefined | null, waiting: boolean): SkipLine {
+  if (code === "rule_file_linked") return "moveSkipsLinked";
+  if (code === "rule_file_credential") return "moveSkipsKey";
+  if (code && UNREADABLE_CODES.has(code)) return "moveSkipsUnreadable";
+  return waiting || !code || code === "rule_file_removed" ? "moveSkips" : "moveSkipsHeld";
+}
+
+/** One path spelling on every system: Windows writes `\`, the others `/`. */
+const slashed = (path: string) => path.replace(/\\/g, "/");
+
 /** Whether a plan's "Also does" puts back this card's removed file: the same
- *  tool, and its line names the same file. Another removed file of that tool
- *  keeps its own row. */
+ *  tool, and its line names the same file as a whole word. The step carries
+ *  no path of its own, so the line is read with either slash. Another removed
+ *  file of that tool keeps its own row. */
 function putsBackFile(plan: PersonalRulePlan, file: string, toolId: string | undefined): boolean {
-  return (plan.also_does ?? []).some((step) => step.kind === "put_back_removed_file"
-    && targetAgentId(step.tool) === toolId && step.line.includes(file));
+  const name = slashed(file);
+  return (plan.also_does ?? []).some((step) => {
+    if (step.kind !== "put_back_removed_file" || targetAgentId(step.tool) !== toolId) return false;
+    const line = slashed(step.line);
+    let at = line.indexOf(name);
+    for (; at >= 0; at = line.indexOf(name, at + 1)) {
+      const before = at === 0 ? " " : line[at - 1];
+      const after = line[at + name.length] ?? " ";
+      if (/\s/.test(before) && /\s/.test(after)) return true;
+    }
+    return false;
+  });
 }
 
 /** The rows of the one list, in order: plans an AI tool proposed (each with
@@ -224,11 +250,22 @@ function ItemRow({ rowKey, item, review, open, onToggle, onNote }: {
   const overview = useRulesOverview(edited);
   if (!review) return null;
   const title = reviewItemTitle(t, item, review, overview.data);
-  // A move that works for the other tools names the ones that won't get it yet.
-  const skipped = item.kind === "personal_plan" ? (item.plan.skipped_tools ?? []).map(({ tool }) => targetDisplayName(tool)) : [];
-  const extra = skipped.length > 0
-    ? <p className="rules-need-sub">{t("rulesSetup.need.moveSkips", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped) })}</p>
-    : undefined;
+  // A move that works for the other tools names the ones that won't get it,
+  // one line per reason.
+  const waiting = new Set(review.items.filter((other) => other.id !== item.id).flatMap((other) => reviewItemTools(other, review)));
+  const byLine = new Map<SkipLine, string[]>();
+  for (const { tool, reason_code } of item.kind === "personal_plan" ? item.plan.skipped_tools ?? [] : []) {
+    const line = skipLine(reason_code, waiting.has(targetAgentId(tool)));
+    byLine.set(line, [...byLine.get(line) ?? [], targetDisplayName(tool)]);
+  }
+  // One line says why it waits or where it came from; a move adds who won't get it.
+  const why = reviewItemWhy(t, item, review);
+  const extra = <>
+    {why && <p className="rules-need-sub rules-need-why">{why}</p>}
+    {[...byLine].map(([line, names]) => (
+      <p key={line} className="rules-need-sub">{t(`rulesSetup.need.${line}`, { count: names.length, tools: toolList(i18n.resolvedLanguage, names) })}</p>
+    ))}
+  </>;
   return (
     <Row rowKey={rowKey} titleId={titleId} title={title} open={open} extra={extra} actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <RulesSetupReviews review={{ ...review, items: [item] }} embedded={{ labelledBy: titleId, onNote }} />
@@ -288,6 +325,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   }
   return (
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spaces", { count: spaces.length })} open={open}
+      extra={<p className="rules-need-sub rules-need-why">{t("rulesSetup.need.whySpaces")}</p>}
       actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <ul className="rules-need-spaces" aria-labelledby={titleId}>
         {spaces.map((space) => {

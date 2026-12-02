@@ -1142,6 +1142,20 @@ impl Setup {
             && manifest.scope_reviews.is_empty()
             && manifest.shared_rule_proposals.is_empty();
         status.in_sync &= !stale_key_receipt;
+        // The same reasons, less a held or blocked file: a sync leaves that
+        // file as it is, so it alone never makes a sync needed.
+        status.sync_needed = manifest.adopted
+            && (!drafts.is_empty()
+                || !manifest.pending.is_empty()
+                || !manifest.extension_paths.is_empty()
+                || !manifest.delivery_issues.is_empty()
+                || !manifest.scope_reviews.is_empty()
+                || !manifest.shared_rule_proposals.is_empty()
+                || stale_key_receipt
+                || (!manifest.settings_only
+                    && !deliveries_match_master_except(&manifest, |path| {
+                        blocked.contains_key(path)
+                    })));
         if manifest.adopted && !manifest.settings_only && !deliveries_match_master(&manifest) {
             status.in_sync = false;
             let note = format!(
@@ -1210,6 +1224,7 @@ impl Setup {
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
+        status.sync_needed |= manifest.adopted && !settings.is_empty();
         status.proposals.extend(settings);
         let enrolled: BTreeSet<&str> = PERSONAL_TARGETS
             .iter()
@@ -1232,6 +1247,10 @@ impl Setup {
         status.in_sync &= skill_reviews.is_empty()
             && manifest.stages.is_empty()
             && manifest.settings_batch.is_none();
+        status.sync_needed |= manifest.adopted
+            && !(skill_reviews.is_empty()
+                && manifest.stages.is_empty()
+                && manifest.settings_batch.is_none());
         let mut skills = BTreeMap::<&str, BTreeSet<&Path>>::new();
         for (path, delivery) in manifest.active_deliveries() {
             let Some(target) = tool_for_path(path) else {
@@ -1276,6 +1295,7 @@ impl Setup {
                     if current != delivery.delivered {
                         affected.insert(target.tool);
                         status.in_sync = false;
+                        status.sync_needed = true;
                     }
                     if let Snapshot::File { bytes, .. } = current {
                         row.counts.mcp +=
@@ -1777,25 +1797,34 @@ const TEAM_RULES_MOVED_NOTICE: &str =
     "Team rules now appear only in your team's repositories, not in your global tool files.";
 
 fn deliveries_match_master(manifest: &Manifest) -> bool {
-    manifest.active_deliveries().all(|(_, delivery)| {
-        let Kind::Rule {
-            target,
-            base,
-            authored_ends,
-            ..
-        } = &delivery.kind
-        else {
-            return true;
-        };
-        let Some([shared_end, _]) = authored_ends else {
-            return legacy_delivery_matches(
-                base,
-                &manifest.master.authored_rule_text(target),
+    deliveries_match_master_except(manifest, |_| false)
+}
+
+/// Like [`deliveries_match_master`], leaving out the files `skip` names: a
+/// held file is never written, so its delivery stays behind on purpose.
+fn deliveries_match_master_except(manifest: &Manifest, skip: impl Fn(&PathBuf) -> bool) -> bool {
+    manifest
+        .active_deliveries()
+        .filter(|(path, _)| !skip(path))
+        .all(|(_, delivery)| {
+            let Kind::Rule {
                 target,
-            );
-        };
-        base.get(..*shared_end) == Some(manifest.master.shared_rule_text(target).as_str())
-    })
+                base,
+                authored_ends,
+                ..
+            } = &delivery.kind
+            else {
+                return true;
+            };
+            let Some([shared_end, _]) = authored_ends else {
+                return legacy_delivery_matches(
+                    base,
+                    &manifest.master.authored_rule_text(target),
+                    target,
+                );
+            };
+            base.get(..*shared_end) == Some(manifest.master.shared_rule_text(target).as_str())
+        })
 }
 
 /// A legacy delivery recorded no layer ends, so compare it with the whole
@@ -8764,6 +8793,41 @@ mod tests {
         fs::remove_file(&link).unwrap();
         let card = pullback_file(&f.sync_with(""), CODEX);
         assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+    }
+
+    /// UX-SKILL-19: a held file alone keeps `in_sync` false but never makes a
+    /// sync needed; shared rules not yet delivered to the other tools do.
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_19_a_held_file_alone_needs_no_sync_but_undelivered_shared_rules_do() {
+        let f = Fixture::with_tool_files(&[(CODEX, "One rule.\n"), (CLAUDE, "One rule.\n")]);
+        f.adopt_from_plan();
+        f.sync_with("");
+        let status = f.setup.status().unwrap();
+        assert!(status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Codex's file becomes a link: held as it is.
+        fs::write(f.setup.home.join("elsewhere.md"), "Elsewhere.\n").unwrap();
+        let link = f.setup.home.join(CODEX);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("../elsewhere.md", &link).unwrap();
+        f.sync_with("");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // The shared rules change in Wenlan and are not delivered yet: Claude
+        // Code can take them, so a sync is needed, beside the held file too.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.shared = "# Shared\n\nA new rule.\n".into();
+        f.setup.save(&manifest).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && status.sync_needed, "{status:?}");
+
+        // Sync delivers them to Claude Code; the held link alone is left.
+        f.sync_with("");
+        assert!(f.text(CLAUDE).contains("A new rule."));
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
     }
 
     pub(super) struct Fixture {

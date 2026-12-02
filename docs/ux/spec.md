@@ -2120,15 +2120,16 @@ and wait for evidence that people need them.
   unreadable), with the reason and its one step. A tool not managed yet is no
   row: Bring in sits in the "⋯" beside New, with Restore. A tool that
   keeps its own version needs nothing and keeps its line under the list
-  (UX-SKILL-37). On the Rules page Sync now appears only while a tool whose
-  rules are out of date can take the write: a tool that waits for an answer
-  or is held (a linked file can stay so for good) is not one, so a held file
-  alone never shows it; its own row says what to do. Under the list, "Rules
-  every tool gets · 55", "Only for one tool · 32" (one closed row per tool)
-  and "Rules on pages · 1" carry their totals; "Only for one Space" carries
-  none, and its lines (one per Space's rules page) with those totals add up
-  to the sidebar's Rules count (rules plus rules pages). Its lines look like
-  the rule groups above them. A rule is a
+  (UX-SKILL-37). On the Rules page Sync now appears while the daemon says a
+  sync is needed for a reason other than a held file (shared rules not yet
+  delivered, a failed write, or pending, staged, settings or draft changes)
+  and some tool that is neither held nor waiting for an answer can take the
+  write. A held file (a linked file can stay so for good) alone never shows
+  it; its own row says what to do. Under the list, "Rules every tool gets ·
+  55", "Only for one tool · 32" (one closed row per tool), "Only for one
+  Space · 3" (one rules page per Space) and "Rules on pages · 1" carry their
+  totals, which add up to the sidebar's Rules count (rules plus rules pages).
+  The Space lines look like the rule groups above them. A rule is a
   list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
   with their counts; only a group with no text at all (an empty General) is
   left out, so prose with no list item still shows. "Only for one Space"
@@ -2217,10 +2218,14 @@ and wait for evidence that people need them.
   it sits with Restore in a "⋯" menu, and Bring in shows there only while a
   tool is not managed. Status is the line under the title (UX-SKILL-19).
   On the Rules page what waits is one list with no heading of its own, and
-  its count is the pill on the status line, equal to its rows. One row per
-  thing to answer, one open at a time, opening in place: a plan an AI tool
-  proposed ("Claude Code proposes new rules" · See changes · Apply · No, with
-  short lines from the plan, such as "Shared rules: 3 sections changed", and
+  its count is the pill on the status line, equal to its rows. Each row can
+  be decided at a glance: one plain line says what changes, one short line
+  under it says why it waits or where it came from ("Edited in Claude Code
+  itself, not in Wenlan."), and the exact text stays behind the row's button.
+  One row per thing to answer, one open at a time, opening in place: a plan
+  an AI tool proposed ("Claude Code proposes new rules" · See changes ·
+  Apply · No, with short lines from the plan, such as "Changes 3 groups of
+  the rules every tool gets", and
   one line per "Also does" step; See changes shows the exact text, each part
   under where it goes ("Shared rules", "Claude Code only", "Read when needed:
   …") and the tools it reaches by name, and Apply
@@ -2232,11 +2237,13 @@ and wait for evidence that people need them.
   row ("20 Spaces have rules from your pages" · Review), which opens every
   Space ("writing · 18 rules" · Accept · No) with all its rules shown under
   it, and Accept all after them, which only runs that Space's Accept for each
-  listed Space; and "Move 2 rules from pages to your rules", unless a tool
+  listed Space; and "Move 2 rules from pages to every tool", unless a tool
   blocks it outright: a tool that needs review first is skipped and the
-  others still get the rules, so the row stays and says in one line who
-  won't get them yet ("Muse Code won't get them yet: it has something to
-  review first."). With saved rules that can't be read, the list still shows
+  others still get the rules, so the row stays and says in one line per
+  reason who won't get them: "has something to review first" only for a
+  tool with a card waiting or a removed file ("Muse Code won't get them yet:
+  it has something to review first."), and otherwise how its file is held
+  ("Cursor won't get them: its rules file is linked elsewhere."). With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes
   wait and opens them.
@@ -2845,7 +2852,8 @@ and wait for evidence that people need them.
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them. The app shows them, one line
-  each in the person's language ("Puts back the Codex rules file", the
+  each in the person's language ("Puts back the Codex rules file, which was
+  deleted outside Wenlan", the
   daemon's own line with paths hidden for a step it does not know), and its
   Apply takes them (UX-SKILL-25); it offers no "Apply without these", so a
   plan that needs its steps shows only Apply and No. A step is listed only

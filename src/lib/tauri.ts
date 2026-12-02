@@ -1259,6 +1259,9 @@ export interface RulesSetupStatus {
   can_adopt: boolean;
   can_restore: boolean;
   in_sync: boolean;
+  /** A sync would change something for a reason other than a held or blocked
+   *  file. `in_sync` is also false while any file is held; this is not. */
+  sync_needed?: boolean;
   proposals: PullbackCard[];
   review_tools: Record<string, RulesSetupTool>;
   last_checked_at?: number;

@@ -417,6 +417,21 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
 }
 
 /** A waiting item's title, on its own card and on its row in the one list. */
+/** The one short line under a row of the Rules page list: why it waits, or
+ *  where it came from, so it can be decided without opening the change. */
+export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: RulesReviewList): string | undefined {
+  if (item.kind === "personal_plan") return item.plan.page_merge ? t("rulesSetup.need.whyMove") : undefined;
+  if (item.kind === "settings") return t("rulesSetup.need.whySettings");
+  if (item.kind === "skill_update") return t("rulesSetup.need.whySkillUpdate");
+  if (item.kind === "skill_proposal") {
+    const tool = rulesSetupName(review.review_tools[item.id]?.name);
+    return tool ? t("rulesSetup.need.whySkillProposal", { tool }) : t("rulesSetup.need.whySkillProposalAny");
+  }
+  if (item.card.reason_code === "rule_file_removed") return t("rulesSetup.need.whyRemoved");
+  const tool = rulesSetupName(review.review_tools[item.card.files[0]]?.name);
+  return tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny");
+}
+
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
   if (item.kind === "personal_plan") return planTitle(t, item.plan, true);
   if (item.kind === "settings") return t("rulesSetup.settingsChanges");
