@@ -2953,10 +2953,12 @@ and wait for evidence that people need them.
   registry (the archive is read after its checksum matched; the package on
   the computer is not touched and nothing is installed or run). A new
   package version whose skill files did not change is not offered. Wenlan
-  looks for new versions at most once an hour. The To review list never
-  waits more than three seconds for that look: it answers with what the last
-  look found, and a look that could not reach a skill's source keeps the
-  offer that skill already had. A skill
+  looks for new versions about once an hour, and sooner after a look that
+  could not reach a skill's source (after five minutes, then twice as long
+  each time) or after an update was taken. Such a look keeps the offer that
+  skill already had; a source that answers "not found" does not. The To
+  review list never waits for a look when an earlier one found something,
+  and at most three seconds when none has; Update and Skip wait for it. A skill
   in the person's own Git checkout, or a package Wenlan cannot read, shows
   Skip only.
   Tests named `ux_skill_41_*`.
