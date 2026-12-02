@@ -11,25 +11,17 @@ import type { TFunction } from "i18next";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import {
-  LOCAL_SKILL_SOURCE,
-  importLocalSkills,
   installSkill,
   listInstalledSkills,
   listSpaces,
   previewSkill,
   refreshInstalledSkills,
-  removeSkill,
-  scanLocalSkills,
   searchSkillRegistry,
-  setSkillAdditions,
-  type InstalledSkill,
   type SkillInstallResult,
   type SkillPreview,
   type SkillScope,
   type SkillSearchRow,
 } from "../../../lib/tauri";
-import { confirmAction } from "../../../lib/confirmAction";
-import { isWebBuild } from "../../../web/runtime";
 import "./findSkills.css";
 
 export const INSTALLED_SKILLS_KEY = ["installed-skills"] as const;
@@ -286,116 +278,12 @@ function DetailPane({ row, onBack }: { readonly row: SkillSearchRow; readonly on
   );
 }
 
-function InstalledRow({ skill, compact = false }: { readonly skill: InstalledSkill; readonly compact?: boolean }) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const [text, setText] = useState(skill.additions);
-  const [saved, setSaved] = useState(false);
-  const save = useMutation({
-    mutationFn: () => setSkillAdditions(skill.name, text),
-    onSuccess: () => { setSaved(true); void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); },
-  });
-  const remove = useMutation({
-    mutationFn: () => removeSkill(skill.name),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
-      void queryClient.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
-      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
-    },
-  });
-  const local = skill.source === LOCAL_SKILL_SOURCE;
-  const askRemove = async () => {
-    const question = local ? t("findSkills.removeLocalConfirm", { name: skill.name }) : t("findSkills.removeConfirm", { name: skill.name });
-    const ok = await confirmAction(question, { confirm: t("findSkills.remove"), cancel: t("common.cancel") });
-    if (ok) remove.mutate();
-  };
-  return (
-    <li className="find-skills-installed-row">
-      <div className="find-skills-installed-head">
-        <span className="find-skills-row-name">{skill.name}</span>
-        <span className="find-skills-muted">{skill.scope.kind === "space" ? t("findSkills.forSpace", { space: skill.scope.name }) : t("findSkills.forAll")}</span>
-        <span className="find-skills-muted">{local ? t("findSkills.fromComputer") : skill.source}</span>
-        <button type="button" className="find-skills-link-button" disabled={remove.isPending} onClick={() => void askRemove()}>{t("findSkills.remove")}</button>
-      </div>
-      {remove.isError && <p role="alert" className="find-skills-note">{t("findSkills.removeFailed", { message: refusalText(remove.error, t) })}</p>}
-      {/* The person's additions are changed in the desktop app only: the
-          browser has nowhere to save them, so it shows them and offers no box. */}
-      {!compact && isWebBuild() && skill.additions.trim() !== "" && (
-        <div className="find-skills-additions">
-          <span>{t("findSkills.additions")}</span>
-          <p className="find-skills-muted find-skills-additions-text">{skill.additions}</p>
-        </div>
-      )}
-      {!compact && !isWebBuild() && (
-        <>
-          <label className="find-skills-additions">
-            <span>{t("findSkills.additions")}</span>
-            <span className="find-skills-muted">{t("findSkills.additionsHint")}</span>
-            <textarea value={text} rows={3} onChange={(event) => { setText(event.target.value); setSaved(false); }} />
-          </label>
-          <div className="find-skills-installed-actions">
-            <button type="button" disabled={save.isPending || text === skill.additions} onClick={() => save.mutate()}>{t("findSkills.save")}</button>
-            {saved && <span role="status" className="find-skills-muted">{t("findSkills.saved")}</span>}
-          </div>
-        </>
-      )}
-    </li>
-  );
-}
-
-/** The daemon's reason names a file or folder that is over the size limit.
- * Only that fact is shown: the reason itself carries paths and limits. */
-function isTooLarge(reason: string | undefined): boolean {
-  return /(is too large to take in|is too long to show in full)/.test(reason ?? "");
-}
-
-/** `hide` leaves out skills Wenlan already holds under another store. */
-export function LocalPane({ hide }: { readonly hide?: ReadonlySet<string> } = {}) {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
-  const [result, setResult] = useState<{ imported: number; failed: { name: string; tooLarge: boolean }[] } | null>(null);
-  const take = useMutation({
-    mutationFn: (names: string[]) => importLocalSkills(names),
-    onSuccess: (outcome) => {
-      setResult({ imported: outcome.imported.length, failed: outcome.failed.map(([name, reason]) => ({ name, tooLarge: isTooLarge(reason) })) });
-      void queryClient.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
-      void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
-      void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
-    },
-  });
-  const found = (local.data ?? []).filter((skill) => !hide?.has(skill.name));
-  // Skills refused for size never go in, so no button offers them again.
-  const tooLarge = new Set(result?.failed.filter((failure) => failure.tooLarge).map((failure) => failure.name) ?? []);
-  const takeable = found.filter((skill) => !tooLarge.has(skill.name));
-  if (found.length === 0 && !result) return null;
-  return (
-    <section className="find-skills-local" aria-label={t("findSkills.localTitle")}>
-      {found.length > 0 && (
-        <>
-          <h2>{t("findSkills.localTitle")}</h2>
-          <p className="find-skills-muted">{t("findSkills.localHint", { count: found.length })}</p>
-          <ul className="find-skills-local-names">
-            {found.map((skill) => <li key={skill.name} className="find-skills-badge" title={skill.description ?? undefined}>{skill.name}</li>)}
-          </ul>
-          {takeable.length > 0 && <button type="button" className="find-skills-install find-skills-local-button" disabled={take.isPending} onClick={() => take.mutate(takeable.map((skill) => skill.name))}>
-            {take.isPending ? t("findSkills.localImporting") : t("findSkills.localImport")}
-          </button>}
-        </>
-      )}
-      {result && result.imported > 0 && <p role="status" className="find-skills-muted">{t("findSkills.localImported", { count: result.imported })}</p>}
-      {result?.failed.map(({ name, tooLarge }) => <p key={name} className="find-skills-note">{t(tooLarge ? "findSkills.localTooLarge" : "findSkills.localFailed", { name })}</p>)}
-      {take.isError && <p role="alert">{t("findSkills.localImportFailed", { message: refusalText(take.error, t) })}</p>}
-    </section>
-  );
-}
-
-/** `compact` lists the skills only (the Skills page); additions are edited in Find skills. */
-export function InstalledPane({ compact = false }: { readonly compact?: boolean } = {}) {
+/** Author updates that pass every check land when Find skills opens; one
+ *  that warned keeps the version the person has. Only what happened shows. */
+function AuthorUpdates() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const installed = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills });
-  // Author updates that pass every check land when this view opens.
   const refresh = useQuery({
     queryKey: ["installed-skills-refresh"],
     queryFn: async () => {
@@ -403,24 +291,21 @@ export function InstalledPane({ compact = false }: { readonly compact?: boolean 
       if (outcomes.some((o) => o.outcome === "updated")) { void queryClient.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }); void queryClient.invalidateQueries({ queryKey: HELD_SKILLS_KEY }); }
       return outcomes;
     },
-    // Author updates are fetched in Find skills only, never by the plain list.
-    enabled: !compact && (installed.data?.length ?? 0) > 0,
+    enabled: (installed.data?.length ?? 0) > 0,
     staleTime: 10 * 60_000,
     retry: false,
   });
-  if (!installed.data || installed.data.length === 0) return null;
   const updated = refresh.data?.filter((o) => o.outcome === "updated").length ?? 0;
   const needsLook = refresh.data?.filter((o) => o.outcome === "needs_look") ?? [];
-  return (
-    <section className="find-skills-installed" aria-label={t("findSkills.yourSkills")}>
-      <h2>{t("findSkills.yourSkills")}</h2>
-      {updated > 0 && <p role="status" className="find-skills-muted">{t("findSkills.updated", { count: updated })}</p>}
-      {needsLook.map((o) => <p key={o.name} className="find-skills-note">{t("findSkills.needsLook", { name: o.name })}</p>)}
-      <ul>{installed.data.map((skill) => <InstalledRow key={`${skill.name}:${skill.updatedAt}`} skill={skill} compact={compact} />)}</ul>
-    </section>
-  );
+  if (!updated && !needsLook.length) return null;
+  return <>
+    {updated > 0 && <p role="status" className="find-skills-muted">{t("findSkills.updated", { count: updated })}</p>}
+    {needsLook.map((o) => <p key={o.name} className="find-skills-note">{t("findSkills.needsLook", { name: o.name })}</p>)}
+  </>;
 }
 
+/** Find skills is search only: the skills Wenlan holds, and the ones on this
+ *  computer to take in, are on the Skills page (UX-SKILL-42). */
 export function FindSkillsView() {
   const { t } = useTranslation();
   const [open, setOpen] = useState<SkillSearchRow | null>(null);
@@ -438,8 +323,7 @@ export function FindSkillsView() {
       {open ? <DetailPane row={open} onBack={() => setOpen(null)} /> : (
         <>
           <SearchPane onOpen={setOpen} />
-          <LocalPane />
-          <InstalledPane />
+          <AuthorUpdates />
         </>
       )}
     </div>

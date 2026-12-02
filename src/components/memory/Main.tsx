@@ -1720,6 +1720,7 @@ export default function Main({
                 onDeletePage={handleDirectoryNoteDeleted}
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
+                onOpenSkills={() => navigateSection("skills")}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
               /> : <PagesOverview

@@ -68,3 +68,13 @@
 /* A character that would not show, written out by Wenlan. */
 .find-skills-mark { padding: 0 3px; border-radius: var(--mem-r-4); background: var(--mem-hover-strong); color: var(--mem-accent-warm-text); font-size: 12px; }
 .find-skills-marked { margin-bottom: 6px; }
+
+/* The skills on the Skills page (UX-SKILL-42): rows that open in place. */
+.skills-list { display: grid; gap: 4px; min-width: 0; }
+.skills-list-items { margin: 0; }
+.skills-list-items > li[data-open] > .skills-list-item { background: var(--mem-hover); }
+.skills-list-group { margin-top: 6px; }
+.skills-list-group-body { padding: 0 6px 6px; }
+.skills-detail { display: grid; gap: 8px; min-width: 0; padding: 6px 10px 14px; }
+.skills-detail-what { margin: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
+.skills-detail-from { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }

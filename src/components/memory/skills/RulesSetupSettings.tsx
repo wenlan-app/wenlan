@@ -1,51 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
-  type RulesAdoptionPlan, type RulesReviewItem, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
+  type LocalSkill, type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
-import { RulesNeedYou, answerableRows, needRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
+import { RulesNeedYou, answerableRows, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { PersonalRuleReview, RulesSetupReviews, SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
+import { SettingsChanges } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
+
+const NO_SKILLS: readonly LocalSkill[] = [];
 import "./rulesSetup.css";
 
 interface RulesSetupSettingsProps {
-  readonly skillUpdates?: number;
   readonly onSkills?: boolean;
-  /** Rules page: where the "⋯" menu goes, beside New in the page header. */
+  /** Where the "⋯" menu goes, beside New in the page header. */
   readonly menuSlot?: HTMLElement | null;
   /** Rules page: opens a page a Space's suggested rule came from. */
   readonly onOpenPageId?: (pageId: string) => void;
+  /** Skills page: the skills on this computer that Wenlan doesn't hold yet. */
+  readonly takeIn?: readonly LocalSkill[];
+  /** Rules page: opens Skills, where a skill answer that holds back a rules change waits. */
+  readonly onOpenSkills?: () => void;
 }
 
-export function RulesSetupSettings({ skillUpdates, onSkills = false, menuSlot, onOpenPageId }: RulesSetupSettingsProps = {}) {
+export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, takeIn, onOpenSkills }: RulesSetupSettingsProps = {}) {
   const status = useRulesSetup();
-  return status ? <EnabledRulesSetupSettings status={status} skillUpdates={skillUpdates} onSkills={onSkills} menuSlot={menuSlot} onOpenPageId={onOpenPageId} /> : null;
+  return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+    takeIn={takeIn} onOpenSkills={onOpenSkills} /> : null;
 }
 
-function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, onOpenPageId }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
+function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, takeIn = NO_SKILLS, onOpenSkills }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
-  // The Rules page holds the one list of what waits for the person; Skills keeps its banner.
+  // Rules and Skills each hold one list of what waits for the person, with
+  // only their own items in it (UX-SKILL-19, UX-SKILL-42).
   const rulesPage = !onSkills;
   const { spaces, read: spacesRead } = useSpaceRulesWaiting(rulesPage);
   // A status refresh that failed (not busy) leaves an answer that may be out
   // of date: the page says so, and the pill and Sync now don't act on it.
   const statusStale = useRulesSetupRead().health === "failed";
-  const [showReview, setShowReview] = useState(false);
-  // The tool whose first waiting card the list should bring into view once it shows.
+  // The tool whose row the list should bring into view and open.
   const [focusTool, setFocusTool] = useState<string | null>(null);
-  const sectionRef = useRef<HTMLElement>(null);
   const [showTools, setShowTools] = useState(false);
   const review = useRulesSetupReview(true);
   // A busy refresh keeps the last list; one that failed otherwise shows its
@@ -104,10 +109,6 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
     dialog.files.some((file) => !dialog.skipped_files?.includes(file.path)) ||
     !!dialog.settings?.files.length || !!dialog.settings?.notice
   );
-  // A move of page rules always shows above the banner, so the list and its count leave it out.
-  const reviewItems = review.data?.items.filter((item) => !isPageMove(item)) ?? [];
-  const count = review.data ? reviewItems.length : null;
-  const listedTools = new Set(review.data ? reviewItems.flatMap((item) => reviewItemTools(item, review.data)) : []);
   const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, staleTime: 30_000, retry: false });
   const connected = new Set((delivery.data ?? []).filter((tool) => tool.connected).map((tool) => tool.id));
   // A tool that keeps its own version of its rule file is left alone on purpose
@@ -122,12 +123,9 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
   const waiting = new Set(Object.values(status.review_tools ?? {}).map((tool) => tool.id));
   const shownState = (tool: (typeof tools)[number]) => tool.state === "up_to_date" && waiting.has(tool.id) ? "needs_review" as const : tool.state;
   const needsAttention = (tool: (typeof tools)[number]) => shownState(tool) !== "up_to_date" || deliveryProblems.has(tool.id);
-  const attention = tools.filter(needsAttention);
   const problems = tools.filter((tool) => needsAttention(tool) || ownVersion.has(tool.id));
   const managed = tools.filter((tool) => tool.state !== "not_managed" && !ownVersion.has(tool.id));
   const lastCheck = status.last_checked_at ? new Date(status.last_checked_at * 1000) : null;
-  const list = new Intl.ListFormat(i18n.resolvedLanguage, { type: "unit" });
-  const syncNeeded = status.adopted && (!status.in_sync || problems.some((tool) => deliveryProblems.has(tool.id)));
   // A linked, unreadable or key-holding rules file has nothing to review: Wenlan leaves it as it is.
   const held = (tool: (typeof tools)[number]) => tool.reason_code === "rule_file_linked" || tool.reason_code === "rule_file_unreadable"
     || tool.reason_code === "rule_encoding" || tool.reason_code === "rule_file_credential";
@@ -144,43 +142,37 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
   // and the Spaces and held tools still show; a busy Spaces read marks only
   // its own row.
   const listKnown = reviewData !== undefined || reviewHealth === "failed";
-  const rows = rulesPage && listKnown ? needRows(reviewData, spaces, toolRows, spacesRead) : [];
+  const rows = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData, takeIn);
   const pill = statusStale ? 0 : answerableRows(rows);
+  // A rules change held back by a skill answer says so once, and opens Skills.
+  const skillHold = rulesPage ? skillAnswersHoldingRules(reviewData) : undefined;
   // On the Rules page Sync now follows the daemon's own answer: a sync is
   // needed for a reason other than a held file (shared rules not delivered, a
   // failed write, changes waiting to go out), and some tool can take the
   // write. "Not in sync" alone is also true while any file is held, so it
   // never shows Sync now there: a held file's own row says what to do.
   const canTakeSync = !tools.length || managed.some((tool) => shownState(tool) !== "needs_review" && !held(tool));
-  const showSync = status.adopted && !statusStale && (!rulesPage ? syncNeeded : !!status.sync_needed && canTakeSync);
+  const showSync = status.adopted && !statusStale && !!status.sync_needed && canTakeSync;
+  // The line says only who uses them; what waits is the pill and the list under it.
   const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
-    // The Rules page says only who uses the rules; what waits is the pill and the list under it.
-    : rulesPage ? t("rulesSetup.line.usedBy", { count: managed.length })
-    : attention.length === 0 && !syncNeeded && problems.length > 0
-      // A file left alone on purpose is neither a problem nor "up to date" (UX-SKILL-37).
-      ? t("rulesSetup.line.usedBy", { count: managed.length })
-    : `${t("rulesSetup.line.usedBy", { count: managed.length })} · ${attention.length > 0
-      ? t("rulesSetup.line.attention", { count: attention.length })
-      : t(syncNeeded ? "rulesSetup.line.sync" : "rulesSetup.line.upToDate")}`;
+    : t("rulesSetup.line.usedBy", { count: managed.length });
   const menu = [
     ...(status.can_adopt && status.adopted && problems.some((tool) => tool.state === "not_managed")
       ? [{ key: "adopt", label: t("rulesSetup.adoptOpen"), hint: t("rulesSetup.adoptMenuHint"), onSelect: () => void preview() }] : []),
     ...(status.can_restore
       ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
   ];
-  const reviewOpen = showReview && !!count;
-  const openReview = (toolId?: string) => { setShowReview(true); setFocusTool(toolId ?? null); };
+  const openReview = (toolId?: string) => setFocusTool(toolId ?? null);
   const focused = useCallback(() => setFocusTool(null), []);
-  useEffect(() => {
-    if (rulesPage || !reviewOpen || !focusTool) return;
-    const card = Array.from(sectionRef.current?.querySelectorAll<HTMLElement>("[data-review-tools]") ?? [])
-      .find((element) => element.dataset.reviewTools?.split(" ").includes(focusTool));
-    if (!card) return;
-    card.scrollIntoView?.({ block: "start", behavior: "smooth" });
-    card.focus({ preventScroll: true });
-    setFocusTool(null);
-  }, [rulesPage, reviewOpen, focusTool, review.data]);
+  const list = <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
+    onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />;
+  const skillLine = !!skillHold?.count && (
+    <p className="rules-need-skills" role="status">
+      <span>{t("rulesSetup.need.waitingSkills", { count: skillHold.count })}</span>
+      {onOpenSkills && <button type="button" className="rules-need-link" onClick={onOpenSkills}>{t("rulesSetup.need.openSkills")}</button>}
+    </p>
+  );
   // Saved rules that can't be read leave nothing to show or do but start over.
   const unreadable = status.notice_codes?.find((notice) => notice.code === "saved_rules_unreadable");
   if (unreadable) {
@@ -191,13 +183,12 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
           {unreadable.path && <p><code className="rules-setup-path">{unreadable.path}</code></p>}
         </div>
         {/* What waits that doesn't need the saved rules, such as the Spaces, still shows. */}
-        {rulesPage && <RulesNeedYou rows={rows} review={reviewData} focusTool={null} onFocused={focused}
-          onOpenPage={onOpenPageId ?? (() => undefined)} />}
+        {list}
       </section>
     );
   }
   return (
-    <section ref={sectionRef} className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
+    <section className="rules-setup-settings" aria-label={t("rulesSetup.settingsTitle")}>
       {/* Before the first Bring in it is the only way to start, so it is a button. */}
       {!status.adopted && status.can_adopt && <div className="rules-setup-start">
         <p><strong>{t("rulesSetup.adoptTitle")}</strong><span>{t("rulesSetup.adoptHint")}</span></p>
@@ -227,17 +218,17 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
         })()}
       </div>
       {showTools && <div className="rules-setup-tools-detail">
-        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={rulesPage ? pill : count} onReview={openReview} />
+        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
           dateStyle: "medium", timeStyle: "short",
         }).format(lastCheck) })}</p>}
       </div>}
       {/* Busy is never empty: the last list stays, or this line says it tries again. */}
-      {rulesPage && <RulesReadState health={reviewHealth} retry={() => void review.refetch()} failed={t("rulesSetup.reviewLoadFailed")} />}
+      <RulesReadState health={reviewHealth} retry={() => void review.refetch()} failed={t("rulesSetup.reviewLoadFailed")} />
       {/* On a large setup the list can take a while: say so while a tool has a change on its way. */}
-      {rulesPage && review.isPending && waiting.size > 0 && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
-      {rulesPage && listKnown && <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
-        onOpenPage={onOpenPageId ?? (() => undefined)} />}
+      {review.isPending && waiting.size > 0 && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
+      {skillLine}
+      {listKnown && list}
       {/* A tool that keeps its own version needs nothing, so it is no row of the list; its
           line still offers the way back for that tool alone (UX-SKILL-37). */}
       {rulesPage && status.adopted && problems.some((tool) => ownVersion.has(tool.id)) && <ul className="rules-setup-plan-list rules-setup-problems">
@@ -247,62 +238,8 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
             onClick={() => void preview({ tool: tool.id, name })}>{t("rulesSetup.useSharedAgain")}</button></span></li>;
         })}
       </ul>}
-      {!rulesPage && status.adopted && problems.length > 0 && <ul className="rules-setup-plan-list rules-setup-problems">{problems.map((tool) => {
-        const counts = [
-          tool.counts.rules && t("rulesSetup.ruleCount", { count: tool.counts.rules }),
-          tool.counts.skills && t("rulesSetup.skills", { count: tool.counts.skills }),
-          tool.counts.commands && t("rulesSetup.commandCount", { count: tool.counts.commands }),
-          tool.counts.subagents && t("rulesSetup.agentCount", { count: tool.counts.subagents }),
-          tool.counts.mcp && t("rulesSetup.mcpCount", { count: tool.counts.mcp }),
-        ].filter((value): value is string => typeof value === "string");
-        return <li key={tool.id} title={counts.length ? list.format(counts) : undefined}>
-          <strong>{rulesSetupName(tool.name) || t("rulesSetup.thisTool")}</strong>
-          {(() => {
-            const state = shownState(tool);
-            const hasCard = listedTools.has(tool.id) || (count === null && waiting.has(tool.id));
-            // A tool that keeps its own version: Wenlan doesn't update its file, and the
-            // row offers the way back for that tool alone, after showing what changes (UX-SKILL-37).
-            // Another of its files can still have a change waiting (a command, say): the
-            // row is counted as needing attention, so it also offers Review.
-            if (ownVersion.has(tool.id)) return <span>{t("rulesSetup.statusOwnVersion")} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview({ tool: tool.id, name: rulesSetupName(tool.name) || t("rulesSetup.thisTool") })}>{t("rulesSetup.useSharedAgain")}</button>{state === "needs_review" && hasCard && <> · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></>}</span>;
-            // A linked, unreadable or key-holding file has nothing to review: say Wenlan
-            // isn't updating it, why, and the one step.
-            const leftAlone = tool.reason_code === "rule_file_linked";
-            const held = leftAlone || tool.reason_code === "rule_file_unreadable" || tool.reason_code === "rule_encoding" || tool.reason_code === "rule_file_credential";
-            const label = leftAlone ? t("rulesSetup.statusLinked")
-              : state === "up_to_date" ? t("rulesSetup.statusNotDelivered") : t(`rulesSetup.toolStatus.${state}`);
-            // Such a rules file says why, without running a sync (UX-SKILL-30). A removed
-            // file's reason lives on its review card, which this row's Review button opens.
-            const reason = held && <> · {rulesSetupMessage(t, tool.reason_code)}</>;
-            // Another file of the same tool can still have a card waiting: keep its Review.
-            if (reason) return <span>{label}{reason}{hasCard && <> · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></>}</span>;
-            // The row offers its own next step instead of pointing elsewhere: Review opens
-            // the waiting list at this tool's first card. Before the list loads, the status
-            // already names the tools with a card waiting.
-            if (state === "needs_review" && hasCard) return <span>{label}{reason} · <button type="button" className="rules-setup-row-action" onClick={() => openReview(tool.id)}>{t("rulesSetup.banner.review")}</button></span>;
-            if (state === "not_managed" && status.can_adopt) return <span>{label} · <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</button></span>;
-            return <span>{label}{reason} · {t(state === "needs_review" ? "rulesSetup.statusReviewAction" : state === "not_managed" ? "rulesSetup.statusAdoptAction" : "rulesSetup.statusSyncAction")}</span>;
-          })()}
-        </li>;
-      })}</ul>}
       {preparing && <p className="rules-setup-status" role="status">{t("rulesSetup.useSharedAgainPreparing", { tool: preparing })}</p>}
       {status.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
-      {!!skillUpdates && <p className="rules-setup-status" role="status">{t("rulesSetup.skillUpdateCount", { count: skillUpdates })}</p>}
-      {!rulesPage && <>
-        {review.data?.items.map((item) => item.kind === "personal_plan" && item.plan.page_merge
-          ? <PersonalRuleReview key={item.id} plan={item.plan} /> : null)}
-        {/* Something waits for the person: one banner. Nothing waits: nothing shows. */}
-        {review.isError && <p role="alert">{t("rulesSetup.reviewLoadFailed")}</p>}
-        {/* On a large setup the list can take a while: say so at once instead of a Review that seems to do nothing. */}
-        {showReview && !review.data && !review.isError && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
-        {!!count && <div className="rules-setup-banner" role="region" aria-label={t("rulesSetup.reviewAction")}>
-          <p>{t("rulesSetup.banner.waiting", { count })}</p>
-          <Button type="button" size="sm" variant={reviewOpen ? "secondary" : "primary"} aria-expanded={reviewOpen}
-            onClick={() => setShowReview(!reviewOpen)}>{t(reviewOpen ? "rulesSetup.banner.hide" : "rulesSetup.banner.review")}</Button>
-        </div>}
-        {/* Stays mounted after the last answer so its confirmation can still show. */}
-        {showReview && review.data && <RulesSetupReviews review={{ ...review.data, items: reviewItems }} />}
-      </>}
         {feedback && (
           <div className="rules-setup-feedback" role={feedback.failed ? "alert" : "status"} aria-label={feedback.message}>
             <p>{feedback.message}</p>
@@ -337,10 +274,6 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
       ), document.body)}
     </section>
   );
-}
-
-function isPageMove(item: RulesReviewItem): boolean {
-  return item.kind === "personal_plan" && !!item.plan.page_merge;
 }
 
 function AdoptionDetails({ plan }: { readonly plan: RulesAdoptionPlan }) {

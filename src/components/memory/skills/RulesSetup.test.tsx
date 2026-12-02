@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -146,11 +146,12 @@ it("on the Skills page a delivered tool reads up to date, not rules delivered", 
   expect(tip).not.toHaveTextContent("rules delivered");
 });
 
-it("explains what dismissing a skill update does", async () => {
+it("UX-SKILL-42: explains what skipping a skill update does, with the same word on its button", async () => {
   mount(<RulesSetupReviews review={{ items: [{ id: "update-one", kind: "skill_update", answers: ["dismiss"],
     update: { name: "Example skill", status: { state: "available", revision: "v2" }, upstream: { kind: "github", repo: "example/repo" } },
   }], review_tools: {} } as never} />);
-  expect(screen.getByText("Dismiss hides this update until another version is available.")).toBeInTheDocument();
+  expect(screen.getByText("Skip leaves this version out until a newer one comes out.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Skip" })).toBeInTheDocument();
 });
 
 it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation", async () => {
@@ -246,8 +247,8 @@ it.each([
 });
 
 it.each([
-  ["en", "The Codex rules file was removed outside Wenlan", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
-  ["zh-Hant", "Codex 的規則檔在 Wenlan 之外被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
+  ["en", "The Codex rules file was deleted", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
+  ["zh-Hant", "Codex 的規則檔被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
 ])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
   await i18n.changeLanguage(locale);
   const removed = ".codex/AGENTS.md";
@@ -660,6 +661,10 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
   expect(card).toHaveTextContent("Rule line 40.");
+  // The skill suggestion is answered on Skills, never on Rules.
+  expect(screen.queryByText("New skill: Release notes")).toBeNull();
+  cleanup();
+  mount(<RulesSetupSettings onSkills />);
   await openNeedRow("New skill: Release notes");
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
   expect(proposal).toHaveTextContent("Proposed by Muse");
@@ -751,9 +756,9 @@ it("UX-SKILL-29: a read-when-needed plan does not claim it updates every tool", 
 });
 
 it.each([
-  ["en", "“Before opening a pull request” was changed outside Wenlan", "Keep new wording", "Go back"],
-  ["zh-Hant", "「Before opening a pull request」在 Wenlan 外被改了", "保留新寫法", "改回原本的寫法"],
-  ["zh-Hans", "“Before opening a pull request”在 Wenlan 外被改了", "保留新写法", "改回原来的写法"],
+  ["en", "“Before opening a pull request” was edited by hand", "Keep new wording", "Go back"],
+  ["zh-Hant", "「Before opening a pull request」被手動改了", "保留新寫法", "改回原本的寫法"],
+  ["zh-Hans", "“Before opening a pull request”被手动改了", "保留新写法", "改回原来的写法"],
 ])("UX-SKILL-29: a hand-edited body file card names the rule and offers two answers in %s", async (locale, title, keep, back) => {
   await i18n.changeLanguage(locale);
   const body = ".wenlan/rules/pr-proof.md";
@@ -993,18 +998,19 @@ describe("setup settings", () => {
   });
 
   it.each([
-    ["en", "To review", "5 need you", "5 changes are waiting for you", ["12 rules", "5 skills", "3 commands", "2 subagents", "1 MCP server"]],
-    ["zh-Hant", "待確認", "5 項等你決定", "5 處改動待確認", ["12 條規則", "5 個技能", "3 個指令", "2 個子代理", "1 個 MCP 伺服器"]],
-    ["zh-Hans", "待确认", "5 项等你决定", "5 处改动待确认", ["12 条规则", "5 个技能", "3 条命令", "2 个子代理", "1 个 MCP 服务器"]],
-  ] as const)("UX-SKILL-25: the merged 5-item queue is 5 rows under a pill that counts them, and Skills keeps its banner and tool totals, in %s", async (locale, review, pill, count, totals) => {
+    ["en", "To review", "3 need you", "2 need you"],
+    ["zh-Hant", "待確認", "3 項等你決定", "2 項等你決定"],
+    ["zh-Hans", "待确认", "3 项等你决定", "2 项等你决定"],
+  ] as const)("UX-SKILL-25, UX-SKILL-42: the merged 5-item queue splits into 3 rows on Rules and 2 on Skills, each under a pill that counts them, in %s", async (locale, review, rulesPill, skillsPill) => {
     await i18n.changeLanguage(locale);
     const fixture = createRulesSetupFixture();
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
     const user = userEvent.setup();
     const view = mount(<RulesSetupSettings />);
     const list = await screen.findByRole("region", { name: review });
-    expect(await screen.findByText(pill)).toBeInTheDocument();
-    expect(list.querySelectorAll(".rules-need-row")).toHaveLength(5);
+    expect(await screen.findByText(rulesPill)).toBeInTheDocument();
+    // The rule card, the command card and the settings change; the skill items are on Skills.
+    expect(list.querySelectorAll(".rules-need-row")).toHaveLength(3);
     expect(screen.queryByRole("article")).toBeNull();
     // Each row opens its own card in place, one at a time.
     for (const button of within(list).getAllByRole("button", { name: i18n.t("rulesSetup.banner.review") })) {
@@ -1014,13 +1020,13 @@ describe("setup settings", () => {
     }
     view.unmount();
 
+    // Skills has the same one list, never a banner: the new skill and the new version.
     mount(<RulesSetupSettings onSkills />);
-    const banner = await screen.findByRole("region", { name: review });
-    expect(banner).toHaveTextContent(count);
-    const cursorRow = (await screen.findAllByRole("listitem")).find((row) => row.querySelector("strong")?.textContent === "Cursor");
-    if (cursorRow) for (const total of totals) expect(cursorRow).toHaveAttribute("title", expect.stringContaining(total));
-    await user.click(within(banner).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
-    expect(screen.getAllByRole("article")).toHaveLength(5);
+    const skills = await screen.findByRole("region", { name: review });
+    expect(await screen.findByText(skillsPill)).toBeInTheDocument();
+    expect(skills.querySelectorAll(".rules-need-row")).toHaveLength(2);
+    expect(skills.querySelector('[data-row="updates"]')).not.toBeNull();
+    expect(screen.queryByText(/changes are waiting|改動待確認|改动待确认/)).toBeNull();
   });
 
   it("UX-SKILL-22: includes settings and skips before sending one approved adoption token", async () => {
@@ -1217,32 +1223,12 @@ describe("setup settings", () => {
     expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     view.unmount();
-    // Skills keeps a row for it that points nowhere, and Sync now.
+    // Skills reads the same: no row that points nowhere, and no Sync now.
     mount(<RulesSetupSettings onSkills />);
-    const rows = await screen.findAllByText("Needs review · Nothing to answer yet");
-    expect(rows.map((row) => row.closest("li")?.querySelector("strong")?.textContent)).toContain("Cursor");
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
-  });
-
-  it("UX-SKILL-19: on Skills the banner Review button shows and hides the review list and swaps its styling", async () => {
-    const fixture = createRulesSetupFixture();
-    mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
-    const user = userEvent.setup();
-    mount(<RulesSetupSettings onSkills />);
-    const banner = await screen.findByRole("region", { name: "To review" });
-    // No tabs: the only way to the list is the banner's own button.
-    expect(screen.queryByRole("button", { name: "Status" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "To review" })).toBeNull();
-    const review = within(banner).getByRole("button", { name: "Review" });
-    expect(review).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("article")).toBeNull();
-    await user.click(review);
-    const hide = within(banner).getByRole("button", { name: "Hide" });
-    expect(hide).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByRole("article")).toHaveLength(5);
-    await user.click(hide);
-    expect(within(banner).getByRole("button", { name: "Review" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("article")).toBeNull();
+    expect(await screen.findByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
+    expect(screen.queryByText("Needs review · Nothing to answer yet")).toBeNull();
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   });
 
   it("UX-SKILL-19: Sync now shows only while a sync is needed", async () => {
@@ -1627,8 +1613,10 @@ describe("Rules page review fixes from the real-setup walk", () => {
     const skipping = { ...move, plan: { ...move.plan, skipped_tools: [{ tool: "cursor", reason: "edited", reason_code: "changed_since_delivery" }] } };
     daemon([scope], [skipping]);
     mount(<RulesSetupSettings />);
+    // Said once, on the row whose answer ends the skip, never again on the move.
     const row = await needRow("Move 2 rules from pages to every tool");
-    expect(within(row).getByText("Skips Cursor until its review is answered.")).toBeVisible();
+    expect(row).not.toHaveTextContent(/Skips Cursor/);
+    expect(await needRow("Cursor changed a rule")).toHaveTextContent("Rule changes skip Cursor until you answer this.");
   });
 
   it("UX-SKILL-40, UX-SKILL-25: a move that puts back a deleted rules file says so on its row, which answers that file's card", async () => {

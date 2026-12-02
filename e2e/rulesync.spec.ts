@@ -46,25 +46,29 @@ test("UX-SKILL-25 Bring in shows settings in the same confirmation, then the sta
   expect(errors.pageErrors).toEqual([]);
 });
 
-test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts the rows, and a tool chip opens its row", async ({ page }) => {
+async function openSkills(page: Page) {
+  const directory = await openSection(page, "skills");
+  return directory.getByRole("region", { name: "Rules and skills setup" });
+}
+
+test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule rows, Skills the skill rows, each pill counting its own", async ({ page }) => {
   const errors = collectBrowserErrors(page);
   const setup = await openSetup(page, "merged");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
-  await expect(rows).toHaveCount(5);
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("5 need you");
+  await expect(rows).toHaveCount(3);
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("3 need you");
   await expect(setup).not.toContainText(/changes are waiting/);
   await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
+  await expect(list).not.toContainText(/skill|new version/i);
   // Each row opens its own card in place, one at a time.
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < 3; index += 1) {
     await rows.nth(index).getByRole("button", { name: /^(Review|See changes)$/u }).click();
     await expect(setup.getByRole("article")).toHaveCount(1);
     await expect(rows.nth(index).getByRole("article")).toHaveCount(1);
   }
-  await expect(list).toContainText("New skill: Summarize");
-  await expect(list).toContainText("New version of release-notes");
   await expect(list).toContainText("MCP servers, hooks and permissions");
-  await rows.nth(4).getByRole("button", { name: "Hide" }).click();
+  await rows.nth(2).getByRole("button", { name: "Hide" }).click();
   await expect(setup.getByRole("article")).toHaveCount(0);
   // The tool chip, behind the status line, opens that tool's row.
   await setup.locator(".rules-setup-line-toggle").click();
@@ -81,8 +85,15 @@ test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
-  await expect(rows).toHaveCount(4);
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("4 need you");
+  await expect(rows).toHaveCount(2);
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("2 need you");
+
+  // Skills: the new skill, the new version and the skills on this computer, with no banner.
+  const skills = await openSkills(page);
+  const skillRows = skills.getByRole("region", { name: "To review" }).locator(".rules-need-row");
+  await expect(skillRows.locator(".rules-need-title")).toHaveText(["New skill: Summarize", "1 skill has a new version", "3 skills on this computer aren’t in Wenlan"]);
+  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("3 need you");
+  await expect(skills).not.toContainText(/changes are waiting/);
   expect(errors.pageErrors).toEqual([]);
 });
 
@@ -91,21 +102,20 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const setup = await openSetup(page, "owner");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
-  await expect(rows).toHaveCount(6);
-  await expect(setup.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
   const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
   await expect(plan).toContainText("Puts back Codex’s deleted rules file");
-  // The plan and the move both skip Muse Code, which needs review first, and say so the same way.
-  await expect(plan).toContainText("Skips Muse Code until its review is answered.");
+  await expect(plan).toContainText("Shared rules: 3 updated");
+  // The plan and the move both skip Muse Code: said once, on the row that ends it.
+  const muse = rows.filter({ hasText: "Put back Muse Code’s deleted rules file" });
+  await expect(muse).toContainText("Rule changes skip Muse Code until you answer this.");
+  await expect(muse.getByRole("button")).toHaveText(["Put it back", "Leave it"]);
+  await expect(plan).not.toContainText(/Skips/);
   const move = rows.filter({ hasText: "Move 2 rules from pages to every tool" });
-  await expect(move).toContainText("Skips Muse Code until its review is answered.");
+  await expect(move).not.toContainText(/Skips/);
   await expect(move.getByRole("button")).toHaveText(["Move them", "Keep as is"]);
-  // A deleted rules file answers on its row; a new skill shows what it does and its answers.
-  await expect(rows.filter({ hasText: "Muse Code’s rules file was deleted outside Wenlan" }).getByRole("button")).toHaveText(["Put it back", "Leave it"]);
-  const skill = rows.filter({ hasText: "New skill: Ship" });
-  await expect(skill).toContainText("Checks the branch, runs the tests, opens the PR.");
-  await expect(skill).toContainText("Replaces Cursor’s own version of Ship");
-  await expect(skill.getByRole("button", { name: "Use in all tools" })).toBeEnabled();
+  await expect(list).not.toContainText(/skill|Ship/);
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
@@ -115,10 +125,56 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   const directory = page.getByTestId("section-list");
   await expect(directory.getByRole("region", { name: "Rules every tool gets · 55" })).toBeVisible();
-  await expect(directory).not.toContainText("owner-skill-");
+  await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(3);
   expect(errors.pageErrors).toEqual([]);
+});
+
+test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new version updated in two presses, and the skills taken in", async ({ page }) => {
+  const errors = collectBrowserErrors(page);
+  await openSetup(page, "ownerskills");
+  const setup = await openSkills(page);
+  const directory = page.getByTestId("section-list");
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 37");
+  const list = setup.getByRole("region", { name: "To review" });
+  const rows = list.locator(".rules-need-row");
+  await expect(rows.locator(".rules-need-title")).toHaveText([
+    "Claude Code changed the skill Harness retro", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
+  ]);
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
+  const ship = rows.filter({ hasText: "New skill: Ship" });
+  await expect(ship).toContainText("Replaces Cursor’s own version of Ship");
+  await expect(ship.getByRole("button", { name: "Leave it out" })).toBeEnabled();
+
+  const updates = list.locator('[data-row="updates"]');
+  await updates.getByRole("button", { name: "Review" }).click();
+  const orca = updates.locator('[data-update="orca-cli"]');
+  await orca.getByRole("button", { name: "Update orca-cli" }).click();
+  await expect(orca).toContainText("Update orca-cli from v1.4.0 to v1.6.0 in 8 tools?");
+  await orca.getByRole("button", { name: "Update orca-cli" }).click();
+  await expect(updates.locator('[data-update="orca-cli"]')).toHaveCount(0);
+  await expect(updates).toContainText("2 skills have new versions");
+  await expect(updates.locator('[data-update="acpx"]').getByRole("button")).toHaveText(["Skip"]);
+
+  const takeIn = list.locator('[data-row="take-in"]');
+  await takeIn.getByRole("button", { name: "Take in" }).click();
+  await takeIn.getByRole("button", { name: "Take all 2 in" }).click();
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
+  await expect(directory.getByRole("heading", { name: "Every AI tool · 33" })).toBeVisible();
+  await expect(directory.getByRole("heading", { name: "Only in one tool · 6" })).toBeVisible();
+
+  await directory.getByRole("button", { name: "Open acpx" }).click();
+  await expect(directory.getByRole("region", { name: "acpx" })).toContainText("1. Read what the person asked.");
+  expect(errors.pageErrors).toEqual([]);
+});
+
+test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skills", async ({ page }) => {
+  const setup = await openSetup(page, "ownerwait");
+  const line = setup.locator(".rules-need-skills");
+  await expect(line).toContainText("Waiting on 1 skill answer");
+  await line.getByRole("button", { name: "Open Skills" }).click();
+  await expect(page.getByTestId("section-list").getByRole("heading", { level: 1 })).toHaveText("Skills · 37");
 });
 
 test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {

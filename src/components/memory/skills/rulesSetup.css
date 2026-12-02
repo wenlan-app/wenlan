@@ -370,3 +370,24 @@
 .rules-need-change { display: grid; gap: 4px; min-width: 0; }
 .rules-need-change > h3 { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
 .rules-need-body .rules-setup-diff { padding: 0; }
+
+/* Skills page rows (UX-SKILL-42). The new versions: one line per skill, its
+   name and version, then its answers under it. */
+.rules-need-updates { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rules-need-updates > li { display: grid; gap: 2px; min-width: 0; }
+.rules-need-updates .rules-need-actions { align-items: center; margin-top: 2px; }
+.rules-need-update-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body); }
+.rules-need-update-name { min-width: 0; overflow-wrap: anywhere; }
+.rules-need-update-version { flex: none; color: var(--mem-text-secondary); font: 400 12.5px/1.5 var(--mem-font-mono, monospace); }
+.rules-need-update-version::before { content: "· "; font-family: var(--mem-font-body); }
+.rules-need-update-files { display: grid; gap: 8px; min-width: 0; padding-top: 4px; }
+.rules-need-link:disabled { cursor: default; opacity: 0.5; }
+/* A new skill's own text in See changes: every line kept, wrapped, never cut. */
+.rules-need-skill-text {
+  margin: 0; padding: 8px 12px; max-height: 18rem; overflow: auto;
+  border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised);
+  color: var(--mem-text); font: 12.5px/1.55 var(--mem-font-mono, monospace);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* Rules: a change held back by a skill answer, and the way to it. */
+.rules-need-skills { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
