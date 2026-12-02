@@ -1474,7 +1474,6 @@ pub async fn adopted_updates(
                     match files {
                         Err(RegistryError::Network(reason)) => Err(RegistryError::Network(reason)),
                         Ok(files) => {
-                            let files = adoptable(files);
                             let same = files.len() == skill.files.len()
                                 && files.iter().all(|file| {
                                     skill.files.get(Path::new(&file.path)) == Some(&file.bytes)
@@ -1567,7 +1566,7 @@ pub async fn adopted_update_files(
             };
             match files {
                 Ok(files) => Ok((
-                    adoptable(files),
+                    files,
                     SkillUpstream::Npm {
                         package: package.clone(),
                         version: release.version,
@@ -1707,16 +1706,27 @@ async fn npm_archive(
 /// twice there refuses the whole skill.
 fn npm_skill_files(archive: &[u8], directory: &str) -> Result<Vec<SkillFile>, RegistryError> {
     let refused = |reason: &str| RegistryError::Refused(reason.into());
+    let too_large = || refused("the skill is larger than Wenlan installs (100 files, 5 MB)");
     let prefix = if directory.is_empty() {
         "package/".to_owned()
     } else {
         format!("package/{directory}/")
     };
     let mut files: Vec<SkillFile> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0u64;
     for entry in tar_entries(archive).map_err(refused)? {
         let Some(relative) = entry.path.strip_prefix(&prefix) else {
             continue;
         };
+        // What adoption leaves out of a skill (tool state, version control,
+        // caches) is not part of it here either.
+        if relative
+            .split('/')
+            .any(crate::rulesync_adopt::skip_skill_asset)
+        {
+            continue;
+        }
         // Older packers write a folder as a plain entry whose name ends in `/`.
         if entry.kind == TarKind::Directory || relative.is_empty() || relative.ends_with('/') {
             continue;
@@ -1733,25 +1743,20 @@ fn npm_skill_files(archive: &[u8], directory: &str) -> Result<Vec<SkillFile>, Re
         {
             return Err(refused(&format!("unsafe path {relative}")));
         }
-        if files.iter().any(|file| file.path == relative) {
+        if !seen.insert(relative.to_owned()) {
             return Err(refused(&format!("{relative} is in the package twice")));
         }
         if entry.bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(refused(&format!("{relative} is over 1 MB")));
         }
+        total += entry.bytes.len() as u64;
+        if files.len() >= MAX_FILES || total > MAX_TOTAL_BYTES {
+            return Err(too_large());
+        }
         files.push(SkillFile {
             path: relative.to_owned(),
             bytes: entry.bytes.to_vec(),
         });
-    }
-    // The limits are for the skill as adopted: a package that is itself the
-    // skill also holds what adoption leaves out.
-    let files = adoptable(files);
-    let total: u64 = files.iter().map(|file| file.bytes.len() as u64).sum();
-    if files.len() > MAX_FILES || total > MAX_TOTAL_BYTES {
-        return Err(refused(
-            "the skill is larger than Wenlan installs (100 files, 5 MB)",
-        ));
     }
     if !files.iter().any(|file| file.path == "SKILL.md") {
         return Err(RegistryError::NotFound);
