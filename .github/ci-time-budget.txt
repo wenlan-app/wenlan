@@ -21,17 +21,20 @@ total main 75
 total merge 110
 total reruns 22
 
+# linux-nextest and canonical-acceptance got faster on 2026-12-02 (#1466:
+# about 10 and 15 minutes). Lower them to 12 and 17 once most of the
+# sampled runs are from after that change.
 job detect-changes 2
 job release-base-proof 30
 job fmt 2
 job lint 5
 job linux-nextest-build 9
-job linux-nextest 12
+job linux-nextest 17
 job macos-nextest-build 60
 job macos-nextest 35
 job test 40
 job mcp-platform 22
-job canonical-acceptance 17
+job canonical-acceptance 27
 job linux-integration 19
 job release-preflight 30
 job contract-integration 8
