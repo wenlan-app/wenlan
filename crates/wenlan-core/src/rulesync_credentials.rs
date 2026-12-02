@@ -166,39 +166,97 @@ pub(crate) fn scanned_lines(text: &str) -> impl Iterator<Item = (usize, &str, bo
     })
 }
 
-/// Answers already worked out, by the SHA-256 of the text. The scan reads
-/// every line with several patterns and a setup's files are scanned again on
-/// every read of the setup; the answer depends on the text alone, so the same
-/// text is scanned once. Only line numbers are kept, never the text.
-static SCANNED: LazyLock<Mutex<HashMap<[u8; 32], Vec<usize>>>> = LazyLock::new(Mutex::default);
-/// Texts remembered before the memory starts over.
-const MOST_SCANNED: usize = 8192;
-
 pub fn credential_line_numbers(text: &str) -> Vec<usize> {
-    let key: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-    if let Some(lines) = SCANNED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&key)
-    {
-        return lines.clone();
-    }
-    let lines: Vec<usize> = scanned_lines(text)
+    scanned_lines(text)
         .filter_map(|(number, _, has_key)| has_key.then_some(number))
-        .collect();
-    let mut scanned = SCANNED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if scanned.len() >= MOST_SCANNED {
-        scanned.clear();
+        .collect()
+}
+
+/// Answers the scan already gave, for whole files. A setup's rule and skill
+/// files are scanned again on every read of the setup, and the answer depends
+/// on the text alone, so a text is scanned once. An entry is a salted SHA-256
+/// of the text and the first line with a key, if any: a fixed, small size
+/// whatever the text holds.
+#[derive(Default)]
+struct Scanned {
+    recent: HashMap<[u8; 32], Option<usize>>,
+    /// The entries from before `recent` filled up. One that is asked for
+    /// again moves back to `recent`, so a setup with more texts than one map
+    /// holds still finds most of them.
+    older: HashMap<[u8; 32], Option<usize>>,
+}
+
+impl Scanned {
+    /// Texts in one map before it becomes the older one.
+    const MOST: usize = 8192;
+
+    fn get(&mut self, key: &[u8; 32]) -> Option<Option<usize>> {
+        if let Some(line) = self.recent.get(key) {
+            return Some(*line);
+        }
+        let line = self.older.remove(key)?;
+        self.put(*key, line);
+        Some(line)
     }
-    scanned.insert(key, lines.clone());
-    lines
+
+    fn put(&mut self, key: [u8; 32], line: Option<usize>) {
+        if self.recent.len() >= Self::MOST {
+            self.older = std::mem::take(&mut self.recent);
+        }
+        self.recent.insert(key, line);
+    }
+}
+
+static SCANNED: LazyLock<Mutex<Scanned>> = LazyLock::new(Mutex::default);
+/// Different on every run, so a stored hash cannot be matched against a guess
+/// of the text.
+static SALT: LazyLock<[u8; 16]> = LazyLock::new(|| {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let part = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+            .to_le_bytes()
+    };
+    let mut salt = [0; 16];
+    salt[..8].copy_from_slice(&part());
+    salt[8..].copy_from_slice(&part());
+    salt
+});
+/// A shorter text is scanned about as fast as it is hashed, and single lines
+/// checked one by one would only fill the memory.
+const LEAST_REMEMBERED_BYTES: usize = 4096;
+
+fn first_credential_line(text: &str) -> Option<usize> {
+    let scan = || {
+        scanned_lines(text)
+            .find(|(_, _, has_key)| *has_key)
+            .map(|(number, _, _)| number)
+    };
+    if text.len() < LEAST_REMEMBERED_BYTES {
+        return scan();
+    }
+    let key: [u8; 32] = Sha256::new()
+        .chain_update(*SALT)
+        .chain_update(text.as_bytes())
+        .finalize()
+        .into();
+    let scanned = || {
+        SCANNED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    if let Some(line) = scanned().get(&key) {
+        return line;
+    }
+    let line = scan();
+    scanned().put(key, line);
+    line
 }
 
 /// Error messages identify only the position of the suspected credential.
 pub fn reject_secret_lines(text: &str) -> Result<()> {
-    if let Some(number) = credential_line_numbers(text).first() {
+    if let Some(number) = first_credential_line(text) {
         anyhow::bail!("possible credential on line {number}");
     }
     Ok(())
@@ -237,20 +295,6 @@ mod tests {
         assert_eq!(
             reject_secret_lines(text).unwrap_err().to_string(),
             "possible credential on line 2"
-        );
-        // A second scan of the same text gives the same answer.
-        assert_eq!(credential_line_numbers(text), (2..=13).collect::<Vec<_>>());
-        assert_eq!(
-            reject_secret_lines(text).unwrap_err().to_string(),
-            "possible credential on line 2"
-        );
-        assert!(reject_secret_lines("ordinary rule").is_ok());
-        assert!(reject_secret_lines("ordinary rule").is_ok());
-        // The answer is kept under the text's hash, without the text.
-        let key: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-        assert_eq!(
-            SCANNED.lock().unwrap().get(&key),
-            Some(&(2..=13).collect::<Vec<_>>())
         );
     }
 
@@ -306,5 +350,43 @@ mod tests {
             "pwd = \"somewhere\"\n",
         );
         assert!(credential_line_numbers(text).is_empty());
+    }
+
+    #[test]
+    fn rulesync_credential_scan_of_a_file_is_remembered_and_gives_the_same_answer() {
+        let filler = "An ordinary rule line.\n".repeat(400);
+        let clean = format!("{filler}the end");
+        let keyed = format!("{filler}SERVICE_TOKEN=Z8sm1sFz7dJ5dKwS9E4nyP2g_87\n{filler}");
+        for _ in 0..2 {
+            assert!(reject_secret_lines(&clean).is_ok());
+            assert_eq!(
+                reject_secret_lines(&keyed).unwrap_err().to_string(),
+                "possible credential on line 401"
+            );
+            assert!(contains_credential_bytes(keyed.as_bytes()));
+            assert_eq!(credential_line_numbers(&keyed), [401]);
+        }
+
+        // A full map becomes the older one; an entry asked for again is kept.
+        let key = |n: usize| {
+            let mut key = [0; 32];
+            key[..8].copy_from_slice(&n.to_le_bytes());
+            key
+        };
+        let mut scanned = Scanned::default();
+        scanned.put(key(0), Some(7));
+        for n in 1..=Scanned::MOST {
+            scanned.put(key(n), None);
+        }
+        assert_eq!(scanned.recent.len(), 1);
+        assert_eq!(scanned.get(&key(0)), Some(Some(7)));
+        assert_eq!(scanned.get(&key(1)), Some(None));
+        assert_eq!(scanned.recent.len(), 3);
+        for n in Scanned::MOST + 1..=2 * Scanned::MOST {
+            scanned.put(key(n), None);
+        }
+        assert_eq!(scanned.get(&key(0)), Some(Some(7)));
+        assert_eq!(scanned.get(&key(2)), None);
+        assert!(scanned.recent.len() + scanned.older.len() <= 2 * Scanned::MOST);
     }
 }
