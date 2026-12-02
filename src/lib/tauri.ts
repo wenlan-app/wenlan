@@ -1233,6 +1233,8 @@ export interface PullbackCard {
   /** Files whose change edits a shared rule and the tool's own lines at once;
    *  their card offers no "Use in all tools". */
   changes_own_lines?: string[];
+  /** Files on this card that their tool deleted: gone, not emptied or cut. */
+  removed?: string[];
 }
 
 export interface PullbackDecision {

@@ -550,6 +550,14 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (item.card.reason_code === "read_when_needed_edit") return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
   // Both outcomes in plain words: share it, or put the tool back (or keep it there).
   const { answers } = item;
+  // A deleted command, agent or skill: remove it everywhere, from this tool only, or put it back.
+  if (removesFile(item.card) && answers.includes("revert") && item.card.kind !== "scope") {
+    if (answers.includes("all_tools") && answers.includes("tool_only")) {
+      return [...(tool ? [t("rulesSetup.need.whyDeletedAll", { tool }), t("rulesSetup.need.whyDeletedAllShort", { tool })] : []), t("rulesSetup.need.whyDeletedAllShortest")];
+    }
+    if (answers.includes("all_tools")) return [...(tool ? [t("rulesSetup.need.whyDeletedShare", { tool })] : []), t("rulesSetup.need.whyDeletedShareShort")];
+    if (answers.includes("tool_only")) return [...(tool ? [t("rulesSetup.need.whyDeletedKeep", { tool })] : []), t("rulesSetup.need.whyDeletedKeepShort")];
+  }
   // The line names the card's own buttons, in their order: Use in all tools,
   // Keep in <tool> only, No (which undoes it).
   if (answers.includes("all_tools") && answers.includes("revert") && answers.includes("tool_only") && item.card.kind !== "scope") {
@@ -581,13 +589,11 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
     : [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
 }
 
-/** A tool's edit that deleted its file: every hunk takes the whole file out
- *  ("@@ -1,N +0,0 @@"), or the file was empty and is gone. The row says
- *  "deleted", not "changed". */
-export function removesFile(card: Pick<PullbackCard, "diff" | "diff_codes">): boolean {
-  if (card.diff_codes?.includes("remove_empty")) return true;
-  const hunks = card.diff.split("\n").filter((line) => line.startsWith("@@"));
-  return hunks.length > 0 && hunks.every((line) => /^@@ -1,\d+ \+0,0 @@/u.test(line));
+/** A tool's edit that deleted its file(s), as the daemon says: the file is
+ *  gone, not emptied or cut. The row says "deleted", not "changed". */
+export function removesFile(card: Pick<PullbackCard, "files" | "removed">): boolean {
+  const removed = card.removed ?? [];
+  return removed.length > 0 && card.files.every((file) => removed.includes(file));
 }
 
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
@@ -639,27 +645,30 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   // Kept in its tool, this file would no longer hold the shared rules, so Wenlan
   // stops updating it; the card says so and offers the shared rules back (UX-SKILL-37).
   const leaving = !removed && !!card.leaves_shared?.includes(source);
+  // A command, agent or skill the tool deleted: its answers say remove or put back.
+  const deleted = !removed && card.kind !== "scope" && removesFile(card);
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
-  const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
-  const only = removed ? t("rulesSetup.keepRemoved") : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
+  const all = edited ? t("rulesSetup.keepEdit") : deleted ? t("rulesSetup.removeEverywhere") : t("rulesSetup.allTools");
+  const only = removed ? t("rulesSetup.keepRemoved") : deleted ? t("rulesSetup.removeToolOnly", { tool })
+    : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
+  const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
   const done = (action: PullbackAction) => action !== "tool_only" || removed ? undefined
-    : t(leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
+    : t(deleted ? "rulesSetup.removedInTool" : leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
 
   return (
     <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
       {!labelledBy && <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
-        ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
+        ? t(scope ? "rulesSetup.ruleChanged" : deleted ? "rulesSetup.toolDeleted" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>}
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
-        <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
+        <p className="rules-setup-reason">{deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : card.files.length > 1 ? (
         <label className="rules-setup-source">
           {t("rulesSetup.chooseSource")}
@@ -676,7 +685,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
         {!removed && (!scope || leaving) && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !removed && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !deleted && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>

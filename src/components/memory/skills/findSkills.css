@@ -70,7 +70,7 @@
 .find-skills-marked { margin-bottom: 6px; }
 
 /* The skills on the Skills page (UX-SKILL-42): rows that open in place. */
-.skills-list { display: grid; gap: 4px; min-width: 0; }
+.skills-list { display: grid; gap: 4px; min-width: 0; container-type: inline-size; }
 .skills-list-items { margin: 0; }
 .skills-list-items > li[data-open] > .skills-list-item { background: var(--mem-hover); }
 .skills-list-group { margin-top: 6px; }
@@ -78,5 +78,13 @@
 .skills-detail { display: grid; gap: 8px; min-width: 0; padding: 6px 10px 14px; }
 .skills-detail-what { margin: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
 .skills-detail-from { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
-/* Under "In some tools", each line names its tools after the skill's name. */
-.skills-list-where { min-width: 0; color: var(--mem-text-secondary); font: 14px/1.5 var(--mem-font-body); text-align: right; }
+/* Under "In some tools", each line names its tools after the skill's name.
+   The name wins: it keeps its full width, and the tools move to a second
+   line under it when both don't fit. */
+.skills-list-item:has(.skills-list-where) { flex-wrap: wrap; row-gap: 0; }
+.skills-list-item:has(.skills-list-where) .section-list-page-title { flex: 0 1 auto; max-width: 100%; }
+.skills-list-where { flex: 0 1 auto; min-width: 0; margin-left: auto; color: var(--mem-text-secondary); font: 14px/1.5 var(--mem-font-body); text-align: right; }
+@container (max-width: 560px) {
+  .skills-list-item:has(.skills-list-where) { flex-direction: column; align-items: flex-start; }
+  .skills-list-where { margin-left: 0; font-size: 13px; text-align: left; }
+}

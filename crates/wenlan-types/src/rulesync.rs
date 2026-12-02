@@ -568,6 +568,10 @@ pub struct PullbackCard {
     /// card offers only keeping it in the tool or putting the shared rules back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes_own_lines: Vec<String>,
+    /// Files on this card that their tool deleted (the file is gone, not
+    /// emptied or cut), so the app says "deleted" rather than "changed".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

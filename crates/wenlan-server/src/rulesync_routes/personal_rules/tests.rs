@@ -3930,6 +3930,7 @@ fn ux_skill_37_a_0_22_10_keep_with_its_card_still_waiting_carries_over() {
         leaves_shared: Vec::new(),
         empties_shared: Vec::new(),
         changes_own_lines: Vec::new(),
+        removed: Vec::new(),
     };
     manifest
         .scope_review_heads

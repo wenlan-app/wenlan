@@ -2973,8 +2973,11 @@ and wait for evidence that people need them.
   the one list under it, with no tool rows and no banner. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
   edit of a skill, command or agent ("Claude Code changed the skill Harness
-  retro"; "Claude Code deleted the command Standup" when the edit removed
-  the file), "3 skills have new versions" and "2 skills on this computer
+  retro"; "Claude Code deleted the command Standup" only when the daemon says the
+  file is gone, never for a cut of its first lines; a deleted one reads
+  "Remove it from all tools, from Claude Code only, or put it back." and its
+  card says "Claude Code deleted this file. Your other tools still have it."
+  with Remove from all tools, Remove from Claude Code only and Put it back), "3 skills have new versions" and "2 skills on this computer
   aren’t in Wenlan". While the page loads it says "Loading skills…"; a first
   read of the list that runs past two minutes, or stops without an answer,
   gives way to "Wenlan is still busy" with Try again, never an endless
@@ -2989,8 +2992,7 @@ and wait for evidence that people need them.
   update says Wenlan's sentence and keeps its line. A skill Wenlan can't
   download says "Wenlan can't download this one yet. Update it where it came
   from." and offers only Skip, which leaves that version out (略過 in
-  Traditional and 略过 in Simplified Chinese, never 忽略). "Update all 2"
-  counts the lines it would update and leaves out a line busy with its own
+  Traditional and 略过 in Simplified Chinese, never 忽略). "Update both" (or "Update all 3" for three or more) counts the lines it would update and leaves out a line busy with its own
   Update. Its first press only fetches those plans and asks one question,
   "Update 2 skills in 8 tools?", with one line per skill from → to, the
   files that can run, See changes for each file and Cancel; a plan that
@@ -3000,8 +3002,8 @@ and wait for evidence that people need them.
   those lines are answered or the list changes. An answered line goes at
   once, and the row goes with its last line. The take-in row opens the names and takes
   them all in with one press; the originals stay. Under the list, "Every AI
-  tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some
-  tools · 2" (each line names its tools) add up to the header. A skill is
+  tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the
+  name when the row is narrow, so the name is never cut) add up to the header. A skill is
   grouped by the tools whose folders hold it on disk, not by where it was
   meant to go: one kept for every tool that reached two is under "In some
   tools", and one in no tool's folder is under "Not in any AI tool’s

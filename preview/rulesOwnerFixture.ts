@@ -107,7 +107,7 @@ function reviewItems(skillWait: boolean): RulesReviewItem[] {
       reason: "Claude Code changed this skill after delivery.",
       diff: "--- SKILL.md\n+++ SKILL.md\n@@ -3,1 +3,1 @@\n-List what went wrong.\n+List what went wrong and the one fix to try next.\n" } },
     { id: "owner-standup", kind: "tool_edit", answers: ["tool_only", "all_tools", "revert"], card: {
-      id: "owner-standup", kind: "conflict", files: [".claude/commands/standup.md"], reason_code: "personal_file_edit",
+      id: "owner-standup", kind: "conflict", files: [".claude/commands/standup.md"], removed: [".claude/commands/standup.md"], reason_code: "personal_file_edit",
       reason: "Claude Code changed this command after delivery.",
       diff: "--- standup.md\n+++ standup.md\n@@ -1,3 +0,0 @@\n-# Standup\n-\n-Say what changed since yesterday.\n" } },
     { id: "owner-codex-gone", kind: "tool_edit", answers: ["tool_only", "revert"], card: {
@@ -187,7 +187,7 @@ export const OWNER_SKILLS: HeldSkill[] = [
   ...EVERY_SKILLS.map((name): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "every" }, delivered: PARTLY[name] ?? MANAGED })),
   ...TOOL_SKILLS.map(([tool, name]): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "tools", tools: [tool] }, delivered: [TARGET[tool]] })),
   // Kept for two tools, not all of them.
-  { name: "statusline", description: describe("statusline"), store: "personal", scope: { kind: "tools", tools: ["claude-code", "codex"] }, delivered: ["claudecode", "codexcli"] },
+  { name: "verify-agent-handoffs", description: describe("verify-agent-handoffs"), store: "personal", scope: { kind: "tools", tools: ["claude-code", "codex"] }, delivered: ["claudecode", "codexcli"] },
 ];
 const installed = (name: string, source: string, description: string): InstalledSkill => ({
   name, source, skillId: name, repoPath: `skills/${name}`, commit: "4f1c2a9e0b7d", hash: "sha256-preview", verdict: "pass",

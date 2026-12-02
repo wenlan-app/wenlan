@@ -7698,6 +7698,12 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                // A file the tool deleted: gone, not emptied or cut.
+                removed: entries
+                    .iter()
+                    .filter(|(_, current, _)| **current == Snapshot::Absent)
+                    .map(|(path, _, _)| path.display().to_string())
+                    .collect(),
             },
             paths,
             share_plans,
@@ -7965,6 +7971,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                removed: Vec::new(),
             },
         });
     Ok(())
@@ -18862,6 +18869,49 @@ mod tests {
         let card = pullback_file(&f.sync_with(""), command);
         assert_eq!(card.diff, "Create an empty file.");
         assert_eq!(card.diff_codes, [Code::CreateEmpty]);
+    }
+
+    /// The daemon's diffs carry no context lines, so a cut of a command's
+    /// first lines and a deleted command both read "@@ -1,N +0,0 @@". Only
+    /// the file being gone marks a card `removed`.
+    #[test]
+    fn rulesync_setup_review_marks_a_deleted_command_removed_and_a_cut_one_not() {
+        let f = Fixture::new();
+        let command = ".claude/commands/standup.md";
+        fs::create_dir(f.setup.home.join(".claude/commands")).unwrap();
+        let body: String = (1..=40).map(|line| format!("Step {line}.\n")).collect();
+        f.write(command, &body);
+        f.adopt_from_plan();
+
+        // Cut the first three of forty lines: a change, not a deletion.
+        f.write(
+            command,
+            &body
+                .lines()
+                .skip(3)
+                .map(|line| format!("{line}\n"))
+                .collect::<String>(),
+        );
+        let cut = pullback_file(&f.sync_with(""), command);
+        assert!(cut.diff.contains("@@ -1,3 +0,0 @@"), "{}", cut.diff);
+        assert!(cut.removed.is_empty(), "{cut:?}");
+        review_file(&f, &cut, PullbackAction::Revert, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(f.setup.home.join(command)).unwrap(),
+            body
+        );
+
+        // Delete it: the card says so.
+        fs::remove_file(f.setup.home.join(command)).unwrap();
+        let deleted = pullback_file(&f.sync_with(""), command);
+        assert_eq!(deleted.removed, [command], "{deleted:?}");
+        let wire = serde_json::to_value(&deleted).unwrap();
+        assert_eq!(wire["removed"], serde_json::json!([command]));
+        let older: PullbackCard = serde_json::from_value(serde_json::json!({
+            "id": "c", "files": [command], "diff": "", "reason": ""
+        }))
+        .unwrap();
+        assert!(older.removed.is_empty());
     }
 
     #[test]

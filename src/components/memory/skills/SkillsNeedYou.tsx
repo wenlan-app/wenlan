@@ -20,6 +20,11 @@ import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 
 export type SkillUpdateItem = RulesReviewItem & { kind: "skill_update" };
 
+/** Update all's button: "Update both" for two, "Update all 3" for more. */
+function updateAllLabel(t: TFunction, count: number): string {
+  return count === 2 ? t("rulesSetup.need.updateBoth") : count === 1 ? t("rulesSetup.need.updateOne") : t("rulesSetup.need.updateAllCount", { count });
+}
+
 /** A version as people read it: a release number as it is, a commit as its first seven characters. */
 export function shortVersion(revision: string): string {
   return /^[0-9a-f]{12,}$/iu.test(revision) ? revision.slice(0, 7) : revision;
@@ -248,13 +253,13 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
         {all.leftOut.map((name) => <p key={name} className="rules-setup-note" role="alert">{t("rulesSetup.need.updateLeftOut", { name })}</p>)}
         <div className="rules-setup-actions">
           {all.shown.length > 0 && <Button type="button" size="sm" variant="primary" onClick={() => void takeAll(all)}>
-            {t("rulesSetup.need.updateAllCount", { count: all.shown.length })}</Button>}
+            {updateAllLabel(t, all.shown.length)}</Button>}
           <Button type="button" size="sm" variant="ghost" onClick={() => setAll(null)}>{t("rulesSetup.cancel")}</Button>
         </div>
       </div>}
       {!all && updatable.length > 1 && <div className="rules-setup-actions">
         <Button type="button" size="sm" variant="primary" disabled={running || updatable.filter(idle).length === 0} onClick={() => void askAll()}>
-          {t("rulesSetup.need.updateAllCount", { count: updatable.filter(idle).length })}</Button>
+          {updateAllLabel(t, updatable.filter(idle).length)}</Button>
       </div>}
       {allLoading && <p className="rules-need-sub" role="status">{t("rulesSetup.need.updateAllGetting")}</p>}
       {partial && <p className="rules-setup-note" role="alert">{partial}</p>}
