@@ -442,12 +442,29 @@ fn shared_embedder() -> Arc<std::sync::Mutex<TextEmbedding>> {
 
 /// Helper: create a MemoryDB backed by a temp directory, reusing
 /// the shared embedder so tests can run in parallel safely.
+///
+/// Each test gets its own copy of one fully migrated database. nextest runs
+/// every test in its own process, so replaying the schema and the whole
+/// migration chain per test cost about a third of a second each; the
+/// template is built once per test binary (see [`migrated_template`]) and
+/// copied. `run_migrations` still runs on the copy, as a no-op chain.
 pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
+    let template = migrated_template().await;
     let dir = tempdir().expect("failed to create temp dir");
-    let db_path = dir.path();
-    std::fs::create_dir_all(db_path).unwrap();
-    let db_file = db_path.join("origin_memory.db");
+    let db_file = dir.path().join("origin_memory.db");
+    std::fs::copy(template, &db_file).expect("copy migrated template database");
+    let memory_db = open_test_memory_db(&db_file, false).await;
+    memory_db
+        .run_migrations(&crate::events::NoopEmitter)
+        .await
+        .unwrap();
+    (memory_db, dir)
+}
 
+/// Open `db_file` as a test [`MemoryDB`] with the shared embedder. With
+/// `create_schema`, lay down the base schema and vector indexes first, as
+/// `MemoryDB::new` does for a new file.
+async fn open_test_memory_db(db_file: &std::path::Path, create_schema: bool) -> MemoryDB {
     let db = libsql::Builder::new_local(db_file.to_str().unwrap())
         .build()
         .await
@@ -456,30 +473,32 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .await
         .unwrap();
-    conn.execute_batch(SCHEMA).await.unwrap();
-    let _ = conn.execute_batch(FTS_SCHEMA).await;
-    let _ = conn.execute_batch(FTS_TRIGGERS).await;
+    if create_schema {
+        conn.execute_batch(SCHEMA).await.unwrap();
+        let _ = conn.execute_batch(FTS_SCHEMA).await;
+        let _ = conn.execute_batch(FTS_TRIGGERS).await;
 
-    // Create vector indexes (same as MemoryDB::new does)
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
-    // G6 Stage 3: no `entities_vec_idx` -- migration 123 drops `entities`, and
-    // `run_migrations` below runs it on this fresh database.
-    // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
+        // Create vector indexes (same as MemoryDB::new does)
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+        // G6 Stage 3: no `entities_vec_idx` -- migration 123 drops `entities`, and
+        // `run_migrations` below runs it on this fresh database.
+        // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+    }
 
     let lint_freshness = Arc::new(
         crate::lint::snapshot::LintFreshnessClock::new(&db).expect("lint freshness observer"),
@@ -510,10 +529,78 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
         steep_leases: crate::steep::SteepLeases::default(),
     };
     memory_db
-        .run_migrations(&crate::events::NoopEmitter)
+}
+
+/// One fully migrated database per test binary, built under a file lock so
+/// parallel test processes build it once and then share it read-only.
+///
+/// The file is keyed by the test binary (path, size, modified time), so a
+/// rebuild that changes the schema or a migration gets a new template.
+/// Templates from other builds older than a day are removed when a new one
+/// is built.
+async fn migrated_template() -> &'static std::path::Path {
+    static TEMPLATE: tokio::sync::OnceCell<std::path::PathBuf> = tokio::sync::OnceCell::const_new();
+    TEMPLATE
+        .get_or_init(|| async {
+            use fs2::FileExt;
+            use std::hash::{Hash, Hasher};
+
+            let exe = std::env::current_exe().expect("test binary path");
+            let meta = std::fs::metadata(&exe).expect("test binary metadata");
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            exe.hash(&mut hasher);
+            meta.len().hash(&mut hasher);
+            meta.modified().ok().hash(&mut hasher);
+            let key = format!("{:016x}", hasher.finish());
+
+            let root = std::env::temp_dir().join("wenlan-core-test-db-template");
+            std::fs::create_dir_all(&root).expect("template dir");
+            let template = root.join(format!("{key}.db"));
+            if template.exists() {
+                return template;
+            }
+            let lock = std::fs::File::create(root.join(format!("{key}.lock")))
+                .expect("template lock file");
+            lock.lock_exclusive().expect("template lock");
+            if !template.exists() {
+                let building = root.join(format!("{key}.{}.building.db", std::process::id()));
+                let memory_db = open_test_memory_db(&building, true).await;
+                memory_db
+                    .run_migrations(&crate::events::NoopEmitter)
+                    .await
+                    .unwrap();
+                {
+                    let conn = memory_db.conn.lock().await;
+                    let mut rows = conn
+                        .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+                        .await
+                        .expect("checkpoint template");
+                    while rows.next().await.expect("checkpoint row").is_some() {}
+                    conn.execute_batch("PRAGMA journal_mode=DELETE;")
+                        .await
+                        .expect("leave WAL mode");
+                }
+                drop(memory_db);
+                std::fs::rename(&building, &template).expect("publish template");
+                let day = std::time::Duration::from_secs(24 * 60 * 60);
+                for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    let stale = entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > day);
+                    if stale && path != template {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+            let _ = FileExt::unlock(&lock);
+            template
+        })
         .await
-        .unwrap();
-    (memory_db, dir)
+        .as_path()
 }
 
 /// [`test_db`] stopped at a historical schema state: the migration chain
