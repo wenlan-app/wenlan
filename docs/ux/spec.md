@@ -2151,7 +2151,8 @@ and wait for evidence that people need them.
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
 - **UX-SKILL-21** `shipped` An available adopted skill update appears in
   To review and adds a New version badge to the skill row. Finding a release
-  keeps the adopted version in place. Dismiss applies to that release.
+  keeps the adopted version in place. Skip applies to that release, and
+  Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
   and settings changes. For each referenced rule file Wenlan finds, the preview
@@ -2803,6 +2804,21 @@ and wait for evidence that people need them.
   steps, "Apply without these" is not offered, and a client that does not
   show steps is not given the plan.
   Tests named `ux_skill_40_*`.
+- **UX-SKILL-41** `shipped` A new version of an adopted skill is one line
+  with two answers: "Update acpx from 0.22.0 to 0.23.0 in 8 tools?" with
+  Update and Skip. Update first shows which tools get it and which files
+  change, with a mark on a file that can run; the lines of a changed file are
+  shown only on request. The yes writes exactly what was shown to every tool
+  that has the skill, and Wenlan's saved copy moves to the new version. It is
+  refused in one sentence, with nothing written, when a tool edited its copy,
+  a file the new version adds is already there, the person saved their own
+  version of the skill, or the plan was not shown or has changed. Skip leaves
+  that version out and the next one is offered again. Only the person
+  updates, in the app or their own terminal (`wenlan rules review <id>`); an
+  AI tool cannot (UX-SKILL-13). Update is offered when Wenlan can download
+  the version itself, today from a public GitHub repository; a skill that
+  came with an npm package shows Skip only.
+  Tests named `ux_skill_41_*`.
 
 ## From the terminal
 

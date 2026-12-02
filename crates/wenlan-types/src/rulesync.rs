@@ -327,8 +327,17 @@ pub struct AdoptedSkillUpdate {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SkillUpdateStatus {
     Current,
-    Available { revision: String },
-    Unavailable { reason: String },
+    Available {
+        revision: String,
+        /// Names the new version's files when Wenlan read them. A source
+        /// that gets commits elsewhere keeps the same offer while the
+        /// skill's own files stay the same.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+    },
+    Unavailable {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -675,6 +684,10 @@ pub enum RulesReviewContent {
     },
     SkillUpdate {
         update: AdoptedSkillUpdate,
+        /// Wenlan can download this version: the person can take it through
+        /// its update plan. Otherwise the item can only be skipped.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_update: bool,
     },
     Settings {
         plan: SettingsPlan,
@@ -687,6 +700,59 @@ pub enum RulesReviewContent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DismissSkillUpdate {
     pub id: String,
+}
+
+/// What taking an adopted skill's new version does, shown to the person
+/// before they say yes. `Update <name> from <from> to <to> in <tools>?`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUpdatePlan {
+    /// The review item this plan is for.
+    pub id: String,
+    /// Names exactly this plan; the yes must carry it.
+    pub token: String,
+    pub name: String,
+    /// The version in use now, when the source names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub to: String,
+    /// The tools whose copy changes, by display name.
+    pub tools: Vec<String>,
+    /// Each file of the skill that changes, once, by its path in the skill.
+    pub files: Vec<SkillUpdateFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUpdateFile {
+    pub path: String,
+    pub change: SkillUpdateChange,
+    /// The new file can run on the person's computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs: bool,
+    /// Lines taken out and put in, for a changed text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillUpdateChange {
+    Added,
+    Changed,
+    Removed,
+}
+
+/// The person's yes to a [`SkillUpdatePlan`] they were shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeSkillUpdate {
+    pub id: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUpdateTaken {
+    pub name: String,
+    pub to: String,
+    pub tools: Vec<String>,
 }
 
 /// The selected action and source as shown to the person before approval.

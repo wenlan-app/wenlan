@@ -930,7 +930,8 @@ pub enum ReviewAction {
     ToolOnly,
     /// Use the change in all tools.
     AllTools,
-    #[value(hide = true)]
+    /// Leave this out (`skip` for a skill's new version).
+    #[value(hide = true, alias = "skip")]
     Dismiss,
     /// Put the tool back to the earlier version (`put-back` for a removed
     /// file, or to put the shared rules back in a file).
@@ -1207,6 +1208,21 @@ async fn run_inner(
                     print!("{}", personal_rule_plan(&plan));
                     confirm_and_apply_personal_plan(&client, &plan).await
                 }
+                ReviewStep::Update(id) => {
+                    let plan = client.rules_skill_update_plan(&id).await?;
+                    print!("{}", skill_update_changes(&plan));
+                    if !confirm(&skill_update_question(&plan))? {
+                        return Ok(());
+                    }
+                    let taken = client.take_rules_skill_update(&id, &plan.token).await?;
+                    show(format, quiet, &taken, |taken| {
+                        format!(
+                            "Updated {} to {}.\n",
+                            one_line(&taken.name),
+                            one_line(&taken.to)
+                        )
+                    })
+                }
                 ReviewStep::Answer(item, action) => {
                     answer_item(&client, format, quiet, item, &tools, action, file.clone()).await
                 }
@@ -1338,6 +1354,8 @@ fn review_item(mut items: Vec<RulesReviewItem>, id: &str) -> Result<RulesReviewI
 enum ReviewStep {
     /// A waiting plan: show it and ask yes or no.
     Plan(wenlan_types::personal_rules::PersonalRulePlan),
+    /// A skill's new version Wenlan can download, shown and then asked.
+    Update(String),
     /// Any other item, answered with the person's answer.
     Answer(RulesReviewItem, PullbackAction),
 }
@@ -1354,6 +1372,17 @@ fn review_step(
             one_line(&item.id)
         );
         return Ok(ReviewStep::Plan(plan));
+    }
+    if answer.is_none()
+        && matches!(
+            item.content,
+            RulesReviewContent::SkillUpdate {
+                can_update: true,
+                ..
+            }
+        )
+    {
+        return Ok(ReviewStep::Update(item.id));
     }
     let answers = item_answers(&item);
     if answers.is_empty() {
@@ -1459,14 +1488,14 @@ async fn answer_item(
             };
             return review_saved_skill(client, format, quiet, &proposal.id, choice, scope).await;
         }
-        RulesReviewContent::SkillUpdate { update } => {
+        RulesReviewContent::SkillUpdate { update, .. } => {
             if confirm(&format!(
-                "Dismiss the update for {}?",
+                "Skip this new version of {}?",
                 one_line(&update.name)
             ))? {
                 client.dismiss_rules_skill_update(&item.id).await?;
                 return show(format, quiet, &item.id, |_| {
-                    "Dismissed the skill update.\n".into()
+                    "Skipped this version.\n".into()
                 });
             }
             return Ok(());
@@ -2539,17 +2568,27 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
             RulesReviewContent::SkillProposal { proposal } => {
                 out.push_str(&format!("\n{}", skill_proposal_summary(proposal)))
             }
-            RulesReviewContent::SkillUpdate { update } => {
-                if let SkillUpdateStatus::Available { revision } = &update.status {
+            RulesReviewContent::SkillUpdate { update, can_update } => {
+                if let SkillUpdateStatus::Available { revision, .. } = &update.status {
                     writeln!(
                         out,
                         "\n{}  New version of {} ({})",
                         one_line(&item.id),
                         one_line(&update.name),
-                        one_line(revision)
+                        one_line(&short_version(revision))
                     )
                     .unwrap();
+                    if *can_update {
+                        writeln!(
+                            out,
+                            "  To update: {TO_REVIEW_COMMAND} {}",
+                            one_line(&item.id)
+                        )
+                        .unwrap();
+                    }
                 }
+                writeln!(out, "  skip").unwrap();
+                continue;
             }
             RulesReviewContent::Settings { plan } => {
                 writeln!(
@@ -2583,6 +2622,65 @@ fn review_for_a_person(review: &RulesReviewList) -> String {
         .unwrap();
     }
     writeln!(out, "\nAnswer with `{TO_REVIEW_COMMAND} <id> <answer>`.").unwrap();
+    out
+}
+
+/// A commit id cut to the length people read; a version number as it is.
+fn short_version(revision: &str) -> String {
+    if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        revision[..7].to_owned()
+    } else {
+        revision.to_owned()
+    }
+}
+
+/// The one question a skill update asks.
+fn skill_update_question(plan: &wenlan_types::rulesync::SkillUpdatePlan) -> String {
+    let from = plan
+        .from
+        .as_ref()
+        .map(|from| format!(" from {}", one_line(from)))
+        .unwrap_or_default();
+    let tools = match plan.tools.as_slice() {
+        [only] => one_line(only),
+        tools => format!("{} tools", tools.len()),
+    };
+    format!(
+        "Update {}{from} to {} in {tools}?",
+        one_line(&plan.name),
+        one_line(&plan.to)
+    )
+}
+
+/// The files a skill update changes, one per line, and which can run.
+fn skill_update_changes(plan: &wenlan_types::rulesync::SkillUpdatePlan) -> String {
+    use wenlan_types::rulesync::SkillUpdateChange;
+    const MOST_LISTED: usize = 12;
+    let mut out = String::new();
+    if plan.files.len() > MOST_LISTED {
+        writeln!(out, "{} files change.", plan.files.len()).unwrap();
+    }
+    let listed = if plan.files.len() > MOST_LISTED {
+        // A long list keeps the files that can run in view.
+        plan.files
+            .iter()
+            .filter(|file| file.runs)
+            .collect::<Vec<_>>()
+    } else {
+        plan.files.iter().collect()
+    };
+    for file in listed {
+        let mark = match file.change {
+            SkillUpdateChange::Added => "+",
+            SkillUpdateChange::Changed => "~",
+            SkillUpdateChange::Removed => "-",
+        };
+        let runs = if file.runs { "  (can run)" } else { "" };
+        writeln!(out, "{mark} {}{runs}", one_line(&file.path)).unwrap();
+    }
+    if plan.tools.len() > 1 {
+        writeln!(out, "Tools: {}", one_line(&plan.tools.join(", "))).unwrap();
+    }
     out
 }
 
@@ -3964,6 +4062,89 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
+        );
+    }
+
+    /// UX-SKILL-41: one question, and the files as a short list.
+    #[test]
+    fn ux_skill_41_a_skill_update_asks_one_question() {
+        use wenlan_types::rulesync::{
+            AdoptedSkillUpdate, SkillUpdateChange, SkillUpdateFile, SkillUpdatePlan, SkillUpstream,
+        };
+        let update = |can_update| RulesReviewItem {
+            id: "update:1".into(),
+            answers: vec![PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillUpdate {
+                update: AdoptedSkillUpdate {
+                    name: "notes".into(),
+                    upstream: SkillUpstream::GitHub {
+                        repository: "someone/skills".into(),
+                        directory: "notes".into(),
+                        revision: None,
+                        checkout: None,
+                    },
+                    status: SkillUpdateStatus::Available {
+                        revision: "89abcdef0123456789abcdef0123456789abcdef".into(),
+                        content: None,
+                    },
+                },
+                can_update,
+            },
+        };
+        assert!(matches!(
+            review_step(update(true), None, None).unwrap(),
+            ReviewStep::Update(id) if id == "update:1"
+        ));
+        assert!(matches!(
+            review_step(update(true), Some(PullbackAction::Dismiss), None).unwrap(),
+            ReviewStep::Answer(_, PullbackAction::Dismiss)
+        ));
+        // A version Wenlan cannot download can only be skipped.
+        assert!(review_step(update(false), None, None).is_err());
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![update(true)],
+            ..Default::default()
+        });
+        assert!(
+            listed.contains("New version of notes (89abcde)\n  To update: wenlan rules review update:1\n  skip\n"),
+            "{listed}"
+        );
+
+        let mut plan = SkillUpdatePlan {
+            id: "update:1".into(),
+            token: "t".into(),
+            name: "acpx".into(),
+            from: Some("0.22.0".into()),
+            to: "0.23.0".into(),
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            files: vec![
+                SkillUpdateFile {
+                    path: "SKILL.md".into(),
+                    change: SkillUpdateChange::Changed,
+                    runs: false,
+                    diff: Some("-old\n+new\n".into()),
+                },
+                SkillUpdateFile {
+                    path: "scripts/run.sh".into(),
+                    change: SkillUpdateChange::Added,
+                    runs: true,
+                    diff: None,
+                },
+            ],
+        };
+        assert_eq!(
+            skill_update_question(&plan),
+            "Update acpx from 0.22.0 to 0.23.0 in 2 tools?"
+        );
+        assert_eq!(
+            skill_update_changes(&plan),
+            "~ SKILL.md\n+ scripts/run.sh  (can run)\nTools: Claude Code, Codex\n"
+        );
+        plan.from = None;
+        plan.tools.truncate(1);
+        assert_eq!(
+            skill_update_question(&plan),
+            "Update acpx to 0.23.0 in Claude Code?"
         );
     }
 

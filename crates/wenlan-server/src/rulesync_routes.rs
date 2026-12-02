@@ -73,6 +73,7 @@ mod share;
 mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;
+mod skill_update;
 mod storage;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
@@ -110,6 +111,14 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/rules/setup/review/dismiss-update",
             post(review_list::dismiss_update),
+        )
+        .route(
+            "/api/rules/setup/review/update-plan",
+            post(skill_update::plan),
+        )
+        .route(
+            "/api/rules/setup/review/take-update",
+            post(skill_update::take),
         )
         .route("/api/rules/setup/review/preview", post(review_preview))
         .route("/api/rules/personal/show", post(personal_rules::show))

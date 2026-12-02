@@ -1441,20 +1441,22 @@ pub async fn adopted_updates(
                             && fetched.files.iter().all(|file| {
                                 skill.files.get(Path::new(&file.path)) == Some(&file.bytes)
                             });
-                        Ok((!same).then_some(fetched.commit))
+                        Ok((!same).then_some((fetched.commit, Some(fetched.hash))))
                     }
                     Ok(Some(_)) => Err(RegistryError::NotFound),
                     Ok(None) => Ok(None),
                     Err(error) => crate::rulesync_adopt::checkout_update(home, upstream)
-                        .map_or(Err(error), |head| Ok(Some(head))),
+                        .map_or(Err(error), |head| Ok(Some((head, None)))),
                 }
             }
             SkillUpstream::Npm {
                 package, version, ..
-            } => newer_npm_release(http, package, version).await,
+            } => newer_npm_release(http, package, version)
+                .await
+                .map(|newer| newer.map(|version| (version, None))),
         };
         let status = match result {
-            Ok(Some(revision)) => SkillUpdateStatus::Available { revision },
+            Ok(Some((revision, content))) => SkillUpdateStatus::Available { revision, content },
             Ok(None) => SkillUpdateStatus::Current,
             Err(error) => SkillUpdateStatus::Unavailable {
                 reason: error.to_string(),
@@ -1468,6 +1470,73 @@ pub async fn adopted_updates(
     }
     updates
 }
+
+/// The files of an adopted skill's newest version, and where the skill then
+/// comes from. Only a skill Wenlan can download whole is returned: a public
+/// GitHub repository whose skill folder has not moved. Anything else is
+/// refused with a sentence for the person.
+pub async fn adopted_update_files(
+    http: &dyn Fetch,
+    endpoints: &Endpoints,
+    skill: &crate::rulesync_adopt::AdoptedSkill,
+) -> Result<(Vec<SkillFile>, SkillUpstream), RegistryError> {
+    let refused = |reason: &str| Err(RegistryError::Refused(reason.into()));
+    match &skill.upstream {
+        Some(SkillUpstream::GitHub {
+            repository,
+            directory,
+            revision,
+            checkout,
+        }) => {
+            let fetched = match latest_github_skill(
+                http,
+                endpoints,
+                repository,
+                &skill.name,
+                directory,
+                revision.as_deref(),
+            )
+            .await
+            {
+                Ok(Some(fetched)) => fetched,
+                Ok(None) => return refused(UPDATE_ALREADY_CURRENT),
+                Err(RegistryError::NotFound) => return refused(UPDATE_NOT_DOWNLOADABLE),
+                Err(error) => return Err(error),
+            };
+            if fetched.repo_path != *directory {
+                return refused(UPDATE_NOT_DOWNLOADABLE);
+            }
+            // The same folders adoption leaves out of a skill.
+            let files = fetched
+                .files
+                .into_iter()
+                .filter(|file| {
+                    !file
+                        .path
+                        .split('/')
+                        .any(crate::rulesync_adopt::skip_skill_asset)
+                })
+                .collect();
+            Ok((
+                files,
+                SkillUpstream::GitHub {
+                    repository: repository.clone(),
+                    directory: directory.clone(),
+                    revision: Some(fetched.commit),
+                    checkout: checkout.clone(),
+                },
+            ))
+        }
+        Some(SkillUpstream::Npm { .. }) => refused(UPDATE_FROM_NPM),
+        None => refused(UPDATE_NOT_DOWNLOADABLE),
+    }
+}
+
+pub const UPDATE_ALREADY_CURRENT: &str = "This skill is already on its newest version.";
+pub const UPDATE_NOT_DOWNLOADABLE: &str =
+    "Wenlan can't download this skill's new version. Update it with the tool that installed it.";
+pub const UPDATE_FROM_NPM: &str =
+    "This skill came with an npm package. Update that package with npm to get the new version.";
 
 async fn newer_npm_release(
     http: &dyn Fetch,
