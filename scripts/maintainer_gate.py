@@ -31,6 +31,7 @@ REASON_TEXT = {
     "security": "login, access or security",
     "data": "data format or deleting data",
     "outward": "something posted outside the project",
+    "speed": "a CI time limit",
     "label": "the reviewer marked it as a direction or new-feature change",
 }
 

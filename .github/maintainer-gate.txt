@@ -7,7 +7,7 @@
 #   removed <reason> <glob> <re>  a removed line matching the regex (a check taken away)
 #
 # Test files (*_test.rs, */tests/*, *.test.*) never match.
-# Reasons: release, security, data, outward.
+# Reasons: release, security, data, outward, speed.
 
 path release .github/workflows/release*.yml
 path release .github/workflows/signpath-status.yml
@@ -45,6 +45,13 @@ added data crates/* \bremove_dir_all\b
 
 path outward relay/chatgpt-app-submission.json
 path outward .github/workflows/chatgpt-format-watch.yml
+
+# CI time limits only go up with the maintainer's yes (AGENTS.md, "CI time budget").
+path speed .github/ci-time-budget.txt
+path speed .github/workflows/ci-time-budget.yml
+path speed scripts/ci_time_budget.py
+path speed scripts/ci_native_lane.py
+removed speed .github/workflows/ci.yml ci_time_budget
 
 # The gate itself: changing who may merge is the maintainer's call.
 path security .github/maintainer-gate.txt

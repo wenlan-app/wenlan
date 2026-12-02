@@ -87,6 +87,11 @@ DETECT_CONTRACT_INPUTS = {
     ".github/workflows/ci-runner-retry.yml",
     "scripts/ci_runner_retry.py",
     "scripts/ci_runner_retry.test.py",
+    # CI time budget; its tests and the job check run in detect-changes.
+    ".github/ci-time-budget.txt",
+    ".github/workflows/ci-time-budget.yml",
+    "scripts/ci_time_budget.py",
+    "scripts/ci_time_budget.test.py",
 }
 
 # Repository contracts are executable Rust tests, but they do not exercise

@@ -1,0 +1,72 @@
+name: CI time budget
+
+# Once a day, compare recent green PR, merge-queue and main runs with the limits in
+# .github/ci-time-budget.txt (AGENTS.md, "CI time budget"). Over a limit: this
+# run fails and one issue says which limit. It never blocks a PR or a release;
+# the PR-side lock is the `Verify CI time budget` step in ci.yml.
+
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-time-budget
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: measure CI against its budget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read recent runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci_time_budget.py fetch --repo "$GITHUB_REPOSITORY" \
+            --runs "$RUNNER_TEMP/runs.json" --pulls "$RUNNER_TEMP/pulls.json"
+      - name: Compare with the budget
+        id: compare
+        run: |
+          set +e
+          python3 scripts/ci_time_budget.py measure \
+            --runs "$RUNNER_TEMP/runs.json" --pulls "$RUNNER_TEMP/pulls.json" \
+            --summary "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/report.md"
+          status=$?
+          cat "$RUNNER_TEMP/report.md"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # 1 = over a limit (reported below); anything else non-zero is a broken measurement.
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi
+      # One issue, opened by design (AGENTS.md, "Git and release"): reused while
+      # open, so a week over budget is one issue with a daily comment.
+      - name: Report a passed limit
+        if: steps.compare.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="CI is over its time budget"
+          { cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          if [ -n "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          fi
+          exit 1

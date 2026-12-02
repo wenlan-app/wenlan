@@ -94,8 +94,8 @@ jobs:
       # Hosted macOS runs at most five jobs at once and its arm64 pool is
       # often short. Ordinary PR pushes and the merge queue never run macOS:
       # the main push after merge runs every macOS job, and a break found
-      # there is fixed forward before the release. The queue runs Windows only
-      # when a file that woke its filters can change native behavior
+      # there is fixed forward before the release. PR pushes and the queue run
+      # Windows only when a file that woke its filters is native code
       # (scripts/ci_native_lane.py). `conclusion` requires every lane that is
       # allowed. Release-please, main push and manual runs keep both.
       macos-allowed: ${{ steps.macos-lane.outputs.allowed }}
@@ -1186,7 +1186,7 @@ jobs:
             include="${include//${macos}/}"
           fi
           if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then
-            # Frontend or ci.yml-only queue entries (see windows-allowed).
+            # PR pushes and queue entries without native code (see windows-allowed).
             include="${include//,${windows}/}"
             include="${include//${windows}/}"
           fi
@@ -1205,6 +1205,12 @@ jobs:
           python3 scripts/verify-ort-source-pin.py
       - name: Verify local hook routing contracts
         run: bash scripts/git-hooks.test.sh
+      # Every job needs a line in .github/ci-time-budget.txt, so a check
+      # cannot be added without a time limit (AGENTS.md, "CI time budget").
+      - name: Verify CI time budget
+        run: |
+          python3 scripts/ci_time_budget.test.py
+          python3 scripts/ci_time_budget.py jobs
       - name: Set up Rust for affected-test planning
         if: steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true'
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
@@ -1473,13 +1479,26 @@ jobs:
         if: steps.nextest-install.outcome == 'failure'
         shell: bash
         run: bash scripts/ci-install-nextest.sh
+      # This build takes 5 to 9 minutes. Three merge-queue runs sat here about
+      # 50 minutes and then lost their runner with no log (PR #1439 on
+      # 2026-11-30, PR #1466 twice on 2026-12-02). Stop at 20 minutes while
+      # the runner can still report, and say what the machine looked like.
       - name: Build workspace-lib nextest archive
+        timeout-minutes: 20
         env:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: |
           python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
+      - name: Report machine state after a failed archive build
+        if: failure()
+        shell: bash
+        run: |
+          free -m || true
+          df -h || true
+          ps -eo pid,etimes,rss,comm --sort=-rss | head -15 || true
+          sccache --show-stats || true
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
