@@ -44,12 +44,71 @@ pub fn split_sentences(body: &str) -> Vec<&str> {
 
 /// Extract content-bearing tokens from a sentence: lowercase, length >= 4,
 /// excluding stopwords. Used for faithfulness overlap scoring.
+///
+/// Chinese, Japanese and Korean put no spaces between words, so a whole
+/// clause would otherwise come out as one "word" that never matches its
+/// source. A CJK run is split into overlapping two-character pieces instead;
+/// [`token_found`] matches those pieces anywhere in the source.
 pub fn content_tokens(sentence: &str) -> Vec<String> {
-    sentence
-        .split(|c: char| !c.is_alphanumeric())
-        .map(|t| t.to_ascii_lowercase())
-        .filter(|t| t.len() >= 4 && !STOPWORDS.contains(&t.as_str()))
-        .collect()
+    let mut tokens = Vec::new();
+    for word in sentence.split(|c: char| !c.is_alphanumeric()) {
+        if !word.chars().any(is_cjk_char) {
+            let lowered = word.to_ascii_lowercase();
+            if lowered.len() >= 4 && !STOPWORDS.contains(&lowered.as_str()) {
+                tokens.push(lowered);
+            }
+            continue;
+        }
+        let mut latin = String::new();
+        let mut cjk: Vec<char> = Vec::new();
+        for c in word.chars().chain(std::iter::once(' ')) {
+            if is_cjk_char(c) {
+                push_latin(&mut tokens, &mut latin);
+                cjk.push(c);
+            } else {
+                push_cjk(&mut tokens, &mut cjk);
+                if c != ' ' {
+                    latin.push(c);
+                }
+            }
+        }
+        push_latin(&mut tokens, &mut latin);
+    }
+    tokens
+}
+
+fn push_latin(tokens: &mut Vec<String>, latin: &mut String) {
+    let lowered = latin.to_ascii_lowercase();
+    if lowered.len() >= 4 && !STOPWORDS.contains(&lowered.as_str()) {
+        tokens.push(lowered);
+    }
+    latin.clear();
+}
+
+fn push_cjk(tokens: &mut Vec<String>, run: &mut Vec<char>) {
+    for pair in run.windows(2) {
+        tokens.push(pair.iter().collect());
+    }
+    run.clear();
+}
+
+/// Chinese, Japanese kana and Korean Hangul.
+pub(crate) fn is_cjk_char(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
+}
+
+/// Whether one [`content_tokens`] token occurs in `lowered_source` (already
+/// ASCII-lowercased): a whole word for Latin tokens, anywhere for CJK pieces,
+/// since CJK text has no word boundaries to match against.
+pub fn token_found(token: &str, lowered_source: &str) -> bool {
+    if token.chars().any(is_cjk_char) {
+        return lowered_source.contains(token);
+    }
+    let pattern = format!(r"\b{}\b", regex::escape(token));
+    regex::Regex::new(&pattern)
+        .map(|re| re.is_match(lowered_source))
+        .unwrap_or_else(|_| lowered_source.contains(token))
 }
 
 /// Fraction (0..=1) of the sentence's content tokens appearing as whole-word
@@ -60,16 +119,7 @@ pub fn overlap_fraction(sentence: &str, source: &str) -> f64 {
         return 1.0;
     }
     let lo_source = source.to_ascii_lowercase();
-    let mut hits = 0usize;
-    for t in &toks {
-        let pattern = format!(r"\b{}\b", regex::escape(t));
-        let found = regex::Regex::new(&pattern)
-            .map(|re| re.is_match(&lo_source))
-            .unwrap_or_else(|_| lo_source.contains(t.as_str()));
-        if found {
-            hits += 1;
-        }
-    }
+    let hits = toks.iter().filter(|t| token_found(t, &lo_source)).count();
     hits as f64 / toks.len() as f64
 }
 
@@ -81,6 +131,30 @@ pub fn score_sentence_faithful(sentence: &str, source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chinese_claim_matches_its_chinese_source() {
+        let source = "我們決定把發布影片放在 README 最上面，因為新用戶第一眼要看到規則同步。";
+        let claim = "發布影片放在 README 最上面，讓新用戶第一眼看到規則同步。";
+        assert!(
+            overlap_fraction(claim, source) >= 0.5,
+            "{}",
+            overlap_fraction(claim, source)
+        );
+        let unrelated = "週末去爬山，天氣很好，山上很涼。";
+        assert!(overlap_fraction(claim, unrelated) < 0.5);
+    }
+
+    #[test]
+    fn mixed_chinese_and_latin_tokens_split_cleanly() {
+        let tokens = content_tokens("Wenlan發布影片");
+        assert!(tokens.contains(&"wenlan".to_string()), "{tokens:?}");
+        assert!(tokens.contains(&"發布".to_string()), "{tokens:?}");
+        assert!(tokens.contains(&"影片".to_string()), "{tokens:?}");
+        // Latin tokens still need a whole-word match.
+        assert!(!token_found("wenlan", "wenlanx"));
+        assert!(token_found("wenlan", "the wenlan app"));
+    }
 
     #[test]
     fn split_sentences_basic_punctuation() {

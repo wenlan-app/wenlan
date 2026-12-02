@@ -78,6 +78,7 @@ mod page_rename;
 mod page_restore;
 mod page_space_move;
 mod removal;
+mod retry_fixed_checks;
 pub use removal::{ForgetOutcome, PageRemovalAudit};
 pub(crate) mod rebuild_writes;
 pub use page_restore::{restore_refusal_message, RestorePageError};
@@ -1637,7 +1638,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 171;
+pub const SCHEMA_VERSION: u32 = 172;
 
 /// The text a `source = 'memory'` row is embedded from: `[space] ` when the
 /// row has a space, its retrieval cue on its own line when it has one, then
@@ -11244,6 +11245,15 @@ impl MemoryDB {
             }
             if version < 171 {
                 self.migrate_171_page_chunks(version).await?;
+            }
+
+            // Migration 172: retry the titles and pages two since-fixed checks
+            // threw out. See db/retry_fixed_checks.rs.
+            if ceiling < 172 {
+                return Ok(());
+            }
+            if version < 172 {
+                self.migrate_172_retry_fixed_checks(version).await?;
             }
         }
 

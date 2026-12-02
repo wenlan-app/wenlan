@@ -739,11 +739,18 @@ fn evidence_window(claim: &str, source: &NumberedSource) -> String {
         return source.text.clone();
     }
     let last = chars.len() - SOURCE_TEXT_CAP;
-    // Same whole-word regex semantics as overlap_fraction, compiled once per
-    // claim instead of once per token per candidate window.
+    // Same matching as overlap_fraction (whole words, CJK pieces anywhere),
+    // compiled once per claim instead of once per token per candidate window.
     let matchers = crate::faithfulness::content_tokens(claim)
         .into_iter()
-        .map(|token| Regex::new(&format!(r"\b{}\b", regex::escape(&token))).expect("escaped token"))
+        .map(|token| {
+            let pattern = if token.chars().any(crate::faithfulness::is_cjk_char) {
+                regex::escape(&token)
+            } else {
+                format!(r"\b{}\b", regex::escape(&token))
+            };
+            Regex::new(&pattern).expect("escaped token")
+        })
         .collect::<Vec<_>>();
     let mut best = String::new();
     let mut best_score = -1.0;
