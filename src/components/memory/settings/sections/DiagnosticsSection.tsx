@@ -841,8 +841,12 @@ function activityOverview(t: TFunction, activity: ActivityResponse): {
   needsIntelligence: boolean;
 } {
   const state = knownState(activity);
+  // Items a step gave up on are reported, but are not a fault: nobody can
+  // act on them (a page keeps its last version, a memory stays searchable).
+  // Blocked comes from the state and the asset state only, because an asset's
+  // `blocked` count also carries those given-up items.
   const failed = activity.assets.some((asset) => asset.steps.some((step) => step.failed > 0));
-  const blocked = activity.assets.some((asset) => asset.state === "blocked" || asset.blocked > 0);
+  const blocked = activity.assets.some((asset) => asset.state === "blocked");
   const hasUnknownDetails = activity.assets.some((asset) =>
     !isKnownKind(asset.kind) ||
     !["idle", "running", "blocked"].includes(asset.state) ||
@@ -870,7 +874,6 @@ function activityOverview(t: TFunction, activity: ActivityResponse): {
 
   let probe: ProbeState = { kind: "up" };
   if (state === undefined) probe = { kind: "unknown" };
-  else if (failed) probe = { kind: "down" };
   else if (onDemand) probe = { kind: "idle" };
   else if (state === "blocked" || blocked || everydayUnavailable || synthesisUnavailable) probe = { kind: "down" };
   else if (hasUnknownDetails || hasUnknownRoute) probe = { kind: "unknown" };

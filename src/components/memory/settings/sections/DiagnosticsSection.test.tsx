@@ -272,6 +272,27 @@ describe("DiagnosticsSection", () => {
       expect(within(summary).getByText("On demand").closest("span[class*='status-danger']")).toBeNull();
     });
 
+    it("reports given-up items without marking background work as down", async () => {
+      vi.mocked(getActivity).mockResolvedValue(activity({
+        state: "up_to_date",
+        assets: [
+          asset("pages", {
+            done: 289,
+            total: 327,
+            blocked: 38,
+            steps: [step("write", { done: 289, total: 327, failed: 38, job: "synthesis" })],
+          }),
+        ],
+        synthesis: { job: "synthesis", lane: "on_device", model: "qwen3.5-9b", mode: "pinned", available: true },
+      }));
+      renderDiagnostics();
+
+      const summary = await screen.findByTestId("diagnostics-activity-summary");
+      expect(summary).toHaveTextContent("Some background work failed.");
+      expect(summary).not.toHaveTextContent("Some background work is blocked.");
+      expect(summary.querySelector("[class*='status-danger']")).toBeNull();
+    });
+
     it("preserves unknown and unavailable-model warnings in the compact summary", async () => {
       vi.mocked(getActivity).mockResolvedValue(activity({
         state: "unknown",

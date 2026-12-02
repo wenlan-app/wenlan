@@ -181,8 +181,13 @@ fn backlog(counts: &ActivityCounts, step_name: &str) -> u64 {
 
 /// Per-step liveness from its backlog and its lane: failed work blocks even
 /// when the lane is healthy; waiting work blocks only when no lane serves it.
-fn step_state(pending: u64, failed: u64, lane_available: bool) -> ActivityStepState {
-    if failed > 0 || (pending > 0 && !lane_available) {
+/// Blocked means the person can unblock it: work is waiting on a model that
+/// is not set up or not serving. Items a step gave up on are not Blocked:
+/// nobody can act on them (a memory keeps its title and stays searchable, a
+/// page keeps its last version and retries when its sources change), so they
+/// stay in the step's `failed` count and never flip the library's state.
+fn step_state(pending: u64, lane_available: bool) -> ActivityStepState {
+    if pending > 0 && !lane_available {
         ActivityStepState::Blocked
     } else if pending > 0 {
         ActivityStepState::Running
@@ -310,11 +315,7 @@ pub(crate) fn compose_activity(
     let summarize_pending = summarize_tally.pending + backlog(&counts, "title_enrich");
     let summarize = ActivityStep {
         name: ActivityStepName::Summarize,
-        state: step_state(
-            summarize_pending,
-            summarize_tally.failed,
-            everyday_route.available,
-        ),
+        state: step_state(summarize_pending, everyday_route.available),
         done: summarize_tally.done,
         total: summarize_tally.done + summarize_tally.failed + summarize_pending,
         failed: summarize_tally.failed,
@@ -327,7 +328,7 @@ pub(crate) fn compose_activity(
     let link_pending = link_tally.pending + backlog(&counts, "page_growth");
     let link = ActivityStep {
         name: ActivityStepName::Link,
-        state: step_state(link_pending, link_tally.failed, everyday_route.available),
+        state: step_state(link_pending, everyday_route.available),
         done: link_tally.done,
         total: link_tally.done + link_tally.failed + link_pending,
         failed: link_tally.failed,
@@ -366,11 +367,7 @@ pub(crate) fn compose_activity(
         .saturating_sub(counts.detect.done + counts.detect.failed);
     let detect = ActivityStep {
         name: ActivityStepName::Detect,
-        state: step_state(
-            detect_pending,
-            counts.detect.failed,
-            everyday_route.available,
-        ),
+        state: step_state(detect_pending, everyday_route.available),
         done: counts.detect.done,
         total: counts.memories_total,
         failed: counts.detect.failed,
@@ -407,11 +404,7 @@ pub(crate) fn compose_activity(
         .saturating_sub(counts.pages_stale + counts.pages_refresh_blocked);
     let write = ActivityStep {
         name: ActivityStepName::Write,
-        state: step_state(
-            counts.pages_stale,
-            counts.pages_refresh_blocked,
-            synthesis_route.available,
-        ),
+        state: step_state(counts.pages_stale, synthesis_route.available),
         done: write_done,
         total: counts.pages_total,
         failed: counts.pages_refresh_blocked,
@@ -657,7 +650,8 @@ mod tests {
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
         let memories = memories_asset(&response);
-        assert_eq!(memories.state, ActivityStepState::Blocked);
+        // Given up, not waiting on the person: counted, never Blocked.
+        assert_ne!(memories.state, ActivityStepState::Blocked);
         assert_eq!(memories.blocked, 10);
     }
 
@@ -738,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_enrichment_with_lane_is_blocked() {
+    fn failed_enrichment_with_lane_is_not_blocked() {
         let (everyday, synthesis) = pinned_local();
         let counts = ActivityCounts {
             memories_total: 10,
@@ -754,9 +748,11 @@ mod tests {
             ..empty_counts()
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
-        assert_eq!(response.state, ActivityState::Blocked);
+        // Given-up items need no one: the library is not Blocked, and the
+        // count stays for the Activity page.
+        assert_ne!(response.state, ActivityState::Blocked);
         let memories = memories_asset(&response);
-        assert_eq!(memories.state, ActivityStepState::Blocked);
+        assert_ne!(memories.state, ActivityStepState::Blocked);
         assert_eq!(memories.blocked, 2);
     }
 
@@ -810,10 +806,10 @@ mod tests {
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
         let pages = pages_asset(&response);
-        // One refresh-blocked page is a failed step, so Write is Blocked even
-        // though the synthesis lane is available. The point of this test is
-        // the arithmetic: 10 pages, not 13, and 6 current, not 10.
-        assert_eq!(pages.state, ActivityStepState::Blocked);
+        // One refresh-blocked page is a failed step; with the lane available
+        // the three waiting pages keep Write Running. The point of this test
+        // is the arithmetic: 10 pages, not 13, and 6 current, not 10.
+        assert_eq!(pages.state, ActivityStepState::Running);
         assert_eq!((pages.done, pages.total), (6, 10));
         assert_eq!(pages.blocked, 1);
     }

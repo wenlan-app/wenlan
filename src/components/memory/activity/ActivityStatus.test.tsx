@@ -98,30 +98,39 @@ describe("ActivityStatus", () => {
     expect(screen.getByTestId("activity-status-icon")).not.toHaveClass("mem-activity-pulse-running");
   });
 
-  it("shows attention only for a failed step and still opens the summary before Activity", async () => {
+  it("keeps the calm icon when pages only kept their last version", async () => {
     const onOpenActivity = vi.fn();
     renderStatus(activity({
-      state: "blocked",
+      state: "up_to_date",
+      synthesis: { job: "synthesis", lane: "on_device", model: "qwen3.5-9b", mode: "pinned", available: true },
       assets: [{
         kind: "pages",
-        state: "blocked",
-        done: 0,
-        total: 3,
-        blocked: 3,
-        steps: [{ name: "write", state: "blocked", done: 0, total: 3, failed: 2, job: "synthesis" }],
+        state: "idle",
+        done: 289,
+        total: 327,
+        blocked: 38,
+        steps: [{ name: "write", state: "idle", done: 289, total: 327, failed: 38, job: "synthesis" }],
       }],
     }), onOpenActivity);
 
-    const button = await screen.findByRole("button", { name: "Activity, Failed" });
-    expect(button).toHaveAttribute("data-state", "failed");
-    expect(screen.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind", "attention");
+    const button = await screen.findByRole("button", { name: "Activity" });
+    expect(button).not.toHaveAttribute("data-state");
+    expect(screen.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind", "pulse");
     await userEvent.click(button);
     expect(screen.getByRole("dialog")).toBeVisible();
+    expect(screen.getByTestId("activity-asset-pages")).toHaveTextContent("289 current · 38 kept their last version");
+    expect(screen.getByTestId("activity-asset-pages")).not.toHaveTextContent(/blocked|failed/i);
     expect(onOpenActivity).not.toHaveBeenCalled();
     await userEvent.click(screen.getByTestId("activity-summary-open"));
     expect(onOpenActivity).toHaveBeenCalledOnce();
   });
 
+  it("stays calm when no model is set up, because AI tools still do the work", async () => {
+    renderStatus(activity({ state: "blocked" }));
+    const button = await screen.findByRole("button", { name: "Activity" });
+    expect(button).not.toHaveAttribute("data-state");
+    expect(screen.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind", "pulse");
+  });
 
   it("hands forward Tab from the open trigger to the summary action, but leaves Shift+Tab alone", async () => {
     renderStatus(activity({ state: "blocked" }));

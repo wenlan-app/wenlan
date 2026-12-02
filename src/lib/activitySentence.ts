@@ -233,7 +233,11 @@ export function assetSentence(
     return route.available
       ? {
           key: `activityStatus.assetBlockedFailed.${kind}`,
-          params: { count: asset.blocked, total: (scanned ?? asset).total },
+          params: {
+            count: asset.blocked,
+            total: (scanned ?? asset).total,
+            done: asset.done,
+          },
         }
       : {
           key: `activityStatus.assetBlockedNoModel.${kind}`,

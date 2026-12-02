@@ -28,28 +28,26 @@ function setup(data: ActivityResponse | Error = response) {
 }
 beforeEach(()=>getActivityMock.mockReset());
 describe("restored activity summary",()=>{
- it("keeps asset-specific counts and progress without a model settings action",async()=>{
+ it("shows Pages only, and no settings action",async()=>{
   setup();await userEvent.click(screen.getByTestId("activity-status"));
-  await screen.findByTestId("activity-asset-count-memories");
-  expect(screen.getByTestId("activity-asset-count-memories")).toHaveTextContent("8");
-  expect(screen.getByTestId("activity-asset-count-entities")).toHaveTextContent("3");
+  await screen.findByTestId("activity-asset-count-pages");
   expect(screen.getByTestId("activity-asset-count-pages")).toHaveTextContent("2");
-  expect(screen.getByTestId("activity-asset-bar-memories")).toHaveAttribute("data-fraction","0.5");
-  expect(screen.getByTestId("activity-asset-bar-entities")).toHaveAttribute("data-fraction","0");
+  expect(screen.queryByTestId("activity-asset-memories")).toBeNull();
+  expect(screen.queryByTestId("activity-asset-entities")).toBeNull();
   expect(screen.getByTestId("activity-summary-last")).toHaveTextContent("Nothing has run yet");
   expect(screen.queryByRole("button",{name:/model|settings/i})).toBeNull();
   expect(screen.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind","pulse");
  });
- it("keeps counts but omits processing bars when background work is off",async()=>{
+ it("omits processing bars when background work is off",async()=>{
   setup({...response,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
-  await screen.findByTestId("activity-asset-count-memories");
-  expect(screen.queryByTestId("activity-asset-bar-memories")).toBeNull();
-  expect(screen.getByTestId("activity-asset-memories")).toHaveTextContent("8 stored, all searchable now");
+  await screen.findByTestId("activity-asset-count-pages");
+  expect(screen.queryByTestId("activity-asset-bar-pages")).toBeNull();
+  expect(screen.queryByTestId("activity-asset-memories")).toBeNull();
   expect(screen.getByTestId("activity-summary-on-demand")).toHaveTextContent("On demand");
  });
  it("closes on Escape with focus returned, and reopens from the keyboard",async()=>{
   setup();const trigger=screen.getByTestId("activity-status");await userEvent.click(trigger);
-  await screen.findByTestId("activity-asset-count-memories");
+  await screen.findByTestId("activity-asset-count-pages");
   await userEvent.tab();expect(screen.getByTestId("activity-summary-open")).toHaveFocus();
   await userEvent.keyboard("{Escape}");expect(screen.queryByRole("dialog")).toBeNull();expect(trigger).toHaveFocus();
   await userEvent.keyboard("{Enter}");expect(screen.getByRole("dialog")).toBeVisible();
@@ -61,8 +59,8 @@ describe("restored activity summary",()=>{
  it("shows errors instead of guessed counts, and can read again",async()=>{
   setup(new Error("offline"));
   await userEvent.click(screen.getByTestId("activity-status"));
-  await screen.findByRole("alert");expect(screen.queryByTestId("activity-asset-count-memories")).toBeNull();
+  await screen.findByRole("alert");expect(screen.queryByTestId("activity-asset-count-pages")).toBeNull();
   getActivityMock.mockResolvedValue(response);await userEvent.click(screen.getByRole("button",{name:"Read again"}));
-  await waitFor(()=>expect(screen.getByTestId("activity-asset-count-memories")).toHaveTextContent("8"));
+  await waitFor(()=>expect(screen.getByTestId("activity-asset-count-pages")).toHaveTextContent("2"));
  });
 });

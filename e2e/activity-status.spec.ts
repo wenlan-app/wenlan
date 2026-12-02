@@ -175,7 +175,7 @@ for (const width of WIDTHS) {
   });
 }
 
-test("Activity summary preserves per-asset counts, keyboard focus, and navigation", async ({ page }) => {
+test("Activity summary shows pages, keeps keyboard focus, and navigates", async ({ page }) => {
   const errors = collectBrowserErrors(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await installTauriMock(page, { locale: "en", rawActions: [], memories: [] });
@@ -189,16 +189,11 @@ test("Activity summary preserves per-asset counts, keyboard focus, and navigatio
   await expect(popover).toBeVisible();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-  // Counts use each row's own unit. The entities row counts confirmed entities,
-  // while its progress bar tracks memories scanned for entities.
-  await expect(popover.getByTestId("activity-asset-count-memories")).toHaveText("12");
-  await expect(popover.getByTestId("activity-asset-count-entities")).toHaveText("21");
+  // The summary shows Pages only; Memories and Topics stay on the Activity page.
   await expect(popover.getByTestId("activity-asset-count-pages")).toHaveText("3");
-  await expect(popover.getByTestId("activity-asset-bar-memories")).toHaveAttribute(
-    "data-fraction", String(7 / 12),
-  );
-  await expect(popover.getByTestId("activity-asset-bar-entities")).toHaveAttribute("data-fraction", "1");
   await expect(popover.getByTestId("activity-asset-bar-pages")).toHaveAttribute("data-fraction", "1");
+  await expect(popover.getByTestId("activity-asset-memories")).toHaveCount(0);
+  await expect(popover.getByTestId("activity-asset-entities")).toHaveCount(0);
 
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
@@ -304,28 +299,32 @@ test("Activity status stays neutral without configured AI and keeps Activity sec
   expect(errors.consoleErrors).toEqual([]);
 });
 
-test("a failed step is the only attention state on the Activity entry", async ({ page }) => {
+test("pages that kept their last version raise no warning on the Activity entry", async ({ page }) => {
   await installTauriMock(page, { locale: "en", rawActions: [], memories: [] });
   await installPr4ActivityFixture(page, {
     ...IDLE_ACTIVITY,
+    state: "up_to_date",
+    synthesis: { job: "synthesis", lane: "on_device", model: "qwen3.5-9b", mode: "pinned", available: true },
     assets: [{
       kind: "pages",
-      state: "blocked",
+      state: "idle",
       done: 0,
       total: 2,
       blocked: 2,
-      steps: [{ name: "write", state: "blocked", done: 0, total: 2, failed: 2, job: "synthesis" }],
+      steps: [{ name: "write", state: "idle", done: 0, total: 2, failed: 2, job: "synthesis" }],
     }],
   });
   await page.goto("/");
 
   const button = page.getByTestId("activity-status");
-  await expect(button).toHaveAccessibleName("Activity, Failed");
-  await expect(page.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind", "attention");
+  await expect(button).toHaveAccessibleName("Activity");
+  await expect(page.getByTestId("activity-status-icon")).toHaveAttribute("data-icon-kind", "pulse");
   await button.click();
   await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByTestId("activity-asset-pages")).not.toContainText(/blocked|failed/i);
   await page.getByTestId("activity-summary-open").click();
-  await expect(page.getByTestId("activity-now-failed")).toHaveText("2 pages could not be updated.");
+  await expect(page.getByTestId("activity-now")).toBeVisible();
+  await expect(page.getByTestId("activity-now-failed")).toHaveCount(0);
 });
 
 
