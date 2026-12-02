@@ -177,7 +177,7 @@ fn fastembed_ci_cache_violations(workflow: &str) -> Vec<String> {
             &["Integration tests wenlan-cli + wenlan-server (Windows)"],
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             &["Integration tests wenlan-cli + wenlan-server (Linux)"],
         ),
         (
@@ -1362,7 +1362,7 @@ jobs:
         with:
           path: ~/.local/share/wenlan/memorydb/fastembed_cache
           name: stale
-  canonical-acceptance:
+  linux-integration:
     env:
       FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
     steps:
@@ -2264,6 +2264,7 @@ fn ci_routing_contract_violations(
         "workspace-lib-required",
         "cli-server-integration-required",
         "core-integration-required",
+        "linux-integration-required",
         "contract-integration-required",
         "canonical-smokes-required",
         "canonical-acceptance-required",
@@ -2423,6 +2424,7 @@ fn ci_routing_contract_violations(
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ] {
         let condition = ci["jobs"][job]["if"].as_str().unwrap_or_default();
@@ -2511,6 +2513,7 @@ fn ci_routing_contract_violations(
         "workspace-lib-required",
         "cli-server-integration-required",
         "core-integration-required",
+        "linux-integration-required",
         "contract-integration-required",
         "canonical-smokes-required",
         "canonical-acceptance-required",
@@ -3116,6 +3119,7 @@ fn ci_routing_contract_violations(
     }
     for job in [
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "plugin-rust-contract",
     ] {
@@ -3261,11 +3265,13 @@ fn ci_routing_contract_violations(
     let run_clippy = "run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'";
     let run_macos_archive = "run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'";
     let run_platform = "run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'";
+    let run_integration = "run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' }}'";
     for (name, expected) in [
         ("run_fmt", run_fmt),
         ("run_clippy", run_clippy),
         ("run_macos_archive", run_macos_archive),
         ("run_platform", run_platform),
+        ("run_integration", run_integration),
     ] {
         if !conclusion_run
             .lines()
@@ -3300,6 +3306,7 @@ fn ci_routing_contract_violations(
         "macos-nextest",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "release-preflight",
         "plugin-rust-contract",
@@ -3321,6 +3328,7 @@ fn ci_routing_contract_violations(
             "needs.detect-changes.outputs.workspace-platform",
         ),
         ("canonical-acceptance", "\"$run_canonical\""),
+        ("linux-integration", "\"$run_integration\""),
         ("contract-integration", "\"$run_contract\""),
         ("release-preflight", "startsWith(github.head_ref"),
         ("docs", "needs.detect-changes.outputs.docs"),
@@ -3539,14 +3547,14 @@ fn ci_routing_contract_violations(
             "${{ needs.detect-changes.outputs.platform-test-plan }}",
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             "Integration tests wenlan-cli + wenlan-server (Linux)",
             "cli-server-integration",
             "--plan-json \"$CI_TEST_PLAN\"",
             "${{ needs.detect-changes.outputs.test-plan }}",
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             "Run integration tests (core) (Linux)",
             "core-integration",
             "--plan-json \"$CI_TEST_PLAN\"",
@@ -3581,11 +3589,11 @@ fn ci_routing_contract_violations(
         ),
     ] {
         let expected = format!("needs.detect-changes.outputs.{output} == 'true'");
-        if job_step(&ci, "canonical-acceptance", step_name).and_then(|step| step["if"].as_str())
+        if job_step(&ci, "linux-integration", step_name).and_then(|step| step["if"].as_str())
             != Some(expected.as_str())
         {
             violations.push(format!(
-                "canonical acceptance {step_name} is not gated by planner output {output}"
+                "linux integration {step_name} is not gated by planner output {output}"
             ));
         }
     }
@@ -4137,6 +4145,7 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "release-preflight",
         "docs",
@@ -4228,7 +4237,13 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         .collect::<Vec<_>>();
     assert_eq!(
         partitions,
-        ["slice:1/3", "slice:2/3", "slice:3/3"],
+        [
+            "slice:1/5",
+            "slice:2/5",
+            "slice:3/5",
+            "slice:4/5",
+            "slice:5/5"
+        ],
         "the shared Linux archive must fan out far enough to keep the PR tail below 20 minutes"
     );
     let linux_command_helper = planner
@@ -4915,6 +4930,7 @@ fn ci_fans_out_one_prepared_fastembed_artifact_per_run() {
         "linux-nextest",
         "test",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ] {
         assert!(
@@ -7022,17 +7038,18 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let mut violations = Vec::new();
     let job = &ci["jobs"]["canonical-acceptance"];
+    let integration_job = &ci["jobs"]["linux-integration"];
 
     if job_needs(&ci, "canonical-acceptance") != ["detect-changes"] {
         violations.push("Canonical acceptance is serialized behind another required job".into());
     }
     if job["if"].as_str()
         != Some(
-            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-acceptance-required == 'true'",
+            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true'",
         )
     {
         violations.push(
-            "Canonical acceptance does not use the planner's canonical aggregate gate".into(),
+            "Canonical acceptance does not use the planner's smoke gate".into(),
         );
     }
     if job["runs-on"].as_str() != Some("ubuntu-24.04")
@@ -7060,8 +7077,6 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     for step_name in [
         "Page lint scale gate (Linux time + RSS)",
         "Upload Page lint scale receipt (Linux)",
-        "Integration tests wenlan-cli + wenlan-server (Linux)",
-        "Run integration tests (core) (Linux)",
         "E2E wenlan background on/off (Linux user-systemd)",
         "E2E folder ingest over HTTP (Linux)",
     ] {
@@ -7084,12 +7099,6 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             "Canonical acceptance page lint command is not executable",
         ),
         (
-            "Integration tests wenlan-cli + wenlan-server (Linux)",
-            "python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json \"$CI_TEST_PLAN\"",
-            "needs.detect-changes.outputs.cli-server-integration-required == 'true'",
-            "Canonical acceptance CLI/server integration command is not executable",
-        ),
-        (
             "E2E folder ingest over HTTP (Linux)",
             "bash scripts/smoke-folder-ingest.sh",
             "needs.detect-changes.outputs.canonical-smokes-required == 'true'",
@@ -7103,25 +7112,74 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             violations.push(violation.into());
         }
     }
-    let core_integration = job_step(
-        &ci,
-        "canonical-acceptance",
+    if job_needs(&ci, "linux-integration") != ["detect-changes"]
+        || integration_job["if"].as_str()
+            != Some(
+                "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true'",
+            )
+        || integration_job["runs-on"].as_str() != Some("ubuntu-24.04")
+        || integration_job["timeout-minutes"].as_str()
+            != Some("${{ github.event_name == 'pull_request' && 30 || 60 }}")
+    {
+        violations.push("Linux integration is not independently bounded by its planner gate".into());
+    }
+    for step_name in [
+        "Integration tests wenlan-cli + wenlan-server (Linux)",
         "Run integration tests (core) (Linux)",
-    );
+        "Check eval_harness compiles (Linux)",
+    ] {
+        if job_step(&ci, "test", step_name).is_some() {
+            violations.push(format!(
+                "required step {step_name} remains serialized in the workspace-lib matrix"
+            ));
+        }
+    }
     for step_name in [
         "Integration tests wenlan-cli + wenlan-server (Linux)",
         "Run integration tests (core) (Linux)",
     ] {
-        if job_step(&ci, "canonical-acceptance", step_name)
+        if job_step(&ci, "linux-integration", step_name)
             .and_then(|step| step["env"]["CI_TEST_PLAN"].as_str())
             != Some("${{ needs.detect-changes.outputs.test-plan }}")
         {
             violations.push(format!(
-                "Canonical acceptance {step_name} does not consume the validated test plan"
+                "Linux integration {step_name} does not consume the validated test plan"
             ));
         }
     }
-    if core_integration.and_then(|step| step["if"].as_str())
+    for (step_name, expected_run, expected_condition, violation) in [
+        (
+            "Integration tests wenlan-cli + wenlan-server (Linux)",
+            "python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json \"$CI_TEST_PLAN\"",
+            "needs.detect-changes.outputs.cli-server-integration-required == 'true'",
+            "Linux integration CLI/server integration command is not executable",
+        ),
+        (
+            "Run integration tests (core) (Linux)",
+            "python3 scripts/ci_test_plan.py run --suite core-integration --plan-json \"$CI_TEST_PLAN\"",
+            "needs.detect-changes.outputs.core-integration-required == 'true'",
+            "Linux integration core integration command is not executable",
+        ),
+        (
+            "Check eval_harness compiles (Linux)",
+            "cargo check -p wenlan-core --features eval-harness --test eval_harness",
+            "needs.detect-changes.outputs.core-integration-required == 'true'",
+            "Linux integration eval_harness compile check is not planner-gated",
+        ),
+    ] {
+        let step = job_step(&ci, "linux-integration", step_name);
+        if step.and_then(|step| step["run"].as_str()) != Some(expected_run)
+            || step.and_then(|step| step["if"].as_str()) != Some(expected_condition)
+        {
+            violations.push(violation.into());
+        }
+    }
+    if job_step(
+        &ci,
+        "linux-integration",
+        "Run integration tests (core) (Linux)",
+    )
+    .and_then(|step| step["if"].as_str())
         != Some("needs.detect-changes.outputs.core-integration-required == 'true'")
     {
         violations.push("Linux core integration coverage is not planner-gated".into());
@@ -7301,11 +7359,74 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
         violations.push("Canonical acceptance contains a FastEmbed cache action".into());
     }
 
+    let integration_steps = integration_job["steps"]
+        .as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let integration_rust_caches = integration_steps
+        .iter()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.contains("Swatinem/rust-cache"))
+        })
+        .collect::<Vec<_>>();
+    let integration_rust_cache = integration_rust_caches.first().copied();
+    let integration_fastembed_downloads = integration_steps
+        .iter()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+        })
+        .collect::<Vec<_>>();
+    let integration_fastembed = integration_fastembed_downloads.first().copied();
+    if integration_job["env"]["CARGO_PROFILE_DEV_DEBUG"].as_str() != Some("0")
+        || integration_job["env"]["CARGO_PROFILE_TEST_DEBUG"].as_str() != Some("0")
+        || integration_job["env"]["SCCACHE_GHA_RW_MODE"].as_str() != Some("READ_ONLY")
+        || integration_job["env"]["RUSTC_WRAPPER"].as_str() != Some("sccache")
+        || integration_job["env"]["FASTEMBED_CACHE_DIR"].as_str()
+            != Some("${{ github.workspace }}/.fastembed_cache")
+        || integration_steps
+            .iter()
+            .filter(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.contains("sccache-action"))
+            })
+            .count()
+            != 1
+        || integration_rust_caches.len() != 1
+        || integration_rust_cache.and_then(|step| step["with"]["shared-key"].as_str())
+            != Some("test")
+        || integration_rust_cache.and_then(|step| step["with"]["cache-targets"].as_str())
+            != Some("false")
+        || integration_rust_cache.and_then(|step| step["with"]["save-if"].as_str()) != Some("false")
+        || integration_fastembed_downloads.len() != 1
+        || integration_fastembed.and_then(|step| step["with"]["path"].as_str())
+            != Some(".fastembed_cache")
+        || integration_fastembed.and_then(|step| step["with"]["name"].as_str())
+            != Some("fastembed-bge-base-en-v1.5-q-v3-portable-${{ github.run_id }}")
+        || integration_steps
+            .iter()
+            .filter_map(|step| step["uses"].as_str())
+            .any(|uses| uses.starts_with("actions/cache"))
+    {
+        violations
+            .push("Linux integration does not retain the canonical restore-only setup".into());
+    }
+
     if !job_needs(&ci, "conclusion")
         .iter()
         .any(|need| need == "canonical-acceptance")
     {
         violations.push("conclusion.needs omits canonical acceptance".into());
+    }
+    if !job_needs(&ci, "conclusion")
+        .iter()
+        .any(|need| need == "linux-integration")
+    {
+        violations.push("conclusion.needs omits linux integration".into());
     }
     let conclusion = workflow_step_run(&ci, "Aggregate expected CI results").unwrap_or_default();
     if !conclusion.lines().map(str::trim).any(|line| {
@@ -7314,6 +7435,13 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             && line.contains("needs.canonical-acceptance.result")
     }) {
         violations.push("conclusion does not fail closed on canonical acceptance".into());
+    }
+    if !conclusion.lines().map(str::trim).any(|line| {
+        line.starts_with("expect_job linux-integration ")
+            && line.contains("\"$run_integration\"")
+            && line.contains("needs.linux-integration.result")
+    }) {
+        violations.push("conclusion does not fail closed on linux integration".into());
     }
 
     violations
@@ -7343,6 +7471,8 @@ jobs:
     steps:
       - name: E2E folder ingest over HTTP (Linux)
         run: old
+      - name: Run integration tests (core) (Linux)
+        run: old
   canonical-acceptance:
     needs: [test]
     if: other
@@ -7364,7 +7494,7 @@ jobs:
     let violations = canonical_acceptance_contract_violations(ci);
     for expected in [
         "serialized",
-        "canonical aggregate gate",
+        "smoke gate",
         "canonical Linux runner",
         "env",
         "does not own required step",
@@ -7375,6 +7505,14 @@ jobs:
         "FastEmbed cache action",
         "conclusion.needs",
         "conclusion does not fail closed",
+        "Linux integration is not independently bounded",
+        "Linux integration does not retain the canonical restore-only setup",
+        "Linux integration CLI/server integration command",
+        "Linux integration core integration command",
+        "Linux integration eval_harness compile check",
+        "conclusion.needs omits linux integration",
+        "conclusion does not fail closed on linux integration",
+        "required step Run integration tests (core) (Linux) remains serialized",
     ] {
         assert!(
             violations
@@ -7413,6 +7551,10 @@ fn canonical_acceptance_contract_rejects_semantic_noops_and_secondary_writers() 
         .replace(
             "          expect_job canonical-acceptance \"$run_canonical\" '${{ needs.canonical-acceptance.result }}'",
             "          # expect_job canonical-acceptance \"$run_canonical\" '${{ needs.canonical-acceptance.result }}'",
+        )
+        .replace(
+            "          expect_job linux-integration \"$run_integration\" '${{ needs.linux-integration.result }}'",
+            "          # expect_job linux-integration \"$run_integration\" '${{ needs.linux-integration.result }}'",
         );
     let violations = canonical_acceptance_contract_violations(&ci);
     for expected in [
@@ -7422,6 +7564,7 @@ fn canonical_acceptance_contract_rejects_semantic_noops_and_secondary_writers() 
         "systemd acceptance command",
         "exactly one restore-only rust-cache",
         "conclusion does not fail closed",
+        "conclusion does not fail closed on linux integration",
     ] {
         assert!(
             violations
@@ -7468,7 +7611,7 @@ fn core_integration_contract_violations(ci_workflow: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let Some(step) = job_step(
         &ci,
-        "canonical-acceptance",
+        "linux-integration",
         "Run integration tests (core) (Linux)",
     ) else {
         return vec!["required Linux core integration step is missing".into()];
@@ -7509,7 +7652,7 @@ fn every_core_integration_target_has_a_required_or_manual_owner() {
 fn core_integration_inventory_rejects_direct_command_bypass() {
     let ci = r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         run: cargo nextest run -p wenlan-core --features eval-harness --test known
@@ -7527,7 +7670,7 @@ jobs:
 fn core_integration_inventory_rejects_dead_text_coverage() {
     let ci = r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         run: |
@@ -7550,7 +7693,7 @@ fn core_integration_inventory_rejects_shell_operator_dead_text() {
         let ci = format!(
             r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         env:
