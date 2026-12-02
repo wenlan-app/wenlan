@@ -48,7 +48,11 @@ const TARGET_AGENTS: Readonly<Record<string, string>> = {
   copilotcli: "copilot-cli", musecode: "muse-code",
 };
 export function targetDisplayName(id: string): string {
-  return toolDisplayName(TARGET_AGENTS[id] ?? id);
+  return toolDisplayName(targetAgentId(id));
+}
+/** A tool's agent id (as review items and chips use) from its rules target id. */
+export function targetAgentId(id: string): string {
+  return TARGET_AGENTS[id] ?? id;
 }
 /** Tools Wenlan connects to but doesn't write into; some report only a raw id. */
 const OTHER_NAMES: Readonly<Record<string, string>> = { kimi: "Kimi", "cursor-vscode": "Cursor (VS Code)", "claude-desktop": "Claude Desktop" };
