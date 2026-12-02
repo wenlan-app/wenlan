@@ -653,7 +653,8 @@ mod tests {
             reason.contains("already has a file the new version adds"),
             "{reason}"
         );
-        fs::remove_dir_all(f.setup.home.join(".agents/skills/notes/docs/new")).unwrap();
+        fs::remove_file(f.setup.home.join(".agents/skills/notes/docs/new/guide.md")).unwrap();
+        fs::remove_dir(f.setup.home.join(".agents/skills/notes/docs/new")).unwrap();
 
         f.write(".agents/skills/notes/SKILL.md", "My own words.\n");
         let reason = refusal(plan(&f, &change));
