@@ -251,6 +251,49 @@ for (const locale of LOCALES) {
       expect(boxHeight - lines).toBeLessThan(30);
     });
 
+    // Runs in all three locales: its no-add-button check matches each language's label.
+    test("lists the code in the Info rail and copies a location", async ({ page }, testInfo) => {
+      const errors = collectBrowserErrors(page);
+      const controller = await install(page, locale, {
+        codeBasis: withFile([
+          row("page-architecture"),
+          row("page-architecture", { path: "src/lex.rs", lineStart: 3, lineEnd: 3, state: "ok", citedBlob: null }),
+        ]),
+      });
+      await openNote(page);
+
+      await page.getByRole("button", { name: t("pageInspector.info"), exact: true }).click();
+      const group = page.getByRole("region", { name: t("codeBasis.groupLabel") });
+      await expect(group).toBeVisible();
+      await expect(group.getByRole("heading", { name: t("codeBasis.group"), exact: true })).toBeVisible();
+      await expect(group.getByRole("listitem")).toHaveCount(2);
+      await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toBeVisible();
+      // The range is set in the UI face, so its en dash does not look like a hyphen; the path stays mono.
+      const range = group.locator(".note-info-code-range").first();
+      await expect(range).toHaveText(":10\u201313");
+      expect(await range.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("Instrument Sans");
+      expect(await group.locator(".note-info-code-path").first().evaluate((el) => getComputedStyle(el).fontFamily)).toContain("JetBrains Mono");
+      await expect(group.getByText("src/lex.rs:3", { exact: true })).toBeVisible();
+      await expect(group.getByText(t("codeBasis.state.pending"), { exact: true })).toBeVisible();
+      await expect(group.getByText(t("codeBasis.state.ok"), { exact: true })).toBeVisible();
+      // Only shown and removed here: there is no way to add code from the app.
+      await expect(group.getByRole("button", { name: /add|新增|添加|加入/i })).toHaveCount(0);
+      // The count joins the other parts of what the note is built on, in the Info summary.
+      await expect(page.getByText(t("codeBasis.codeCount", { count: 2 })).first()).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`code-info-${locale}.png`) });
+
+      await group.getByRole("button", { name: `${FILE}:10\u201313` }).click();
+      await expect(group.getByText(t("codeBasis.copied"), { exact: true })).toBeVisible();
+      expect(lastCopied(controller)).toContain(`${FILE}:10`);
+
+      await group.getByRole("button", { name: t("codeBasis.moreActions"), exact: true }).first().click();
+      await page.getByRole("menuitem", { name: t("codeBasis.stopRelying"), exact: true }).click();
+      await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toHaveCount(0);
+      expect(callsOf(controller, "remove_page_code_basis")).toHaveLength(1);
+      expect(errors.pageErrors).toEqual([]);
+      expect(errors.consoleErrors).toEqual([]);
+    });
+
     // Flows: English and Traditional Chinese only. Simplified Chinese renders the same
     // components from the same keys (src/i18n/resources.test.ts keeps the key sets in
     // parity), so a third run repeated these assertions word for word.
@@ -365,48 +408,6 @@ for (const locale of LOCALES) {
         await expect(dialog.getByText(t("codeBasis.dialog.noBefore"), { exact: true })).toBeVisible();
         await expect(dialog.getByTestId("code-basis-after")).toContainText("lex_v2(input)");
         expect(errors.pageErrors).toEqual([]);
-      });
-
-      test("lists the code in the Info rail and copies a location", async ({ page }, testInfo) => {
-        const errors = collectBrowserErrors(page);
-        const controller = await install(page, locale, {
-          codeBasis: withFile([
-            row("page-architecture"),
-            row("page-architecture", { path: "src/lex.rs", lineStart: 3, lineEnd: 3, state: "ok", citedBlob: null }),
-          ]),
-        });
-        await openNote(page);
-
-        await page.getByRole("button", { name: t("pageInspector.info"), exact: true }).click();
-        const group = page.getByRole("region", { name: t("codeBasis.groupLabel") });
-        await expect(group).toBeVisible();
-        await expect(group.getByRole("heading", { name: t("codeBasis.group"), exact: true })).toBeVisible();
-        await expect(group.getByRole("listitem")).toHaveCount(2);
-        await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toBeVisible();
-        // The range is set in the UI face, so its en dash does not look like a hyphen; the path stays mono.
-        const range = group.locator(".note-info-code-range").first();
-        await expect(range).toHaveText(":10\u201313");
-        expect(await range.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("Instrument Sans");
-        expect(await group.locator(".note-info-code-path").first().evaluate((el) => getComputedStyle(el).fontFamily)).toContain("JetBrains Mono");
-        await expect(group.getByText("src/lex.rs:3", { exact: true })).toBeVisible();
-        await expect(group.getByText(t("codeBasis.state.pending"), { exact: true })).toBeVisible();
-        await expect(group.getByText(t("codeBasis.state.ok"), { exact: true })).toBeVisible();
-        // Only shown and removed here: there is no way to add code from the app.
-        await expect(group.getByRole("button", { name: /add|新增|添加|加入/i })).toHaveCount(0);
-        // The count joins the other parts of what the note is built on, in the Info summary.
-        await expect(page.getByText(t("codeBasis.codeCount", { count: 2 })).first()).toBeVisible();
-        await page.screenshot({ path: testInfo.outputPath(`code-info-${locale}.png`) });
-
-        await group.getByRole("button", { name: `${FILE}:10\u201313` }).click();
-        await expect(group.getByText(t("codeBasis.copied"), { exact: true })).toBeVisible();
-        expect(lastCopied(controller)).toContain(`${FILE}:10`);
-
-        await group.getByRole("button", { name: t("codeBasis.moreActions"), exact: true }).first().click();
-        await page.getByRole("menuitem", { name: t("codeBasis.stopRelying"), exact: true }).click();
-        await expect(group.getByText(`${FILE}:10\u201313`, { exact: true })).toHaveCount(0);
-        expect(callsOf(controller, "remove_page_code_basis")).toHaveLength(1);
-        expect(errors.pageErrors).toEqual([]);
-        expect(errors.consoleErrors).toEqual([]);
       });
 
       test("home says nothing about code that changed: the note that relies on it does (UX-HOME-4)", async ({ page }, testInfo) => {
