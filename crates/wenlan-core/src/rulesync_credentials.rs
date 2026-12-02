@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detect credential literals before rules or skill assets leave their tool.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use anyhow::Result;
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine as _};
 use regex::Regex;
+use sha2::{Digest as _, Sha256};
 
 static EXPLICIT_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -164,15 +166,39 @@ pub(crate) fn scanned_lines(text: &str) -> impl Iterator<Item = (usize, &str, bo
     })
 }
 
+/// Answers already worked out, by the SHA-256 of the text. The scan reads
+/// every line with several patterns and a setup's files are scanned again on
+/// every read of the setup; the answer depends on the text alone, so the same
+/// text is scanned once. Only line numbers are kept, never the text.
+static SCANNED: LazyLock<Mutex<HashMap<[u8; 32], Vec<usize>>>> = LazyLock::new(Mutex::default);
+/// Texts remembered before the memory starts over.
+const MOST_SCANNED: usize = 8192;
+
 pub fn credential_line_numbers(text: &str) -> Vec<usize> {
-    scanned_lines(text)
+    let key: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    if let Some(lines) = SCANNED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+    {
+        return lines.clone();
+    }
+    let lines: Vec<usize> = scanned_lines(text)
         .filter_map(|(number, _, has_key)| has_key.then_some(number))
-        .collect()
+        .collect();
+    let mut scanned = SCANNED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if scanned.len() >= MOST_SCANNED {
+        scanned.clear();
+    }
+    scanned.insert(key, lines.clone());
+    lines
 }
 
 /// Error messages identify only the position of the suspected credential.
 pub fn reject_secret_lines(text: &str) -> Result<()> {
-    if let Some((number, _, _)) = scanned_lines(text).find(|(_, _, has_key)| *has_key) {
+    if let Some(number) = credential_line_numbers(text).first() {
         anyhow::bail!("possible credential on line {number}");
     }
     Ok(())
@@ -211,6 +237,20 @@ mod tests {
         assert_eq!(
             reject_secret_lines(text).unwrap_err().to_string(),
             "possible credential on line 2"
+        );
+        // A second scan of the same text gives the same answer.
+        assert_eq!(credential_line_numbers(text), (2..=13).collect::<Vec<_>>());
+        assert_eq!(
+            reject_secret_lines(text).unwrap_err().to_string(),
+            "possible credential on line 2"
+        );
+        assert!(reject_secret_lines("ordinary rule").is_ok());
+        assert!(reject_secret_lines("ordinary rule").is_ok());
+        // The answer is kept under the text's hash, without the text.
+        let key: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        assert_eq!(
+            SCANNED.lock().unwrap().get(&key),
+            Some(&(2..=13).collect::<Vec<_>>())
         );
     }
 
