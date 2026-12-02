@@ -1437,11 +1437,12 @@ pub async fn adopted_updates(
                 .await
                 {
                     Ok(Some(fetched)) if fetched.repo_path == *directory => {
-                        let same = fetched.files.len() == skill.files.len()
-                            && fetched.files.iter().all(|file| {
+                        let files = adoptable(fetched.files);
+                        let same = files.len() == skill.files.len()
+                            && files.iter().all(|file| {
                                 skill.files.get(Path::new(&file.path)) == Some(&file.bytes)
                             });
-                        Ok((!same).then_some((fetched.commit, Some(fetched.hash))))
+                        Ok((!same).then(|| (fetched.commit, Some(hash_files(&files)))))
                     }
                     Ok(Some(_)) => Err(RegistryError::NotFound),
                     Ok(None) => Ok(None),
@@ -1488,6 +1489,10 @@ pub async fn adopted_update_files(
             revision,
             checkout,
         }) => {
+            // A skill inside the person's own Git checkout is updated there.
+            if checkout.is_some() {
+                return refused(UPDATE_NOT_DOWNLOADABLE);
+            }
             let fetched = match latest_github_skill(
                 http,
                 endpoints,
@@ -1506,19 +1511,8 @@ pub async fn adopted_update_files(
             if fetched.repo_path != *directory {
                 return refused(UPDATE_NOT_DOWNLOADABLE);
             }
-            // The same folders adoption leaves out of a skill.
-            let files = fetched
-                .files
-                .into_iter()
-                .filter(|file| {
-                    !file
-                        .path
-                        .split('/')
-                        .any(crate::rulesync_adopt::skip_skill_asset)
-                })
-                .collect();
             Ok((
-                files,
+                adoptable(fetched.files),
                 SkillUpstream::GitHub {
                     repository: repository.clone(),
                     directory: directory.clone(),
@@ -1530,6 +1524,20 @@ pub async fn adopted_update_files(
         Some(SkillUpstream::Npm { .. }) => refused(UPDATE_FROM_NPM),
         None => refused(UPDATE_NOT_DOWNLOADABLE),
     }
+}
+
+/// A downloaded skill without the files adoption leaves out of one (tool
+/// state, version control, caches), so both hold the same set.
+fn adoptable(files: Vec<SkillFile>) -> Vec<SkillFile> {
+    files
+        .into_iter()
+        .filter(|file| {
+            !file
+                .path
+                .split('/')
+                .any(crate::rulesync_adopt::skip_skill_asset)
+        })
+        .collect()
 }
 
 pub const UPDATE_ALREADY_CURRENT: &str = "This skill is already on its newest version.";

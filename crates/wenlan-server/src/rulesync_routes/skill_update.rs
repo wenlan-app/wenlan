@@ -30,7 +30,7 @@ use wenlan_core::{
 };
 use wenlan_types::rulesync::{
     DismissSkillUpdate, SkillUpdateChange, SkillUpdateFile, SkillUpdatePlan, SkillUpdateStatus,
-    SkillUpdateTaken, SkillUpstream, TakeSkillUpdate,
+    SkillUpdateTaken, SkillUpstream, TakeSkillUpdate, SYNC_COMMAND,
 };
 
 use super::{
@@ -49,7 +49,8 @@ const SAVED_COPY: &str =
     "You saved your own version of this skill in Wenlan, so the author's update is not applied.";
 const COPIES_DIFFER: &str =
     "Your tools hold different versions of this skill, so one update cannot replace them.";
-const INTERRUPTED: &str = "A tool update was interrupted. Open Wenlan to finish or undo it.";
+const INTERRUPTED: &str =
+    "A tool update was interrupted. Run `wenlan rules status --sync` to finish it, then try again.";
 /// A changed text file longer than this is listed without its lines.
 const MOST_DIFFED_BYTES: usize = 64 * 1024;
 
@@ -150,6 +151,7 @@ impl Setup {
                 .pop()
                 .context("the new version was not prepared")?;
                 for folder in folders {
+                    let planned = operations.len();
                     let mut written = BTreeSet::new();
                     for (path, record) in manifest.active_deliveries() {
                         let Ok(relative) = path.strip_prefix(folder) else {
@@ -158,14 +160,14 @@ impl Setup {
                         if !matches!(record.kind, Kind::Skill) {
                             continue;
                         }
-                        let seen = record.observed.as_ref().unwrap_or(&record.delivered);
+                        // A copy the tool changed or removed is the tool's
+                        // until the person answers that change.
+                        ensure!(record.observed.is_none(), "{tool} {TOOL_EDITED}");
+                        let seen = &record.delivered;
                         if !matches!(seen, Snapshot::File { .. }) {
                             continue;
                         }
-                        ensure!(
-                            record.observed.is_none() && root.read(path, false)? == *seen,
-                            "{tool} {TOOL_EDITED}"
-                        );
+                        ensure!(root.read(path, false)? == *seen, "{tool} {TOOL_EDITED}");
                         written.insert(relative.to_owned());
                         let desired = delivery
                             .files
@@ -186,10 +188,19 @@ impl Setup {
                             continue;
                         }
                         let path = folder.join(relative);
+                        // Also a file where the new version has a folder.
+                        let in_the_way = root.read(&path, false)? != Snapshot::Absent
+                            || relative.ancestors().skip(1).any(|parent| {
+                                !parent.as_os_str().is_empty()
+                                    && matches!(
+                                        root.read(&folder.join(parent), false),
+                                        Ok(Snapshot::File { .. } | Snapshot::Symlink { .. })
+                                    )
+                            });
                         ensure!(
-                            root.read(&path, false)? == Snapshot::Absent,
-                            "{tool} already has a file the new version adds ({}). Move it away, then update.",
-                            relative.display()
+                            !in_the_way,
+                            "{tool} already has a file where the new version adds {}. Move it away, then update.",
+                            skill_registry::printable(&relative.to_string_lossy())
                         );
                         operations.push(Pending {
                             path,
@@ -199,7 +210,9 @@ impl Setup {
                             allow_link: false,
                         });
                     }
-                    tools.insert(tool.to_owned());
+                    if operations.len() > planned {
+                        tools.insert(tool.to_owned());
+                    }
                 }
             }
         }
@@ -251,17 +264,33 @@ impl Setup {
             indices,
         } = self.skill_update(&root, &manifest, change, render)?;
         ensure!(plan.token == token, NOT_SHOWN);
+        // Sync puts a tool's copy back on the saved copy for every file it
+        // has a record of, so each stop leaves a state it repairs whole:
+        // files are written and added while the saved copy is still the old
+        // version (a failure is undone by the next sync, nothing was taken
+        // away yet), then the saved copy moves, then the files the new
+        // version drops are removed (a failure there is finished by sync).
+        let applied = |outcomes: Vec<(PathBuf, ApplyOutcome)>| {
+            outcomes
+                .iter()
+                .all(|(_, outcome)| *outcome == ApplyOutcome::Applied)
+        };
+        let (removals, writes): (Vec<_>, Vec<_>) = operations
+            .into_iter()
+            .partition(|operation| operation.desired == Snapshot::Absent);
+        ensure!(
+            applied(self.apply_batch(&root, &mut manifest, writes, BatchMode::Continue)?),
+            "A tool's copy of this skill changed during the update, so it was not applied. Run `{SYNC_COMMAND}`, then try again."
+        );
         for index in indices {
             let skill = &mut manifest.master.skills[index];
             skill.files.clone_from(&change.files);
             skill.upstream = Some(change.next.clone());
         }
-        let outcomes = self.apply_batch(&root, &mut manifest, operations, BatchMode::Continue)?;
+        self.save(&manifest)?;
         ensure!(
-            outcomes
-                .iter()
-                .all(|(_, outcome)| *outcome == ApplyOutcome::Applied),
-            "A tool's copy of this skill changed during the update. Check To review."
+            applied(self.apply_batch(&root, &mut manifest, removals, BatchMode::Continue)?),
+            "The update was applied, but a file the new version drops could not be removed. Run `{SYNC_COMMAND}` to finish."
         );
         Ok(SkillUpdateTaken {
             name: plan.name,
@@ -435,7 +464,8 @@ pub(super) async fn take(
     Ok(Json(taken))
 }
 
-#[cfg(test)]
+// The fixture is what `npx skills add` leaves, which links folders.
+#[cfg(all(test, unix))]
 mod tests {
     use std::{fs, path::Path};
 
@@ -468,7 +498,6 @@ mod tests {
             "skillPath":"library/notes/SKILL.md","skillFolderHash":"0123456789abcdef0123456789abcdef01234567"}}}"#,
         );
         fs::create_dir_all(f.setup.home.join(".claude/skills")).unwrap();
-        #[cfg(unix)]
         std::os::unix::fs::symlink(
             "../../.agents/skills/notes",
             f.setup.home.join(".claude/skills/notes"),
@@ -607,6 +636,69 @@ mod tests {
             .is_empty());
     }
 
+    /// A write that fails leaves the saved copy on the old version, and the
+    /// next sync puts the tool back on it whole.
+    #[test]
+    fn ux_skill_41_a_failed_write_keeps_the_old_version_and_sync_restores_it() {
+        use std::os::unix::fs::PermissionsExt;
+        struct ReadOnly(std::path::PathBuf);
+        impl Drop for ReadOnly {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+        let f = installed();
+        let change = change(&f);
+        let shown = plan(&f, &change).unwrap();
+        let folder = f.setup.home.join(".agents/skills/notes");
+        let docs = folder.join("docs");
+        fs::set_permissions(&docs, fs::Permissions::from_mode(0o555)).unwrap();
+        let guard = ReadOnly(docs.clone());
+        let probe = docs.join("probe");
+        if fs::write(&probe, "").is_ok() {
+            let _ = fs::remove_file(probe);
+            eprintln!("SKIPPED ux_skill_41_a_failed_write_keeps_the_old_version_and_sync_restores_it: running as root, so no folder is read-only");
+            return;
+        }
+        assert!(f
+            .setup
+            .take_skill_update(&change, &shown.token, fixture_skill_renderer)
+            .is_err());
+        drop(guard);
+        let manifest = f.setup.load().unwrap().unwrap();
+        let skill = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "notes")
+            .unwrap();
+        assert_eq!(skill.upstream.as_ref(), Some(&change.upstream));
+        assert_eq!(skill.files[Path::new("SKILL.md")], SKILL.as_bytes());
+        // Nothing the old version has was taken away.
+        assert_eq!(
+            fs::read_to_string(folder.join("docs/old.md")).unwrap(),
+            "Old guide.\n"
+        );
+        // A sync first settles the interrupted writes, as the route does.
+        {
+            let _lock = f.setup.lock().unwrap();
+            let root = f.setup.home_files().unwrap();
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            f.setup.recover(&root, &mut manifest).unwrap();
+        }
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert_eq!(fs::read_to_string(folder.join("SKILL.md")).unwrap(), SKILL);
+        assert!(!folder.join("docs/new/guide.md").exists());
+        // And the update can still be taken.
+        let shown = plan(&f, &change).unwrap();
+        f.setup
+            .take_skill_update(&change, &shown.token, fixture_skill_renderer)
+            .unwrap();
+        assert_eq!(fs::read_to_string(folder.join("SKILL.md")).unwrap(), NEWER);
+        assert!(!folder.join("docs/old.md").exists());
+    }
+
     #[test]
     fn ux_skill_41_an_update_that_was_not_shown_is_refused_and_writes_nothing() {
         let f = installed();
@@ -650,7 +742,7 @@ mod tests {
             fixture_skill_renderer,
         ));
         assert!(
-            reason.contains("already has a file the new version adds"),
+            reason.contains("already has a file where the new version adds docs/new/guide.md"),
             "{reason}"
         );
         fs::remove_file(f.setup.home.join(".agents/skills/notes/docs/new/guide.md")).unwrap();
