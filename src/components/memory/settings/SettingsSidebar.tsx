@@ -12,6 +12,8 @@ import { ArrowLeft, ArrowSquareOut, ShieldCheck } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
+import { getDaemonVersion } from "../../../lib/tauri";
 
 export type SettingsSection =
   | "sources"
@@ -195,6 +197,7 @@ export default function SettingsSidebar({
   navigationDisabled = false,
 }: SettingsSidebarProps) {
   const web = isWebBuild();
+  const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
   const [appVersion, setAppVersion] = useState<string>("");
   const [linkFailed, setLinkFailed] = useState(false);
@@ -205,9 +208,11 @@ export default function SettingsSidebar({
   const contentInert = !sidebarVisible;
 
   useEffect(() => {
-    if (web) return;
-    getVersion().then(setAppVersion).catch(() => setAppVersion(""));
-  }, [web]);
+    // The web build has no app bundle; it shows the version of the Wenlan
+    // that serves it. A team member's gate does not say which one that is.
+    if (teamMember) return;
+    (web ? getDaemonVersion() : getVersion()).then(setAppVersion).catch(() => setAppVersion(""));
+  }, [web, teamMember]);
   useEffect(() => {
     if (!overlay || !open) return;
     const first = asideRef.current?.querySelector<HTMLElement>(
@@ -291,7 +296,7 @@ export default function SettingsSidebar({
         {/* Group list */}
         <div className="notes-icon-rail">
           <nav aria-label={t("settings.title")} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
-            {SETTINGS_GROUPS.filter((group) => !web || group.id === "general" || group.id === "appearance").map((group) => {
+            {SETTINGS_GROUPS.filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
               const isActive = group.id === active;
               return (
                 <button

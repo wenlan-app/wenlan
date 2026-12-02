@@ -2046,6 +2046,7 @@ const en = {
   },
   settings: {
     controlState: { loading: "Loading", saving: "Saving", unavailable: "Unavailable" },
+    appOnly: "Open the Wenlan app for this.",
     title: "Settings",
     detailsLabel: "Details",
     privacyLabel: "Privacy",
@@ -2142,6 +2143,8 @@ const en = {
       pageStorageUnavailable: "Could not read the page storage location.",
       pageStorageOpenError: "Could not open the page storage folder.",
       openFolder: "Open folder",
+      copyPath: "Copy",
+      copiedPath: "Copied",
       exportSection: "Export",
       exportOkfTitle: "Export pages as an OKF bundle",
       exportOkfDescription:
@@ -5979,6 +5982,7 @@ const zhHans = {
   },
   settings: {
     controlState: { loading: "正在加载", saving: "正在保存", unavailable: "不可用" },
+    appOnly: "请在文澜应用中进行此操作。",
     title: "设置",
     detailsLabel: "详细说明",
     privacyLabel: "隐私",
@@ -6074,6 +6078,8 @@ const zhHans = {
       pageStorageUnavailable: "无法读取页面存储位置。",
       pageStorageOpenError: "无法打开页面存储文件夹。",
       openFolder: "打开文件夹",
+      copyPath: "复制",
+      copiedPath: "已复制",
       exportSection: "导出",
       exportOkfTitle: "将页面导出为 OKF 包",
       exportOkfDescription:
@@ -9879,6 +9885,7 @@ const zhHant = {
   },
   settings: {
     controlState: { loading: "載入中", saving: "儲存中", unavailable: "無法使用" },
+    appOnly: "請在文瀾應用程式中進行此操作。",
     title: "設定",
     detailsLabel: "詳細說明",
     privacyLabel: "隱私",
@@ -9974,6 +9981,8 @@ const zhHant = {
       pageStorageUnavailable: "無法讀取頁面儲存位置。",
       pageStorageOpenError: "無法開啟頁面儲存資料夾。",
       openFolder: "開啟資料夾",
+      copyPath: "複製",
+      copiedPath: "已複製",
       exportSection: "匯出",
       exportOkfTitle: "將頁面匯出為 OKF 套件",
       exportOkfDescription:

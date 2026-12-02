@@ -856,3 +856,26 @@ export function StatusChip({ state, label }: StatusChipProps) {
     </span>
   );
 }
+
+/**
+ * What the owner's web build shows where a control needs the desktop app (a
+ * native file picker, the OS, this computer's AI tools). A plain line, never a
+ * button that fails or a red error.
+ */
+export function AppOnlyNote({ className }: { className?: string }) {
+  const { t } = useTranslation();
+  return (
+    <p
+      data-testid="settings-app-only"
+      className={className}
+      style={{
+        fontFamily: "var(--mem-font-body)",
+        fontSize: "var(--mem-text-sm)",
+        color: "var(--mem-text-secondary)",
+        lineHeight: 1.5,
+      }}
+    >
+      {t("settings.appOnly")}
+    </p>
+  );
+}

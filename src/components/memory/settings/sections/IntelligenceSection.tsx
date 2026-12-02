@@ -19,7 +19,8 @@ import {
 import { presetForEndpoint, type PresetGroup } from "../../../intelligence/providerPresets";
 import { chooseSteepMode } from "../../../../lib/steepMode";
 import { useAskAiCommand } from "../../askAi/AskAiHint";
-import { Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
+import { AppOnlyNote, Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { SettingsHelp } from "../SettingsHelp";
 
@@ -98,7 +99,7 @@ function TaskRow({ name, nameAddon, view, isPinned, loading, onPickSource, onSet
           )}
         </div>
       </div>
-      {modelSource === "anthropic" && <div className="settings-task-model">{job === "everyday" ? <RoutineModelSelect compact /> : <SynthesisModelSelect compact />}</div>}
+      {modelSource === "anthropic" && !isWebBuild() && <div className="settings-task-model">{job === "everyday" ? <RoutineModelSelect compact /> : <SynthesisModelSelect compact />}</div>}
       {degraded && <p className="settings-task-message" role="status" style={amberStyle}>{t(pinnedDisplay ? "intelligence.pinnedDegradedHintPinned" : "intelligence.pinnedDegradedHint", { pinned: pinnedDisplay })}</p>}
       {saveError && <p className="settings-task-message" role="alert" style={{ ...metaLineStyle, color: "var(--mem-status-danger-text)" }}>{t("intelligence.taskServiceSaveError")}</p>}
       {!loading && (noServiceAvailable || selectedSource === null) && !degraded && <div className="settings-task-setup"><Button variant="ghost" size="sm" onClick={onSetUp}>{t("intelligence.setUpService")}</Button></div>}
@@ -208,8 +209,12 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
   const [backgroundAiError, setBackgroundAiError] = useState(false);
   const backgroundAiValue = backgroundAi.isSuccess ? backgroundAi.data : undefined;
   const anthropic = useApiKeyStatus();
-  const { data: external } = useQuery({ queryKey: ["external-llm"], queryFn: getExternalLlm });
-  const { data: onDevice } = useQuery({ queryKey: ["onDeviceModel"], queryFn: getOnDeviceModel });
+  // The owner's web build chooses which service does each job and the
+  // steeping mode (both daemon settings); setting up the services themselves
+  // (keys, models, the on-device download) stays in the app for now.
+  const web = isWebBuild();
+  const { data: external } = useQuery({ queryKey: ["external-llm"], queryFn: getExternalLlm, enabled: !web });
+  const { data: onDevice } = useQuery({ queryKey: ["onDeviceModel"], queryFn: getOnDeviceModel, enabled: !web });
   // Feature detection: null ⇒ the daemon has no routing endpoint (LEGACY mode);
   // an object ⇒ per-job pins are live (PINNED mode). undefined while loading —
   // treated as legacy, which is also what the live 0.13.2 daemon returns.
@@ -380,45 +385,51 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
             label={t("intelligence.aiServices")}
             help={<SettingsHelp title={t("intelligence.servicesHelpTitle")} details={`${t("intelligence.servicesHelpBody")} ${t("intelligence.modelsSharedNotice")}`} />}
           />
-          <Card padding="none">
-            <div className="mx-5 mt-4 mb-3">
-              <SegmentedControl<SourceRowId>
-                aria-label={t("intelligence.aiServices")}
-                size="md"
-                tabPanelId="intelligence-service-panel"
-                tabIdPrefix="intelligence-service-tab"
-                options={[
-                  { value: "local", label: t("intelligence.localTab") },
-                  { value: "cloud", label: t("intelligence.cloudTab") },
-                ]}
-                value={activeService}
-                onChange={activateService}
-              />
-            </div>
-            <div
-              role="tabpanel"
-              id="intelligence-service-panel"
-              aria-labelledby={`intelligence-service-tab-${activeService}`}
-              className="px-5 pb-5"
-            >
-              {visitedServices.has("local") && (
-                <div hidden={activeService !== "local"} className="flex flex-col gap-6">
-                  <OnDeviceModelManager />
-                  <div className="flex flex-col gap-2">
-                    <p className="settings-other-local-title" style={{ fontFamily: "var(--mem-font-body)", fontSize: "var(--mem-text-sm)", fontWeight: 600, color: "var(--mem-text-secondary)" }}>
-                      {t("intelligence.otherLocalApps")}
-                    </p>
-                    <AnyProviderCard bare settingsPresentation groups={LOCAL_GROUPS} showTaskModels={false} />
+          {web ? (
+            <Card padding="card">
+              <AppOnlyNote />
+            </Card>
+          ) : (
+            <Card padding="none">
+              <div className="mx-5 mt-4 mb-3">
+                <SegmentedControl<SourceRowId>
+                  aria-label={t("intelligence.aiServices")}
+                  size="md"
+                  tabPanelId="intelligence-service-panel"
+                  tabIdPrefix="intelligence-service-tab"
+                  options={[
+                    { value: "local", label: t("intelligence.localTab") },
+                    { value: "cloud", label: t("intelligence.cloudTab") },
+                  ]}
+                  value={activeService}
+                  onChange={activateService}
+                />
+              </div>
+              <div
+                role="tabpanel"
+                id="intelligence-service-panel"
+                aria-labelledby={`intelligence-service-tab-${activeService}`}
+                className="px-5 pb-5"
+              >
+                {visitedServices.has("local") && (
+                  <div hidden={activeService !== "local"} className="flex flex-col gap-6">
+                    <OnDeviceModelManager />
+                    <div className="flex flex-col gap-2">
+                      <p className="settings-other-local-title" style={{ fontFamily: "var(--mem-font-body)", fontSize: "var(--mem-text-sm)", fontWeight: 600, color: "var(--mem-text-secondary)" }}>
+                        {t("intelligence.otherLocalApps")}
+                      </p>
+                      <AnyProviderCard bare settingsPresentation groups={LOCAL_GROUPS} showTaskModels={false} />
+                    </div>
                   </div>
-                </div>
-              )}
-              {visitedServices.has("cloud") && (
-                <div hidden={activeService !== "cloud"}>
-                  <AnyProviderCard bare settingsPresentation groups={CLOUD_GROUPS} showTaskModels={false} />
-                </div>
-              )}
-            </div>
-          </Card>
+                )}
+                {visitedServices.has("cloud") && (
+                  <div hidden={activeService !== "cloud"}>
+                    <AnyProviderCard bare settingsPresentation groups={CLOUD_GROUPS} showTaskModels={false} />
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
         </div>
       </div>
     </section>

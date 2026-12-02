@@ -9,7 +9,8 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { teamFirewallAllow, teamStop, type SharedStatus } from "../../../../lib/tauri";
 import { confirmAction } from "../../../../lib/confirmAction";
-import { Button, SettingRow, Input, Field } from "../primitives";
+import { AppOnlyNote, Button, SettingRow, Input, Field } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamStatus } from "../../sharing/team";
 import { SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
@@ -180,7 +181,9 @@ export default function TeamSection() {
               description={declined
                 ? t("team.firewall.declined")
                 : wall.public_network ? t("team.firewall.blockedHintPublic") : t("team.firewall.blockedHint")}
-              control={<Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
+              // Allowing asks Windows on this computer; the owner's web build
+              // sends that to the app.
+              control={isWebBuild() ? <AppOnlyNote /> : <Button onClick={() => void allow()} disabled={allowing}>{allowing ? t("team.firewall.allowing") : t("team.firewall.allow")}</Button>}
             />
           )}
           {listening && (
