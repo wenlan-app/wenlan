@@ -1760,6 +1760,8 @@ class CommandGenerationTests(unittest.TestCase):
                 "wenlan-server",
                 "--lib",
                 "--bins",
+                "--profile",
+                "test",
                 "--",
                 "-D",
                 "warnings",

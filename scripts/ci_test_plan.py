@@ -1014,7 +1014,14 @@ def clippy_command_for(plan: object, cargo_metadata: object) -> list[str]:
     # selected test lanes. Lint lib/bin targets here so local push and PR lint
     # do not compile every integration target a second time. A directly edited
     # integration target keeps all-targets lint for its owning package.
-    target_scope = ["--all-targets"] if direct_test_change else ["--lib", "--bins"]
+    # `--profile test` compiles the lib and bins in test mode, so the unit
+    # tests inside them (`#[cfg(test)]`) are linted too. Without it a narrow
+    # plan never lints them, and a Clippy error in a unit test reaches main and
+    # fails the next full plan (#1474, 2026-12-02). Code outside tests is still
+    # linted in that mode.
+    target_scope = (
+        ["--all-targets"] if direct_test_change else ["--lib", "--bins", "--profile", "test"]
+    )
     return [
         "cargo",
         "clippy",
