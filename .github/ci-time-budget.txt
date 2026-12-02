@@ -26,12 +26,13 @@ job release-base-proof 30
 job fmt 2
 job lint 5
 job linux-nextest-build 9
-job linux-nextest 17
+job linux-nextest 12
 job macos-nextest-build 60
 job macos-nextest 35
 job test 40
 job mcp-platform 22
-job canonical-acceptance 27
+job canonical-acceptance 17
+job linux-integration 19
 job release-preflight 30
 job contract-integration 8
 job rulesync-real-renderer 11

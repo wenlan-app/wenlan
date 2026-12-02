@@ -1479,13 +1479,26 @@ jobs:
         if: steps.nextest-install.outcome == 'failure'
         shell: bash
         run: bash scripts/ci-install-nextest.sh
+      # This build takes 5 to 9 minutes. Three merge-queue runs sat here about
+      # 50 minutes and then lost their runner with no log (PR #1439 on
+      # 2026-11-30, PR #1466 twice on 2026-12-02). Stop at 20 minutes while
+      # the runner can still report, and say what the machine looked like.
       - name: Build workspace-lib nextest archive
+        timeout-minutes: 20
         env:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: |
           python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
+      - name: Report machine state after a failed archive build
+        if: failure()
+        shell: bash
+        run: |
+          free -m || true
+          df -h || true
+          ps -eo pid,etimes,rss,comm --sort=-rss | head -15 || true
+          sccache --show-stats || true
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
