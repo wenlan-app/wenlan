@@ -70,7 +70,7 @@ vi.mock("./settings/sections/DiagnosticsSection", () => ({
   default: () => <div />,
 }));
 
-function renderSettingsPage() {
+function renderSettingsPage(section: React.ComponentProps<typeof SettingsPage>["section"] = "general") {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -80,7 +80,7 @@ function renderSettingsPage() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <SettingsPage section="general" onBack={() => {}} onImport={() => {}} />
+      <SettingsPage section={section} onBack={() => {}} onImport={() => {}} />
     </QueryClientProvider>,
   );
 }
@@ -116,15 +116,46 @@ describe("SettingsPage language selector", () => {
     expect(i18n.language).toBe("zh-Hant");
   });
 
-  it("keeps only the HTTP-backed language row in Web General and persists it to the daemon", async () => {
+  it("shows the owner's web build the app's General, with app-only rows saying so", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const user = userEvent.setup();
     renderSettingsPage();
 
-    expect(screen.getByLabelText("Language")).toBeInTheDocument();
-    expect(screen.queryByText("Open at login")).not.toBeInTheDocument();
+    expect(await screen.findByText("Display name")).toBeInTheDocument();
+    expect(screen.getByText("Run Wenlan in background at login")).toBeInTheDocument();
+    expect(screen.getByText("Share optional usage stats")).toBeInTheDocument();
+    expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+    // Run at login, the welcome screen, the photo and the export folder need the app.
+    expect(screen.getAllByTestId("settings-app-only")).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "Change photo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Language"), "zh-Hant");
     expect(setUiLanguage).toHaveBeenCalledWith("zh-Hant");
+  });
+
+  it("opens any section on the owner's web build", () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    renderSettingsPage("experiments");
+
+    expect(screen.getByText(/Turning one off never deletes anything/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Language")).not.toBeInTheDocument();
+  });
+
+  it("keeps a team member on General, with only the language row", () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.replaceState(null, "", "/app");
+    try {
+      renderSettingsPage("experiments");
+
+      expect(screen.getByLabelText("Language")).toBeInTheDocument();
+      expect(screen.queryByText(/Turning one off never deletes anything/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Run Wenlan in background at login")).not.toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 });

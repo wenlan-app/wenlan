@@ -16,6 +16,7 @@ vi.mock("../../lib/tauri", async () => {
     undoOldMemoryPass: vi.fn(),
     listCommunities: vi.fn(),
     listCommunityMembers: vi.fn(),
+    listSpaces: vi.fn(),
   };
 });
 
@@ -157,7 +158,8 @@ vi.mock("sigma", () => {
   return { default: SigmaMock };
 });
 
-import { getKnowledgeGraph, getOldMemoryPass, listCommunities, listCommunityMembers, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { getKnowledgeGraph, getOldMemoryPass, listCommunities, listCommunityMembers, listSpaces, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { entitySpace } from "../../lib/graph/model";
 import type {
   Entity,
   EntityDetail,
@@ -496,6 +498,13 @@ describe("AtlasView", () => {
     });
     memorySource = { memories: [], memory_links: [] };
     pageSource = { pages: [], page_links: [] };
+    // Every Space an entity names exists unless a test says otherwise.
+    vi.mocked(listSpaces).mockImplementation(async () =>
+      [...new Set((await entitiesSource()).map(entitySpace).filter((name): name is string => !!name))]
+        .map((name, index) => ({
+          id: `space-${index}`, name, description: null, suggested: false, starred: false,
+          sort_order: index, memory_count: 0, entity_count: 0, created_at: 0, updated_at: 0,
+        })));
     window.localStorage.removeItem("atlas.layers");
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith("atlas.positions.")) window.localStorage.removeItem(key);
@@ -2363,6 +2372,18 @@ describe("AtlasView", () => {
 
     const badge = await screen.findByText("Region sync issue");
     expect(badge).toHaveAttribute("role", "alert");
+  });
+
+  it("never asks for the map of a Space that no longer exists", async () => {
+    mockOneSpaceEntity();
+    vi.mocked(listSpaces).mockResolvedValue([]);
+
+    renderWithQuery(<AtlasView />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    await waitFor(() => expect(vi.mocked(listSpaces)).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(mockListCommunities).not.toHaveBeenCalled();
   });
 
   // Same two-triangles-one-bridge shape as mockTwoTriangles, but every

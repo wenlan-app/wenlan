@@ -2075,6 +2075,62 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "repair_resume_runtime", "repair_validate_manifest", "repair_verify",
 ]);
 
+/**
+ * The owner's web build reaches the daemon for these, where preview keeps the
+ * DEFAULTS fixture or simulation above: a preview click-through must not sync a
+ * real source or change real consent, the owner's own web page must. Each one
+ * mirrors the Tauri command in app/src (same arguments, same answer).
+ */
+const optional = (value: unknown) => (value === undefined ? null : value);
+export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // app/src/search.rs `update_profile`: the profile id is not sent.
+  update_profile: (a) =>
+    put("/api/profile", {
+      name: optional(a?.name),
+      display_name: optional(a?.display_name),
+      email: optional(a?.email),
+      bio: optional(a?.bio),
+      avatar_path: optional(a?.avatar_path),
+    }).then(() => undefined),
+  // app/src/telemetry.rs
+  get_telemetry_status: () => get("/api/telemetry"),
+  set_telemetry_enabled: (a) => {
+    if (typeof a?.enabled !== "boolean") return Promise.reject(new Error("Invalid telemetry setting"));
+    return put("/api/telemetry", { enabled: a.enabled });
+  },
+  // app/src/search.rs `get_setup_completed` / `set_setup_completed`
+  get_setup_completed: () => get("/api/setup/status").then((r) => r?.setup_completed === true),
+  set_setup_completed: (a) => {
+    if (typeof a?.completed !== "boolean") return Promise.reject(new Error("Invalid setup setting"));
+    return put("/api/config", { setup_completed: a.completed }).then(() => undefined);
+  },
+  // app/src/search.rs `update_agent` / `delete_agent`
+  update_agent: (a) =>
+    put(`/api/agents/${enc(String(a?.name ?? ""))}`, {
+      agent_type: optional(a?.agent_type),
+      description: optional(a?.description),
+      enabled: optional(a?.enabled),
+      trust_level: optional(a?.trust_level),
+      display_name: optional(a?.display_name),
+    }).then(() => undefined),
+  delete_agent: (a) => del(`/api/agents/${enc(String(a?.name ?? ""))}`).then(() => undefined),
+  // app/src/search.rs `list_registered_sources`: the daemon's sources (the
+  // app also lists folders only its own config file remembers).
+  list_registered_sources: () => get("/api/sources"),
+  // app/src/search.rs `list_pending_imports`
+  list_pending_imports: () => get("/api/import/state"),
+  // app/src/search.rs `sync_registered_source`: every source syncs through the daemon.
+  sync_registered_source: (a) =>
+    post(`/api/sources/${enc(String(a?.id ?? ""))}/sync`).then((stats) => ({
+      files_found: stats?.files_found ?? 0,
+      ingested: stats?.ingested ?? 0,
+      skipped: stats?.skipped ?? 0,
+      errors: stats?.errors ?? 0,
+      error_detail: stats?.error_detail ?? null,
+      skipped_files: stats?.skipped_files ?? [],
+    })),
+};
+
 function unsupportedWebCommand(command: string): Error {
   return new Error(`“${command}” is available only in the Wenlan desktop app.`);
 }
@@ -2100,6 +2156,14 @@ export async function liveInvoke(cmd: string, args?: Args): Promise<unknown> {
   if (isTeamMemberMode() && cmd in TEAM_LOCAL_ANSWERS) return TEAM_LOCAL_ANSWERS[cmd]();
   // A member's custom themes live in this browser only; no server call.
   if (isTeamMemberMode() && cmd in MEMBER_THEME_COMMANDS) return MEMBER_THEME_COMMANDS[cmd](args ?? {});
+  if (isWebBuild() && cmd in WEB_HANDLERS) {
+    try {
+      return await WEB_HANDLERS[cmd](args);
+    } catch (e) {
+      if (!(e instanceof TeamCallUnavailable)) console.warn(`[web] ${cmd} failed:`, e);
+      throw e;
+    }
+  }
   if (isWebBuild() && (NATIVE_ONLY_COMMANDS.has(cmd) || PREVIEW_ONLY_HANDLERS.has(cmd) || cmd in DEFAULTS)) {
     throw unsupportedWebCommand(cmd);
   }

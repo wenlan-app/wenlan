@@ -23,7 +23,8 @@ import {
 } from "../../../../lib/agents";
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
 import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
-import { Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
+import { AppOnlyNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 import ClientSetupList from "../../../connect/ClientSetupList";
 import { connectClient, needsSkillsOnly } from "../../../connect/connectClient";
 import { repairReasonOf } from "../../../connect/clientHealth";
@@ -70,11 +71,16 @@ export default function AgentsSection({
   const [repairedClientTypes, setRepairedClientTypes] = useState<Set<string>>(() => new Set());
   const [busyFamily, setBusyFamily] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, RowError | null>>({});
+  // The owner's web build lists the tools the daemon knows and changes their
+  // trust; finding and writing AI tools' config files on this computer, and
+  // remote access, stay in the app for now.
+  const web = isWebBuild();
 
   const { data: agents = [] } = useLiveAgents();
   const { data: mcpClients = [] } = useQuery({
     queryKey: ["mcp-clients"],
     queryFn: detectMcpClients,
+    enabled: !web,
     refetchOnWindowFocus: true,
     staleTime: 15_000,
   });
@@ -275,17 +281,36 @@ export default function AgentsSection({
 
       <HowIWorkSetting />
 
-      <ClientSetupList
-        connectedFamilies={connectedFamilyKeys}
-        disconnectedClientTypes={disconnectedClientTypes}
-        onAddedChange={setLocallyAdded}
-        onClientConnected={onClientConnected}
-      />
+      {web ? (
+        <AppOnlySection label={t("connectMatrix.notConnectedTitle")} />
+      ) : (
+        <ClientSetupList
+          connectedFamilies={connectedFamilyKeys}
+          disconnectedClientTypes={disconnectedClientTypes}
+          onAddedChange={setLocallyAdded}
+          onClientConnected={onClientConnected}
+        />
+      )}
 
-      <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
-        <RemoteAccessPanel currentSpace={currentSpace} />
-      </section>
+      {web ? (
+        <AppOnlySection label={t("remoteAccess.title")} />
+      ) : (
+        <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
+          <RemoteAccessPanel currentSpace={currentSpace} />
+        </section>
+      )}
     </>
+  );
+}
+
+function AppOnlySection({ label }: { label: string }) {
+  return (
+    <section className="mem-fade-up" style={{ animationDelay: "30ms" }}>
+      <SectionHeader label={label} />
+      <Card padding="card">
+        <AppOnlyNote />
+      </Card>
+    </section>
   );
 }
 

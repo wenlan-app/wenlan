@@ -18,7 +18,7 @@ Wenlan runs across several layers. The split is driven by three questions: **(1)
 | **L1 dev loop** | rust-analyzer / IDE | Local | Every save | <1s | No |
 | **L2 pre-commit** | `cargo fmt --all -- --check`; Clippy on directly changed crates only | Local | `git commit` | ~5s | Yes |
 | **L3 pre-push** | Reader-inventory freshness check (Python, no compile); `WENLAN_PUSH_FULL=1` opts into the planner-selected Clippy + lib-test closure | Local | `git push` | ~4s when core/server changed, ~0.1s otherwise (opt-in run: change-dependent) | Yes (fast checks only) |
-| **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing; release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. Browser e2e (`app-e2e`) and `release-preflight` skip ordinary PR pushes and run in the merge queue, on main, on manual runs and on the Release PR; run `gh workflow run ci.yml --ref <branch>` to check them on a branch before queueing. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
+| **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing and skip each Linux lane the merge queue already passed on the same commit (`scripts/ci_queue_tested.py`); release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. Browser e2e (`app-e2e`) and `release-preflight` skip ordinary PR pushes and run in the merge queue, on main, on manual runs and on the Release PR; run `gh workflow run ci.yml --ref <branch>` to check them on a branch before queueing. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
 | **L5 coverage** | `cargo llvm-cov` on wenlan-core + wenlan-server only | GitHub (`coverage.yml`) | Relevant source-owner push to `main`, or manual dispatch | ~30min | **No (informational)** |
 | **L6 main canary** | Exact retrieval-quality + ranking-drift pair (`test_run_quality_cost_eval_basic`, `ranking_drift_vs_golden`) | GitHub (`main-canary.yml`) | Relevant core/eval-owner push to `main`, or manual dispatch | <20min | No (post-merge) |
 | **L7 manual local** | `bash scripts/coverage.sh` (HTML coverage), GPU eval suite (`cargo test -- --ignored`), Anthropic batch judge (`ANTHROPIC_API_KEY=... cargo test ...`), live smokes with a real on-device judge (`bash scripts/live-smoke-doc-reconcile.sh`, `bash scripts/live-smoke-page-citations.sh`, `bash scripts/live-smoke-distill.sh`) — run the matching live smoke before merging a feature whose e2e stubs the LLM or never boots the daemon | Your laptop | On demand | minutes-hours | No |
@@ -93,6 +93,23 @@ on Linux. Like macOS, the main push after merge and the Release PR run every
 Windows job, so a Windows-only break shows up red on main and is fixed forward
 before the next release. Until 2026-12-02 every PR ran the Windows service
 tests; they had grown from 16 to 38 minutes and set the pace of every PR.
+
+**The main push does not repeat Linux work the merge queue just did.** Main is
+fast-forwarded to the exact commit the queue tested, so on a push to `main`
+`detect-changes` runs `scripts/ci_queue_tested.py`. It finds the successful
+`merge_group` CI run for the same commit, built on the commit main moved from
+(so it planned the same diff), and lists each Linux lane in which every job of
+that run succeeded (`queue-passed-jobs`). Those lanes are skipped on the main
+push and `conclusion` expects them skipped. A lane the queue skipped, and every
+macOS and Windows lane, still runs. A direct push, a commit with no passing
+queue run, or any API error lists nothing and runs every lane. Linux jobs with
+a macOS or Windows leg in the same matrix (`release-preflight`, `test`,
+`mcp-platform`, `native-platform-contracts`) are not split and keep running.
+Jobs that save a cache only `main` may write (`lint`'s Rust cache and the
+`linux-nextest archive` sccache) always run on main too: PRs and the queue only
+read those caches, so skipping them would leave them stale and every PR would
+build cold. The nextest slices still skip; the archive they would use is then
+just unused.
 
 **Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
 CI runs. When every failed job is one GitHub never gave a runner (no steps, a

@@ -257,7 +257,11 @@ pub(crate) fn sift(key: Option<&PersonKey>, headers: &mut HeaderMap) {
     let forwarded = headers.contains_key(crate::team_actor::SECRET_HEADER);
     let believed = !forwarded
         && match (key, &given) {
-            (Some(key), Some(given)) => key.believes(given.as_bytes()),
+            // A tab opened before Wenlan restarted still sends its old,
+            // now-forgotten session token; its connected cookie still counts.
+            (Some(key), Some(given)) => {
+                key.believes(given.as_bytes()) || key.signed_in_browser(headers)
+            }
             // A browser `wenlan open` connected once sends its cookie.
             (Some(key), None) => key.signed_in_browser(headers),
             (None, _) => false,

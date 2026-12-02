@@ -2,6 +2,7 @@
 // Team server helpers shared by the members dialog, the share box, the join
 // box and Settings › Team.
 import { useQuery } from "@tanstack/react-query";
+import { isWebBuild } from "../../../web/runtime";
 import { teamFirewall, teamLibrarySpaces, teamMemberships, teamStatus, type TeamGroup, type TeamMember } from "../../../lib/tauri";
 
 export const TEAM_DOCS_URL = "https://github.com/wenlan-app/wenlan/blob/main/docs/team-server.md";
@@ -53,6 +54,17 @@ export const TEAM_MEMBERSHIPS_KEY = ["team-memberships"] as const;
  *  team server answers; elsewhere it reads as "off". */
 export function useTeamStatus({ enabled = true }: { readonly enabled?: boolean } = {}) {
   return useQuery({ queryKey: TEAM_KEY, queryFn: teamStatus, retry: false, enabled });
+}
+
+/** Whether sharing has a way to go here. The app can always pick a shared
+ *  folder; the browser cannot pick a folder, so it shares only through a
+ *  team server this computer runs. Offering "Share" with neither opens an
+ *  empty box. */
+export function useCanShare(): boolean {
+  const web = isWebBuild();
+  // The call is read lazily so the app, which never asks, never touches it.
+  const status = useQuery({ queryKey: TEAM_KEY, queryFn: () => teamStatus(), retry: false, enabled: web });
+  return !web || Boolean(status.data?.listening);
 }
 
 /** Teams remembered here, including teams with no legacy shared Space. */

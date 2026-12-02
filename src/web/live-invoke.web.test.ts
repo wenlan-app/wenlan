@@ -20,6 +20,89 @@ describe("production browser adapter", () => {
   });
 });
 
+describe("owner web settings mappings", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubDaemon(answer: unknown = {}) {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify(answer)));
+    vi.stubGlobal("fetch", fetch);
+    return () => {
+      const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+      const [url, init] = calls[calls.length - 1];
+      return { url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined };
+    };
+  }
+
+  it("updates the profile with the Tauri command's fields, not its id", async () => {
+    const last = stubDaemon({ id: "p1" });
+    await expect(liveInvoke("update_profile", {
+      id: "p1", name: "Ada", display_name: "Ada", email: null, bio: null, avatar_path: null,
+    })).resolves.toBeUndefined();
+    expect(last()).toEqual({
+      url: "/api/profile",
+      method: "PUT",
+      body: { name: "Ada", display_name: "Ada", email: null, bio: null, avatar_path: null },
+    });
+  });
+
+  it("reads and sets telemetry consent through the daemon", async () => {
+    const status = { enabled: true, available: true, pending_operations: 2 };
+    const last = stubDaemon(status);
+    await expect(liveInvoke("get_telemetry_status")).resolves.toEqual(status);
+    expect(last()).toMatchObject({ url: "/api/telemetry", method: "GET" });
+    await expect(liveInvoke("set_telemetry_enabled", { enabled: true })).resolves.toEqual(status);
+    expect(last()).toEqual({ url: "/api/telemetry", method: "PUT", body: { enabled: true } });
+    await expect(liveInvoke("set_telemetry_enabled", {})).rejects.toThrow("Invalid telemetry setting");
+  });
+
+  it("reads and writes setup completion", async () => {
+    const last = stubDaemon({ setup_completed: true });
+    await expect(liveInvoke("get_setup_completed")).resolves.toBe(true);
+    expect(last()).toMatchObject({ url: "/api/setup/status", method: "GET" });
+    await expect(liveInvoke("set_setup_completed", { completed: false })).resolves.toBeUndefined();
+    expect(last()).toEqual({ url: "/api/config", method: "PUT", body: { setup_completed: false } });
+  });
+
+  it("updates and deletes an agent by its encoded name", async () => {
+    const last = stubDaemon({ deleted: "a b" });
+    await liveInvoke("update_agent", {
+      name: "a b", agent_type: null, description: null, enabled: false, trust_level: "review", display_name: null,
+    });
+    expect(last()).toEqual({
+      url: "/api/agents/a%20b",
+      method: "PUT",
+      body: { agent_type: null, description: null, enabled: false, trust_level: "review", display_name: null },
+    });
+    await expect(liveInvoke("delete_agent", { name: "a b" })).resolves.toBeUndefined();
+    expect(last()).toMatchObject({ url: "/api/agents/a%20b", method: "DELETE" });
+  });
+
+  it("lists pending imports and registered sources from the daemon", async () => {
+    const last = stubDaemon([]);
+    await expect(liveInvoke("list_pending_imports")).resolves.toEqual([]);
+    expect(last()).toMatchObject({ url: "/api/import/state", method: "GET" });
+    await expect(liveInvoke("list_registered_sources")).resolves.toEqual([]);
+    expect(last()).toMatchObject({ url: "/api/sources", method: "GET" });
+  });
+
+  it("syncs a registered source for real instead of the preview simulation", async () => {
+    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0 });
+    await expect(liveInvoke("sync_registered_source", { id: "src/1" })).resolves.toEqual({
+      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [],
+    });
+    expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
+  });
+
+  it("keeps the preview fixtures outside the web build", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(liveInvoke("get_telemetry_status")).resolves.toEqual({ enabled: false, available: false, pending_operations: 0 });
+    await expect(liveInvoke("sync_registered_source", { id: "folder-1" })).resolves.toMatchObject({ files_found: 12 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("person key (UX-SKILL-13)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

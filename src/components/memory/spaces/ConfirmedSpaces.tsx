@@ -55,7 +55,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
                 space={space}
                 spaces={props.allSpaces}
                 labels={props.labels}
-                pageCount={props.pageCounts.get(space.name.toLocaleLowerCase()) ?? 0}
+                pageCount={props.pageCounts.get(space.name) ?? 0}
                 pending={props.pendingIds.includes(space.id)}
                 onSelect={props.onSelect}
                 onStar={props.onStar}
@@ -76,7 +76,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
                   space={space}
                   spaces={props.allSpaces}
                   labels={props.labels}
-                  pageCount={props.pageCounts.get(space.name.toLocaleLowerCase()) ?? 0}
+                  pageCount={props.pageCounts.get(space.name) ?? 0}
                   pending={props.pendingIds.includes(space.id)}
                   canMoveUp={canMoveUp}
                   canMoveDown={canMoveDown}
