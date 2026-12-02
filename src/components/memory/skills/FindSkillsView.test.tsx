@@ -48,38 +48,17 @@ describe("FindSkillsView", () => {
     tauri.scanLocalSkills.mockResolvedValue([]);
   });
 
-  it("takes skills already on this computer into Wenlan in one click", async () => {
-    tauri.scanLocalSkills.mockResolvedValueOnce([
-      { name: "my-review", path: "/h/.claude/skills/my-review", description: "How I review." },
-      { name: "deploy", path: "/h/.claude/skills/deploy", description: null },
-      { name: "odd", path: "/h/.claude/skills/odd", description: null },
-    ]).mockResolvedValue([]);
-    tauri.importLocalSkills.mockResolvedValue({ imported: ["my-review"], failed: [
-      ["deploy", "SKILL.md is too long to show in full (65536 characters at most), so Wenlan refuses this skill"],
-      ["odd", "something else went wrong"],
-    ] });
+  it("UX-SKILL-42: Find skills is only the search: no held skills and no take-in, which are on the Skills page", async () => {
+    tauri.scanLocalSkills.mockResolvedValue([{ name: "my-review", path: "/h/.claude/skills/my-review", description: null }]);
+    tauri.listInstalledSkills.mockResolvedValue([{ name: "held", source: "o/r", skillId: "held", repoPath: "", commit: "c", hash: "h", verdict: "pass", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" }]);
     render(wrap(<FindSkillsView />));
-    expect(await screen.findByText("my-review")).toBeTruthy();
-    expect(screen.getByText(/The originals stay as they are/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Take all into Wenlan" }));
-    await waitFor(() => expect(tauri.importLocalSkills).toHaveBeenCalledWith(["my-review", "deploy", "odd"]));
-    expect(await screen.findByText("Took in 1 skill.")).toBeTruthy();
-    // A size refusal says why, without the daemon's paths or limits.
-    expect(screen.getByText("deploy is too large to take in, so it stays only in your AI tool.")).toBeTruthy();
-    expect(screen.queryByText(/65536/)).toBeNull();
-    expect(screen.getByText("Couldn't take in odd.")).toBeTruthy();
-  });
-
-  it("UX-SKILL-12: offers no second take-in for skills refused only for size", async () => {
-    const big = { name: "deploy", path: "/h/.claude/skills/deploy", description: null };
-    tauri.scanLocalSkills.mockResolvedValue([big]);
-    tauri.importLocalSkills.mockResolvedValue({ imported: [], failed: [["deploy", "/h/.claude/skills/deploy is too large to take in"]] });
-    render(wrap(<FindSkillsView />));
-    fireEvent.click(await screen.findByRole("button", { name: "Take all into Wenlan" }));
-    expect(await screen.findByText("deploy is too large to take in, so it stays only in your AI tool.")).toBeTruthy();
-    expect(screen.getByText("deploy")).toBeTruthy();
+    expect(await screen.findByRole("searchbox")).toBeTruthy();
+    await waitFor(() => expect(tauri.refreshInstalledSkills).toHaveBeenCalled());
+    expect(screen.queryByText("my-review")).toBeNull();
+    expect(screen.queryByText("held")).toBeNull();
     expect(screen.queryByRole("button", { name: "Take all into Wenlan" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Take all into Wenlan" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(tauri.scanLocalSkills).not.toHaveBeenCalled();
   });
 
   it("searches, opens a skill with its full text, and installs it into one Space at the pinned commit", async () => {
@@ -232,18 +211,6 @@ describe("FindSkillsView", () => {
     expect(install.disabled).toBe(true);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "Clinic" } });
     expect(install.disabled).toBe(false);
-  });
-
-  it("UX-SKILL-13: a refused take-in or removal says why, and a reason Wenlan has no words for comes through as it is", async () => {
-    tauri.scanLocalSkills.mockResolvedValue([{ name: "my-review", path: "/h/.claude/skills/my-review", description: null }]);
-    tauri.importLocalSkills.mockRejectedValue(new Error("skills_need_the_person: only the person can install, take in or remove a skill. Ask them"));
-    tauri.listInstalledSkills.mockResolvedValue([{ name: "held", source: "o/r", skillId: "held", repoPath: "", commit: "c", hash: "h", verdict: "pass", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" }]);
-    tauri.removeSkill.mockRejectedValue(new Error("no skill by that name"));
-    render(wrap(<FindSkillsView />));
-    fireEvent.click(await screen.findByRole("button", { name: "Take all into Wenlan" }));
-    expect(await screen.findByText("Couldn't take them in: Only you, at this computer, can install, take in or remove skills.")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    expect(await screen.findByText("Couldn't remove: no skill by that name")).toBeTruthy();
   });
 
   it("asks before installing a skill whose checks warned", async () => {

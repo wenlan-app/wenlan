@@ -4,9 +4,8 @@ import { createPortal } from "react-dom";
 import { CaretLeft } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { toast } from "sonner";
-import { knowledgeFolderCreate, listHeldSkills, scanLocalSkills, type HeldSkill, type Page } from "../../../lib/tauri";
+import { knowledgeFolderCreate, listHeldSkills, scanLocalSkills, type Page } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -14,11 +13,11 @@ import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
-import { SpaceRulesWaiting } from "../skills/RulesNeedYou";
-import { targetDisplayName } from "../skills/RulesToolsHeader";
-import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, LocalPane } from "../skills/FindSkillsView";
+import { RulesNeedYou, SpaceRulesWaiting, skillNeedRows } from "../skills/RulesNeedYou";
+import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
+import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
-import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSkillUpdates } from "../skills/useRulesSetup";
+import { readHealth, useRulesSetup, useRulesSetupRead } from "../skills/useRulesSetup";
 import { RulesReadState } from "../skills/RulesReadState";
 import { useScope } from "../team/scope";
 import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
@@ -51,6 +50,8 @@ export interface SectionListPageProps {
   readonly onCreationFolderPathChange?: (path: string | null) => void;
   /** Docs only: opens a page of a team this computer joined. */
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
+  /** Rules only: opens Skills, where a skill answer that holds back a rules change waits. */
+  readonly onOpenSkills?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -76,6 +77,7 @@ export function SectionListPage({
   onFindSkills,
   onCreationFolderPathChange,
   onOpenTeamPage,
+  onOpenSkills,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -91,7 +93,6 @@ export function SectionListPage({
   // Until the first status read answers, whether there is a setup (and its
   // rules) is unknown: the page makes no claim, least of all "No rules yet".
   const rulesSetupUnknown = section === "rules" && (rulesRead.health !== "ok" || rulesRead.loading) && !rulesRead.hasData;
-  const skillUpdates = useRulesSkillUpdates(section === "skills" && !!rulesSetup?.adopted);
   // The rules every tool gets live in the shared store, not in pages, so the
   // Rules page shows them too; otherwise it reads "no rules" while every tool has some.
   // Stored rules stay visible after a restore turns delivery off: the store
@@ -288,11 +289,6 @@ export function SectionListPage({
   const folderName = folder === null ? null : folder.split("/").pop() ?? folder;
   const parentPath = folder === null ? null : folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : null;
   const parentName = parentPath === null ? sectionTitle : parentPath.split("/").pop() ?? parentPath;
-  const title = folderName ?? sectionTitle;
-  // Adopted skills live in tool folders. An update still gets a row when
-  // there is no corresponding Skills page in the library.
-  const pageBackedUpdates = new Set(rows.filter((page) => page.status === "active").map((page) => page.title));
-  const localUpdates = section === "skills" ? [...(skillUpdates ?? [])].filter((name) => !pageBackedUpdates.has(name)) : [];
   // The person's own skills live in Wenlan's skill store, not in pages: list
   // them here too, so the Skills page never reads empty while they exist.
   const ownSkills = section === "skills" && folder === null && !member && !exampleWiki;
@@ -301,17 +297,24 @@ export function SectionListPage({
   // A disabled query still hands back what another view cached (the sidebar
   // always loads the held skills), so only the Skills list reads them: skills
   // never show on Rules or Docs.
-  const heldNames = new Set((ownSkills ? heldSkills.data ?? [] : []).map((skill) => skill.name));
-  // One list: a held skill with a page or a new-version row is not listed twice.
-  const shownNames = new Set([...pageBackedUpdates, ...localUpdates]);
-  const heldRows = (ownSkills ? heldSkills.data ?? [] : []).filter((skill) => !shownNames.has(skill.name));
-  const localLeft = (ownSkills ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name));
+  const heldRows = ownSkills ? heldSkills.data ?? [] : [];
+  const heldNames = new Set(heldRows.map((skill) => skill.name));
+  // The skills the AI tools have that Wenlan doesn't hold yet: one Take in row.
+  const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
+    // `heldNames` follows `heldSkills.data`.
+    [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
+  // One list: a held skill with a page is listed once, as a skill; a skill
+  // page with no held skill keeps its page row (the sidebar counts both so).
+  const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && heldNames.has(page.title))) : pageRows;
+  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + shownPageRows.length : null;
+  // Skills · 37: the count the sidebar shows, once it is known.
+  const title = folderName ?? (skillCount ? t("sections.titleCount", { title: sectionTitle, count: skillCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
-  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && localUpdates.length === 0 && storeSettledEmpty;
+  const empty = !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -370,12 +373,16 @@ export function SectionListPage({
           </div>
         )}
         {/* The rules setup's "⋯" (Restore, Bring in) sits here, beside New. */}
-        {section === "rules" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
+        {section !== "docs" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
         </div>
       </header>
 
-      {rulesSetup && <RulesSetupSettings skillUpdates={section === "skills" ? skillUpdates?.size : undefined} onSkills={section === "skills"}
-        menuSlot={section === "rules" ? menuSlot : undefined} onOpenPageId={onOpenPageId} />}
+      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+        takeIn={localLeft} onOpenSkills={onOpenSkills} />}
+      {/* Without a rules setup, the skills on this computer are still one row to take in. */}
+      {/* It stays mounted after the last one is taken in, so its note can say so. */}
+      {section === "skills" && !rulesSetup && !rulesRead.loading
+        && <RulesNeedYou rows={skillNeedRows(undefined, localLeft)} review={undefined} focusTool={null} onFocused={noop} onOpenPage={onOpenPageId} />}
       {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
       {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
@@ -397,7 +404,7 @@ export function SectionListPage({
       )}
 
       {sections.pending ? (
-        <p className="section-list-state" role="status">{t("pages.overview.loading")}</p>
+        <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>
       ) : sections.failed ? (
         <div className="section-list-state" role="alert">
           <p>{t("pages.overview.error")}</p>
@@ -406,7 +413,8 @@ export function SectionListPage({
       ) : (
         <>
           {showStore && <RulesStoreList />}
-          {ownSkills && heldSkills.isSuccess && <LocalPane hide={heldNames} />}
+          {/* Every skill Wenlan holds, in its group; skill pages follow. */}
+          {ownSkills && heldRows.length > 0 && <SkillsList held={heldRows} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>
@@ -442,14 +450,14 @@ export function SectionListPage({
               </ul>
             </>
           )}
-          {(pageRows.length > 0 || localUpdates.length > 0 || heldRows.length > 0) && (
+          {shownPageRows.length > 0 && (
             <>
               {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
+              {section === "skills" && heldRows.length > 0 && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.skillList.pages", { count: shownPageRows.length })}</h2>}
               {section === "rules" && (storeHasRules || spaceRulePages.length > 0) && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules", { count: pageRows.length })}</h2>}
-              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "rules" && (storeHasRules || spaceRulePages.length > 0)) ? `${id}-pages` : `${id}-title`}>
-                {pageRows.map((page) => {
+              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) || (section === "rules" && (storeHasRules || spaceRulePages.length > 0)) ? `${id}-pages` : `${id}-title`}>
+                {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
-                  const newVersion = page.status === "active" && skillUpdates?.has(page.title);
                   const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
                   const at = changedAt(page);
                   return (
@@ -457,7 +465,7 @@ export function SectionListPage({
                       <button
                         type="button"
                         className="section-list-page"
-                        aria-label={newVersion ? t("rulesSetup.openUpdatedSkill", { title: rowTitle }) : t("pages.overview.openPage", { title: rowTitle })}
+                        aria-label={t("pages.overview.openPage", { title: rowTitle })}
                         title={rowTitle}
                         onClick={() => openRow(page)}
                         onContextMenu={(event) => { event.preventDefault(); openMenuAt(page, event.currentTarget, event.clientX, event.clientY); }}
@@ -469,24 +477,11 @@ export function SectionListPage({
                         }}
                       >
                         <span className="section-list-page-title">{rowTitle}</span>
-                        {newVersion && <span className="rules-setup-skill-update">{t("rulesSetup.newVersion")}</span>}
                         {at > 0 && <time className="section-list-page-time" dateTime={new Date(at * 1000).toISOString()}>{formatTimeAgo(at, locale)}</time>}
                       </button>
                     </li>
                   );
                 })}
-                {localUpdates.map((name) => (
-                  <li key={name} className="section-list-page rules-setup-skill-row">
-                    <span className="section-list-page-title">{name}</span>
-                    <span className="rules-setup-skill-update">{t("rulesSetup.newVersion")}</span>
-                  </li>
-                ))}
-                {heldRows.map((skill) => (
-                  <li key={`held:${skill.name}`} className="section-list-page rules-setup-skill-row" title={skill.description ?? undefined}>
-                    <span className="section-list-page-title">{skill.name}</span>
-                    <span className="find-skills-muted">{heldScopeLabel(skill, t)}</span>
-                  </li>
-                ))}
               </ul>
             </>
           )}
@@ -537,9 +532,4 @@ function ruleSpace(page: Page): string {
   return isHowIWorkPage(page) ? howIWorkSpaceName(page) : "";
 }
 
-/** Where a held skill is used, in a few words. */
-function heldScopeLabel(skill: HeldSkill, t: TFunction): string {
-  if (skill.scope.kind === "every") return t("findSkills.heldEvery");
-  if (skill.scope.kind === "space") return t("findSkills.forSpace", { space: skill.scope.name });
-  return t("findSkills.heldTools", { tools: skill.scope.tools.map(targetDisplayName).join(", ") });
-}
+const noop = () => undefined;

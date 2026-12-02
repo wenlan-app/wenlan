@@ -2,7 +2,7 @@
 // The Rules page on a setup shaped like a real one (preview/rulesOwnerFixture.ts):
 // what waits is one list whose pill counts its rows, the plan is one row whose
 // Apply takes its "Also does" steps, the twenty Spaces are one closed row, and
-// the 37 skills stay off the page.
+// the skills and everything waiting on them stay off the page (they are on Skills).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -21,7 +21,7 @@ vi.mock("../IdentityCard", () => ({ default: () => null }));
 const mock = vi.mocked(invoke);
 type Fixture = ReturnType<typeof createOwnerRulesFixture>;
 
-function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), withSidebar = false) {
+function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), withSidebar = false, section: "rules" | "skills" = "rules") {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, clear));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
@@ -30,7 +30,7 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
   render(<QueryClientProvider client={client}>
     {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
       onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
-    <SectionListPage section="rules" {...handlers} />
+    <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
 }
@@ -41,6 +41,13 @@ const rowTitles = (list: HTMLElement) => [...list.querySelectorAll(".rules-need-
 async function needList() {
   const list = await screen.findByRole("region", { name: "To review" });
   await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
+  return list;
+}
+
+/** The Skills page's list, once the new skill's row is on it. */
+async function skillList() {
+  const list = await screen.findByRole("region", { name: "To review" });
+  await waitFor(() => expect(rowTitles(list)).toContain("New skill: Ship"));
   return list;
 }
 
@@ -61,18 +68,21 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount();
     const list = await needList();
     const rows = [...list.querySelectorAll(".rules-need-row")];
-    // The plan (with the Codex file folded in), harness-retro, the Muse Code file,
-    // the skill proposal, the Spaces, and the move of page rules: it skips Muse
-    // Code, which needs review first, and still reaches the other tools.
+    // The plan (with the Codex file folded in), the Muse Code file, the Spaces,
+    // and the move of page rules. The skill answers (harness-retro, ship) are on Skills.
     expect(rows.map((item) => item.querySelector(".rules-need-title")?.textContent)).toEqual([
-      "Claude Code proposes new rules", "Claude Code changed the skill Harness retro", "Muse Code’s rules file was deleted outside Wenlan",
-      "New skill: Ship", "20 Spaces have rules from your pages", "Move 2 rules from pages to every tool",
+      "Claude Code proposes new rules", "Put back Muse Code’s deleted rules file",
+      "20 Spaces have rules from your pages", "Move 2 rules from pages to every tool",
     ]);
     expect(screen.getByRole("button", { name: `Used by 8 tools · ${rows.length} need you` })).toBeInTheDocument();
     expect(screen.queryByText(/is waiting for you|are waiting for you/)).toBeNull();
-    expect(row(list, "Move 2 rules from pages to every tool")).toHaveTextContent("Skips Muse Code until its review is answered.");
-    // The plan skips Muse Code as the daemon does, and says so the same way.
-    expect(row(list, "Claude Code proposes new rules")).toHaveTextContent("Skips Muse Code until its review is answered.");
+    // The plan and the move both skip Muse Code as the daemon does: that is said
+    // once, on the row that ends it.
+    expect(row(list, "Put back Muse Code’s deleted rules file")).toHaveTextContent("Rule changes skip Muse Code until you answer this.");
+    expect(row(list, "Move 2 rules from pages to every tool")).not.toHaveTextContent(/skip/i);
+    expect(row(list, "Claude Code proposes new rules")).not.toHaveTextContent(/skip/i);
+    expect(list).not.toHaveTextContent(/skill|Ship/);
+    expect(screen.queryByText(/Waiting on \d+ skill/)).toBeNull();
     expect(document.querySelector(".rules-setup-problems")).toBeNull();
     // Only held files keep it out of sync: they have their own rows, so the
     // daemon's "not in sync" alone never shows Sync now.
@@ -82,25 +92,19 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it.each([
     ["en", [
       ["Claude Code proposes new rules", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
-      ["Claude Code changed the skill Harness retro", "Share it with all tools, or undo it in Claude Code."],
-      ["Muse Code’s rules file was deleted outside Wenlan", "If you leave it, Muse Code gets no rules."],
-      ["New skill: Ship", "From Claude Code, the only tool with it so far."],
+      ["Put back Muse Code’s deleted rules file", "If you leave it, Muse Code gets no rules."],
       ["20 Spaces have rules from your pages", "Each set applies only in its own Space, except rules marked Every Space."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
       ["Claude Code 提议了新规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
-      ["Claude Code 改了技能 Harness retro", "可以给所有工具都用，或在 Claude Code 里撤销。"],
-      ["Muse Code 的规则文件在 Wenlan 之外被删掉了", "不放回的话，Muse Code 就收不到规则。"],
-      ["新技能：Ship", "来自 Claude Code，目前只有它有。"],
+      ["放回 Muse Code 被删掉的规则文件", "不放回的话，Muse Code 就收不到规则。"],
       ["20 个空间有来自页面的规则", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
       ["Claude Code 提議了新規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
-      ["Claude Code 改了技能 Harness retro", "可以給所有工具都用，或在 Claude Code 裡復原。"],
-      ["Muse Code 的規則檔在 Wenlan 之外被刪掉了", "不放回的話，Muse Code 就收不到規則。"],
-      ["新技能：Ship", "來自 Claude Code，目前只有它有。"],
+      ["放回 Muse Code 被刪掉的規則檔", "不放回的話，Muse Code 就收不到規則。"],
       ["20 個空間有來自頁面的規則", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
     ]],
@@ -176,7 +180,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     };
     mount(false, fixture);
     const list = await needList();
-    expect(await within(list).findByText("Codex’s rules file was deleted outside Wenlan")).toBeInTheDocument();
+    expect(await within(list).findByText("Put back Codex’s deleted rules file")).toBeInTheDocument();
   });
 
   it("UX-SKILL-25, UX-SKILL-40: the plan row lists its parts and its Also does line, and folds in the Codex card", async () => {
@@ -184,10 +188,10 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const list = await needList();
     const plan = row(list, "Claude Code proposes new rules");
     expect([...plan.querySelectorAll(".rules-need-parts li")].map((item) => item.textContent)).toEqual([
-      "Changes 3 groups of the rules every tool gets", "Changes rules only for Claude Code and Codex", "Changes 4 rules read only when needed",
+      "Shared rules: 3 updated", "Claude Code and Codex only: 2 updated", "Read when needed: 4 added",
       "Puts back Codex’s deleted rules file",
     ]);
-    expect(within(list).queryByText(/^Codex’s rules file was deleted/)).toBeNull();
+    expect(within(list).queryByText("Put back Codex’s deleted rules file")).toBeNull();
     // A plan that needs its steps has one yes: Apply. There is no "without these".
     expect(within(plan).getAllByRole("button").map((button) => button.textContent)).toEqual(["See changes", "Apply", "No"]);
     expect(within(plan).queryByRole("button", { name: /without/i })).toBeNull();
@@ -222,7 +226,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan",
       { planId: OWNER_PLAN.id, expectedPlan: OWNER_PLAN, withAlso: true }));
     await waitFor(() => expect(within(list).queryByText("Claude Code proposes new rules")).toBeNull());
-    expect(within(list).queryByText(/Codex rules file/)).toBeNull();
+    expect(within(list).queryByText("Put back Codex’s deleted rules file")).toBeNull();
   });
 
   it("UX-SKILL-25: after No the Codex file is still gone, so its card comes back as its own row", async () => {
@@ -231,7 +235,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const list = await needList();
     await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "No" }));
     await waitFor(() => expect(within(list).queryByText("Claude Code proposes new rules")).toBeNull());
-    expect(await within(list).findByText("Codex’s rules file was deleted outside Wenlan")).toBeInTheDocument();
+    expect(await within(list).findByText("Put back Codex’s deleted rules file")).toBeInTheDocument();
     expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
   });
 
@@ -291,7 +295,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     await userEvent.click(within(spaces).getByRole("button", { name: "Open research" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
-    expect(screen.queryByText(/owner-skill-/)).toBeNull();
+    expect(screen.queryByText("orca-cli")).toBeNull();
+    expect(screen.queryByText("harness-retro")).toBeNull();
   });
 
   it("UX-SKILL-19: the page's section totals add up to the sidebar's Rules count", async () => {
@@ -348,8 +353,8 @@ describe("UX-SKILL-19: busy is never empty", () => {
     const list = await screen.findByRole("region", { name: "To review" }, { timeout: 10_000 });
     // Each read tries again on its own clock; the Spaces row loads in place until its read answers.
     await waitFor(() => expect(rowTitles(list)).toContain("20 Spaces have rules from your pages"), { timeout: 10_000 });
-    expect(rowTitles(list)).toHaveLength(6);
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeInTheDocument();
+    expect(rowTitles(list)).toHaveLength(4);
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
     expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
     expect(screen.queryByText("No rules yet")).toBeNull();
   }, 20_000);
@@ -364,14 +369,14 @@ describe("UX-SKILL-19: busy is never empty", () => {
     const { client } = mount(false, fixture);
     const list = await needList();
     const before = rowTitles(list);
-    expect(before).toHaveLength(6);
+    expect(before).toHaveLength(4);
     busy = true;
     const calls = mock.mock.calls.length;
     // Busy keeps retrying, so the refetch never settles here; the list must stay meanwhile.
     void client.invalidateQueries();
     await waitFor(() => expect(mock.mock.calls.slice(calls).some(([command]) => command === "rules_setup_review_list")).toBe(true));
     expect(rowTitles(screen.getByRole("region", { name: "To review" }))).toEqual(before);
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
@@ -389,40 +394,41 @@ describe("UX-SKILL-19: busy is never empty", () => {
     await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Wenlan is busy, so nothing changed. Try again in a minute.")).toBeInTheDocument();
     expect(row(list, "Claude Code proposes new rules")).toBeInTheDocument();
-    expect(rowTitles(list)).toHaveLength(6);
+    expect(rowTitles(list)).toHaveLength(4);
   });
 });
 
-describe("UX-SKILL-25: one tap answers on the Rules page", () => {
+describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
   it("UX-SKILL-16, UX-SKILL-25: a new skill says what Use in all tools changes before its buttons, then answers in one tap", async () => {
     const owner = createOwnerRulesFixture();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const fixture: Fixture = (command, args, clear) => owner(command, args, clear);
-    mount(false, fixture);
+    mount(false, fixture, false, "skills");
     mock.mockImplementation(async (command, args) => {
       const request = (args as { request?: { action: string } } | undefined)?.request;
       if (command === "rules_setup_skill_review" && request?.action === "preview") await gate;
       return fixture(command, args as Record<string, unknown> | undefined, false);
     });
     const user = userEvent.setup();
-    const skill = row(await needList(), "New skill: Ship");
+    const skill = row(await skillList(), "New skill: Ship");
     // What it does, from its description, and where it came from.
     expect(skill).toHaveTextContent("Checks the branch, runs the tests, opens the PR.");
     expect(skill).not.toHaveTextContent("Stops if a test fails.");
     // Until what Use in all tools changes is known, no answer can be given.
     expect(within(skill).getByText("Checking what this changes…")).toBeInTheDocument();
-    for (const name of ["Use in all tools", "Claude Code only", "No"]) expect(within(skill).getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Use in all tools", "Claude Code only", "Leave it out"]) expect(within(skill).getByRole("button", { name })).toBeDisabled();
     release();
     // Cursor keeps its own version of the skill: the shared one replaces it, and the row says so first.
     const replaces = await within(skill).findByText("Replaces Cursor’s own version of Ship");
     expect(within(skill).getByText(/^Use in all tools reaches Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, OpenCode, and Muse Code$/)).toBeInTheDocument();
     const all = within(skill).getByRole("button", { name: "Use in all tools" });
     expect(replaces.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // See changes lists each file every tool gets.
+    // See changes shows the skill's own text, readable, with no diff marks or front matter.
     await user.click(within(skill).getByRole("button", { name: "See changes" }));
-    expect(within(skill).getByText("Cursor: Update the copy.")).toBeInTheDocument();
-    expect(within(skill).getByText("Codex: Create a copy.")).toBeInTheDocument();
+    const text = skill.querySelector(".rules-need-skill-text")!;
+    expect(text).toHaveTextContent("1. Check the branch is up to date.");
+    expect(text.textContent).not.toMatch(/^\+|---|description:/m);
     await user.click(all);
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
       { request: { id: "owner-ship", action: "accept", scope: { kind: "shared" }, token: "owner-ship-shared" } }));
@@ -436,9 +442,9 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
       if (command === "rules_setup_skill_review" && request?.action === "preview" && request.scope?.kind === "shared") throw new Error("disk full");
       return owner(command, args, clear);
     };
-    mount(false, fixture);
+    mount(false, fixture, false, "skills");
     const user = userEvent.setup();
-    const skill = row(await needList(), "New skill: Ship");
+    const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Couldn’t check what Use in all tools changes.")).toBeInTheDocument();
     expect(within(skill).getByRole("button", { name: "Use in all tools" })).toBeDisabled();
     // Kept in Claude Code it writes nothing, so it answers in one tap.
@@ -448,9 +454,9 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
   });
 
   it("UX-SKILL-16: Claude Code only that writes files lists them and asks once more before it saves", async () => {
-    mount(false, createOwnerRulesFixture({ keepWrites: true }));
+    mount(false, createOwnerRulesFixture({ keepWrites: true }), false, "skills");
     const user = userEvent.setup();
-    const skill = row(await needList(), "New skill: Ship");
+    const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
     await user.click(within(skill).getByRole("button", { name: "Claude Code only" }));
     // What it writes shows first, and nothing is saved yet.
@@ -479,8 +485,8 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
       }
       return answer;
     };
-    mount(false, fixture);
-    const skill = row(await needList(), "New skill: Ship");
+    mount(false, fixture, false, "skills");
+    const skill = row(await skillList(), "New skill: Ship");
     expect(await within(skill).findByText("Use in all tools is off: Wenlan can’t write to Cursor’s skills folder.")).toBeInTheDocument();
     expect(within(skill).queryByText(/Couldn’t check/)).toBeNull();
     expect(within(skill).getByRole("button", { name: "Use in all tools" })).toBeDisabled();
@@ -496,9 +502,9 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
       }
       return owner(command, args, clear);
     };
-    mount(false, fixture);
+    mount(false, fixture, false, "skills");
     const user = userEvent.setup();
-    const skill = row(await needList(), "New skill: Ship");
+    const skill = row(await skillList(), "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
     const previews = () => mock.mock.calls.filter(([command, args]) => command === "rules_setup_skill_review"
       && (args as { request: { action: string; scope?: { kind: string } } }).request.scope?.kind === "shared"
@@ -510,15 +516,17 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
   });
 
   it("UX-SKILL-16: answering another row checks again what Use in all tools changes", async () => {
-    mount();
+    mount(false, createOwnerRulesFixture(), false, "skills");
     const user = userEvent.setup();
-    const list = await needList();
+    const list = await skillList();
     const skill = row(list, "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
     const previews = () => mock.mock.calls.filter(([command, args]) => command === "rules_setup_skill_review"
       && (args as { request: { action: string } }).request.action === "preview").length;
     const before = previews();
-    await user.click(within(row(list, "Muse Code’s rules file was deleted outside Wenlan")).getByRole("button", { name: "Put it back" }));
+    const updates = row(list, "3 skills have new versions");
+    await user.click(within(updates).getByRole("button", { name: "Review" }));
+    await user.click(within(updates).getByRole("button", { name: "Skip this version of acpx" }));
     await waitFor(() => expect(previews()).toBeGreaterThan(before));
   });
 
@@ -526,7 +534,7 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
     mount();
     const user = userEvent.setup();
     const list = await needList();
-    const removed = row(list, "Muse Code’s rules file was deleted outside Wenlan");
+    const removed = row(list, "Put back Muse Code’s deleted rules file");
     expect(removed).toHaveTextContent("If you leave it, Muse Code gets no rules.");
     await user.click(within(removed).getByRole("button", { name: "Put it back" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_review", { decision: { id: "owner-muse-gone", action: "revert" } }));
@@ -596,11 +604,11 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     mount(false, fixture);
     const list = await screen.findByRole("region", { name: "To review" });
     await waitFor(() => expect(rowTitles(list)).toContain("Spaces with rules from your pages"));
-    expect(rowTitles(list)).toEqual(["Claude Code proposes new rules", "Claude Code changed the skill Harness retro",
-      "Muse Code’s rules file was deleted outside Wenlan", "New skill: Ship", "Spaces with rules from your pages", "Move 2 rules from pages to every tool"]);
+    expect(rowTitles(list)).toEqual(["Claude Code proposes new rules", "Put back Muse Code’s deleted rules file",
+      "Spaces with rules from your pages", "Move 2 rules from pages to every tool"]);
     expect(row(list, "Spaces with rules from your pages")).toHaveTextContent("Wenlan is busy. Trying again…");
     // The pill counts what waits for an answer; the Spaces aren't known yet.
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 3 need you" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-19: a status refresh that fails says so, and the pill and Sync now don't act on it", async () => {
@@ -614,13 +622,13 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     const { client } = mount(false, fixture);
     await needList();
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
-    expect(screen.getByText("6 need you")).toBeInTheDocument();
+    expect(screen.getByText("4 need you")).toBeInTheDocument();
     broken = true;
     await client.invalidateQueries({ queryKey: ["rules-setup-status"] });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Couldn’t refresh. This may be out of date.");
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
-    expect(screen.queryByText("6 need you")).toBeNull();
+    expect(screen.queryByText("4 need you")).toBeNull();
     // Try again reads it once more.
     broken = false;
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
@@ -636,7 +644,7 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     };
     const { client } = mount(false, fixture);
     const list = await needList();
-    expect(rowTitles(list)).toHaveLength(6);
+    expect(rowTitles(list)).toHaveLength(4);
     broken = true;
     await client.invalidateQueries({ queryKey: ["rules-setup-review"] });
     expect(await screen.findByText("Could not load changes to review.")).toBeInTheDocument();
@@ -745,13 +753,13 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
     mount(false, fixture);
     const user = userEvent.setup();
     const list = await needList();
-    expect(rowTitles(list)).toHaveLength(6);
+    expect(rowTitles(list)).toHaveLength(4);
     let release: () => void = () => {};
     hold = new Promise<void>((resolve) => { release = resolve; });
     await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(rowTitles(list)).not.toContain("Claude Code proposes new rules"));
     expect(list.querySelector('[data-row="item:owner-codex-gone"]')).toBeNull();
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 3 need you" })).toBeInTheDocument();
     release();
     // Move them leaves at once too.
     hold = new Promise<void>((resolve) => { release = resolve; });
@@ -771,9 +779,9 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
       if (command === "rules_setup_skill_review" && request?.action === "accept") saved = true;
       return answer;
     };
-    mount(false, fixture);
+    mount(false, fixture, false, "skills");
     const user = userEvent.setup();
-    const list = await needList();
+    const list = await skillList();
     const skill = row(list, "New skill: Ship");
     await within(skill).findByText("Replaces Cursor’s own version of Ship");
     await user.click(within(skill).getByRole("button", { name: "Use in all tools" }));
@@ -783,8 +791,11 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
       && (args as { request: { action: string } }).request.action === "preview").length;
     const after = previews();
     // Another answer refreshes the page; the answered proposal is not checked again, and no error shows.
-    await user.click(within(row(list, "Muse Code’s rules file was deleted outside Wenlan")).getByRole("button", { name: "Put it back" }));
-    await waitFor(() => expect(rowTitles(list)).not.toContain("Muse Code’s rules file was deleted outside Wenlan"));
+    const updates = row(list, "3 skills have new versions");
+    await user.click(within(updates).getByRole("button", { name: "Review" }));
+    await user.click(within(updates).getByRole("button", { name: "Skip this version of acpx" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_dismiss_update", { id: "owner-update-acpx" }));
+    await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "rules_setup_review_list").length).toBeGreaterThan(1));
     expect(previews()).toBe(after);
     expect(screen.queryByText(/Couldn’t check/u)).toBeNull();
   });

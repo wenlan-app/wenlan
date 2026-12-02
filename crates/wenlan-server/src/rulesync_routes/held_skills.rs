@@ -11,6 +11,7 @@ use axum::{http::HeaderMap, Json};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::AdoptedSkill;
 use wenlan_core::rulesync_personal::credentials::contains_credential_bytes;
+use wenlan_core::rulesync_personal::PERSONAL_TARGETS;
 use wenlan_core::rulesync_skill::SkillFiles;
 use wenlan_core::skill_registry::{self, HeldRegistrySkills};
 use wenlan_types::held_skills::{
@@ -141,6 +142,7 @@ fn one_skill(
             files,
             version,
             last_suggestion,
+            delivered: None,
         },
         bytes,
     })
@@ -249,7 +251,49 @@ pub(super) fn read_held(
     })
 }
 
-fn gather() -> anyhow::Result<Vec<HeldSkill>> {
+/// Which managed tools hold each listed skill on disk now, and the managed
+/// tools themselves. A skill kept for every tool may still sit in only some
+/// of their folders, so the Skills page groups by what is on disk. Only
+/// reads: a folder that can't be read counts as not holding the skill.
+pub(super) fn place_on_disk(
+    home: &Path,
+    managed: &[&str],
+    adopted: &[AdoptedSkill],
+    skills: &mut [HeldSkillSummary],
+) -> Vec<String> {
+    let managed: Vec<_> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| managed.contains(&target.id))
+        .collect();
+    for skill in skills.iter_mut() {
+        // A Space's skill is listed by its Space; a name that isn't one plain
+        // folder name is never looked up.
+        if matches!(skill.scope, HeldSkillScope::Space { .. })
+            || !safe_request_path(&skill.name)
+            || skill.name.contains('/')
+        {
+            continue;
+        }
+        let adopted = adopted.iter().find(|held| held.name == skill.name);
+        let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
+        let delivered = managed
+            .iter()
+            .filter(|target| {
+                target
+                    .skill_roots()
+                    .any(|root| holds(&Path::new(root).join(&skill.name)))
+                    || adopted
+                        .and_then(|held| held.locations.get(target.id))
+                        .is_some_and(|folders| folders.iter().any(|folder| holds(folder)))
+            })
+            .map(|target| target.id.to_owned())
+            .collect();
+        skill.delivered = Some(delivered);
+    }
+    managed.iter().map(|target| target.id.to_owned()).collect()
+}
+
+fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
     // Read-only: no entry recovery, so a read never removes a pending file.
     let setup = Setup::system_read_only()?;
     let manifest = setup.load_if_present()?;
@@ -260,14 +304,38 @@ fn gather() -> anyhow::Result<Vec<HeldSkill>> {
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
     let states = super::web_suggestions::skill_states(&setup)?;
     let registry = skill_registry::held_ready_skills(&skill_registry::default_wenlan_root())?;
-    Ok(held_skills(personal, saved, registry, &states))
+    let mut held = held_skills(personal, saved, registry, &states);
+    let tools = match manifest.as_ref().filter(|_| with_disk) {
+        Some(manifest) => {
+            let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+            let managed: Vec<&str> = PERSONAL_TARGETS
+                .iter()
+                .map(|target| target.id)
+                .filter(|id| manifest.master.enrolls_target(id))
+                .collect();
+            let tools = place_on_disk(&setup.home, &managed, personal, &mut summaries);
+            for (skill, summary) in held.iter_mut().zip(summaries) {
+                skill.summary = summary;
+            }
+            tools
+        }
+        None => Vec::new(),
+    };
+    Ok((held, tools))
 }
 
 async fn gathered(headers: &HeaderMap) -> Result<Vec<HeldSkill>, ServerError> {
+    gathered_with(headers, false).await.map(|(held, _)| held)
+}
+
+async fn gathered_with(
+    headers: &HeaderMap,
+    with_disk: bool,
+) -> Result<(Vec<HeldSkill>, Vec<String>), ServerError> {
     // Like the personal rules, these belong to no Space: the route is
     // Global, and the MCP server and relay refuse Space-bound callers.
     require_local_reader(headers)?;
-    tokio::task::spawn_blocking(gather)
+    tokio::task::spawn_blocking(move || gather_with(with_disk))
         .await
         .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
         .map_err(|error| {
@@ -277,9 +345,10 @@ async fn gathered(headers: &HeaderMap) -> Result<Vec<HeldSkill>, ServerError> {
 }
 
 pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, ServerError> {
-    let skills = gathered(&headers).await?;
+    let (skills, tools) = gathered_with(&headers, true).await?;
     Ok(Json(HeldSkillsList {
         skills: skills.into_iter().map(|skill| skill.summary).collect(),
+        tools,
     }))
 }
 

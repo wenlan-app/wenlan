@@ -6,11 +6,14 @@
 // rules that skips Muse Code too, a new skill whose shared version replaces
 // Cursor's own,
 // twenty Spaces with rules drawn from pages, 55 shared rules in seven groups
-// plus an empty General, 32 rules kept for one tool, and 37 skills that belong
-// on the Skills page, never on Rules.
+// plus an empty General, 32 rules kept for one tool, and the Skills page's
+// side: 37 skills, three with new versions (two that can update, acpx from
+// npm that comes without can_update, so Skip only), a tool's edit of harness-retro, a command
+// Claude Code deleted (a tool's edit of a command is answered on Skills too), and two
+// skills on the computer that Wenlan doesn't hold yet.
 import type {
-  HeldSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
-  SkillLine, SpaceRulesSuggestion, ToolRulesDelivery,
+  HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
+  SkillLine, SkillUpdatePlan, SpaceRulesSuggestion, ToolRulesDelivery,
 } from "../src/lib/tauri";
 
 const TOOLS = [
@@ -21,6 +24,7 @@ const TOOLS = [
 const counts = { rules: 87, skills: 37, commands: 4, subagents: 2, mcp: 1 };
 const reviewTools = {
   ".claude/skills/harness-retro/SKILL.md": { id: "claude-code", name: "Claude Code" },
+  ".claude/commands/standup.md": { id: "claude-code", name: "Claude Code" },
   ".codex/AGENTS.md": { id: "codex", name: "Codex" },
   ".muse/AGENTS.md": { id: "muse-code", name: "Muse Code" },
   "owner-ship": { id: "claude-code", name: "Claude Code" },
@@ -92,13 +96,20 @@ const MOVE: PersonalRulePlan = {
   changes: [{ layer: { kind: "shared" }, diff: "--- shared\n+++ shared\n@@ -1,0 +1,2 @@\n+- Page rule one.\n+- Page rule two.\n" }],
 };
 
-function reviewItems(): RulesReviewItem[] {
+/** `skillWait`: the plan also skips Claude Code until its new skill is answered. */
+function reviewItems(skillWait: boolean): RulesReviewItem[] {
+  const plan = skillWait ? { ...OWNER_PLAN, skipped_tools: [...OWNER_PLAN.skipped_tools ?? [],
+    { tool: "claudecode", reason: "Claude Code has a new skill waiting for an answer." }] } : OWNER_PLAN;
   return [
-    { id: "owner-plan", kind: "personal_plan", answers: [], plan: OWNER_PLAN },
+    { id: "owner-plan", kind: "personal_plan", answers: [], plan },
     { id: "owner-retro", kind: "tool_edit", answers: ["tool_only", "all_tools", "revert"], card: {
       id: "owner-retro", kind: "conflict", files: [".claude/skills/harness-retro/SKILL.md"], reason_code: "personal_file_edit",
       reason: "Claude Code changed this skill after delivery.",
       diff: "--- SKILL.md\n+++ SKILL.md\n@@ -3,1 +3,1 @@\n-List what went wrong.\n+List what went wrong and the one fix to try next.\n" } },
+    { id: "owner-standup", kind: "tool_edit", answers: ["tool_only", "all_tools", "revert"], card: {
+      id: "owner-standup", kind: "conflict", files: [".claude/commands/standup.md"], removed: [".claude/commands/standup.md"], reason_code: "personal_file_edit",
+      reason: "Claude Code changed this command after delivery.",
+      diff: "--- standup.md\n+++ standup.md\n@@ -1,3 +0,0 @@\n-# Standup\n-\n-Say what changed since yesterday.\n" } },
     { id: "owner-codex-gone", kind: "tool_edit", answers: ["tool_only", "revert"], card: {
       id: "owner-codex-gone", kind: "conflict", files: [".codex/AGENTS.md"], reason_code: "rule_file_removed",
       reason: "This file was removed outside Wenlan.", diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -1,1 +0,0 @@\n-- Codex: rule 1.\n" } },
@@ -109,6 +120,7 @@ function reviewItems(): RulesReviewItem[] {
       id: "owner-ship", name: "ship", origin: { kind: "tool", tool: "claude-code" }, scope: { kind: "shared" },
       files: [{ path: "SKILL.md", text: "---\nname: ship\ndescription: Checks the branch, runs the tests, opens the PR. Stops if a test fails.\n---\n\n# Ship\n\n1. Check the branch is up to date.\n2. Run the tests.\n3. Open the pull request.\n" }] } },
     { id: "owner-move", kind: "personal_plan", answers: [], plan: MOVE },
+    ...OWNER_UPDATES.map((item): RulesReviewItem => ({ ...item, kind: "skill_update", answers: ["dismiss"] })),
   ];
 }
 
@@ -149,10 +161,75 @@ export const OWNER_SPACES: SpaceRulesSuggestion[] = SPACE_NAMES.map((name, index
   lines: Array.from({ length: name === "writing" ? 18 : (index % 6) + 1 }, (_, at) => line(name, at)),
 }));
 
-/** The 37 skills the person holds: they belong on Skills, never on Rules. */
-export const OWNER_SKILLS: HeldSkill[] = Array.from({ length: 37 }, (_, index) => ({
-  name: `owner-skill-${index + 1}`, description: null, store: "personal", scope: { kind: "every" },
-}));
+/** The skills the person holds: they belong on Skills, never on Rules.
+ *  35 come from the adopted setup (29 kept for every tool, 5 for one tool, one
+ *  for two) and two were installed from a skills source, so the page counts
+ *  37. Like the maintainer's disk, two kept for every tool did not reach them
+ *  all: orca-cli is in Claude Code and Codex, orchestration only in Codex. The
+ *  page lists each by where it is on disk: every tool 29, one tool 6, some 2. */
+const EVERY_SKILLS = [
+  "acpx", "brainstorming", "changelog", "code-review", "commit-message", "debugging", "deep-research", "design-critique",
+  "docs-writer", "e2e-testing", "eval-runner", "find-skills", "git-worktrees", "handoff", "i18n-check", "issue-triage",
+  "orca-cli", "orchestration", "plan-review", "pr-proof", "react-patterns", "refactor", "release-notes", "screenshot-review",
+  "security-review", "simplify", "tdd", "ux-copy", "writing-plans",
+] as const;
+const TOOL_SKILLS = [
+  ["claude-code", "harness-retro"], ["claude-code", "hooks-setup"], ["claude-code", "subagent-design"],
+  ["codex", "codex-review"], ["gemini-cli", "gemini-search"],
+] as const;
+const describe = (name: string) => `Use when the work calls for ${name.replace(/-/g, " ")}.`;
+/** The managed tools, by Wenlan's tool ids, as the daemon lists them. */
+const MANAGED = ["claudecode", "codexcli", "copilotcli", "cursor", "geminicli", "antigravity-ide", "opencode", "musecode"];
+const TARGET: Readonly<Record<string, string>> = { "claude-code": "claudecode", codex: "codexcli", "gemini-cli": "geminicli" };
+/** Kept for every tool but on disk in only some of them. */
+const PARTLY: Readonly<Record<string, string[]>> = { "orca-cli": ["claudecode", "codexcli"], orchestration: ["codexcli"] };
+export const OWNER_SKILLS: HeldSkill[] = [
+  ...EVERY_SKILLS.map((name): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "every" }, delivered: PARTLY[name] ?? MANAGED })),
+  ...TOOL_SKILLS.map(([tool, name]): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "tools", tools: [tool] }, delivered: [TARGET[tool]] })),
+  // Kept for two tools, not all of them.
+  { name: "verify-agent-handoffs", description: describe("verify-agent-handoffs"), store: "personal", scope: { kind: "tools", tools: ["claude-code", "codex"] }, delivered: ["claudecode", "codexcli"] },
+];
+const installed = (name: string, source: string, description: string): InstalledSkill => ({
+  name, source, skillId: name, repoPath: `skills/${name}`, commit: "4f1c2a9e0b7d", hash: "sha256-preview", verdict: "pass",
+  scope: { kind: "all" }, description, installedAt: 1794211200, updatedAt: 1794211200, additions: "",
+});
+/** Installed from a skills source; Wenlan can remove these. */
+const OWNER_INSTALLED: InstalledSkill[] = [
+  installed("frontend-design", "anthropics/skills", "Builds distinctive, production-grade web pages."),
+  installed("webapp-testing", "anthropics/skills", "Tests a local web app in a real browser."),
+];
+/** Skill folders in the tools that Wenlan does not hold yet. */
+const OWNER_LOCAL: LocalSkill[] = [
+  { name: "last30days", path: "~/.claude/skills/last30days", description: "Summarizes what changed in the last 30 days." },
+  { name: "remotion-best-practices", path: "~/.claude/skills/remotion-best-practices", description: "Best practices for Remotion videos." },
+];
+
+/** Three adopted skills have new versions: orca-cli and orchestration can be
+ *  taken; acpx (from npm) comes without can_update, so it can only be
+ *  skipped. The page keys Update on can_update alone, never on the source. */
+const OWNER_UPDATES = [
+  { id: "owner-update-orca", update: { name: "orca-cli", upstream: { kind: "github", repository: "orca-dev/orca", directory: "skills/orca-cli", revision: "v1.4.0" },
+    status: { state: "available", revision: "v1.6.0" } }, can_update: true },
+  { id: "owner-update-orchestration", update: { name: "orchestration", upstream: { kind: "github", repository: "agent-skills/orchestration", directory: "" },
+    status: { state: "available", revision: "9c41e07d2b5a8f31" } }, can_update: true },
+  { id: "owner-update-acpx", update: { name: "acpx", upstream: { kind: "npm", package: "acpx", version: "0.14.0", directory: "skills/acpx" },
+    status: { state: "available", revision: "0.23.0" } } },
+] satisfies Omit<Extract<RulesReviewItem, { kind: "skill_update" }>, "kind" | "answers">[];
+const ALL_TOOL_NAMES = TOOLS.map(([, name]) => name);
+// As the daemon sends them: a changed text file with its lines, an added file by name only.
+const UPDATE_PLANS: Record<string, Omit<SkillUpdatePlan, "id" | "token">> = {
+  "owner-update-orca": { name: "orca-cli", from: "v1.4.0", to: "v1.6.0", tools: ALL_TOOL_NAMES, files: [
+    { path: "SKILL.md", change: "changed", diff: "--- SKILL.md\n+++ SKILL.md\n@@ -7,1 +7,2 @@\n-Use `orca run` for one task.\n+Use `orca run` for one task, `orca batch` for several.\n+Stop if `orca status` reports a dirty tree.\n" },
+    { path: "scripts/orca-batch.sh", change: "added", runs: true },
+  ] },
+  "owner-update-orchestration": { name: "orchestration", to: "9c41e07d2b5a8f31", tools: ALL_TOOL_NAMES, files: [
+    { path: "SKILL.md", change: "changed", diff: "--- SKILL.md\n+++ SKILL.md\n@@ -3,1 +3,1 @@\n-Split the work into steps.\n+Split the work into steps a helper can finish alone.\n" },
+    { path: "references/patterns.md", change: "added" },
+  ] },
+};
+
+const skillText = (name: string, description: string | null) =>
+  `---\nname: ${name}\ndescription: ${description ?? ""}\n---\n\n# ${name}\n\n1. Read what the person asked.\n2. Do the smallest thing that answers it.\n3. Say what you checked.\n`;
 
 const AT = "2026-11-30T09:00:00Z";
 const page = (id: string, title: string, more: Partial<Page>): Page => ({
@@ -165,7 +242,8 @@ export const OWNER_PAGES: Page[] = [
   page("owner-how-research", "How I work — research", { space: "research", content: "# How I work — research\n\nThese are this Space's approved working rules.\n" }),
   page("owner-how-teaching", "How I work — teaching", { space: "teaching", content: "# How I work — teaching\n\nThese are this Space's approved working rules.\n" }),
   page("owner-git", "Git rules", { storage_path: "Rules/git.md", content: "- Rebase before merging.\n" }),
-  ...OWNER_SKILLS.slice(0, 3).map((skill) => page(`owner-page-${skill.name}`, skill.name, { storage_path: `Skills/${skill.name}.md` })),
+  // Three held skills that also have a page in Skills: the page count does not count them twice.
+  ...["handoff", "pr-proof", "release-notes"].map((name) => page(`owner-page-${name}`, name, { storage_path: `Skills/${name}.md` })),
 ];
 
 /** `clear`: the same setup with nothing waiting for the person. */
@@ -183,12 +261,14 @@ const SHIP_PREVIEW = {
 
 /** `keepWrites`: keeping the new skill in Claude Code only also changes its
  *  copy's permissions there, so that answer lists it and asks once more. */
-export function createOwnerRulesFixture({ keepWrites = false }: { readonly keepWrites?: boolean } = {}) {
+export function createOwnerRulesFixture({ keepWrites = false, skillWait = false }: { readonly keepWrites?: boolean; readonly skillWait?: boolean } = {}) {
   const resolved = new Set<string>();
+  const takenIn: InstalledSkill[] = [];
+  const removedSkills = new Set<string>();
   const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
   return (command: string, args: Record<string, unknown> | undefined, clear: boolean): unknown => {
-    const items = clear ? [] : reviewItems().filter((item) => !resolved.has(item.id)
+    const items = clear ? [] : reviewItems(skillWait).filter((item) => !resolved.has(item.id)
       // Apply puts back the Codex file too, so its card goes with the plan;
       // after No the file is still gone and its card stays.
       && !(item.id === "owner-codex-gone" && applied.has("owner-plan")));
@@ -210,8 +290,44 @@ export function createOwnerRulesFixture({ keepWrites = false }: { readonly keepW
         tools: OWNER_TOOL_RULES.map(([tool, count]) => ({ tool, text: `\n${bullets(`${tool}: own rule`, count)}\n` })),
       };
       case "rules_setup_skill_updates": return [];
-      case "rules_setup_held_skills": return { skills: OWNER_SKILLS };
-      case "skills_installed": return [];
+      // A copy: the app adds the installed skills to the list it gets.
+      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS], tools: MANAGED };
+      case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
+      case "skills_remove":
+        removedSkills.add(String(args?.name));
+        return null;
+      case "skills_scan_local": return OWNER_LOCAL;
+      case "skills_import_local": {
+        const names = (args?.names as string[] | undefined) ?? [];
+        for (const skill of OWNER_LOCAL.filter((local) => names.includes(local.name))) {
+          takenIn.push({ ...installed(skill.name, "local", skill.description ?? ""), additions: "" });
+        }
+        return { imported: names, failed: [] };
+      }
+      case "rules_setup_read_held_skill": {
+        const name = String(args?.name);
+        const skill = [...OWNER_SKILLS, ...OWNER_INSTALLED, ...takenIn].find((held) => held.name === name);
+        if (!skill) throw new Error("That skill isn't in Wenlan.");
+        const files = name === "orca-cli" ? [{ path: "SKILL.md", readable: true }, { path: "scripts/orca.sh", readable: true }] : [{ path: "SKILL.md", readable: true }];
+        return { name, description: skill.description, store: "store" in skill ? skill.store : "registry", scope: "store" in skill ? skill.scope : { kind: "every" },
+          file: "SKILL.md", text: skillText(name, skill.description), files };
+      }
+      case "rules_setup_update_plan": {
+        const id = String(args?.id);
+        const plan = UPDATE_PLANS[id];
+        if (!plan) throw new Error("This update can't be taken here.");
+        return { id, token: `${id}-token`, ...plan } satisfies SkillUpdatePlan;
+      }
+      case "rules_setup_take_update": {
+        const id = String(args?.id);
+        if (args?.token !== `${id}-token`) throw new Error("This update changed or has not been shown yet. Show it again before updating.");
+        resolved.add(id);
+        const plan = UPDATE_PLANS[id];
+        return { name: plan.name, to: plan.to, tools: plan.tools };
+      }
+      case "rules_setup_dismiss_update":
+        resolved.add(String(args?.id));
+        return null;
       case "get_rules_delivery": return { tools: TOOLS.map(([id, display_name]): ToolRulesDelivery => (
         { id, display_name, connected: true, method: "file", state: "delivered", rule_count: 87 })) };
       case "get_skills_from_library_enabled": return true;

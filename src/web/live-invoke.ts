@@ -770,6 +770,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/library/shared/main", { device_id: String(a.deviceId) }),
   stop_sharing_page: (a) => del(`/api/pages/${enc(String(a.id))}/shared`),
   look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }),
+  // The browser has no folder dialog, so the owner's web build types a path
+  // and this checks it (`GET /api/fs/folder-check`, person only). The app
+  // uses its native dialog and has no such command.
+  check_folder: (a) => get(`/api/fs/folder-check?path=${enc(String(a?.path ?? ""))}`, AS_PERSON),
   // The browser cannot look for a cloud drive; a harness may name one.
   suggest_library_folder: async () => {
     const folder = (globalThis as { __WENLAN_PREVIEW_SUGGESTED_FOLDER?: unknown }).__WENLAN_PREVIEW_SUGGESTED_FOLDER;
@@ -1518,6 +1522,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
+  rules_setup_update_plan: (a) => post("/api/rules/setup/review/update-plan", { id: a.id }, AS_PERSON),
+  rules_setup_take_update: (a) => post("/api/rules/setup/review/take-update", { id: a.id, token: a.token }, AS_PERSON),
+  rules_setup_read_held_skill: (a) => post("/api/rules/personal/skills/read", a.file ? { name: a.name, file: a.file } : { name: a.name }, AS_PERSON),
   // One personal-rule plan, applied only as the person (the daemon checks it).
   rules_setup_apply_personal_plan: (a) => post("/api/rules/personal/apply", { plan_id: a.planId, with_also: a.withAlso === true, ...(a.expectedPlan ? { expected_plan: a.expectedPlan } : {}) }, AS_PERSON),
   // The person declines the one-time move of page rules; nothing is moved.

@@ -1414,6 +1414,23 @@ pub async fn adopted_updates(
     home: &Path,
     skills: &[crate::rulesync_adopt::AdoptedSkill],
 ) -> Vec<AdoptedSkillUpdate> {
+    adopted_update_looks(http, endpoints, home, skills)
+        .await
+        .into_iter()
+        .map(|(update, _)| update)
+        .collect()
+}
+
+/// `adopted_updates`, and for each skill whether its source could not be
+/// reached (the network, a rate limit, a server error). That says nothing
+/// about the skill and is worth another try soon; "not found" or "refused"
+/// is an answer.
+pub async fn adopted_update_looks(
+    http: &dyn Fetch,
+    endpoints: &Endpoints,
+    home: &Path,
+    skills: &[crate::rulesync_adopt::AdoptedSkill],
+) -> Vec<(AdoptedSkillUpdate, bool)> {
     let mut updates = Vec::new();
     let mut archives = BTreeMap::new();
     for skill in skills {
@@ -1487,6 +1504,7 @@ pub async fn adopted_updates(
                 Err(error) => Err(error),
             },
         };
+        let unreachable = matches!(result, Err(RegistryError::Network(_)));
         let status = match result {
             Ok(Some((revision, content))) => SkillUpdateStatus::Available { revision, content },
             Ok(None) => SkillUpdateStatus::Current,
@@ -1494,11 +1512,14 @@ pub async fn adopted_updates(
                 reason: error.to_string(),
             },
         };
-        updates.push(AdoptedSkillUpdate {
-            name: skill.name.clone(),
-            upstream: upstream.clone(),
-            status,
-        });
+        updates.push((
+            AdoptedSkillUpdate {
+                name: skill.name.clone(),
+                upstream: upstream.clone(),
+                status,
+            },
+            unreachable,
+        ));
     }
     updates
 }

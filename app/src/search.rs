@@ -4516,6 +4516,48 @@ pub async fn rules_setup_dismiss_update(
         .await
 }
 
+/// What taking an adopted skill's new version changes (UX-SKILL-41). The
+/// daemon downloads the version, so the app asks only on the person's press.
+#[tauri::command]
+pub async fn rules_setup_update_plan(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::rulesync::SkillUpdatePlan, String> {
+    let request = wenlan_types::rulesync::DismissSkillUpdate { id };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/review/update-plan", &request)
+        .await
+}
+
+/// The person's yes to the update plan they were shown.
+#[tauri::command]
+pub async fn rules_setup_take_update(
+    state: tauri::State<'_, State>,
+    id: String,
+    token: String,
+) -> Result<wenlan_types::rulesync::SkillUpdateTaken, String> {
+    let request = wenlan_types::rulesync::TakeSkillUpdate { id, token };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/review/take-update", &request)
+        .await
+}
+
+/// One held skill's text, for the Skills page's detail of that skill.
+#[tauri::command]
+pub async fn rules_setup_read_held_skill(
+    state: tauri::State<'_, State>,
+    name: String,
+    file: Option<String>,
+) -> Result<wenlan_types::held_skills::HeldSkillRead, String> {
+    let request = wenlan_types::held_skills::HeldSkillReadRequest { name, file };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/personal/skills/read", &request)
+        .await
+}
+
 #[tauri::command]
 pub async fn rules_setup_review_preview(
     state: tauri::State<'_, State>,

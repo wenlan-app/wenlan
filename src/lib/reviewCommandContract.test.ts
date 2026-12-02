@@ -69,6 +69,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_skill_review",
   "rules_setup_settings_apply",
   "rules_setup_dismiss_update",
+  "rules_setup_update_plan",
+  "rules_setup_take_update",
+  "rules_setup_read_held_skill",
   "rules_setup_review_preview",
   "rules_setup_review",
   "team_rename",
@@ -107,6 +110,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "look_in_shared_folder",
   "suggest_library_folder",
   "reveal_shared_folder",
+  // The owner's web build checks a typed folder path on the real disk; the
+  // Review fixtures never pick a folder.
+  "check_folder",
   "active_theme_image",
   "check_theme_draft",
   "get_theme",

@@ -467,3 +467,4 @@ main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::han
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
 main|post|/api/person/browser-pass|wenlan_server::person_key::handle_browser_pass
 main|get|/api/person/here|wenlan_server::person_key::handle_person_here
+main|get|/api/fs/folder-check|wenlan_server::folder_check_routes::handle_folder_check

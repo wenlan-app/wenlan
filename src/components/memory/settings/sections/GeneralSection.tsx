@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
+import { pickFolder } from "../../../../lib/pickFolder";
 import { useTranslation } from "react-i18next";
 import {
   getProfile,
@@ -529,14 +530,10 @@ function ExportSettingsBlock() {
   });
 
   const handleChooseFolder = async () => {
-    const selected = await open({
-      title: t("settings.general.exportOkfDialogTitle"),
-      directory: true,
-      multiple: false,
-    });
+    const selected = await pickFolder({ title: t("settings.general.exportOkfDialogTitle") });
     // `null` is a cancelled picker: nothing to export, and no reason to clear
     // the last result the row is showing.
-    if (typeof selected !== "string") return;
+    if (selected === null) return;
     exportMutation.mutate(selected);
   };
 
@@ -571,7 +568,7 @@ function ExportSettingsBlock() {
           title={t("settings.general.exportOkfTitle")}
           description=""
           details={t("settings.general.exportOkfDescription")}
-          control={isWebBuild() ? <AppOnlyNote /> : (
+          control={
             <Button
               variant="secondary"
               size="sm"
@@ -582,7 +579,7 @@ function ExportSettingsBlock() {
             >
               {t("settings.general.exportOkfChoose")}
             </Button>
-          )}
+          }
           statusLine={
             // Always mounted so a screen reader hears the result arrive, not
             // only the next time the row re-renders.

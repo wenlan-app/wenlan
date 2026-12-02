@@ -1663,9 +1663,10 @@ and wait for evidence that people need them.
   (`wenlan skills show`) and the skills the AI tools already have
   (`wenlan skills scan`). From every door, search never lists a skill that
   failed a safety check, and lists one with warnings only when asked.
-  In the app, the Skills page itself lists the skills Wenlan holds and the
-  skills the AI tools already have that Wenlan does not hold yet (with one
-  press to take them all in), and the sidebar count includes the held
+  In the app, the Skills page itself lists the skills Wenlan holds, and the
+  skills the AI tools already have that Wenlan does not hold yet are one row
+  of what needs the person there (UX-SKILL-42), with one press to take them
+  all in; Find skills is only the search. The sidebar count includes the held
   skills, so the page never reads 0 while the person has skills. A skill that
   cannot be taken in because a file is too large says so in a plain line.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
@@ -1916,12 +1917,15 @@ and wait for evidence that people need them.
   enrolled later gets its own delivery proposal for a previously reviewed
   shared skill. On a case-insensitive volume, a case-only rename is shown
   with both spellings. Restoring the setup brings back the original spelling.
-  On the Rules page a new skill found in a tool's folder is answered on its
-  row in one tap (UX-SKILL-25), so the row says before its buttons what Use
-  in all tools changes: one line names the tools it reaches, one line names
-  each tool's own saved version it replaces ("Replaces Cursor’s own version
-  of Ship") or copies it removes, and one line says when a file's
-  permissions change; See changes lists each file per tool. Until that is
+  On the Skills page (UX-SKILL-42) a new skill found in a tool's folder is
+  answered on its row in one tap (UX-SKILL-25), so the row says before its
+  buttons what Use in all tools changes: one line names the tools it reaches,
+  one line names each tool's own saved version it replaces ("Replaces
+  Cursor’s own version of Ship") or copies it removes, and one line says when
+  a file's permissions change; See changes shows the skill's own text,
+  readable, without diff marks or its front matter (a changed file shows its
+  lines). The answers read "Use in all tools", "Claude Code only" and "Leave
+  it out"; Leave it out says that the tool keeps its copy. Until that is
   known the answers stay off ("Checking what this changes…"); if it can't be
   read, Use in all tools stays off and the other answers still work. If a
   tool's skills folder can't be written, Use in all tools stays off and the
@@ -2162,8 +2166,15 @@ and wait for evidence that people need them.
   with their counts; only a group with no text at all (an empty General) is
   left out, so prose with no list item still shows. "Only for one Space"
   lists one line per Space with accepted rules, with a chevron like the
-  group rows, opening that Space's "How I work" page. Skills never show on the Rules page;
-  they are listed on Skills only, and skill proposals stay in the list. The
+  group rows, opening that Space's "How I work" page. Skills never show on the Rules page,
+  and neither does anything waiting on a skill (a new skill, a tool's edit of
+  a skill, command or agent, a new version): they are rows on Skills
+  (UX-SKILL-42); a tool's edit of a rules file stays on Rules. When an
+  answer waiting on Skills holds back a rules change (the plan skips a tool
+  until its new skill is answered), Rules says so in one line under the list,
+  "Waiting on 1 skill answer · Open Skills", instead of a skip line. A tool
+  mark whose only waiting items are skill items says so ("Claude Code waits
+  on a skill answer. Open Skills") and opens Skills. The
   overview has no per-rule source yet, so an open group shows its rules
   without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
   Reading the page makes no tool changes. An amber exclamation mark on a tool
@@ -2220,10 +2231,10 @@ and wait for evidence that people need them.
   `ux_skill_37_a_history_restore_leaves_a_kept_tool_and_restores_the_rest`,
   `rulesync_review_lists_only_applicable_rule_answers`, and
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
-- **UX-SKILL-21** `shipped` An available adopted skill update appears in
-  To review and adds a New version badge to the skill row. Finding a release
-  keeps the adopted version in place. Skip applies to that release, and
-  Update is UX-SKILL-41.
+- **UX-SKILL-21** `shipped` An available adopted skill update is a line of
+  the new-versions row on the Skills page (UX-SKILL-42), never a badge on the
+  skill's own line. Finding a release keeps the adopted version in place.
+  Skip applies to that release, and Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
   and settings changes. For each referenced rule file Wenlan finds, the preview
@@ -2283,22 +2294,24 @@ and wait for evidence that people need them.
   lines), and Apply
   takes the steps too, so the card of a removed file a step puts back folds
   into the plan's row and is not listed twice, while another removed file of
-  that tool keeps its own row. A rules file deleted outside Wenlan ("Muse
-  Code’s rules file was deleted outside Wenlan", "If you leave it, Muse Code
-  gets no rules.") is answered on its row: Put it back or Leave it. A new
-  skill found in a tool ("New skill: Ship") shows the first sentence of what
-  it says it does, then what Use in all tools changes (UX-SKILL-16) and a
-  See changes link, then Use in all tools, Claude Code only and No in one
-  row (a tool name too long for that row reads "This tool only"). A tool's
-  edit of a skill, command or subagent ("Claude Code changed the skill
-  Harness retro", "Share it with all tools, or undo it in Claude Code.")
-  keeps its Review, preview and confirm (UX-SKILL-20); a skill proposal an AI
-  tool made, a skill update and a settings change open with Review, and the
-  update's or settings change's answer is then the one tap. All Spaces with
+  that tool keeps its own row. A deleted rules file reads the same as the
+  plan step that would put it back ("Put back Muse Code’s deleted rules
+  file", "If you leave it, Muse Code gets no rules.") and is answered on its
+  row: Put it back or Leave it. A new skill found in a tool ("New skill:
+  Ship") shows the first sentence of what it says it does, then what Use in
+  all tools changes (UX-SKILL-16) and a See changes link, then Use in all
+  tools, Claude Code only and Leave it out in one row (a tool name too long
+  for that row reads "This tool only"). A tool's edit of a command or
+  subagent keeps its Review, preview and confirm (UX-SKILL-20), as does a tool's edit of a skill on Skills
+  ("Claude Code changed the skill Harness retro", "Use it in all tools, keep
+  it in Claude Code only, or undo it."); a settings change opens with Review,
+  and its answer is then the one tap. All Spaces with
   rules from pages are one row ("20 Spaces have rules from your pages" ·
   Review), which opens every Space ("writing · 18 rules" · Accept · No) with
   all its rules shown under it, and Accept all after them, which only runs
-  that Space's Accept for each listed Space. "Move 2 rules from pages to
+  that Space's Accept for each listed Space. A plan's parts say what each
+  part changes in counts ("Shared rules: 3 updated", "Claude Code and Codex
+  only: 2 updated", "Read when needed: 4 added"). "Move 2 rules from pages to
   every tool" names up to three rules on its row, and opens more behind
   "See the N rules" (or a line kept back for a key); "Move them" answers. Like
   a plan's Apply, Move them takes its "Also does" steps, so the row lists them
@@ -2306,18 +2319,19 @@ and wait for evidence that people need them.
   step puts back folds into it, listed once. It
   is listed unless a tool blocks it outright: a tool that needs review first
   is skipped and the others still get the rules, so the row stays and says
-  in one line per reason who is skipped, the same way the plan does: "until
-  its review is answered" only for a tool with a card waiting or a removed
-  file ("Skips Muse Code until its review is answered."), and otherwise how
-  its file is held ("Skips Cursor: its rules file links elsewhere."). Its
+  in one line per reason who is skipped, the same way the plan does. A tool
+  skipped until a row of the list is answered is said once, on that row
+  ("Rule changes skip Muse Code until you answer this."), not on each change
+  it holds back; a file held another way says how ("Skips Cursor: its rules
+  file links elsewhere."). Its
   why line says where the rules come from ("From your pages and accepted
   Space rules."), so accepting Spaces can raise its count. An answer that
   went through takes its row off the list at once (with any card it answers
   too), then the list, the status and the rules are read again; an answered
   skill proposal is not checked again. With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
-  nothing shows. The Skills page keeps one banner that says how many changes
-  wait and opens them.
+  nothing shows. The Skills page has the same status line, pill and one list
+  for its own rows (UX-SKILL-42), and no banner.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z;
   the row titles, buttons on rows and 400px fit follow the first-time-user
   review of the shots, 2026-12-02.
@@ -2952,10 +2966,67 @@ and wait for evidence that people need them.
   from a public GitHub repository or from the skill's npm package on the npm
   registry (the archive is read after its checksum matched; the package on
   the computer is not touched and nothing is installed or run). A new
-  package version whose skill files did not change is not offered. A skill
+  package version whose skill files did not change is not offered. Wenlan
+  looks for new versions about once an hour, and sooner after a look that
+  could not reach a skill's source (after five minutes, then twice as long
+  each time) or after an update was taken. Such a look keeps the offer that
+  skill already had; a source that answers "not found" does not. The To
+  review list never waits for a look when an earlier one found something,
+  and at most three seconds when none has; Update and Skip wait for it. A skill
   in the person's own Git checkout, or a package Wenlan cannot read, shows
   Skip only.
   Tests named `ux_skill_41_*`.
+- **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
+  Its header reads "Skills · 37" (the count the sidebar shows) with New and
+  "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
+  "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
+  the one list under it, with no tool rows and no banner. The list holds only
+  what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
+  edit of a skill, command or agent ("Claude Code changed the skill Harness
+  retro"; "Claude Code deleted the command Standup" only when the daemon says the
+  file is gone, never for a cut of its first lines; a deleted one reads
+  "Remove it from all tools, from Claude Code only, or put it back." and its
+  card says "Claude Code deleted this file. Your other tools still have it."
+  with Remove from all tools, Remove from Claude Code only and Put it back), "3 skills have new versions" and "2 skills on this computer
+  aren’t in Wenlan". While the page loads it says "Loading skills…"; a first
+  read of the list that runs past two minutes, or stops without an answer,
+  gives way to "Wenlan is still busy" with Try again, never an endless
+  "Loading…". The new-versions row opens one line per skill
+  ("acpx · 0.23.0") with See changes, Update and Skip, and Update all under
+  them when more than one can update. Nothing is downloaded until See
+  changes or Update is pressed: Update first asks "Update orca-cli from
+  v1.4.0 to v1.6.0 in 8 tools?" ("Update orchestration to 9c41e07 in 8
+  tools?" when the version in use is unknown; a commit shows as seven
+  characters) and which files can run, See changes shows each file with what
+  happens to it, and the next Update takes exactly that plan. A refused
+  update says Wenlan's sentence and keeps its line. A skill Wenlan can't
+  download says "Wenlan can't download this one yet. Update it where it came
+  from." and offers only Skip, which leaves that version out (略過 in
+  Traditional and 略过 in Simplified Chinese, never 忽略). "Update both" (or "Update all 3" for three or more) counts the lines it would update and leaves out a line busy with its own
+  Update. Its first press only fetches those plans and asks one question,
+  "Update 2 skills in 8 tools?", with one line per skill from → to, the
+  files that can run, See changes for each file and Cancel; a plan that
+  fails to load is left out and named. The second press takes exactly the
+  plans shown, one at a time ("Updating 1 of 2…"); if some fail it says
+  "Updated 1 of 2 skills." and keeps their lines, and the note goes once
+  those lines are answered or the list changes. An answered line goes at
+  once, and the row goes with its last line. The take-in row opens the names and takes
+  them all in with one press; the originals stay. Under the list, "Every AI
+  tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the
+  name when the row is narrow, so the name is never cut) add up to the header. A skill is
+  grouped by the tools whose folders hold it on disk, not by where it was
+  meant to go: one kept for every tool that reached two is under "In some
+  tools", and one in no tool's folder is under "Not in any AI tool’s
+  folder". An AI tool reading skills is not told where they sit on disk.
+  A skill that also has a page is listed and counted once. The
+  list is sorted by name and never reorders after it loads. Pressing a skill
+  opens it in place: what it says it does, where it came from, its text, and
+  for a skill Wenlan installed or took in, the person's additions and
+  Remove, which asks first. At 400px no line is cut or scrolls sideways, also
+  after the window narrows: a line too long for one line takes its shorter
+  wording or wraps, and is never cut mid-word without "…".
+  Qi-Xuan approved the Skills page sketch, 2026-12-02.
+  Tests named `UX-SKILL-42: …`.
 
 ## From the terminal
 

@@ -20,6 +20,8 @@ make_fixture() {
     "$root/home/Library/Application Support/wenlan" "$root/home/Library/LaunchAgents" "$st"
   echo "real db" >"$root/home/Library/Application Support/wenlan/memory.db"
   echo "real key" >"$root/home/Library/Application Support/wenlan/person.key"
+  echo '{"spaces":{"x":{"folder":"/real/Google Drive/x"}}}' >"$root/home/Library/Application Support/wenlan/shared-spaces.json"
+  echo '{"repo_root":"/real/repo"}' >"$root/home/Library/Application Support/wenlan/repo-wiki.json"
   echo "real page" >"$root/home/.wenlan/pages/one.md"
   mkdir -p "$root/vault"
   printf '{"knowledge_path": "%s", "sources": [{"path": "%s"}], "watch_paths": ["%s"]}\n' \
@@ -341,6 +343,8 @@ check "PR daemon answers on its own port" '[ "$(cat "$root/state/7942" 2>/dev/nu
 check "PR daemon runs with a sandbox HOME" 'grep -q "^$pr/home|" "$root/state/server-env"'
 check "PR copy points at copied pages" 'grep -q "$pr/home/Library/Application Support/wenlan/pages" "$copy_cfg"'
 check "PR copy reads and watches no real folder" '! grep -q "$root/vault" "$copy_cfg"'
+check "PR copy does not get the real shared folders" '[ ! -e "$pr/home/Library/Application Support/wenlan/shared-spaces.json" ] && grep -q "Google Drive" "$root/home/Library/Application Support/wenlan/shared-spaces.json"'
+check "PR copy does not get the real repo wiki" '[ ! -e "$pr/home/Library/Application Support/wenlan/repo-wiki.json" ] && grep -q "/real/repo" "$root/home/Library/Application Support/wenlan/repo-wiki.json"'
 check "PR copy does not get the real person key" '[ ! -e "$pr/home/Library/Application Support/wenlan/person.key" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
 check "real config still points at real pages" \
   'grep -q "\"$root/home/.wenlan/pages\"" "$root/home/Library/Application Support/wenlan/config.json"'
