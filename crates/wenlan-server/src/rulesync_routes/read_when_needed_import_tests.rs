@@ -421,6 +421,13 @@ fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason()
         // Linux homes tell case apart: `SKILLS` is no skill folder.
         Code::PointedFileMissing
     };
+    // macOS and Windows homes fold case: `.Hidden` and `.hidden` are one
+    // folder, so both lines share the one row, under the spelling seen first.
+    let dot_folder = if cfg!(any(target_os = "macos", windows)) {
+        ".agents/.hidden/notes.md"
+    } else {
+        ".agents/.Hidden/notes.md"
+    };
     let mut cases = vec![
         (
             "Before a large change: read `rules/big.md`",
@@ -439,7 +446,7 @@ fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason()
         ),
         (
             "Before a dot folder: read `.Hidden/notes.md`",
-            ".agents/.Hidden/notes.md",
+            dot_folder,
             Code::PointedFileHidden,
         ),
         (
