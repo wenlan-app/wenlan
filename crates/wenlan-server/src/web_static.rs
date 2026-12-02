@@ -464,6 +464,46 @@ mod tests {
         assert!(!plain.contains("wenlan-person-session"));
     }
 
+    /// `wenlan open` reaches the page from a launcher file, which Chrome
+    /// marks `cross-site`: opening `/` in a tab is let through, while the
+    /// same mark on any fetch, frame, other path or Origin stays refused.
+    #[tokio::test]
+    async fn opening_the_page_from_a_launcher_file_is_let_through() {
+        let app = Router::new()
+            .route("/api/probe", get(|| async { "secret" }))
+            .fallback(handle)
+            .layer(middleware::from_fn(crate::security::guard_local_only));
+        let send = |path: &str, mode: &str, dest: &str, origin: Option<&str>| {
+            let mut request = Request::builder()
+                .uri(path)
+                .header(header::ACCEPT, "text/html")
+                .header("sec-fetch-site", "cross-site")
+                .header("sec-fetch-mode", mode)
+                .header("sec-fetch-dest", dest);
+            if let Some(origin) = origin {
+                request = request.header(header::ORIGIN, origin);
+            }
+            app.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        let opened = send("/?pass=ab", "navigate", "document", None).await.unwrap();
+        assert_ne!(opened.status(), StatusCode::FORBIDDEN);
+        for (path, mode, dest, origin) in [
+            ("/api/probe", "navigate", "document", None),
+            ("/somewhere", "navigate", "document", None),
+            ("/", "cors", "empty", None),
+            ("/", "no-cors", "script", None),
+            ("/", "navigate", "iframe", None),
+            ("/", "navigate", "document", Some("null")),
+            ("/", "navigate", "document", Some("https://evil.example")),
+        ] {
+            assert_eq!(
+                send(path, mode, dest, origin).await.unwrap().status(),
+                StatusCode::FORBIDDEN,
+                "{path} {mode} {dest} {origin:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn cross_origin_guard_refuses_web_and_api() {
         let app = Router::new()
