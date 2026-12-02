@@ -4449,6 +4449,8 @@ pub async fn rules_setup_apply_personal_plan(
 ) -> Result<(), String> {
     let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id,
+        // The app does not show "Also does" yet, so it applies without the steps.
+        with_also: false,
         expected_plan,
     };
     let _: wenlan_types::personal_rules::PersonalRuleVersion = daemon_client(&state)
@@ -4465,6 +4467,7 @@ pub async fn rules_setup_decline_page_merge(
 ) -> Result<(), String> {
     let request = wenlan_types::personal_rules::PersonalRuleApplyRequest {
         plan_id,
+        with_also: false,
         expected_plan: None,
     };
     daemon_client(&state)

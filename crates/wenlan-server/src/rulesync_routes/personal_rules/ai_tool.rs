@@ -90,12 +90,18 @@ pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 /// `?with_changes=true` is sent by a `wenlan-mcp` that can ask about a change
 /// an AI tool proposed. An older one would take any listed plan for the sync
 /// offer, so changes are listed only to a caller that asks for them.
+///
+/// `?with_also=true` is sent by a `wenlan-mcp` that shows a plan's "Also
+/// does" lines. An older one would ask without them, so a plan with steps
+/// is not listed to it.
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct WaitingQuery {
     #[serde(default)]
-    with_skipped: bool,
+    pub(super) with_skipped: bool,
     #[serde(default)]
-    with_changes: bool,
+    pub(super) with_changes: bool,
+    #[serde(default)]
+    pub(super) with_also: bool,
 }
 
 pub(crate) async fn waiting(
@@ -117,7 +123,7 @@ pub(crate) async fn waiting(
     tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, query.with_skipped, query.with_changes)))
+        .map(|plans| Json(for_caller(plans, &query)))
         .map_err(server_error)
 }
 
@@ -139,7 +145,12 @@ pub(crate) async fn answer(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))??;
     let id = shown.id.clone();
-    apply_waiting(&state, id, Some(shown), Some(AnsweredVia::AiTool))
+    // The person's yes in their AI tool is Apply, with the steps it showed.
+    let answer = Answer {
+        skip_also: false,
+        via: Some(AnsweredVia::AiTool),
+    };
+    apply_waiting(&state, id, Some(shown), answer)
         .await
         .map(|version| Json(version.summary))
 }
@@ -249,15 +260,15 @@ fn tool_names(plan: &PersonalRulePlan) -> Vec<String> {
 /// only to a caller that asked for them.
 pub(super) fn for_caller(
     plans: Vec<AiToolWaitingPlan>,
-    with_skipped: bool,
-    with_changes: bool,
+    query: &WaitingQuery,
 ) -> Vec<AiToolWaitingPlan> {
     plans
         .into_iter()
         .filter(|plan| !plan.tools.is_empty() || plan.skipped_tools.is_empty())
-        .filter(|plan| with_changes || plan.kind == AiToolPlanKind::SyncOffer)
+        .filter(|plan| query.with_changes || plan.kind == AiToolPlanKind::SyncOffer)
+        .filter(|plan| query.with_also || plan.also_does.is_empty())
         .map(|mut plan| {
-            if !with_skipped {
+            if !query.with_skipped {
                 plan.skipped_tools.clear();
             }
             plan
@@ -293,6 +304,12 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                             |target| target.tool.display_name().to_owned(),
                         )
                     })
+                    .collect(),
+                also_does: held
+                    .response
+                    .also_does
+                    .iter()
+                    .map(|step| step.line.clone())
                     .collect(),
             })
         })

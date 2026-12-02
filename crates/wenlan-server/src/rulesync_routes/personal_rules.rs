@@ -23,7 +23,7 @@ use wenlan_core::rulesync_rule_plan::{
 };
 use wenlan_types::personal_rules::refusal;
 use wenlan_types::personal_rules::{
-    AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, AnsweredVia,
+    AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, AlsoStep, AlsoStepKind, AnsweredVia,
 };
 use wenlan_types::personal_rules::{
     PersonalRuleApplyRequest, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins,
@@ -71,6 +71,18 @@ struct PlanEdits<'a> {
     edits: &'a [PersonalRuleEdit],
     pages: Option<&'a PagePlan>,
     restore: Option<&'a PersonalRuleVersion>,
+    /// "Apply without these": a tool an "Also does" step would reach is
+    /// skipped instead, as before the step existed.
+    skip_also: bool,
+}
+
+/// How the person answered a waiting plan.
+#[derive(Clone, Copy, Default)]
+struct Answer {
+    /// "Apply without these": the plan's "Also does" steps are left out.
+    skip_also: bool,
+    /// Where the person answered, when not in Wenlan itself.
+    via: Option<AnsweredVia>,
 }
 
 /// The data-root files are private, and AI callers may only read or propose
@@ -409,6 +421,7 @@ impl Setup {
                 edits,
                 pages: None,
                 restore: None,
+                skip_also: false,
             },
             generated,
             proposer,
@@ -535,6 +548,7 @@ impl Setup {
         let mut operations = Vec::new();
         let mut blocked = Vec::new();
         let mut skipped = Vec::new();
+        let mut also_does = Vec::new();
         let mut stuck: Option<BTreeMap<PathBuf, (Option<RulesSetupCode>, String)>> = None;
         // The reason and step its Rules page row or card shows. A file the
         // inspection can't explain (or an inspection that fails) gets the
@@ -646,10 +660,40 @@ impl Setup {
             let target_name =
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
             let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
+            let mut seen = expected.clone();
+            // A rule file removed outside Wenlan loses nothing by being put
+            // back, so Apply writes it with the change, over its absence, as
+            // the card's "put it back" answer does (UX-SKILL-40). "Apply
+            // without these" skips it like any other tool that needs review.
+            // Only the file is gone: its folder is still there and no edit
+            // card waits on it (a removed folder means the tool was removed).
+            let put_back = !request.skip_also
+                && is_stuck(path, receipt, target)
+                && !waiting_cards.contains(target.as_str())
+                && stuck_reason(&mut stuck, path).0 == Some(RulesSetupCode::RuleFileRemoved)
+                && self.home.join(path).parent().is_some_and(Path::is_dir)
+                && root
+                    .read(path, false)
+                    .is_ok_and(|snapshot| snapshot == Snapshot::Absent);
+            if put_back {
+                let (reason_code, reason) = stuck_reason(&mut stuck, path);
+                also_does.push(AlsoStep {
+                    tool: target.clone(),
+                    kind: AlsoStepKind::PutBackRemovedFile,
+                    line: format!(
+                        "{target_name}: puts back {} (it was removed outside Wenlan)",
+                        path.strip_prefix(&self.home).unwrap_or(path).display()
+                    ),
+                    reason,
+                    reason_code,
+                    skipped_before: skipped.len(),
+                });
+                seen = Snapshot::Absent;
+            }
             // A tool that needs review is left as it is and listed with the
             // reason and step its Rules page row shows; the others still
             // get the change (skip and list).
-            if is_stuck(path, receipt, target) {
+            if is_stuck(path, receipt, target) && !put_back {
                 let (reason_code, reason) = stuck_reason(&mut stuck, path);
                 // Its file stays as it is, but its record still follows the
                 // shared rules, so a shared line it once added and the plan
@@ -715,7 +759,7 @@ impl Setup {
             }
             operations.push(Pending {
                 path: path.clone(),
-                seen: expected.clone(),
+                seen,
                 desired,
                 kind: Some(Kind::rule(
                     &pointing_master,
@@ -793,7 +837,11 @@ impl Setup {
             }
             let reason = match skipped.iter().find(|skipped| skipped.tool == *target) {
                 Some(skipped) => skipped.reason.clone(),
-                None if is_stuck(path, receipt, target) => stuck_reason(&mut stuck, path).1,
+                None if is_stuck(path, receipt, target)
+                    && !also_does.iter().any(|step: &AlsoStep| step.tool == *target) =>
+                {
+                    stuck_reason(&mut stuck, path).1
+                }
                 None => continue,
             };
             let name =
@@ -917,6 +965,7 @@ impl Setup {
                 changes,
                 blocked_tools: blocked,
                 skipped_tools: skipped,
+                also_does,
                 unmanaged_tools: unmanaged,
                 kept_tools,
                 page_merge: request.pages.and_then(PagePlan::preview),
@@ -1118,6 +1167,7 @@ pub(super) fn web_rule_plan(
             edits: &edits,
             pages: None,
             restore: None,
+            skip_also: false,
         },
         generated,
         Some(proposer),
@@ -1321,7 +1371,11 @@ pub(super) async fn apply(
     Json(request): Json<PersonalRuleApplyRequest>,
 ) -> Result<Json<PersonalRuleVersion>, ServerError> {
     require_local_person(&headers)?;
-    apply_waiting(&state, request.plan_id, request.expected_plan, None)
+    let answer = Answer {
+        skip_also: !request.with_also,
+        via: None,
+    };
+    apply_waiting(&state, request.plan_id, request.expected_plan, answer)
         .await
         .map(Json)
 }
@@ -1333,7 +1387,7 @@ async fn apply_waiting(
     state: &SharedState,
     plan_id: String,
     expected: Option<PersonalRulePlan>,
-    answered_via: Option<AnsweredVia>,
+    answer: Answer,
 ) -> Result<PersonalRuleVersion, ServerError> {
     let setup = pages_setup().map_err(server_error)?;
     let held = find_plan(&setup, &plan_id, false).map_err(server_error)?;
@@ -1370,7 +1424,7 @@ async fn apply_waiting(
             expected.as_ref(),
             &generated,
             merge,
-            answered_via,
+            answer,
             &|tool, text| setup.render_member_rule(&session, tool, text),
         )
     })
@@ -1391,7 +1445,8 @@ pub(super) fn apply_and_settle(
     merge: Option<PageRuleSnapshot>,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRuleVersion> {
-    apply_and_settle_answered(setup, plan_id, expected, generated, merge, None, render)
+    let answer = Answer::default();
+    apply_and_settle_answered(setup, plan_id, expected, generated, merge, answer, render)
 }
 
 /// [`apply_and_settle`], recording where the person answered.
@@ -1401,11 +1456,10 @@ fn apply_and_settle_answered(
     expected: Option<&PersonalRulePlan>,
     generated: &crate::skill_grow::ToolFileLines,
     merge: Option<PageRuleSnapshot>,
-    answered_via: Option<AnsweredVia>,
+    answer: Answer,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRuleVersion> {
-    let version =
-        setup.apply_plan_answered(plan_id, expected, generated, merge, answered_via, render)?;
+    let version = setup.apply_plan_answered(plan_id, expected, generated, merge, answer, render)?;
     super::web_suggestions::settle(setup, plan_id, WebSuggestionStatus::Accepted);
     Ok(version)
 }
@@ -1564,6 +1618,7 @@ impl Setup {
                 edits: &[],
                 pages: Some(pages),
                 restore: None,
+                skip_also: false,
             },
             generated,
             proposer,
@@ -1841,12 +1896,17 @@ impl Setup {
         let plan = remember_plan(self, prepared, Vec::new(), None, Some(pages), confirmed)?;
         if confirmed {
             let held = find_plan(self, &plan.id, false)?;
-            let result = self.commit_rule_plan(&held, generated, None, render);
+            // Applied at once, so nobody saw "Also does": its steps are left out.
+            let answer = Answer {
+                skip_also: true,
+                via: None,
+            };
+            let result = self.commit_rule_plan(&held, generated, answer, render);
             self.settle_plan(&plan.id, false, result)?;
             // Applied at once: the tools it left as they are still need saying.
             Ok(PageRuleOutcome {
                 plan_id: None,
-                skipped_tools: held.response.skipped_tools,
+                skipped_tools: held.response.skipped_after(true),
             })
         } else {
             Ok(PageRuleOutcome {
@@ -2099,6 +2159,7 @@ fn build_plan(
             edits: &edits,
             pages: None,
             restore: restore.as_ref(),
+            skip_also: false,
         },
         generated,
         proposer,
@@ -2922,7 +2983,8 @@ impl Setup {
         current_merge: Option<PageRuleSnapshot>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
-        self.apply_plan_answered(id, expected, generated, current_merge, None, render)
+        let answer = Answer::default();
+        self.apply_plan_answered(id, expected, generated, current_merge, answer, render)
     }
 
     /// Apply a waiting plan, recording where the person answered.
@@ -2932,7 +2994,7 @@ impl Setup {
         expected: Option<&PersonalRulePlan>,
         generated: &crate::skill_grow::ToolFileLines,
         current_merge: Option<PageRuleSnapshot>,
-        answered_via: Option<AnsweredVia>,
+        answer: Answer,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
         let _lock = self.lock()?;
@@ -2941,7 +3003,8 @@ impl Setup {
         // Bind the yes to the plan the person was shown, not to whatever the
         // plan file holds under that id now.
         ensure!(
-            expected.is_none_or(|expected| *expected == held.response),
+            expected.is_none_or(|expected| *expected == held.response
+                || answer.skip_also && *expected == held.response.without_steps()),
             "The change waiting is not the one you reviewed. Review it again."
         );
         if held.pages.as_ref().is_some_and(PagePlan::is_merge) {
@@ -2949,7 +3012,7 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
-        let result = self.commit_rule_plan(&held, generated, answered_via, render);
+        let result = self.commit_rule_plan(&held, generated, answer, render);
         self.settle_plan(id, true, result)
     }
 
@@ -2977,9 +3040,10 @@ impl Setup {
         &self,
         held: &HeldPlan,
         generated: &crate::skill_grow::ToolFileLines,
-        answered_via: Option<AnsweredVia>,
+        answer: Answer,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
+        let answered_via = answer.via;
         let root = self.home_files()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         settled(&manifest)?;
@@ -2990,29 +3054,31 @@ impl Setup {
                 "The history version changed after the preview. Propose the restore again."
             );
         }
-        let prepared = self
-            .prepare_plan(
+        let prepare = |skip_also| {
+            self.prepare_plan(
                 &manifest,
                 PlanEdits {
                     edits: &held.edits,
                     pages: held.pages.as_ref(),
                     restore: held.restore.as_ref(),
+                    skip_also,
                 },
                 generated,
                 held.response.proposer.clone(),
                 render,
             )
-            .map_err(|error| {
-                // A tool this plan reaches started needing review since it was shown.
-                if error.is::<NeedsReviewFirst>() {
-                    PlanOutOfDate(
+        };
+        let prepared = prepare(false).map_err(|error| {
+            // A tool this plan reaches started needing review since it was shown.
+            if error.is::<NeedsReviewFirst>() {
+                PlanOutOfDate(
                     "The rules or tool files changed after the preview. Propose the change again.",
                 )
                 .into()
-                } else {
-                    error
-                }
-            })?;
+            } else {
+                error
+            }
+        })?;
         // Checked first: answering a tool's card also changes the rules. A
         // tool that left the skipped set was reviewed; one that joined it
         // had its file changed, which the generic refusal covers.
@@ -3044,12 +3110,21 @@ impl Setup {
             || prepared.plan.blocked_tools != held.response.blocked_tools
             || prepared.plan.unmanaged_tools != held.response.unmanaged_tools
             || prepared.plan.page_merge != held.response.page_merge
+            || prepared.plan.also_does != held.response.also_does
         {
             return Err(PlanOutOfDate(
                 "The plan changed after it was shown. Propose the change again.",
             )
             .into());
         }
+        // "Apply without these" is the plan as it was before its steps
+        // existed, checked against the plan the person saw first. A change
+        // only those tools would get is refused as it was then.
+        let prepared = if answer.skip_also && !prepared.plan.also_does.is_empty() {
+            prepare(true)?
+        } else {
+            prepared
+        };
         ensure!(
             prepared.plan.blocked_tools.is_empty(),
             "A tool needs review before these rules can be changed. {} Propose the change again after resolving it.",

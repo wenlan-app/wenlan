@@ -6,14 +6,52 @@
 //! names the same reason. The CLI and MCP print the plan itself, so the plan
 //! entry is what they say.
 
-use super::super::super::tests::{pullback_file, review_file, Fixture, CLAUDE, CODEX};
-use super::{add_shared_line, adopted_fixture, apply, open_codex_scope_card};
+use super::super::super::tests::{
+    pullback_file, review_file, Fixture, CLAUDE, CODEX, SHARED_RULES as SHARED,
+};
+use super::{add_shared_line, adopted_fixture, apply, apply_without, open_codex_scope_card};
 use std::fs;
 use std::path::Path;
 use wenlan_types::rulesync::{PullbackAction, RulesSetupCode as Code, RulesToolState};
 
 const LINE: &str = "Shared for every tool.";
 const REVIEW_STEP: &str = "Answer it with `wenlan rules review`.";
+
+#[test]
+fn ux_skill_40_removed_file_returned_after_preview_refuses_apply() {
+    let f = adopted_fixture();
+    let original = f.text(CODEX);
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    assert_eq!(
+        serde_json::to_value(&plan).unwrap()["also_does"][0]["tool"],
+        "codexcli"
+    );
+    let claude = f.text(CLAUDE);
+    f.write(CODEX, &original);
+    assert!(apply(&f, &plan).is_err());
+    assert_eq!(f.text(CLAUDE), claude);
+    assert_eq!(f.text(CODEX), original);
+}
+
+#[test]
+fn ux_skill_40_removed_card_answered_after_preview_refuses_apply() {
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    let card = pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    assert_eq!(
+        serde_json::to_value(&plan).unwrap()["also_does"][0]["tool"],
+        "codexcli"
+    );
+    review_file(&f, &card, PullbackAction::Revert, None).unwrap();
+    let claude = f.text(CLAUDE);
+    let codex = f.text(CODEX);
+    assert!(apply(&f, &plan).is_err());
+    assert_eq!(f.text(CLAUDE), claude);
+    assert_eq!(f.text(CODEX), codex);
+}
 
 /// What Codex's rule file is on disk, read without following a link.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,6 +90,9 @@ enum Codex {
     SkippedWithNote(Code),
     /// It keeps its own version: not part of the change at all.
     Kept,
+    /// Listed under "Also does"; "Apply without these" skips it exactly as
+    /// `SkippedWithCard` (UX-SKILL-40).
+    ListedWithCard,
 }
 
 /// The shared change goes through for Claude Code; Codex stays as it is.
@@ -68,8 +109,11 @@ fn assert_skipped_and_listed(f: &Fixture, expect: Codex) {
         !plan.unmanaged_tools.iter().any(|tool| tool == "codexcli"),
         "a skipped tool is never listed as unmanaged: {plan:?}"
     );
-    let named: Vec<&str> = plan
-        .skipped_tools
+    let without = matches!(expect, Codex::ListedWithCard);
+    // "Apply without these" lists each step's tool as skipped, as the CLI does.
+    assert_eq!(plan.also_does.is_empty(), !without, "{plan:?}");
+    let skipped = plan.skipped_after(without);
+    let named: Vec<&str> = skipped
         .iter()
         .filter(|skipped| skipped.tool == "codexcli")
         .map(|skipped| skipped.reason.as_str())
@@ -78,7 +122,7 @@ fn assert_skipped_and_listed(f: &Fixture, expect: Codex) {
     match expect {
         Codex::Kept => assert!(kept && named.is_empty(), "Codex is kept: {plan:?}"),
         _ => assert!(
-            !kept && named.len() == 1 && plan.skipped_tools.len() == 1,
+            !kept && named.len() == 1 && skipped.len() == 1,
             "only Codex is skipped, once: {plan:?}"
         ),
     }
@@ -87,9 +131,17 @@ fn assert_skipped_and_listed(f: &Fixture, expect: Codex) {
         .iter()
         .flat_map(|change| &change.affected_tools);
     assert!(changes.clone().any(|tool| tool == "claudecode"), "{plan:?}");
-    assert!(!changes.clone().any(|tool| tool == "codexcli"), "{plan:?}");
+    assert_eq!(
+        changes.clone().any(|tool| tool == "codexcli"),
+        without,
+        "{plan:?}"
+    );
 
-    let applied = apply(f, &plan);
+    let applied = if without {
+        apply_without(f, &plan)
+    } else {
+        apply(f, &plan)
+    };
     assert!(applied.is_ok(), "the others still get it: {applied:?}");
     let claude = f.text(CLAUDE);
     assert_eq!(claude.matches(LINE).count(), 1, "{claude}");
@@ -124,7 +176,7 @@ fn assert_skipped_and_listed(f: &Fixture, expect: Codex) {
                 "{status:?}"
             );
         }
-        Codex::SkippedWithCard => {
+        Codex::SkippedWithCard | Codex::ListedWithCard => {
             assert_eq!(
                 row("codex").state,
                 RulesToolState::NeedsReview,
@@ -248,7 +300,7 @@ fn ux_skill_39_stuck_tool_a_rule_file_removed_outside_wenlan() {
         card.reason.contains("was removed outside Wenlan"),
         "{card:?}"
     );
-    assert_skipped_and_listed(&f, Codex::SkippedWithCard);
+    assert_skipped_and_listed(&f, Codex::ListedWithCard);
 }
 
 /// A scope card saved by 0.22.10, before cards asked to keep: that build had
@@ -534,14 +586,17 @@ fn ux_skill_39_stuck_tool_a_page_move_with_one_kept_and_two_removed_files() {
         plan.kept_tools.iter().any(|tool| tool == "claudecode"),
         "{plan:?}"
     );
+    // Both are listed under "Also does"; "Apply without these" skips them
+    // with the reason and step each step carries (UX-SKILL-40).
+    assert!(plan.skipped_tools.is_empty(), "{plan:?}");
     let mut skipped: Vec<&str> = plan
-        .skipped_tools
+        .also_does
         .iter()
-        .map(|skipped| skipped.tool.as_str())
+        .map(|step| step.tool.as_str())
         .collect();
     skipped.sort_unstable();
     assert_eq!(skipped, ["codexcli", "musecode"], "{plan:?}");
-    for skipped in &plan.skipped_tools {
+    for skipped in &plan.also_does {
         assert!(
             skipped.reason.contains("was removed outside Wenlan")
                 && skipped.reason.ends_with(REVIEW_STEP),
@@ -555,15 +610,17 @@ fn ux_skill_39_stuck_tool_a_page_move_with_one_kept_and_two_removed_files() {
         .flat_map(|change| &change.affected_tools)
         .collect();
     assert!(reached.iter().any(|tool| *tool == "geminicli"), "{plan:?}");
-    for tool in ["claudecode", "codexcli", "musecode"] {
-        assert!(!reached.iter().any(|t| *t == tool), "{tool}: {plan:?}");
-    }
+    assert!(!reached.iter().any(|t| *t == "claudecode"), "{plan:?}");
 
-    let applied = f.setup.apply_plan(
+    let applied = f.setup.apply_plan_answered(
         &plan.id,
         None,
         &crate::skill_grow::tfl(&generated),
         Some(snapshot),
+        super::super::Answer {
+            skip_also: true,
+            via: None,
+        },
         &super::fixture_rule_renderer,
     );
     assert!(applied.is_ok(), "never refused: {applied:?}");
@@ -576,4 +633,182 @@ fn ux_skill_39_stuck_tool_a_page_move_with_one_kept_and_two_removed_files() {
     for path in [CODEX, MUSE] {
         assert!(!f.setup.home.join(path).exists(), "{path}");
     }
+}
+
+/// The real shape the card was approved on: Codex's and Muse's rule files
+/// were removed outside Wenlan, the other tools are healthy. One Apply makes
+/// the change and puts both files back.
+#[test]
+fn ux_skill_40_real_shape_codex_and_muse_removed() {
+    const MUSE: &str = ".config/muse/AGENTS.md";
+    const GEMINI: &str = ".gemini/GEMINI.md";
+    let f = Fixture::new();
+    let shared = f.text(SHARED);
+    for path in [MUSE, GEMINI] {
+        fs::create_dir_all(f.setup.home.join(path).parent().unwrap()).unwrap();
+        f.write(path, &shared);
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    for path in [CODEX, MUSE] {
+        fs::remove_file(f.setup.home.join(path)).unwrap();
+    }
+    let report = f.sync_with("");
+    for path in [CODEX, MUSE] {
+        pullback_file(&report, path);
+    }
+    let plan = add_shared_line(&f, "Always run tests before a PR.");
+    let lines: Vec<&str> = plan
+        .also_does
+        .iter()
+        .map(|step| step.line.as_str())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)",
+            "Muse Code: puts back .config/muse/AGENTS.md (it was removed outside Wenlan)",
+        ],
+        "{plan:?}"
+    );
+    assert!(plan.skipped_tools.is_empty(), "{plan:?}");
+    let affected = &plan.changes[0].affected_tools;
+    assert!(["codexcli", "musecode"]
+        .iter()
+        .all(|tool| affected.contains(&tool.to_string())));
+    apply(&f, &plan).unwrap();
+    for path in [CLAUDE, CODEX, MUSE, GEMINI] {
+        assert!(
+            f.text(path).contains("Always run tests before a PR."),
+            "{path}"
+        );
+    }
+    let status = f.setup.status().unwrap();
+    assert!(status.proposals.is_empty() && status.in_sync, "{status:?}");
+}
+
+/// A removed tool listed under "Also does" next to a linked one, which is
+/// still skipped with its reason.
+#[cfg(unix)]
+#[test]
+fn ux_skill_40_removed_and_linked_in_one_plan() {
+    const MUSE: &str = ".config/muse/AGENTS.md";
+    let f = Fixture::new();
+    let muse = f.setup.home.join(MUSE);
+    fs::create_dir_all(muse.parent().unwrap()).unwrap();
+    f.write(MUSE, &f.text(SHARED));
+    f.adopt_from_plan();
+    f.sync_with("");
+    let elsewhere = f.setup.home.join("elsewhere.md");
+    fs::write(&elsewhere, f.text(MUSE)).unwrap();
+    fs::remove_file(&muse).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &muse).unwrap();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    f.sync_with("");
+    let plan = add_shared_line(&f, LINE);
+    let listed: Vec<&str> = plan
+        .also_does
+        .iter()
+        .map(|step| step.tool.as_str())
+        .collect();
+    assert_eq!(listed, ["codexcli"], "{plan:?}");
+    let skipped: Vec<&str> = plan
+        .skipped_tools
+        .iter()
+        .map(|tool| tool.tool.as_str())
+        .collect();
+    assert_eq!(skipped, ["musecode"], "{plan:?}");
+    assert_eq!(
+        plan.skipped_tools[0].reason_code,
+        Some(Code::RuleFileLinked)
+    );
+    // "Apply without these" lists them in today's order.
+    let without: Vec<String> = plan
+        .skipped_after(true)
+        .into_iter()
+        .map(|t| t.tool)
+        .collect();
+    assert_eq!(without, ["codexcli", "musecode"]);
+    apply(&f, &plan).unwrap();
+    assert!(f.text(CODEX).contains(LINE));
+    assert!(!fs::read_to_string(elsewhere).unwrap().contains(LINE));
+}
+
+/// Only a lone removed file is put back: not when the tool's folder is gone
+/// too, nor while an edit card on it waits.
+#[test]
+fn ux_skill_40_not_listed_without_its_folder_or_with_an_edit_card() {
+    let folder_gone = adopted_fixture();
+    fs::remove_dir_all(folder_gone.setup.home.join(CODEX).parent().unwrap()).unwrap();
+    let edit_card = adopted_fixture();
+    open_codex_scope_card(&edit_card);
+    fs::remove_file(edit_card.setup.home.join(CODEX)).unwrap();
+    for f in [folder_gone, edit_card] {
+        f.sync_with("");
+        let plan = add_shared_line(&f, LINE);
+        assert!(plan.also_does.is_empty(), "{plan:?}");
+        assert!(
+            plan.skipped_tools.iter().any(|t| t.tool == "codexcli"),
+            "{plan:?}"
+        );
+    }
+}
+
+/// A write that fails mid-apply changes nothing anywhere, and says which tool.
+#[cfg(unix)]
+#[test]
+fn ux_skill_40_failed_put_back_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    struct ReadOnly(std::path::PathBuf);
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    assert_eq!(plan.also_does.len(), 1, "{plan:?}");
+    let folder = f.setup.home.join(CODEX).parent().unwrap().to_path_buf();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let _guard = ReadOnly(folder.clone());
+    let probe = folder.join("probe");
+    if fs::write(&probe, "").is_ok() {
+        let _ = fs::remove_file(probe);
+        eprintln!("SKIPPED ux_skill_40_failed_put_back_changes_nothing: running as root, so no folder is read-only");
+        return;
+    }
+    let claude = f.text(CLAUDE);
+    let shared = f.text(SHARED);
+    let error = format!("{:#}", apply(&f, &plan).unwrap_err());
+    assert!(error.contains("AGENTS.md"), "{error}");
+    assert_eq!(f.text(CLAUDE), claude);
+    assert_eq!(f.text(SHARED), shared);
+    assert!(!f.setup.home.join(CODEX).exists());
+}
+
+/// A change only the removed tool would get: "Apply without these" reaches
+/// no tool and is refused with today's words, while Apply puts it back.
+#[test]
+fn ux_skill_40_without_these_a_change_only_for_it_is_refused() {
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let plan = super::propose(
+        &f,
+        vec![super::PersonalRuleEdit {
+            layer: super::PersonalRuleLayer::Tool {
+                tool: "codexcli".into(),
+            },
+            text: "Only for Codex.\n".into(),
+            remove: false,
+        }],
+    );
+    assert_eq!(plan.also_does.len(), 1, "{plan:?}");
+    let error = super::apply_without(&f, &plan).unwrap_err().to_string();
+    assert!(error.contains("was removed outside Wenlan"), "{error}");
+    assert!(!f.setup.home.join(CODEX).exists());
+    apply(&f, &plan).unwrap();
+    assert!(f.text(CODEX).contains("Only for Codex."));
 }

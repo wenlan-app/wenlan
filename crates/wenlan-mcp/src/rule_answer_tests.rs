@@ -44,6 +44,7 @@ async fn daemon_with_waiting_plan() -> MockServer {
         // It asks for the skipped tools; an older daemon ignores the query.
         .and(query_param("with_skipped", "true"))
         .and(query_param("with_changes", "true"))
+        .and(query_param("with_also", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting_body()))
         .mount(&daemon)
@@ -365,6 +366,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         kind: Default::default(),
         changes: Vec::new(),
         skipped_tools: Vec::new(),
+        also_does: Vec::new(),
     };
     let question = copy::question(&plan, "Claude Code");
     assert_eq!(
@@ -631,6 +633,7 @@ fn ux_skill_39_question_names_a_skipped_tool_as_not_changed() {
         skipped_tools: vec!["Codex".into()],
         kind: Default::default(),
         changes: Vec::new(),
+        also_does: Vec::new(),
     };
     assert_eq!(
         copy::question(&plan, "Codex"),
@@ -697,11 +700,50 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
             diff: String::new(),
             affected_tools: vec!["claude-code".into()],
         }],
+        also_does: Vec::new(),
     };
     assert_eq!(
         copy::change_question(&plan),
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
          Codex is not changed by this: it has something to review. Your other tools get the change."
+    );
+}
+
+/// UX-SKILL-40: the question box lists what Apply also does, and a tool
+/// listed there is not named as not changed.
+#[test]
+fn ux_skill_40_question_lists_also_does() {
+    use crate::tools::rule_answer_tool as copy;
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let also = "Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)";
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+        id: CHANGE_ID.into(),
+        expires_at: 0,
+        rule_count: 1,
+        tools: vec!["Claude Code".into(), "Codex".into()],
+        fingerprint: FINGERPRINT.into(),
+        skipped_tools: Vec::new(),
+        kind: AiToolPlanKind::Change,
+        changes: vec![PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: String::new(),
+            after: "Cite sources.\n".into(),
+            diff: String::new(),
+            affected_tools: vec!["claude-code".into(), "codexcli".into()],
+        }],
+        also_does: vec![also.into()],
+    };
+    let asked = copy::change_question(&plan);
+    assert!(
+        asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
+        "{asked}"
+    );
+    assert!(!asked.contains("not changed"), "{asked}");
+    plan.kind = Default::default();
+    let asked = copy::question(&plan, "Codex");
+    assert_eq!(
+        asked,
+        format!("Send your 1 rule to Claude Code and Codex and keep it in sync?\n\nAlso does:\n  {also}")
     );
 }
 

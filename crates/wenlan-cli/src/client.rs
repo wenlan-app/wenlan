@@ -1037,7 +1037,9 @@ impl WenlanClient {
     pub(crate) async fn rules_setup_review(
         &self,
     ) -> Result<wenlan_types::rulesync::RulesReviewList> {
-        self.rules_request("/api/rules/setup/review", false).await
+        // The terminal card lists a plan's "Also does" steps.
+        self.rules_request("/api/rules/setup/review?with_also=true", false)
+            .await
     }
 
     /// Which AI tools get the rules and how (`GET /api/skills/delivery`).
