@@ -103,6 +103,11 @@ jobs:
       mcp-platform-os: ${{ steps.native-os.outputs.mcp-platform-os }}
       native-contracts-os: ${{ steps.native-os.outputs.native-contracts-os }}
       test-matrix-has-legs: ${{ steps.matrix.outputs.has-legs }}
+      # Main push only: the Linux lanes the merge queue already passed on this
+      # exact commit (scripts/ci_queue_tested.py). Each listed lane is skipped
+      # here; macOS and Windows lanes never read it. Empty on every other event.
+      queue-tested: ${{ steps.queue-tested.outputs.queue-tested }}
+      queue-passed-jobs: ${{ steps.queue-tested.outputs.queue-passed-jobs }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # This is a semantic proof, not a branch-name shortcut. The shared
@@ -1066,6 +1071,22 @@ jobs:
         run: |
           python3 scripts/ci_native_lane.test.py
           python3 scripts/ci_runner_retry.test.py
+          python3 scripts/ci_queue_tested.test.py
+      # Main is fast-forwarded to the commit the merge queue just tested. Fail
+      # closed: no passing queue run built on the previous main, or any API
+      # error, lists no lane and the push runs every lane.
+      - name: Find Linux lanes the merge queue already passed
+        id: queue-tested
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 scripts/ci_queue_tested.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" \
+            --before "$BEFORE_SHA" \
+            --github-output "$GITHUB_OUTPUT"
       # Each lane reads the union of every filter that can wake a macOS or
       # Windows job. A lane is a necessary condition only; each job still
       # requires its own filter.
@@ -1382,7 +1403,7 @@ jobs:
   fmt:
     name: fmt
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"fmt"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -1395,7 +1416,7 @@ jobs:
   lint:
     name: lint
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"lint"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -1437,7 +1458,7 @@ jobs:
   linux-nextest-build:
     name: linux-nextest archive
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
@@ -1545,7 +1566,7 @@ jobs:
   linux-nextest:
     name: linux-nextest (${{ matrix.partition }})
     needs: [detect-changes, linux-nextest-build]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     strategy:
@@ -2208,7 +2229,7 @@ jobs:
   canonical-acceptance:
     name: canonical-acceptance (ubuntu)
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
@@ -2445,7 +2466,7 @@ jobs:
   linux-integration:
     name: linux integration tests
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
@@ -2922,7 +2943,7 @@ jobs:
   contract-integration:
     name: contract integration
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"contract-integration"')
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -2993,7 +3014,7 @@ jobs:
   rulesync-real-renderer:
     name: rulesync real renderer
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"rulesync-real-renderer"')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -3037,7 +3058,7 @@ jobs:
   plugin-rust-contract:
     name: plugin Rust contracts
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin-rust-contract"')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -3094,7 +3115,7 @@ jobs:
   docs:
     name: docs provenance
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"docs"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -3146,7 +3167,7 @@ jobs:
   runtime-image:
     name: runtime image smoke
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"runtime-image"')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -3331,14 +3352,14 @@ jobs:
             exit 1
           fi
 
-          run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' }}'
-          run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'
+          run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"fmt"') }}'
+          run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"lint"') }}'
           run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'
           run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'
-          run_workspace_lib='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' }}'
-          run_canonical='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' }}'
-          run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' }}'
-          run_contract='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' }}'
+          run_workspace_lib='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"') }}'
+          run_canonical='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"') }}'
+          run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"') }}'
+          run_contract='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"contract-integration"') }}'
           expect_job release-base-proof '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate == 'true' }}' '${{ needs.release-base-proof.result }}'
           expect_job fmt "$run_fmt" '${{ needs.fmt.result }}'
           expect_job lint "$run_clippy" '${{ needs.lint.result }}'
@@ -3351,18 +3372,18 @@ jobs:
           expect_job canonical-acceptance "$run_canonical" '${{ needs.canonical-acceptance.result }}'
           expect_job linux-integration "$run_integration" '${{ needs.linux-integration.result }}'
           expect_job contract-integration "$run_contract" '${{ needs.contract-integration.result }}'
-          expect_job rulesync-real-renderer '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' }}' '${{ needs.rulesync-real-renderer.result }}'
+          expect_job rulesync-real-renderer '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"rulesync-real-renderer"') }}' '${{ needs.rulesync-real-renderer.result }}'
           expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true')) }}' '${{ needs.release-preflight.result }}'
-          expect_job docs '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' }}' '${{ needs.docs.result }}'
+          expect_job docs '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"docs"') }}' '${{ needs.docs.result }}'
           expect_job windows-release-contract '${{ needs.detect-changes.outputs.windows-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true' }}' '${{ needs.windows-release-contract.result }}'
-          expect_job plugin '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' }}' '${{ needs.plugin.result }}'
-          expect_job plugin-rust-contract '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' }}' '${{ needs.plugin-rust-contract.result }}'
-          expect_job npm '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' }}' '${{ needs.npm.result }}'
-          expect_job relay-check '${{ needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch' }}' '${{ needs.relay-check.result }}'
-          expect_job runtime-image '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' }}' '${{ needs.runtime-image.result }}'
+          expect_job plugin '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin"') }}' '${{ needs.plugin.result }}'
+          expect_job plugin-rust-contract '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin-rust-contract"') }}' '${{ needs.plugin-rust-contract.result }}'
+          expect_job npm '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"npm"') }}' '${{ needs.npm.result }}'
+          expect_job relay-check '${{ (needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"relay-check"') }}' '${{ needs.relay-check.result }}'
+          expect_job runtime-image '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"runtime-image"') }}' '${{ needs.runtime-image.result }}'
           expect_job app-check '${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-check.result }}'
-          expect_job app-frontend '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-frontend.result }}'
-          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) }}' '${{ needs.app-e2e.result }}'
+          expect_job app-frontend '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-frontend"') }}' '${{ needs.app-frontend.result }}'
+          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-e2e"') }}' '${{ needs.app-e2e.result }}'
           expect_job native-platform-contracts '${{ needs.detect-changes.outputs.native-contracts == 'true' || github.event_name == 'workflow_dispatch' }}' '${{ needs.native-platform-contracts.result }}'
 
           if [ "$failed" -ne 0 ]; then
@@ -3371,7 +3392,7 @@ jobs:
 
   plugin:
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -3423,7 +3444,7 @@ jobs:
 
   npm:
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"npm"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -3447,7 +3468,7 @@ jobs:
   # Release proof does not replace this new lane's own execution evidence.
   relay-check:
     needs: detect-changes
-    if: needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch'
+    if: (needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"relay-check"')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -3536,7 +3557,7 @@ jobs:
   app-frontend:
     name: app-frontend
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-frontend"')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -3598,7 +3619,7 @@ jobs:
     # Browser e2e runs once, in the merge queue (and on main, manual runs and the
     # Release PR), not on every PR push. `gh workflow run ci.yml --ref <branch>`
     # runs it on a branch before queueing.
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))))
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-e2e"')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
