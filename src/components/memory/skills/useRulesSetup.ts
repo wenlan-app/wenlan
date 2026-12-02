@@ -18,16 +18,43 @@ export function isRulesBusy(error: unknown): boolean {
   return /Wenlan is busy/iu.test(text) || (/\b409\b/u.test(text) && /busy/iu.test(text));
 }
 
-/** A busy read is tried again, waiting longer each time (2 s, 4 s, … 30 s);
- *  any other failure is not. The last answer stays on screen meanwhile. */
+/** How many times a busy read is tried again: 2 s, 4 s, 8 s, 16 s, then 30 s
+ *  each, about two minutes in all. Then the page says Wenlan is still busy and
+ *  offers Try again. */
+const BUSY_TRIES = 7;
+
+/** A busy read is tried again, waiting longer each time, for about two
+ *  minutes; any other failure is not. The last answer stays on screen meanwhile. */
 export const BUSY_RETRY = {
-  retry: (_count: number, error: unknown) => isRulesBusy(error),
+  retry: (count: number, error: unknown) => isRulesBusy(error) && count < BUSY_TRIES,
   retryDelay: (attempt: number) => Math.min(2000 * 2 ** attempt, 30_000),
 } as const;
 
+/** Where a rules read stands for the page:
+ *  - `ok`: it has an answer, or a busy refresh keeps the last one;
+ *  - `busy`: no answer yet, and it is trying again;
+ *  - `stillBusy`: still busy after about two minutes; Try again asks once more;
+ *  - `failed`: it failed for another reason. Its last answer, if any, is out
+ *    of date and must not be acted on. */
+export type ReadHealth = "ok" | "busy" | "stillBusy" | "failed";
+
+interface ReadQuery {
+  readonly data: unknown;
+  readonly error: unknown;
+  readonly failureReason: unknown;
+  readonly isError: boolean;
+  readonly isFetching: boolean;
+}
+
+export function readHealth(query: ReadQuery): ReadHealth {
+  if (query.isError && !query.isFetching) return isRulesBusy(query.error) ? (query.data === undefined ? "stillBusy" : "ok") : "failed";
+  if (query.data === undefined && (query.isFetching || query.isError) && isRulesBusy(query.failureReason ?? query.error)) return "busy";
+  return "ok";
+}
+
 /** Whether a read has no answer yet because the daemon keeps answering busy. */
-export function waitsOnBusy(query: { data: unknown; error: unknown; failureReason: unknown }): boolean {
-  return query.data === undefined && isRulesBusy(query.failureReason ?? query.error);
+export function waitsOnBusy(query: ReadQuery): boolean {
+  return readHealth(query) === "busy";
 }
 
 function useStatusQuery(enabled: boolean) {
@@ -48,15 +75,18 @@ function useStatusQuery(enabled: boolean) {
 
 export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
   const { on, status } = useStatusQuery(enabled);
-  // A busy or failed refresh keeps the last answer: it never reads as no setup.
+  // A busy refresh keeps the last answer: it never reads as no setup. A refresh
+  // that failed for another reason keeps it too, but says so
+  // (useRulesSetupRead), and the page does not act on it.
   if (!on || status.data === undefined) return undefined;
   return status.data.enabled ? status.data : undefined;
 }
 
-/** No setup status yet because Wenlan is busy: the page says so and tries again. */
-export function useRulesSetupBusy(enabled = true): boolean {
+/** Where the setup status read stands ({@link ReadHealth}), whether any answer
+ *  is on screen, and Try again. */
+export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; retry: () => void } {
   const { on, status } = useStatusQuery(enabled);
-  return on && waitsOnBusy(status);
+  return { health: on ? readHealth(status) : "ok", hasData: status.data !== undefined, retry: () => void status.refetch() };
 }
 
 export function useRulesSetupReview(enabled: boolean) {

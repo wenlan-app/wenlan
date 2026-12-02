@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A setup shaped like a real one (the maintainer's, with every line made up):
 // eight managed tools, three of them stuck, an AI tool's seven-part plan whose
-// "Also does" puts back the Codex rules file, a move of page rules that
-// Muse Code won't get yet,
+// "Also does" puts back the Codex rules file, which (like the daemon) skips
+// Muse Code while its removed rules file waits for an answer, a move of page
+// rules that skips Muse Code too, a new skill whose shared version replaces
+// Cursor's own,
 // twenty Spaces with rules drawn from pages, 55 shared rules in seven groups
 // plus an empty General, 32 rules kept for one tool, and 37 skills that belong
 // on the Skills page, never on Rules.
@@ -38,29 +40,43 @@ const SHARED = `# AGENTS.md\n\n## General\n\n${
 export const OWNER_TOOL_RULES = [["claude-code", 12], ["codex", 5], ["gemini-cli", 9], ["muse-code", 6]] as const;
 
 const sharedAfter = SHARED
-  .replace("- Working together: rule 1.", "- Act on a clear request and carry it through to the end.")
-  .replace("- Delegation: rule 2.", "- Hand a sub-task to a helper only with its whole context.")
-  .replace("- Communication: rule 3.", "- Say the one thing that matters first.");
+  .replace("- Working together: rule 1.", "- Finish what you were asked to do.")
+  .replace("- Delegation: rule 2.", "- Hand off a task with its full context.")
+  .replace("- Communication: rule 3.", "- Say the main point first.");
+
+/** The tools the shared rules reach: every managed tool but Muse Code, whose
+ *  removed rules file waits for an answer, so the daemon skips it. */
+const SHARED_REACH = ["claudecode", "codexcli", "copilotcli", "cursor", "geminicli", "antigravity-ide", "opencode"];
+const MUSE_SKIPPED = { tool: "musecode", reason: "This rules file was removed outside Wenlan.", reason_code: "rule_file_removed" };
+
+/** Read-when-needed rules as a person writes them: a When line, then the steps. */
+const READ_WHEN_NEEDED = [
+  ["pr-proof", "Before you say a PR works", "Run the narrow test; attach screenshots."],
+  ["release-notes", "Before writing release notes", "Lead with what people will notice."],
+  ["screen-review", "Before a screen review", "Shoot each screen at 400 and 1600 px."],
+  ["data-copy", "Before testing on real data", "Work on a copy, not the real folders."],
+] as const;
 
 /** The plan an AI tool proposed: seven parts, and Apply also puts back the Codex file. */
 export const OWNER_PLAN: PersonalRulePlan = {
   id: "owner-plan",
   proposer: "claude-code",
   blocked_tools: [],
+  skipped_tools: [MUSE_SKIPPED],
   needs_steps: true,
   changes: [
-    { layer: { kind: "shared" }, before: SHARED, after: sharedAfter, affected_tools: ["claudecode", "codexcli", "cursor", "geminicli", "musecode"],
-      diff: "--- shared\n+++ shared\n@@ -9,1 +9,1 @@\n-- Working together: rule 1.\n+- Act on a clear request and carry it through to the end.\n"
-        + "@@ -28,1 +28,1 @@\n-- Delegation: rule 2.\n+- Hand a sub-task to a helper only with its whole context.\n"
-        + "@@ -55,1 +55,1 @@\n-- Communication: rule 3.\n+- Say the one thing that matters first.\n" },
+    { layer: { kind: "shared" }, before: SHARED, after: sharedAfter, affected_tools: SHARED_REACH,
+      diff: "--- shared\n+++ shared\n@@ -9,1 +9,1 @@\n-- Working together: rule 1.\n+- Finish what you were asked to do.\n"
+        + "@@ -28,1 +28,1 @@\n-- Delegation: rule 2.\n+- Hand off a task with its full context.\n"
+        + "@@ -55,1 +55,1 @@\n-- Communication: rule 3.\n+- Say the main point first.\n" },
     { layer: { kind: "tool", tool: "claudecode" }, affected_tools: ["claudecode"],
-      diff: "--- claude-code\n+++ claude-code\n@@ -1,1 +1,1 @@\n-- Claude Code: rule 1.\n+- Keep each reply under twenty lines unless asked.\n" },
+      diff: "--- claude-code\n+++ claude-code\n@@ -1,1 +1,1 @@\n-- Claude Code: rule 1.\n+- Keep replies under twenty lines.\n" },
     { layer: { kind: "tool", tool: "codexcli" }, affected_tools: ["codexcli"],
-      diff: "--- codex\n+++ codex\n@@ -1,1 +1,1 @@\n-- Codex: rule 1.\n+- Run the narrow test before the full suite.\n" },
-    ...["pr-proof", "release-notes", "screen-review", "data-copy"].map((name) => ({
+      diff: "--- codex\n+++ codex\n@@ -1,1 +1,1 @@\n-- Codex: rule 1.\n+- Run the narrow test first.\n" },
+    ...READ_WHEN_NEEDED.map(([name, when, steps]) => ({
       layer: { kind: "read_when_needed" as const, name }, affected_tools: ["claudecode", "codexcli"], before: "",
-      after: `When: Before ${name.replace("-", " ")}\n\nRead the steps for ${name.replace("-", " ")}.\n`,
-      diff: `--- read-when-needed\n+++ read-when-needed\n@@ -0,0 +1,3 @@\n+When: Before ${name.replace("-", " ")}\n+\n+Read the steps for ${name.replace("-", " ")}.\n`,
+      after: `When: ${when}\n\n${steps}\n`,
+      diff: `--- read-when-needed\n+++ read-when-needed\n@@ -0,0 +1,3 @@\n+When: ${when}\n+\n+${steps}\n`,
     })),
   ],
   also_does: [{ tool: "codexcli", kind: "put_back_removed_file", reason_code: "rule_file_removed",
@@ -71,7 +87,7 @@ export const OWNER_PLAN: PersonalRulePlan = {
  *  first, so it skips Muse Code and still reaches the other tools. */
 const MOVE: PersonalRulePlan = {
   id: "owner-move", proposer: null, blocked_tools: [],
-  skipped_tools: [{ tool: "musecode", reason: "This rules file was removed outside Wenlan.", reason_code: "rule_file_removed" }],
+  skipped_tools: [MUSE_SKIPPED],
   page_merge: { rule_count: 2, excludes_space_only: true, excluded: [] },
   changes: [{ layer: { kind: "shared" }, diff: "--- shared\n+++ shared\n@@ -1,0 +1,2 @@\n+- Page rule one.\n+- Page rule two.\n" }],
 };
@@ -91,17 +107,39 @@ function reviewItems(): RulesReviewItem[] {
       reason: "This file was removed outside Wenlan.", diff: "--- .muse/AGENTS.md\n+++ .muse/AGENTS.md\n@@ -1,1 +0,0 @@\n-- Muse Code: rule 1.\n" } },
     { id: "owner-ship", kind: "skill_proposal", answers: ["tool_only", "all_tools", "dismiss"], proposal: {
       id: "owner-ship", name: "ship", origin: { kind: "tool", tool: "claude-code" }, scope: { kind: "shared" },
-      files: [{ path: "SKILL.md", text: "Check the branch, run the tests, then open the pull request." }] } },
+      files: [{ path: "SKILL.md", text: "---\nname: ship\ndescription: Checks the branch, runs the tests, opens the PR. Stops if a test fails.\n---\n\n# Ship\n\n1. Check the branch is up to date.\n2. Run the tests.\n3. Open the pull request.\n" }] } },
     { id: "owner-move", kind: "personal_plan", answers: [], plan: MOVE },
   ];
 }
 
 const SPACE_NAMES = ["writing", "Wenlan", "research", "harness", "teaching", "garden", "travel", "finance", "health", "reading",
   "cooking", "music", "photos", "home", "family", "work-notes", "talks", "papers", "hiring", "support"];
-const line = (space: string, index: number): SkillLine => ({
-  id: `${space}-${index}`, kind: "rule", text: `${space}: keep rule ${index + 1} short and plain.`, source_page_id: `page-${space}`,
-  source_page_title: `${space} notes`, source_revision: 1, source_revision_at: 1794211200, source_quote: `${space} rule ${index + 1}`,
-});
+const SPACE_RULES = [
+  "Keep each answer short and plain.", "Ask before deleting anything.", "Name the page a fact came from.",
+  "Write dates as YYYY-MM-DD.", "Prefer one clear example.", "Say when something is a guess.",
+  "Put the decision first, the reasons after.", "Leave drafts in the drafts folder.", "Use the names people use here.",
+];
+/** writing's style guide holds rules of its own. */
+const GUIDE_RULES = [
+  "Use plain words over jargon.", "Keep paragraphs to three sentences.", "Write headings as statements.",
+  "Spell out numbers under ten.", "Link the source on first mention.", "Cut words that add nothing.",
+  "Use active voice.", "End with the next step.", "Read it aloud once.",
+];
+/** A Space's notes page, as people title them ("Work notes", "Writing notes"). */
+const notesTitle = (space: string) => {
+  const words = space.replace(/-/g, " ");
+  return `${words[0].toUpperCase()}${words.slice(1)}${/notes$/i.test(words) ? "" : " notes"}`;
+};
+const line = (space: string, index: number): SkillLine => {
+  // writing's later rules come from its style guide: two sources, each named once.
+  const guide = space === "writing" && index >= 9;
+  const text = guide ? GUIDE_RULES[(index - 9) % GUIDE_RULES.length] : SPACE_RULES[index % SPACE_RULES.length];
+  return {
+    id: `${space}-${index}`, kind: "rule", text,
+    source_page_id: guide ? `page-${space}-guide` : `page-${space}`, source_page_title: guide ? "Style guide" : notesTitle(space),
+    source_revision: 1, source_revision_at: 1794211200, source_quote: text,
+  };
+};
 /** Twenty Spaces with rules the AI drew from their pages; writing has 18. */
 export const OWNER_SPACES: SpaceRulesSuggestion[] = SPACE_NAMES.map((name, index) => ({
   space_id: `space-${name}`, space_name: name,
@@ -128,6 +166,18 @@ export const OWNER_PAGES: Page[] = [
 ];
 
 /** `clear`: the same setup with nothing waiting for the person. */
+/** What Use in all tools would write for the new skill: a copy in every
+ *  other tool, and Cursor's own version of it replaced. */
+const SHIP_PREVIEW = {
+  status: "review_preview" as const,
+  proposal: undefined as unknown,
+  delivery: {
+    token: "owner-ship-shared", blocked: [] as string[], cleared_overrides: ["cursor"],
+    files: [".agents/skills", ".copilot/skills", ".cursor/skills", ".gemini/skills", ".gemini/config/skills", ".config/opencode/skills", ".config/muse/skills"]
+      .map((folder) => ({ path: `${folder}/ship/SKILL.md`, before: folder === ".cursor/skills" ? { permissions: "644" } : null, after: { permissions: "644" } })),
+  },
+};
+
 export function createOwnerRulesFixture() {
   const resolved = new Set<string>();
   const applied = new Set<string>();
@@ -175,6 +225,13 @@ export function createOwnerRulesFixture() {
       case "rules_setup_review":
         resolved.add(String((args?.decision as { id?: string } | undefined)?.id));
         return { written: [], blocked: [], proposals: [], message: "" };
+      case "rules_setup_skill_review": {
+        const request = args?.request as { id: string; action: string; scope?: { kind: string } };
+        if (request.action === "preview") return request.scope?.kind === "shared" ? SHIP_PREVIEW
+          : { ...SHIP_PREVIEW, delivery: { token: "owner-ship-tool", blocked: [], files: [] } };
+        resolved.add(request.id);
+        return request.action === "dismiss" ? { status: "dismissed" } : { status: "saved" };
+      }
       case "list_pages":
       case "list_pages_explicit_browse":
         return args?.status === "active" && !args?.offset ? OWNER_PAGES : [];

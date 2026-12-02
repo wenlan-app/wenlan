@@ -1139,9 +1139,13 @@ and wait for evidence that people need them.
   opened. Opened, every Space shows all its rules with its Accept and No beside
   its name, so nothing is accepted unseen; each answer is for that Space only,
   and Accept all, after the last Space's rules, runs that Accept for each
-  listed Space. While it runs it says which Space it is on ("Accepting 3 of
-  19…") and the rest of the page stays usable. If it stops partway it says
-  how many Spaces were accepted.
+  listed Space. Each Space and each page its rules come from are named once,
+  as headers ("from “Writing notes”"), and its rules follow bare, with no
+  Space prefix and no repeated "from". While Accept all runs it says which
+  Space it is on ("Accepting 3 of 19…") and the rest of the page stays
+  usable. If it stops partway it says how many Spaces were accepted; when
+  Wenlan got busy, "Accepted 3 of 20. Wenlan got busy; try the rest in a
+  minute."
   One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
   from pages; a rule the person wrote themselves needs none of them
@@ -1909,7 +1913,17 @@ and wait for evidence that people need them.
   enrolled later gets its own delivery proposal for a previously reviewed
   shared skill. On a case-insensitive volume, a case-only rename is shown
   with both spellings. Restoring the setup brings back the original spelling.
-  Tests `rulesync_skill_agent_proposal_survives_reopen_and_requires_review` and `ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag`.
+  On the Rules page a new skill found in a tool's folder is answered on its
+  row in one tap (UX-SKILL-25), so the row says before its buttons what Use
+  in all tools changes: one line names the tools it reaches, one line names
+  each tool's own saved version it replaces ("Replaces Cursor’s own version
+  of Ship") or copies it removes, and one line says when a file's
+  permissions change; See changes lists each file per tool. Until that is
+  known the answers stay off ("Checking what this changes…"); if it can't be
+  read, Use in all tools stays off and the other answers still work.
+  Tests `rulesync_skill_agent_proposal_survives_reopen_and_requires_review`,
+  `ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag` and
+  `UX-SKILL-16, UX-SKILL-25: a new skill says what Use in all tools changes before its buttons, then answers in one tap`.
 
 - **UX-SKILL-17** `shipped` With `WENLAN_RULESYNC=1`, `wenlan rules adopt`
   previews existing personal MCP servers, hooks and permissions in the tools'
@@ -2123,11 +2137,13 @@ and wait for evidence that people need them.
   row: Bring in sits in the "⋯" beside New, with Restore. A tool that
   keeps its own version needs nothing and keeps its line under the list
   (UX-SKILL-37). On the Rules page Sync now appears while the daemon says a
-  sync is needed for a reason other than a held file (shared rules not yet
-  delivered, a failed write, or pending, staged, settings or draft changes)
-  and some tool that is neither held nor waiting for an answer can take the
-  write. A held file (a linked file can stay so for good) alone never shows
-  it; its own row says what to do. Under the list, "Rules every tool gets ·
+  sync is needed for a reason a sync can fix (shared rules not yet delivered
+  to a file nobody needs to answer for, a failed write, pending or staged
+  changes, or a tool edit with no card) and some tool that is neither held nor
+  waiting for an answer can take the write. A held file (a linked file can
+  stay so for good) or a review waiting for the person (a tool's card, a
+  scope or shared-rule proposal, a skill review, a settings change) alone
+  never shows it; its own row says what to do. Under the list, "Rules every tool gets ·
   55", "Only for one tool · 32" (one closed row per tool), "Only for one
   Space · 3" (one rules page per Space) and "Rules on pages · 1" carry their
   totals, which add up to the sidebar's Rules count (rules plus rules pages).
@@ -2135,8 +2151,8 @@ and wait for evidence that people need them.
   list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
   with their counts; only a group with no text at all (an empty General) is
   left out, so prose with no list item still shows. "Only for one Space"
-  lists one line per Space with accepted rules, opening that Space's "How I
-  work" page. Skills never show on the Rules page;
+  lists one line per Space with accepted rules, with a chevron like the
+  group rows, opening that Space's "How I work" page. Skills never show on the Rules page;
   they are listed on Skills only, and skill proposals stay in the list. The
   overview has no per-rule source yet, so an open group shows its rules
   without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
@@ -2146,8 +2162,15 @@ and wait for evidence that people need them.
   says Wenlan is busy, a list or total already on screen stays; before the
   first answer one line reads "Wenlan is busy. Trying again…" while the page
   tries again with growing waits, and no pill, list or "No rules yet" shows.
-  An answer that meets busy says "Wenlan is busy, so nothing changed. Try
-  again in a minute." and leaves its row in place.
+  The tries stop after about two minutes, and the line then reads "Wenlan is
+  still busy. Try again in a minute." with Try again. Only busy keeps what is
+  on screen: any other failed refresh shows its error with Try again even
+  when older data is shown, the review list's old rows go, and a failed
+  status refresh ("Couldn’t refresh. This may be out of date.") takes away
+  the pill and Sync now. A busy read of the Spaces marks only the Spaces row
+  as loading; the other rows show, and the pill counts only rows that can be
+  answered. An answer that meets busy says "Wenlan is busy, so nothing
+  changed. Try again in a minute." and leaves its row in place.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
 - **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
   applies in its tool. It offers Use in all tools first and Keep in that tool
@@ -2226,40 +2249,55 @@ and wait for evidence that people need them.
   tool is not managed. Status is the line under the title (UX-SKILL-19).
   On the Rules page what waits is one list with no heading of its own, and
   its count is the pill on the status line, equal to its rows. Each row can
-  be decided at a glance: one plain line says what changes, one short line
-  under it says why it waits or where it came from ("Edited in Claude Code
-  itself, not in Wenlan."), and the exact text stays behind the row's button.
+  be decided at a glance: its title says what yes does, one short line under
+  it gives the outcome or where it came from, and its buttons sit in one
+  tidy row under the text. When the answer needs no reading, the answer
+  buttons are on the row itself; otherwise the exact text stays behind the
+  row's button. Names are shown as people write them ("Harness retro", "PR
+  proof"), from a rule's When line or title rather than its file name. At
+  400px wide no English line wraps: a tool list too long for the row
+  shortens to "Claude Code, Codex and 5 more".
   One row per thing to answer, one open at a time, opening in place: a plan
   an AI tool proposed ("Claude Code proposes new rules" · See changes ·
-  Apply · No, with short lines from the plan, such as "Changes 3 groups of
-  the rules every tool gets", and
-  one line per "Also does" step; See changes shows the exact text, each part
-  under where it goes ("Shared rules", "Claude Code only", "Read when needed:
-  …") and the tools it reaches by name, and Apply
+  Apply · No): closed, one line names the tools it updates ("Updates Claude
+  Code, Codex, …"), short lines say what it changes, such as "Changes 3
+  groups of the rules every tool gets", one line per "Also does" step and
+  one line per reason for the tools it skips; See changes shows the exact
+  text, each part under where it goes ("Shared rules", "Claude Code only",
+  "Read when needed", with each read-when-needed rule named once), and Apply
   takes the steps too, so the card of a removed file a step puts back folds
   into the plan's row and is not listed twice, while another removed file of
-  that tool keeps its own row); each tool edit, skill proposal, skill update
-  and settings change ("Claude Code changed harness-retro" · Review) with its
-  card and the answers it supports (on this page a skill proposal's, skill
-  update's or settings change's answer is the one tap, with no second
-  confirm: the open card already shows what it changes); all Spaces with rules from pages as one
-  row ("20 Spaces have rules from your pages" · Review), which opens every
-  Space ("writing · 18 rules" · Accept · No) with all its rules shown under
-  it, and Accept all after them, which only runs that Space's Accept for each
-  listed Space; and "Move 2 rules from pages to every tool", unless a tool
-  blocks it outright: a tool that needs review first is skipped and the
-  others still get the rules, so the row stays and says in one line per
-  reason who won't get them: "has something to review first" only for a
-  tool with a card waiting or a removed file ("Muse Code won't get them yet:
-  it has something to review first."), and otherwise how its file is held
-  ("Cursor won't get them: its rules file is linked elsewhere."). Its why
-  line says where the rules come from: lines on pages, including the Space
-  rules the person accepted, that apply in every Space, so accepting Spaces
-  can raise its count. With saved rules that can't be read, the list still shows
+  that tool keeps its own row. A rules file deleted outside Wenlan ("Muse
+  Code’s rules file was deleted outside Wenlan", "If you leave it, Muse Code
+  gets no rules.") is answered on its row: Put it back or Leave it. A new
+  skill found in a tool ("New skill: Ship") shows the first sentence of what
+  it says it does, then what Use in all tools changes (UX-SKILL-16), then
+  Use in all tools, Keep in Claude Code only and No, each one tap. A tool's
+  edit of a skill, command or subagent ("Claude Code changed the skill
+  Harness retro", "Share it with all tools, or undo it in Claude Code.")
+  keeps its Review, preview and confirm (UX-SKILL-20); a skill proposal an AI
+  tool made, a skill update and a settings change open with Review, and the
+  update's or settings change's answer is then the one tap. All Spaces with
+  rules from pages are one row ("20 Spaces have rules from your pages" ·
+  Review), which opens every Space ("writing · 18 rules" · Accept · No) with
+  all its rules shown under it, and Accept all after them, which only runs
+  that Space's Accept for each listed Space. "Move 2 rules from pages to
+  every tool" names up to three rules on its row, and opens more behind
+  "See the N rules" (or a line kept back for a key); "Move them" answers. It
+  is listed unless a tool blocks it outright: a tool that needs review first
+  is skipped and the others still get the rules, so the row stays and says
+  in one line per reason who is skipped, the same way the plan does: "until
+  its review is answered" only for a tool with a card waiting or a removed
+  file ("Skips Muse Code until its review is answered."), and otherwise how
+  its file is held ("Skips Cursor: its rules file links elsewhere."). Its
+  why line says where the rules come from ("From your pages and accepted
+  Space rules."), so accepting Spaces can raise its count. With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes
   wait and opens them.
-  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
+  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z;
+  the row titles, buttons on rows and 400px fit follow the first-time-user
+  review of the shots, 2026-12-02.
   Tests `UX-SKILL-25: names and orders the setup actions` and
   `ux_skill_25_rulesync_action_hints_parse_with_the_real_cli`.
 

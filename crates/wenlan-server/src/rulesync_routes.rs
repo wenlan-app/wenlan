@@ -1142,19 +1142,36 @@ impl Setup {
             && manifest.scope_reviews.is_empty()
             && manifest.shared_rule_proposals.is_empty();
         status.in_sync &= !stale_key_receipt;
-        // The same reasons, less a held or blocked file: a sync leaves that
-        // file as it is, so it alone never makes a sync needed.
+        // Only what a sync itself fixes: a pending or failed write, an
+        // unfinished addition, a tool edit no card waits on, or a tool not
+        // given the saved rules yet. A held file, a card, a scope review, a
+        // shared-rule proposal or a stale key receipt waits for the person,
+        // and a sync leaves each as it is.
+        let waits_for_person: BTreeSet<&Path> = blocked
+            .keys()
+            .map(PathBuf::as_path)
+            .chain(
+                cards
+                    .iter()
+                    .flat_map(|card| card.paths.iter().map(PathBuf::as_path)),
+            )
+            .chain(
+                manifest
+                    .current_scope_reviews()
+                    .map(|review| review.path.as_path()),
+            )
+            .collect();
+        let edit_without_card = group_drafts(&drafts)
+            .iter()
+            .any(|group| !needs_conflict_card(&drafts, group));
         status.sync_needed = manifest.adopted
-            && (!drafts.is_empty()
+            && (edit_without_card
                 || !manifest.pending.is_empty()
                 || !manifest.extension_paths.is_empty()
                 || !manifest.delivery_issues.is_empty()
-                || !manifest.scope_reviews.is_empty()
-                || !manifest.shared_rule_proposals.is_empty()
-                || stale_key_receipt
                 || (!manifest.settings_only
                     && !deliveries_match_master_except(&manifest, |path| {
-                        blocked.contains_key(path)
+                        waits_for_person.contains(path.as_path())
                     })));
         if manifest.adopted && !manifest.settings_only && !deliveries_match_master(&manifest) {
             status.in_sync = false;
@@ -1224,7 +1241,8 @@ impl Setup {
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
-        status.sync_needed |= manifest.adopted && !settings.is_empty();
+        // A settings change waits for the person's answer, not for a sync.
+        let settings_waiting = !settings.is_empty();
         status.proposals.extend(settings);
         let enrolled: BTreeSet<&str> = PERSONAL_TARGETS
             .iter()
@@ -1247,10 +1265,10 @@ impl Setup {
         status.in_sync &= skill_reviews.is_empty()
             && manifest.stages.is_empty()
             && manifest.settings_batch.is_none();
-        status.sync_needed |= manifest.adopted
-            && !(skill_reviews.is_empty()
-                && manifest.stages.is_empty()
-                && manifest.settings_batch.is_none());
+        // An interrupted stage or settings write is finished by a sync; a
+        // skill review waits for the person.
+        status.sync_needed |=
+            manifest.adopted && !(manifest.stages.is_empty() && manifest.settings_batch.is_none());
         let mut skills = BTreeMap::<&str, BTreeSet<&Path>>::new();
         for (path, delivery) in manifest.active_deliveries() {
             let Some(target) = tool_for_path(path) else {
@@ -1295,7 +1313,7 @@ impl Setup {
                     if current != delivery.delivered {
                         affected.insert(target.tool);
                         status.in_sync = false;
-                        status.sync_needed = true;
+                        status.sync_needed |= !settings_waiting;
                     }
                     if let Snapshot::File { bytes, .. } = current {
                         row.counts.mcp +=
@@ -8826,6 +8844,46 @@ mod tests {
         // Sync delivers them to Claude Code; the held link alone is left.
         f.sync_with("");
         assert!(f.text(CLAUDE).contains("A new rule."));
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Claude Code's file is removed: its card waits for the person, and a
+        // sync would not write it back.
+        fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
+        let card = pullback_file(&f.sync_with(""), CLAUDE);
+        assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+    }
+
+    /// UX-SKILL-19: a review that waits for the person (a tool edit's card, a
+    /// scope review) is not a reason to sync.
+    #[test]
+    fn ux_skill_19_a_waiting_review_alone_needs_no_sync() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.sync_with("");
+        // A new line in Codex's file needs the person's answer.
+        f.write(CODEX, &format!("{}Codex added this.\n", f.text(CODEX)));
+        let pending = f.sync_with("");
+        assert!(!pending.proposals.is_empty(), "{pending:?}");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // An older delivery's edit becomes a scope review instead.
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        forget_layer_tags(&f, CODEX);
+        f.write(
+            CODEX,
+            &f.text(CODEX).replace("Codex only.", "Legacy local change."),
+        );
+        let pending = f.sync_with("");
+        assert_eq!(
+            pending.proposals[0].kind,
+            PullbackKind::Scope,
+            "{pending:?}"
+        );
         let status = f.setup.status().unwrap();
         assert!(!status.in_sync && !status.sync_needed, "{status:?}");
     }

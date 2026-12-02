@@ -170,14 +170,16 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  // The move can work, so it is a row of the one list; Review opens its card in place.
-  await openNeedRow("Move 1 rule from pages to every tool");
+  // The move can work, so it is a row of the one list. A line left out for a key
+  // is listed with the rule, so the rule opens in place behind See the rule.
+  const row = await needRow("Move 1 rule from pages to every tool");
+  await userEvent.click(within(row).getByRole("button", { name: "See the rule" }));
   const card = await screen.findByRole("article", { name: "Move 1 rule from pages to every tool" });
   expect(card).toHaveTextContent("Check the receipt.");
   expect(card).toHaveTextContent("Rules for one Space stay on their pages.");
   expect(card).toHaveTextContent("fixture-page, line 4");
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await userEvent.click(within(card).getByRole("button", { name: "Move rules" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Move it" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: move.plan, withAlso: true });
   await waitFor(() => expect(screen.queryByRole("article", { name: /Move 1 rule/ })).toBeNull());
 });
@@ -185,7 +187,7 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
-      id: "ai-plan", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "Reply in my language.") }],
+      id: "ai-plan", proposer: "codex", changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode", "codexcli"], diff: diff("shared rules", "Before", "Reply in my language.") }],
       blocked_tools: [], unmanaged_tools: [],
     },
   };
@@ -198,10 +200,11 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
   });
   mount(<RulesSetupSettings />);
   const row = await needRow("Codex proposes new rules");
+  // Closed, the row names the tools Apply updates.
+  expect(row).toHaveTextContent("Updates Claude Code and Codex");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
   const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
-  expect(card).toHaveTextContent("Apply changes your rules in every AI tool. No keeps them as they are.");
   expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
@@ -472,8 +475,8 @@ it("UX-SKILL-37: a tool that keeps its own version but has another change waitin
   const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
-  await openNeedRow("Claude Code changed retro");
-  expect(await screen.findByRole("article", { name: "Claude Code changed retro" })).toBeInTheDocument();
+  await openNeedRow("Claude Code changed the command Retro");
+  expect(await screen.findByRole("article", { name: "Claude Code changed the command Retro" })).toBeInTheDocument();
 });
 
 it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-SKILL-39: a held rules file's tool still offers Review for another file's card waiting (%s)", async (code) => {
@@ -495,8 +498,8 @@ it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-S
   // Two rows: the held file says why and the one step, and Codex's other file opens its card.
   const held = await needRow(`Codex · ${i18n.t("rulesSetup.statusNotDelivered")}`);
   expect(held).toHaveTextContent(i18n.t(`rulesSetup.messages.${code}` as never));
-  await openNeedRow("Codex changed retro");
-  expect(await screen.findByRole("article", { name: "Codex changed retro" })).toBeInTheDocument();
+  await openNeedRow("Codex changed the command Retro");
+  expect(await screen.findByRole("article", { name: "Codex changed the command Retro" })).toBeInTheDocument();
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
 });
 
@@ -648,17 +651,17 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   });
   mount(<RulesSetupSettings />);
   const row = await needRow("Muse proposes new rules");
+  // The tools Apply updates, by name on the closed row, never "every AI tool".
+  expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
+  expect(row).not.toHaveTextContent(/every AI tool/u);
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
   const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
-  // The tools it reaches by name, and Apply's effect on those tools, never "every AI tool".
-  expect(card).toHaveTextContent("Reaches Claude Code, Codex, and Cursor");
-  expect(card).toHaveTextContent("Apply changes the rules in these tools.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
   expect(card).toHaveTextContent("Rule line 40.");
-  await openNeedRow("New skill: release-notes");
-  const proposal = await screen.findByRole("article", { name: "New skill: release-notes" });
+  await openNeedRow("New skill: Release notes");
+  const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
   expect(proposal).toHaveTextContent("Proposed by Muse");
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
@@ -1495,13 +1498,13 @@ describe("Rules page review fixes from the real-setup walk", () => {
       // One row per waiting card; no tool rows beside them.
       const list = await screen.findByRole("region", { name: "To review" });
       await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
-        .toEqual(["Cursor changed a rule", "Codex changed check"]));
+        .toEqual(["Cursor changed a rule", "Codex changed the command Check"]));
       expect(document.querySelector(".rules-setup-problems")).toBeNull();
       expect(screen.queryByRole("article")).toBeNull();
       // The amber chip in the tools line opens Codex's row, the second one, where it is.
       await openToolsLine();
       await user.click(screen.getByRole("button", { name: "Codex needs review" }));
-      const card = await screen.findByRole("article", { name: "Codex changed check" });
+      const card = await screen.findByRole("article", { name: "Codex changed the command Check" });
       expect(screen.getAllByRole("article")).toEqual([card]);
       await waitFor(() => expect(document.activeElement).toBe(card.closest("li")));
       expect(scrolled).toHaveBeenCalledTimes(1);
@@ -1520,7 +1523,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     mount(<RulesSetupSettings />);
     const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
     await waitFor(() => expect(list.querySelectorAll(".rules-need-row")).toHaveLength(1));
-    expect(list).toHaveTextContent(i18n.t("rulesSetup.need.toolChangedItem", { tool: "Codex", item: "check" }));
+    expect(list).toHaveTextContent(i18n.t("rulesSetup.need.toolChanged_command", { tool: "Codex", item: "Check" }));
     expect(list).not.toHaveTextContent("Cursor");
     expect(screen.getByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/changes below|看下面/u);
@@ -1540,7 +1543,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     // The list still holds the row that is waiting, and says what the answer did.
     const list = screen.getByRole("region", { name: "To review" });
     expect(list).toContainElement(done);
-    expect(within(list).getByText("Codex changed check")).toBeInTheDocument();
+    expect(within(list).getByText("Codex changed the command Check")).toBeInTheDocument();
     expect(screen.getByText("1 needs you")).toBeInTheDocument();
   });
 
@@ -1575,15 +1578,16 @@ describe("Rules page review fixes from the real-setup walk", () => {
     mount(<RulesSetupSettings />);
     const row = await needRow("Move 2 rules from pages to every tool");
     expect(await screen.findByText("2 need you")).toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Review" }));
+    expect(within(row).getByRole("button", { name: "Move them" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "See the 2 rules" }));
     expect(screen.getAllByRole("article", { name: "Move 2 rules from pages to every tool" })).toHaveLength(1);
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
   it.each([
-    ["en", "Muse Code won’t get them yet: it has something to review first."],
-    ["zh-Hans", "Muse Code 有项目要先确认，这次先不会收到。"],
-    ["zh-Hant", "Muse Code 有項目要先確認，這次先不會收到。"],
+    ["en", "Skips Muse Code until its review is answered."],
+    ["zh-Hans", "先跳过 Muse Code，待确认的项目处理后再给。"],
+    ["zh-Hant", "先跳過 Muse Code，待確認的項目處理後再給。"],
   ])("UX-SKILL-25: a move that skips a tool needing review stays a row and names that tool in %s", async (locale, line) => {
     await i18n.changeLanguage(locale);
     // The daemon leaves Muse Code as it is and still moves the rules for the others.
@@ -1596,12 +1600,12 @@ describe("Rules page review fixes from the real-setup walk", () => {
   });
 
   it.each([
-    ["en", "Claude Code won’t get them: its rules file is linked elsewhere.", "Codex won’t get them yet: its rules file is left as it is for now.",
-      "Muse Code won’t get them yet: it has something to review first.", "Cursor won’t get them yet: its rules file holds a key to take out first."],
-    ["zh-Hans", "Claude Code 不会收到：规则文件链接到别处。", "Codex 这次先不会收到：规则文件先保持原样。",
-      "Muse Code 有项目要先确认，这次先不会收到。", "Cursor 这次先不会收到：规则文件里有密钥，要先拿掉。"],
-    ["zh-Hant", "Claude Code 不會收到：規則檔連結到別處。", "Codex 這次先不會收到：規則檔先維持原樣。",
-      "Muse Code 有項目要先確認，這次先不會收到。", "Cursor 這次先不會收到：規則檔裡有金鑰，要先拿掉。"],
+    ["en", "Skips Claude Code: its rules file links elsewhere.", "Skips Codex: its rules file is held as is.",
+      "Skips Muse Code until its review is answered.", "Skips Cursor: its rules file holds a key."],
+    ["zh-Hans", "跳过 Claude Code：规则文件链接到别处。", "跳过 Codex：规则文件先保持原样。",
+      "先跳过 Muse Code，待确认的项目处理后再给。", "跳过 Cursor：规则文件里有密钥。"],
+    ["zh-Hant", "跳過 Claude Code：規則檔連結到別處。", "跳過 Codex：規則檔先維持原樣。",
+      "先跳過 Muse Code，待確認的項目處理後再給。", "跳過 Cursor：規則檔裡有金鑰。"],
   ])("UX-SKILL-25: the move row says why each skipped tool won't get the rules, by its reason, in %s", async (locale, linked, held, review, key) => {
     await i18n.changeLanguage(locale);
     const skipping = { ...move, plan: { ...move.plan, skipped_tools: [
@@ -1624,7 +1628,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     daemon([scope], [skipping]);
     mount(<RulesSetupSettings />);
     const row = await needRow("Move 2 rules from pages to every tool");
-    expect(within(row).getByText("Cursor won’t get them yet: it has something to review first.")).toBeVisible();
+    expect(within(row).getByText("Skips Cursor until its review is answered.")).toBeVisible();
   });
 
   it("UX-SKILL-25: a move that a tool blocks outright stays out of the list", async () => {
@@ -1659,7 +1663,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     // A Codex card arrives later: its row stays closed until the person opens it.
     cards = [scope, codexCard];
     await client.invalidateQueries();
-    await needRow("Codex changed check");
+    await needRow("Codex changed the command Check");
     expect(screen.queryByRole("article")).toBeNull();
   });
 

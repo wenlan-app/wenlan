@@ -8,7 +8,8 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
-import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, waitsOnBusy } from "./useRulesSetup";
+import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
+import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
 
 
@@ -75,9 +76,11 @@ export function overviewHasRules(overview: PersonalRulesOverview | undefined): b
 export function RulesStoreList() {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview();
-  // Busy is never empty: say so while it tries again. A failed refresh keeps the last list.
-  if (waitsOnBusy(overview)) return <p className="section-list-state" role="status">{t("rulesSetup.busyRetrying")}</p>;
-  if (overview.data === undefined) return overview.isError ? <p className="section-list-state" role="alert">{t("rulesSetup.store.loadFailed")}</p> : null;
+  // Busy is never empty: say so while it tries again; a busy refresh keeps the
+  // last list. A read that failed otherwise shows its error, not an old list.
+  const health = readHealth(overview);
+  if (health !== "ok" || overview.data === undefined) return <RulesReadState health={health} retry={() => void overview.refetch()}
+    className="section-list-state" failed={t("rulesSetup.store.loadFailed")} />;
   // A group with no text at all (an empty General) is not listed; one with
   // prose and no list item still is, so no written rule goes unseen.
   const shared = ruleGroups(overview.data.shared);

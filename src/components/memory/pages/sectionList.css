@@ -134,6 +134,13 @@
 .rules-space-pages .section-list-page { padding: 11px 16px; border-radius: var(--mem-r-10); background: var(--mem-hover); }
 .rules-space-pages .section-list-page:hover { background: var(--mem-hover-strong); }
 .rules-space-pages .section-list-page-title { font: 500 14px/1.4 var(--mem-font-body); }
+/* A Space's row opens its page, so it has the same chevron as a rule group. */
+.rules-space-pages .section-list-page { justify-content: flex-start; align-items: center; gap: 10px; }
+.rules-space-pages .section-list-page::before {
+  content: ""; flex: none; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--mem-text-secondary); border-bottom: 1.5px solid var(--mem-text-secondary);
+  transform: rotate(-45deg);
+}
 @media (max-width: 600px) {
   .rules-space-pages .section-list-page { padding: 10px 12px; }
 }

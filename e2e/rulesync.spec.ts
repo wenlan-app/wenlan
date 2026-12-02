@@ -57,11 +57,11 @@ test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts
   await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
   // Each row opens its own card in place, one at a time.
   for (let index = 0; index < 5; index += 1) {
-    await rows.nth(index).getByRole("button", { name: "Review" }).click();
+    await rows.nth(index).getByRole("button", { name: /^(Review|See changes)$/u }).click();
     await expect(setup.getByRole("article")).toHaveCount(1);
     await expect(rows.nth(index).getByRole("article")).toHaveCount(1);
   }
-  await expect(list).toContainText("New skill: summarize");
+  await expect(list).toContainText("New skill: Summarize");
   await expect(list).toContainText("New version of release-notes");
   await expect(list).toContainText("MCP servers, hooks and permissions");
   await rows.nth(4).getByRole("button", { name: "Hide" }).click();
@@ -75,7 +75,7 @@ test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts
   await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
 
   // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
-  const release = rows.filter({ hasText: "Cursor changed release" });
+  const release = rows.filter({ hasText: "Cursor changed the command Release" });
   await release.getByRole("button", { name: "Review" }).click();
   await release.getByRole("article").getByRole("button", { name: "No", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
@@ -94,10 +94,18 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(rows).toHaveCount(6);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeVisible();
   const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
-  await expect(plan).toContainText("Puts back the Codex rules file");
-  // The move skips Muse Code, which needs review first, and says so.
-  await expect(rows.filter({ hasText: "Move 2 rules from pages to every tool" }))
-    .toContainText("Muse Code won’t get them yet: it has something to review first.");
+  await expect(plan).toContainText("Puts back Codex’s deleted rules file");
+  // The plan and the move both skip Muse Code, which needs review first, and say so the same way.
+  await expect(plan).toContainText("Skips Muse Code until its review is answered.");
+  const move = rows.filter({ hasText: "Move 2 rules from pages to every tool" });
+  await expect(move).toContainText("Skips Muse Code until its review is answered.");
+  await expect(move.getByRole("button")).toHaveText(["Move them", "Keep as is"]);
+  // A deleted rules file answers on its row; a new skill shows what it does and its answers.
+  await expect(rows.filter({ hasText: "Muse Code’s rules file was deleted outside Wenlan" }).getByRole("button")).toHaveText(["Put it back", "Leave it"]);
+  const skill = rows.filter({ hasText: "New skill: Ship" });
+  await expect(skill).toContainText("Checks the branch, runs the tests, opens the PR.");
+  await expect(skill).toContainText("Replaces Cursor’s own version of Ship");
+  await expect(skill.getByRole("button", { name: "Use in all tools" })).toBeEnabled();
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);

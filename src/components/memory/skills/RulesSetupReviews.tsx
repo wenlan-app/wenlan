@@ -15,7 +15,7 @@ import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
-import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolList } from "./rulesSetupText";
+import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
 import { useRulesOverview } from "./RulesStoreList";
 import "./rulesSetup.css";
 
@@ -52,9 +52,11 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
 
   type OtherPreview = { id: string; label: string; details?: React.ReactNode; apply: () => Promise<unknown> };
   const [otherPreview, setOtherPreviewState] = useState<OtherPreview | null>(null);
-  // On the Rules page the button the person pressed is the answer: no second
-  // confirm. Elsewhere the preview still asks first.
-  const setOtherPreview = (next: OtherPreview) => { if (embedded) void applyOther(next); else setOtherPreviewState(next); };
+  // On the Rules page a settings change or a skill update is answered by the
+  // button pressed: its card already shows what it changes. A skill proposal
+  // always shows what each tool gets first (UX-SKILL-16): its own row on the
+  // Rules page does that before its buttons, and here the preview asks.
+  const setOtherPreview = (next: OtherPreview, oneTap: boolean) => { if (embedded && oneTap) void applyOther(next); else setOtherPreviewState(next); };
   const failure = (error: unknown, fallback: "rulesSetup.previewFailed" | "rulesSetup.changeFailed") =>
     t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : fallback);
 
@@ -65,9 +67,9 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     try {
       if (item.kind === "settings") {
         setOtherPreview({ id: item.id, label, details: <SettingsChanges plan={item.plan} />,
-          apply: () => applyRulesSettings(item.plan.token) });
+          apply: () => applyRulesSettings(item.plan.token) }, true);
       } else if (item.kind === "skill_update") {
-        setOtherPreview({ id: item.id, label, apply: () => dismissRulesSkillUpdate(item.id) });
+        setOtherPreview({ id: item.id, label, apply: () => dismissRulesSkillUpdate(item.id) }, true);
       } else {
         const proposal = item.proposal;
         const scope = action === "all_tools" ? { kind: "shared" as const }
@@ -90,7 +92,7 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
           </ul>;
           Object.assign(request, { action: "accept", scope, token: result.delivery.token });
         }
-        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) });
+        setOtherPreview({ id: item.id, label, details, apply: () => reviewRulesSkill(request) }, false);
       }
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.previewFailed") });
@@ -239,6 +241,14 @@ export function planAnswers(t: TFunction, plan: PersonalRulePlan, row = false): 
   };
 }
 
+/** The tools a plan updates (by rules target id): what each change reaches,
+ *  less the tools it leaves as they are. */
+export function planReachTools(plan: PersonalRulePlan): string[] {
+  const skipped = new Set((plan.skipped_tools ?? []).map(({ tool }) => tool));
+  const kept = new Set(plan.kept_tools ?? []);
+  return [...new Set(plan.changes.flatMap((change) => change.affected_tools ?? []))].filter((tool) => !skipped.has(tool) && !kept.has(tool));
+}
+
 /** The tools a plan's "Also does" steps reach, by the id review items and tool chips use. */
 export function planAlsoTools(plan: PersonalRulePlan): Set<string> {
   return new Set((plan.also_does ?? []).map((step) => targetAgentId(step.tool)));
@@ -358,13 +368,17 @@ export function PersonalRuleDetails({ plan, inRow = false }: { readonly plan: Pe
     {plan.proposer && !inRow && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {plan.base_changed && <p>{t("rulesSetup.baseChanged", { agent: toolDisplayName(plan.proposer ?? "") })}</p>}
     {plan.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
-    {!move && reach > 0 && <p className="rules-setup-files">{inRow
-      ? t("rulesSetup.need.reaches", { tools: toolList(i18n.resolvedLanguage, reachTools.map(targetDisplayName)) })
-      : t("rulesSetup.reachesTools", { count: reach })}</p>}
+    {/* On its row the closed line already names the tools it updates. */}
+    {!move && reach > 0 && !inRow && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: reach })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
     {/* The heading card says first that every rule stays, then shows only the heading going. */}
     {plan.removes_heading && !move && <p>{t("rulesSetup.removeHeadingEffect")}</p>}
-    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} labelled={inRow} />)}
+    {plan.changes.map((change, index) => <Fragment key={index}>
+      {/* On its row the read-when-needed rules sit under one heading, each named once. */}
+      {inRow && change.layer?.kind === "read_when_needed" && plan.changes.findIndex(({ layer }) => layer?.kind === "read_when_needed") === index
+        && <h3 className="rules-need-subhead">{t("rulesSetup.store.readWhenNeeded")}</h3>}
+      <PersonalRuleChange change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} labelled={inRow} />
+    </Fragment>)}
     {!inRow && <AlsoDoesLines plan={plan} />}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
@@ -372,10 +386,11 @@ export function PersonalRuleDetails({ plan, inRow = false }: { readonly plan: Pe
         <li key={`${page_id}:${line}`}>{t("rulesSetup.credentialPosition", { source: page_id ?? t("rulesSetup.conversationPreferences"), line })}</li>
       ))}</ul>
     </>}
-    {!!skipped.length && <p>{t("rulesSetup.skippedToolsUnchanged", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped.map(targetDisplayName)) })}</p>}
-    <SkippedToolReasons skipped={plan.skipped_tools ?? []} />
+    {/* On its row the closed lines already say who it updates and skips, and why. */}
+    {!inRow && !!skipped.length && <p>{t("rulesSetup.skippedToolsUnchanged", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped.map(targetDisplayName)) })}</p>}
+    {!inRow && <SkippedToolReasons skipped={plan.skipped_tools ?? []} />}
     {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
-    {!move && !plan.removes_heading && <p>{t(inRow && reach > 0 && effect === "rulesSetup.personalRuleEffect" ? "rulesSetup.need.applyEffect" : effect)}</p>}
+    {!inRow && !move && !plan.removes_heading && <p>{t(effect)}</p>}
   </>;
 }
 
@@ -418,10 +433,19 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
   const text = kind === "remove" ? change.before : change.after;
   const when = readWhenNeededWhen(text);
   // The heading and the scope line already say the When and Only fields, so the diff shows only the rule's text.
-  return <section className={labelled ? "rules-need-change" : undefined}>
-    {titled && <h3>{when && labelled ? t("rulesSetup.need.layerReadWhenNeeded", { title: t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) })
-      : when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
-    <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, readWhenNeededOnly(text))}</p>
+  const only = readWhenNeededOnly(text);
+  if (labelled) {
+    // On a row: the group's heading says "Read when needed" once; each rule is
+    // its title, the tools only when not every tool, then its text.
+    return <section className="rules-need-change rules-need-rwn">
+      <h4>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}
+        {only.length > 0 && ` · ${readWhenNeededScope(t, i18n.resolvedLanguage, only)}`}</h4>
+      {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
+    </section>;
+  }
+  return <section>
+    {titled && <h3>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
+    <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, only)}</p>
     {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
   </section>;
 }
@@ -429,24 +453,51 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
 /** A waiting item's title, on its own card and on its row in the one list. */
 /** The one short line under a row of the Rules page list: why it waits, or
  *  where it came from, so it can be decided without opening the change. */
-export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: RulesReviewList): string | undefined {
-  if (item.kind === "personal_plan") return item.plan.page_merge ? t("rulesSetup.need.whyMove") : undefined;
-  if (item.kind === "settings") return t("rulesSetup.need.whySettings");
-  if (item.kind === "skill_update") return t("rulesSetup.need.whySkillUpdate");
+/** The one short line under a row: for a tool's edit, what each answer
+ *  does; otherwise where it came from. Shorter wordings follow for a narrow
+ *  row. */
+export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: RulesReviewList): string[] {
+  if (item.kind === "personal_plan") return item.plan.page_merge ? [t("rulesSetup.need.whyMove")] : [];
+  if (item.kind === "settings") return [t("rulesSetup.need.whySettings")];
+  if (item.kind === "skill_update") return [t("rulesSetup.need.whySkillUpdate")];
   if (item.kind === "skill_proposal") {
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
-    return tool ? t("rulesSetup.need.whySkillProposal", { tool }) : t("rulesSetup.need.whySkillProposalAny");
+    return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
-  if (item.card.reason_code === "rule_file_removed") return t("rulesSetup.need.whyRemoved");
   const tool = rulesSetupName(review.review_tools[item.card.files[0]]?.name);
-  return tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny");
+  if (item.card.reason_code === "rule_file_removed") return [t("rulesSetup.need.whyLeave", { tool: tool || t("rulesSetup.thisTool") })];
+  if (item.card.reason_code === "read_when_needed_edit") return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
+  // Both outcomes in plain words: share it, or put the tool back (or keep it there).
+  const { answers } = item;
+  if (answers.includes("all_tools") && answers.includes("revert") && item.card.kind !== "scope") {
+    return [...(tool ? [t("rulesSetup.need.whyShareOrUndo", { tool })] : []), t("rulesSetup.need.whyShareOrUndoShort")];
+  }
+  if (answers.includes("all_tools") && answers.includes("tool_only")) {
+    return [...(tool ? [t("rulesSetup.need.whyShareOrKeep", { tool })] : []), t("rulesSetup.need.whyShareOrKeepShort")];
+  }
+  return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
+}
+
+/** A row's title, then shorter wordings for a narrow row: a tool's edit of a
+ *  skill, command or subagent names its kind ("Claude Code changed the skill
+ *  Harness retro"). */
+export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string[] {
+  const title = reviewItemTitle(t, item, review, overview);
+  if (item.kind !== "tool_edit" || item.card.files.length !== 1 || item.card.kind === "scope") return [title];
+  const [file] = item.card.files;
+  const tool = rulesSetupName(review.review_tools[file]?.name);
+  const label = rulesSetupFileLabel(t, review.review_tools[file], file);
+  const kind = toolItemKind(file);
+  const itemName = tool && label.startsWith(`${tool} · `) ? humanName(label.slice(tool.length + 3)) : "";
+  if (!kind || !itemName || item.card.reason_code === "read_when_needed_edit" || item.card.reason_code === "rule_file_removed") return [title];
+  return [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
 }
 
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
   if (item.kind === "personal_plan") return planTitle(t, item.plan, true);
   if (item.kind === "settings") return t("rulesSetup.settingsChanges");
   if (item.kind === "skill_update") return t("rulesSetup.updateFor", { name: item.update.name });
-  if (item.kind === "skill_proposal") return t("rulesSetup.need.skillProposal", { name: item.proposal.name });
+  if (item.kind === "skill_proposal") return t("rulesSetup.need.skillProposal", { name: humanName(item.proposal.name) });
   const { card } = item;
   const tools = review.review_tools;
   const [file] = card.files;
@@ -454,7 +505,7 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   const names = [...new Set(card.files.map((path) => rulesSetupName(tools[path]?.name)).filter(Boolean))];
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
   // A row's line stays short; the card under it says where it was removed.
-  if (card.reason_code === "rule_file_removed") return t("rulesSetup.need.fileRemoved", { file: fileLabel || tool });
+  if (card.reason_code === "rule_file_removed") return t("rulesSetup.need.fileDeleted", { tool: fileLabel || tool });
   if (card.reason_code === "read_when_needed_edit") {
     const rule = overview?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]);
     return rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited");
@@ -464,7 +515,7 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   // "Claude Code changed harness-retro": the skill, command or agent by its name.
   const prefix = `${names[0]} · `;
   const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
-  return itemName ? t("rulesSetup.need.toolChangedItem", { tool: names[0], item: itemName }) : t("rulesSetup.toolChanged", { tool: names[0] });
+  return itemName ? t("rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) }) : t("rulesSetup.toolChanged", { tool: names[0] });
 }
 
 function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy }: {

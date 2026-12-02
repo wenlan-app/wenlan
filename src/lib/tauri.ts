@@ -1420,10 +1420,12 @@ export interface RulesSkillReviewRequest {
   token?: string;
 }
 
-type RulesSkillReviewResult =
+export type RulesSkillReviewResult =
   | { status: "review_preview"; proposal: RulesSkillProposal; delivery: {
       token: string; blocked: string[];
-      files: { before?: { permissions: string }; after?: { permissions: string } }[];
+      /** `path`: home-relative, including the tool's folder. */
+      files: { path?: string; before?: { permissions: string } | null; after?: { permissions: string } | null }[];
+      /** The tools (as saved-skill tool ids, such as `cursor`) whose own version the shared one replaces. */
       cleared_overrides?: string[];
     } }
   | { status: "saved"; delivery?: RulesSyncReport }
