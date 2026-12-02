@@ -204,8 +204,24 @@ fn network_look(
                     .await
                 }
                 Err(error) => {
+                    // Nothing was asked, so nothing is known: every skill
+                    // keeps its offer and the look is tried again soon.
                     tracing::warn!(%error, "The check for new skill versions could not start");
-                    Vec::new()
+                    skills
+                        .iter()
+                        .filter_map(|skill| {
+                            Some((
+                                AdoptedSkillUpdate {
+                                    name: skill.name.clone(),
+                                    upstream: skill.upstream.clone()?,
+                                    status: SkillUpdateStatus::Unavailable {
+                                        reason: "The check could not start".into(),
+                                    },
+                                },
+                                true,
+                            ))
+                        })
+                        .collect()
                 }
             }
         })
