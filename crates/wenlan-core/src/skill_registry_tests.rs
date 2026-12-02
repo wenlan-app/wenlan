@@ -136,6 +136,11 @@ async fn adopted_skill_updates_share_the_registry_check_without_applying() {
             br#"{"name":"ahead","version":"0.9.0"}"#,
         );
     let updates = adopted_updates(&fake, &ep(), scratch.path(), &skills).await;
+    // A GitHub offer carries a name for the files it read.
+    let SkillUpdateStatus::Available { content, .. } = &updates[0].status else {
+        panic!("an available update");
+    };
+    assert!(content.is_some());
     assert_eq!(
         updates
             .iter()
@@ -145,13 +150,15 @@ async fn adopted_skill_updates_share_the_registry_check_without_applying() {
             (
                 "meeting-notes",
                 &SkillUpdateStatus::Available {
-                    revision: SHA2.into()
+                    revision: SHA2.into(),
+                    content: content.clone(),
                 }
             ),
             (
                 "acpx",
                 &SkillUpdateStatus::Available {
-                    revision: "0.10.0".into()
+                    revision: "0.10.0".into(),
+                    content: None,
                 }
             ),
             ("ahead", &SkillUpdateStatus::Current),
@@ -160,6 +167,84 @@ async fn adopted_skill_updates_share_the_registry_check_without_applying() {
     assert_eq!(fake.seen().len(), 6);
     assert!(std::fs::read_dir(scratch.path()).unwrap().next().is_none());
     assert_eq!(skills[0].files[Path::new("SKILL.md")], SKILL_MD.as_bytes());
+}
+
+/// UX-SKILL-41: the new version is downloaded whole from the skill's own
+/// folder at the newest commit; a source Wenlan cannot download is refused
+/// with a sentence for the person.
+#[tokio::test]
+async fn ux_skill_41_a_new_version_is_downloaded_from_the_skills_own_folder() {
+    use crate::rulesync_adopt::AdoptedSkill;
+
+    let skill = |upstream| AdoptedSkill {
+        name: "meeting-notes".into(),
+        shared: true,
+        targets: Default::default(),
+        locations: Default::default(),
+        files: [(PathBuf::from("SKILL.md"), SKILL_MD.as_bytes().to_vec())].into(),
+        upstream,
+    };
+    let github = |directory: &str| {
+        skill(Some(SkillUpstream::GitHub {
+            repository: "o/r".into(),
+            directory: directory.into(),
+            revision: Some(SHA.into()),
+            checkout: None,
+        }))
+    };
+    let fake = || {
+        repo_fake(SHA2, "New upstream content").with(
+            "https://api/repos/o/r/commits/HEAD",
+            200,
+            format!(r#"{{"sha":"{SHA2}"}}"#),
+        )
+    };
+    let (files, next) = adopted_update_files(&fake(), &ep(), &github("skills/meeting-notes"))
+        .await
+        .unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md", "scripts/run.sh"]
+    );
+    assert_eq!(files[0].bytes, b"New upstream content");
+    assert_eq!(
+        next,
+        SkillUpstream::GitHub {
+            repository: "o/r".into(),
+            directory: "skills/meeting-notes".into(),
+            revision: Some(SHA2.into()),
+            checkout: None,
+        }
+    );
+
+    let refused = |result: Result<_, RegistryError>| match result {
+        Err(RegistryError::Refused(reason)) => reason,
+        other => panic!(
+            "refused, got {:?}",
+            other.map(|_: (Vec<SkillFile>, SkillUpstream)| ())
+        ),
+    };
+    // The folder moved in the repository: another folder is never taken.
+    assert_eq!(
+        refused(adopted_update_files(&fake(), &ep(), &github("old/meeting-notes")).await),
+        UPDATE_NOT_DOWNLOADABLE
+    );
+    let npm = skill(Some(SkillUpstream::Npm {
+        package: "acpx".into(),
+        version: "0.9.0".into(),
+        directory: "skills".into(),
+    }));
+    assert_eq!(
+        refused(adopted_update_files(&fake(), &ep(), &npm).await),
+        UPDATE_FROM_NPM
+    );
+    assert_eq!(
+        refused(adopted_update_files(&fake(), &ep(), &skill(None)).await),
+        UPDATE_NOT_DOWNLOADABLE
+    );
 }
 
 #[tokio::test]

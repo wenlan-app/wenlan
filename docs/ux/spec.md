@@ -2151,7 +2151,8 @@ and wait for evidence that people need them.
   `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
 - **UX-SKILL-21** `shipped` An available adopted skill update appears in
   To review and adds a New version badge to the skill row. Finding a release
-  keeps the adopted version in place. Dismiss applies to that release.
+  keeps the adopted version in place. Skip applies to that release, and
+  Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
   and settings changes. For each referenced rule file Wenlan finds, the preview
@@ -2803,6 +2804,23 @@ and wait for evidence that people need them.
   steps, "Apply without these" is not offered, and a client that does not
   show steps is not given the plan.
   Tests named `ux_skill_40_*`.
+- **UX-SKILL-41** `shipped` A new version of an adopted skill is one line
+  with two answers: "Update acpx from 0.22.0 to 0.23.0 in 8 tools?" with
+  Update and Skip. Update first shows which tools get it and which files
+  change, with a mark on a file that can run. The yes writes exactly what was
+  shown to every tool that has the skill, and only then moves Wenlan's saved
+  copy to the new version; if a write fails, the saved copy stays on the old
+  version and the next sync puts the tools back on it. It is refused, with
+  nothing written, when a tool edited its copy, a file is where the new
+  version adds one, the person saved their own version of the skill, or the
+  plan was not shown or has changed. Skip leaves that version out until the
+  skill's own files change again. Only the person updates, from their own
+  terminal (`wenlan rules review <id>`, which lists the files and asks the
+  one question) or a screen built on the same plan; an AI tool cannot
+  (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself
+  from a public GitHub repository; a skill that came with an npm package, or
+  sits in the person's own Git checkout, shows Skip only.
+  Tests named `ux_skill_41_*`.
 
 ## From the terminal
 

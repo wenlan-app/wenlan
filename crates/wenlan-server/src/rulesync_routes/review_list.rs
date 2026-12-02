@@ -18,7 +18,7 @@ use wenlan_core::{
 use wenlan_types::{
     rulesync::{
         AdoptedSkillUpdate, DismissSkillUpdate, PullbackAction, PullbackKind, RulesReviewContent,
-        RulesReviewItem, RulesReviewList, RulesSetupCode, SkillUpdateStatus,
+        RulesReviewItem, RulesReviewList, RulesSetupCode, SkillUpdateStatus, SkillUpstream,
     },
     rulesync_skill::{SavedSkillScope, SkillProposal, SkillProposalOrigin},
 };
@@ -215,7 +215,22 @@ fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem 
     RulesReviewItem {
         id,
         answers: vec![PullbackAction::Dismiss],
-        content: RulesReviewContent::SkillUpdate { update },
+        content: RulesReviewContent::SkillUpdate {
+            // Wenlan takes a version it downloaded itself from a GitHub
+            // repository. A skill inside the person's own Git checkout is
+            // updated there, by them.
+            can_update: matches!(
+                (&update.upstream, &update.status),
+                (
+                    SkillUpstream::GitHub { checkout: None, .. },
+                    SkillUpdateStatus::Available {
+                        content: Some(_),
+                        ..
+                    }
+                )
+            ),
+            update,
+        },
     }
 }
 
@@ -275,11 +290,13 @@ fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
 }
 
 fn update_offer(update: &AdoptedSkillUpdate) -> Result<Option<(String, String)>> {
-    let SkillUpdateStatus::Available { revision } = &update.status else {
+    let SkillUpdateStatus::Available { revision, content } = &update.status else {
         return Ok(None);
     };
     let source = fingerprint(&(&update.name, &update.upstream))?;
-    let id = format!("update:{}", fingerprint(&(&source, revision))?);
+    // The same new files are the same offer, whatever commit they are read at.
+    let version = content.as_ref().unwrap_or(revision);
+    let id = format!("update:{}", fingerprint(&(&source, version))?);
     Ok(Some((source, id)))
 }
 
@@ -297,6 +314,25 @@ fn visible_updates(
         }
     }
     Ok(visible)
+}
+
+/// The update a review item offers now.
+pub(super) async fn offered_update(id: &str) -> Result<AdoptedSkillUpdate, ServerError> {
+    existing_update_check()
+        .await?
+        .into_iter()
+        .find(|update| {
+            update_offer(update)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, offer)| offer == id)
+        })
+        .ok_or_else(|| ServerError::Conflict("This skill update is no longer available".into()))
+}
+
+/// Look for updates afresh on the next read: a skill just changed version.
+pub(super) async fn forget_update_check() {
+    *UPDATES.lock().await = None;
 }
 
 pub(super) async fn dismiss_update(
@@ -548,6 +584,7 @@ mod tests {
             },
             status: SkillUpdateStatus::Available {
                 revision: "2.0.0".into(),
+                content: None,
             },
         };
         assert_eq!(
@@ -574,6 +611,7 @@ mod tests {
             },
             status: SkillUpdateStatus::Available {
                 revision: revision.into(),
+                content: None,
             },
         };
         let first = update("first-notes", "2.0.0");
@@ -588,6 +626,33 @@ mod tests {
         assert_eq!(
             visible_updates(rows, &BTreeMap::from([(source, id)])).unwrap(),
             [second, newer]
+        );
+
+        // A skipped GitHub version stays skipped when the repository gets a
+        // commit that leaves the skill's files as they were.
+        let at = |revision: &str, content: &str| AdoptedSkillUpdate {
+            name: "notes".into(),
+            upstream: SkillUpstream::GitHub {
+                repository: "someone/skills".into(),
+                directory: "notes".into(),
+                revision: None,
+                checkout: None,
+            },
+            status: SkillUpdateStatus::Available {
+                revision: revision.into(),
+                content: Some(content.into()),
+            },
+        };
+        let (source, id) = update_offer(&at("commit-1", "files-1")).unwrap().unwrap();
+        let skipped = BTreeMap::from([(source, id)]);
+        assert!(visible_updates(vec![at("commit-2", "files-1")], &skipped)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            visible_updates(vec![at("commit-3", "files-2")], &skipped)
+                .unwrap()
+                .len(),
+            1
         );
     }
 }
