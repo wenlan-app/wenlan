@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A setup shaped like a real one (the maintainer's, with every line made up):
 // eight managed tools, three of them stuck, an AI tool's seven-part plan whose
-// "Also does" puts back the Codex rules file, a held move of page rules,
+// "Also does" puts back the Codex rules file, a move of page rules that
+// Muse Code won't get yet,
 // twenty Spaces with rules drawn from pages, 55 shared rules in seven groups
 // plus an empty General, 32 rules kept for one tool, and 37 skills that belong
 // on the Skills page, never on Rules.
@@ -63,10 +64,11 @@ export const OWNER_PLAN: PersonalRulePlan = {
     })),
   ],
   also_does: [{ tool: "codexcli", kind: "put_back_removed_file", reason_code: "rule_file_removed",
-    line: "Puts back ~/.codex/AGENTS.md, which was removed outside Wenlan." }],
+    line: "Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)" }],
 };
 
-/** The move of two page rules into the shared rules: held, since Muse Code needs review first. */
+/** The move of two page rules into the shared rules: Muse Code needs review
+ *  first, so it skips Muse Code and still reaches the other tools. */
 const MOVE: PersonalRulePlan = {
   id: "owner-move", proposer: null, blocked_tools: [],
   skipped_tools: [{ tool: "musecode", reason: "This rules file was removed outside Wenlan.", reason_code: "rule_file_removed" }],

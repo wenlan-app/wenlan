@@ -91,10 +91,15 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const setup = await openSetup(page, "owner");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
-  await expect(rows).toHaveCount(5);
-  await expect(setup.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeVisible();
+  await expect(rows).toHaveCount(6);
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 6 need you" })).toBeVisible();
   const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
   await expect(plan).toContainText("Puts back the Codex rules file");
+  // The move skips Muse Code, which needs review first, and says so.
+  await expect(rows.filter({ hasText: "Move 2 rules from pages to your rules" }))
+    .toContainText("Muse Code won’t get them yet: it has something to review first.");
+  // Every tool that can take the rules has them: the stuck ones don't show Sync now.
+  await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
   const spaces = rows.filter({ hasText: "20 Spaces have rules from your pages" });
   await expect(spaces.getByRole("button", { name: "Accept all" })).toHaveCount(0);
@@ -104,7 +109,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(directory.getByRole("region", { name: "Rules every tool gets · 55" })).toBeVisible();
   await expect(directory).not.toContainText("owner-skill-");
   await plan.getByRole("button", { name: "Apply" }).click();
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
   expect(errors.pageErrors).toEqual([]);
 });
 

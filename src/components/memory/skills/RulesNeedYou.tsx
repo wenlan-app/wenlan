@@ -15,6 +15,8 @@ import {
   usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { useRulesOverview } from "./RulesStoreList";
+import { targetAgentId, targetDisplayName } from "./RulesToolsHeader";
+import { toolList } from "./rulesSetupText";
 import "./rulesSetup.css";
 
 /** A tool that needs the person but has no card to answer: its rules file is
@@ -54,10 +56,19 @@ export function SpaceRulesWaiting({ onOpenPage }: { readonly onOpenPage: (pageId
     onFocused={() => undefined} onOpenPage={onOpenPage} />;
 }
 
-/** A move of page rules into the shared rules that can't fully work yet: a tool
- *  it needs is held or has something to review first. It stays out of the list. */
+/** A move of page rules into the shared rules can work unless a tool blocks
+ *  it outright. A tool that needs review first is skipped and the others still
+ *  get the rules, so the row stays and names who won't. */
 export function moveCanWork(plan: PersonalRulePlan): boolean {
-  return !plan.blocked_tools.length && !plan.skipped_tools?.length;
+  return !plan.blocked_tools.length;
+}
+
+/** Whether a plan's "Also does" puts back this card's removed file: the same
+ *  tool, and its line names the same file. Another removed file of that tool
+ *  keeps its own row. */
+function putsBackFile(plan: PersonalRulePlan, file: string, toolId: string | undefined): boolean {
+  return (plan.also_does ?? []).some((step) => step.kind === "put_back_removed_file"
+    && targetAgentId(step.tool) === toolId && step.line.includes(file));
 }
 
 /** The rows of the one list, in order: plans an AI tool proposed (each with
@@ -73,12 +84,11 @@ export function needRows(
   const plans = items.filter((item): item is RulesReviewItem & { kind: "personal_plan" } => item.kind === "personal_plan" && !item.plan.page_merge);
   const folded = new Map<string, string>();
   for (const { plan } of plans) {
-    const also = planAlsoTools(plan);
-    if (!also.size) continue;
+    if (!plan.also_does?.length) continue;
     for (const item of items) {
       if (item.kind !== "tool_edit" || item.card.reason_code !== "rule_file_removed" || folded.has(item.id) || !review) continue;
-      const itemTools = reviewItemTools(item, review);
-      if (itemTools.length && itemTools.every((tool) => also.has(tool))) folded.set(item.id, plan.id);
+      const files = item.card.files;
+      if (files.length && files.every((file) => putsBackFile(plan, file, review.review_tools[file]?.id))) folded.set(item.id, plan.id);
     }
   }
   const rows: NeedRow[] = plans.map(({ id, plan }) => ({
@@ -115,7 +125,8 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage }:
   useEffect(() => {
     if (!focusTool) return;
     const row = rows.find((candidate) => (candidate.kind === "tool" ? [candidate.tool.id] : "tools" in candidate ? candidate.tools : []).includes(focusTool));
-    if (!row) return;
+    // No row answers that tool: forget the ask, so a row that comes later never opens by itself.
+    if (!row) { onFocused(); return; }
     if (row.kind !== "plan") setOpen(row.key);
     const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.key)}"]`);
     element?.scrollIntoView?.({ block: "nearest" });
@@ -207,14 +218,19 @@ function ItemRow({ rowKey, item, review, open, onToggle, onNote }: {
   readonly rowKey: string; readonly item: RulesReviewItem; readonly review: RulesReviewList | undefined;
   readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const titleId = useId();
   const edited = item.kind === "tool_edit" && item.card.reason_code === "read_when_needed_edit";
   const overview = useRulesOverview(edited);
   if (!review) return null;
   const title = reviewItemTitle(t, item, review, overview.data);
+  // A move that works for the other tools names the ones that won't get it yet.
+  const skipped = item.kind === "personal_plan" ? (item.plan.skipped_tools ?? []).map(({ tool }) => targetDisplayName(tool)) : [];
+  const extra = skipped.length > 0
+    ? <p className="rules-need-sub">{t("rulesSetup.need.moveSkips", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped) })}</p>
+    : undefined;
   return (
-    <Row rowKey={rowKey} titleId={titleId} title={title} open={open} actions={<ReviewToggle open={open} onToggle={onToggle} />}>
+    <Row rowKey={rowKey} titleId={titleId} title={title} open={open} extra={extra} actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <RulesSetupReviews review={{ ...review, items: [item] }} embedded={{ labelledBy: titleId, onNote }} />
     </Row>
   );

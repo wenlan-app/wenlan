@@ -2120,12 +2120,15 @@ and wait for evidence that people need them.
   unreadable), with the reason and its one step. A tool not managed yet is no
   row: Bring in sits in the "⋯" beside New, with Restore. A tool that
   keeps its own version needs nothing and keeps its line under the list
-  (UX-SKILL-37). Sync now appears when a sync is needed and at least one tool
-  can take it; a tool that waits for an answer or is held (a linked file can
-  stay so for good) never hides it from the others. Under the list, "Rules
-  every tool gets · 55", "Only for one tool · 32" (one closed row per tool),
-  "Only for one Space · 3" and "Rules on pages · 1" carry their totals, which
-  add up to the sidebar's Rules count (rules plus rules pages). A rule is a
+  (UX-SKILL-37). On the Rules page Sync now appears only while a tool whose
+  rules are out of date can take the write: a tool that waits for an answer
+  or is held (a linked file can stay so for good) is not one, so a held file
+  alone never shows it; its own row says what to do. Under the list, "Rules
+  every tool gets · 55", "Only for one tool · 32" (one closed row per tool)
+  and "Rules on pages · 1" carry their totals; "Only for one Space" carries
+  none, and its lines (one per Space's rules page) with those totals add up
+  to the sidebar's Rules count (rules plus rules pages). Its lines look like
+  the rule groups above them. A rule is a
   list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
   with their counts; only a group with no text at all (an empty General) is
   left out, so prose with no list item still shows. "Only for one Space"
@@ -2217,19 +2220,24 @@ and wait for evidence that people need them.
   its count is the pill on the status line, equal to its rows. One row per
   thing to answer, one open at a time, opening in place: a plan an AI tool
   proposed ("Claude Code proposes new rules" · See changes · Apply · No, with
-  short lines from the plan, such as "Shared rules: 3 sections rewritten", and
+  short lines from the plan, such as "Shared rules: 3 sections changed", and
   one line per "Also does" step; See changes shows the exact text, each part
   under where it goes ("Shared rules", "Claude Code only", "Read when needed:
   …") and the tools it reaches by name, and Apply
-  takes the steps too, so a tool card a step answers folds into the plan's
-  row and is not listed twice); each tool edit, skill proposal, skill update
+  takes the steps too, so the card of a removed file a step puts back folds
+  into the plan's row and is not listed twice, while another removed file of
+  that tool keeps its own row); each tool edit, skill proposal, skill update
   and settings change ("Claude Code changed harness-retro" · Review) with its
   card and the answers it supports; all Spaces with rules from pages as one
   row ("20 Spaces have rules from your pages" · Review), which opens every
   Space ("writing · 18 rules" · Accept · No) with all its rules shown under
   it, and Accept all after them, which only runs that Space's Accept for each
-  listed Space; and "Move 2 rules from pages to your rules", only while the
-  move can work (no tool it needs is held or waiting). With nothing waiting,
+  listed Space; and "Move 2 rules from pages to your rules", unless a tool
+  blocks it outright: a tool that needs review first is skipped and the
+  others still get the rules, so the row stays and says in one line who
+  won't get them yet ("Muse Code won't get them yet: it has something to
+  review first."). With saved rules that can't be read, the list still shows
+  what doesn't need them, such as the Spaces row. With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes
   wait and opens them.
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.

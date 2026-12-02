@@ -57,17 +57,57 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const list = await needList();
     const rows = [...list.querySelectorAll(".rules-need-row")];
     // The plan (with the Codex file folded in), harness-retro, the Muse Code file,
-    // the skill proposal and the Spaces. The held move of page rules is no row.
+    // the skill proposal, the Spaces, and the move of page rules: it skips Muse
+    // Code, which needs review first, and still reaches the other tools.
     expect(rows.map((item) => item.querySelector(".rules-need-title")?.textContent)).toEqual([
       "Claude Code proposes new rules", "Claude Code changed harness-retro", "Muse Code rules file was removed",
-      "Skill proposal: ship", "20 Spaces have rules from your pages",
+      "Skill proposal: ship", "20 Spaces have rules from your pages", "Move 2 rules from pages to your rules",
     ]);
     expect(screen.getByRole("button", { name: `Used by 8 tools · ${rows.length} need you` })).toBeInTheDocument();
     expect(screen.queryByText(/is waiting for you|are waiting for you/)).toBeNull();
-    expect(screen.queryByText(/Move 2 rules/)).toBeNull();
+    expect(row(list, "Move 2 rules from pages to your rules")).toHaveTextContent("Muse Code won’t get them yet: it has something to review first.");
     expect(document.querySelector(".rules-setup-problems")).toBeNull();
-    // Five tools can still take a sync, so the three stuck ones don't hide it.
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    // Every tool that can take the rules has them: the stuck ones have their own
+    // rows, so the daemon's "not in sync" alone never shows Sync now.
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+    // Let the delivery list land: it is what Sync now is decided from.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+  });
+
+  it("UX-SKILL-19: Sync now shows once a tool that can take the rules is out of date", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "get_rules_delivery") return answer;
+      const { tools } = answer as { tools: { id: string; state: string }[] };
+      return { tools: tools.map((tool) => tool.id === "cursor" ? { ...tool, state: "out_of_date" } : tool) };
+    };
+    mount(false, fixture);
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-25: Also does folds in only the removed file it puts back; another of that tool keeps its row", async () => {
+    const owner = createOwnerRulesFixture();
+    const second = ".codex/prompts/review.md";
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command === "rules_setup_status") {
+        const status = answer as { review_tools: Record<string, unknown> };
+        return { ...status, review_tools: { ...status.review_tools, [second]: { id: "codex", name: "Codex" } } };
+      }
+      if (command !== "rules_setup_review_list") return answer;
+      const list = answer as { items: unknown[]; review_tools: Record<string, unknown> };
+      return { review_tools: { ...list.review_tools, [second]: { id: "codex", name: "Codex" } }, items: [...list.items,
+        { id: "owner-codex-gone-2", kind: "tool_edit", answers: ["tool_only", "revert"], card: {
+          id: "owner-codex-gone-2", kind: "conflict", files: [second], reason_code: "rule_file_removed",
+          reason: "This file was removed outside Wenlan.", diff: `--- ${second}\n+++ ${second}\n@@ -1,1 +0,0 @@\n-- Review first.\n` } }] };
+    };
+    mount(false, fixture);
+    const list = await needList();
+    // The plan puts back .codex/AGENTS.md only: that card folds in, the other stays.
+    await waitFor(() => expect(list.querySelector('[data-row="item:owner-codex-gone-2"]')).not.toBeNull());
+    expect(list.querySelector('[data-row="item:owner-codex-gone"]')).toBeNull();
   });
 
   it("UX-SKILL-25, UX-SKILL-40: the plan row lists its parts and its Also does line, and folds in the Codex card", async () => {
@@ -75,7 +115,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const list = await needList();
     const plan = row(list, "Claude Code proposes new rules");
     expect([...plan.querySelectorAll(".rules-need-parts li")].map((item) => item.textContent)).toEqual([
-      "Shared rules: 3 sections rewritten", "Claude Code and Codex: own lines updated", "4 rules to read when needed",
+      "Shared rules: 3 sections changed", "Claude Code and Codex: own lines updated", "4 rules to read when needed",
       "Puts back the Codex rules file",
     ]);
     expect(within(list).queryByText("Codex rules file was removed")).toBeNull();
@@ -172,7 +212,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(groups.every((group) => !group.open)).toBe(true);
     const oneTool = within(store).getByRole("group", { name: "Only for one tool · 32" });
     expect([...oneTool.querySelectorAll("summary")].map((summary) => summary.textContent)).toEqual(["Claude Code12 rules", "Codex5 rules", "Gemini CLI9 rules", "Muse Code6 rules"]);
-    const spaces = await screen.findByRole("list", { name: "Only for one Space · 3" });
+    const spaces = await screen.findByRole("list", { name: "Only for one Space" });
     expect(within(spaces).getAllByRole("button").map((button) => button.textContent).sort()).toEqual(["Wenlan", "research", "teaching"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open research" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
@@ -189,8 +229,25 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const sidebar = Number(/(\d+)$/.exec(rulesButton.textContent ?? "")![1]);
     const totals = [...page.querySelectorAll("h2.section-list-label")]
       .map((heading) => /· (\d+)$/.exec(heading.textContent ?? "")?.[1]).filter(Boolean).map(Number);
-    expect(totals).toEqual([55, 32, 3, 1]);
-    expect(totals.reduce((sum, value) => sum + value, 0)).toBe(sidebar);
+    expect(totals).toEqual([55, 32, 1]);
+    // "Only for one Space" has no number: each Space's rules are a page, one line each.
+    const spaceLines = within(screen.getByRole("list", { name: "Only for one Space" })).getAllByRole("listitem").length;
+    expect(spaceLines).toBe(3);
+    expect(totals.reduce((sum, value) => sum + value, 0) + spaceLines).toBe(sidebar);
+  });
+
+  it("UX-SKILL-32: with the saved rules unreadable, the Spaces waiting from pages still show as a row", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      if (command === "rules_setup_status") return { ...(owner(command, args, clear) as object), adopted: false, in_sync: false, tools: [],
+        notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }] };
+      if (command === "rules_setup_review_list" || command === "rules_setup_personal_overview") throw new Error("unreadable");
+      return owner(command, args, clear);
+    };
+    mount(false, fixture);
+    expect(await screen.findByRole("alert")).toHaveTextContent("/data/wenlan/rulesync");
+    const list = await needList();
+    expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent)).toEqual(["20 Spaces have rules from your pages"]);
   });
 
   it("UX-SKILL-19: with nothing waiting the list and the pill are gone and the line names who uses the rules", async () => {

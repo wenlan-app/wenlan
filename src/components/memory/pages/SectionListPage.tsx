@@ -411,7 +411,7 @@ export function SectionListPage({
           )}
           {spaceRulePages.length > 0 && (
             <>
-              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace", { count: spaceRulePages.length })}</h2>
+              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace")}</h2>
               <ul className="section-list-pages rules-space-pages" aria-labelledby={`${id}-spaces`}>
                 {spaceRulePages.map((page) => {
                   const space = ruleSpace(page);

@@ -132,11 +132,20 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
     return [];
   });
   const rows = rulesPage ? needRows(review.data, spaces, toolRows) : [];
-  // Sync now writes only to tools that can take it: not one that waits for an
-  // answer, is held or keeps its own version. A tool held for good (a linked
-  // file) never hides it from the others; it hides only when no tool could sync.
+  // On the Rules page Sync now is for a tool whose rules are out of date and
+  // that can take the write. The daemon reports "not in sync" while any file is
+  // held, so that alone never shows it: a held file's own row says what to do.
+  // When the delivery list can't be read, it falls back to that report and any
+  // tool that could take the write; while it loads, it waits.
+  const statusOf = new Map(tools.map((tool) => [tool.id, tool] as const));
+  const syncable = (delivery.isSuccess ? delivery.data : []).filter((entry) => {
+    const tool = statusOf.get(entry.id);
+    return entry.connected && entry.state === "out_of_date" && !ownVersion.has(entry.id)
+      && (!tool || (tool.state !== "not_managed" && !held(tool) && shownState(tool) !== "needs_review"));
+  });
   const canTakeSync = !tools.length || managed.some((tool) => shownState(tool) !== "needs_review" && !held(tool));
-  const showSync = status.adopted && syncNeeded && (!rulesPage || canTakeSync);
+  const showSync = status.adopted && (!rulesPage ? syncNeeded
+    : delivery.isSuccess ? syncable.length > 0 : delivery.isError && syncNeeded && canTakeSync);
   const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
     // The Rules page says only who uses the rules; what waits is the pill and the list under it.
@@ -174,6 +183,9 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
           <p>{rulesSetupMessage(t, "saved_rules_unreadable")}</p>
           {unreadable.path && <p><code className="rules-setup-path">{unreadable.path}</code></p>}
         </div>
+        {/* What waits that doesn't need the saved rules, such as the Spaces, still shows. */}
+        {rulesPage && <RulesNeedYou rows={rows} review={review.data} focusTool={null} onFocused={focused}
+          onOpenPage={onOpenPageId ?? (() => undefined)} />}
       </section>
     );
   }

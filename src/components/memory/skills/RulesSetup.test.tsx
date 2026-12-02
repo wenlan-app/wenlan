@@ -31,6 +31,8 @@ const status: RulesSetupStatus = {
   review_tools: { [ruleFile]: cursor, [file]: cursor, [other]: codex },
 };
 const receipt = { written: [], blocked: [], proposals: [], message: "" };
+/** Delivery with one tool whose rules are out of date, so Sync now has a tool to write to. */
+const outOfDate = { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "out_of_date", rule_count: 1 }] };
 const plan: RulesAdoptionPlan = {
   token: "approved-token",
   files: [
@@ -912,6 +914,7 @@ describe("setup settings", () => {
       if (command === "rules_setup_status") return setup;
       if (command === "rules_setup_review_list") return queue(setup);
       if (command === "rules_setup_adopt_preview") return adoption;
+      if (command === "get_rules_delivery") return outOfDate;
       return receipt;
     });
   }
@@ -1255,30 +1258,42 @@ describe("setup settings", () => {
     expect(screen.getByRole("menuitem", { name: "Bring in" })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-19: Sync now shows while a sync is needed and some tool can take it, even beside a tool held for good", async () => {
+  it("UX-SKILL-19: a held rules file alone never shows Sync now; another tool out of date does", async () => {
     const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
-    const delivered = (id: string) => ({ id, display_name: id, connected: true, method: "file", state: "delivered", rule_count: 1 });
-    let codex: "up_to_date" | "needs_review" = "up_to_date";
+    const tool = (id: string, state: string) => ({ id, display_name: id, connected: true, method: "file", state, rule_count: 1 });
+    let codex: "delivered" | "out_of_date" = "delivered";
+    let codexState: "up_to_date" | "needs_review" = "up_to_date";
     mock.mockImplementation(async (command) => {
+      // The daemon reports "not in sync" for as long as any file is held.
       if (command === "rules_setup_status") return { ...status, in_sync: false, review_tools: {}, tools: [
         // A linked rules file is held as long as it stays a link.
         { id: "cursor", name: "Cursor", state: "needs_review", counts, reason_code: "rule_file_linked" },
-        { id: "codex", name: "Codex", state: codex, counts },
+        { id: "codex", name: "Codex", state: codexState, counts },
       ] };
-      if (command === "get_rules_delivery") return { tools: [delivered("cursor"), delivered("codex")] };
+      if (command === "get_rules_delivery") return { tools: [tool("cursor", "blocked"), tool("codex", codex)] };
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       return undefined;
     });
-    const view = mount(<RulesSetupSettings />);
-    // Codex can take the sync, so the held Cursor file doesn't hide it.
-    expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 needs you" })).toBeInTheDocument();
+    // Only the linked file: its row says what to do, and Sync now stays hidden.
+    let view = mount(<RulesSetupSettings />);
+    expect(await screen.findByRole("button", { name: "Used by 2 tools · 1 needs you" })).toBeInTheDocument();
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+    // Let the delivery list land: it is what Sync now is decided from.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     view.unmount();
-    // No tool could take it: Cursor is held and Codex waits for an answer.
-    codex = "needs_review";
+    // Codex is out of date too and can take the write: Sync now shows.
+    codex = "out_of_date";
+    view = mount(<RulesSetupSettings />);
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    view.unmount();
+    // Codex waits for an answer first: no tool can take the write.
+    codexState = "needs_review";
     mount(<RulesSetupSettings />);
     await screen.findByRole("button", { name: /^Used by 2 tools/ });
     await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+    // Let the delivery list land: it is what Sync now is decided from.
+    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   });
 
@@ -1304,7 +1319,7 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
   it("UX-SKILL-9: shows a restored shared rule as sync feedback", async () => {
     await i18n.changeLanguage("zh-Hant");
     mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
-      : command === "rules_setup_review_list" ? queue(status) : {
+      : command === "rules_setup_review_list" ? queue(status) : command === "get_rules_delivery" ? outOfDate : {
         ...receipt,
         message: raw,
         notice_codes: [{ code: "shared_rule_rejected" }],
@@ -1320,7 +1335,7 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     await i18n.changeLanguage("zh-Hant");
     const codes = Object.keys(messages) as (keyof typeof messages)[];
     mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
-      : command === "rules_setup_review_list" ? queue(status) : {
+      : command === "rules_setup_review_list" ? queue(status) : command === "get_rules_delivery" ? outOfDate : {
       ...receipt,
       blocked: codes.map((code) => `${raw}: ${english[code]}`),
       blocked_codes: codes.map((code) => ({ code })),
@@ -1342,6 +1357,7 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
       if (command === "rules_setup_status") return status;
       if (command === "rules_setup_review_list") return queue(status);
       if (command === "rules_setup_review_preview") return { plan: raw, diff: "", plan_codes: [{ code: "toString" }] };
+      if (command === "get_rules_delivery") return outOfDate;
       return { ...receipt, blocked: [raw, raw], blocked_codes: [{ code: "future_status" }] };
     });
     const user = userEvent.setup();
@@ -1562,15 +1578,57 @@ describe("Rules page review fixes from the real-setup walk", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
-  it("UX-SKILL-25: a move of page rules that can't work yet stays out of the list", async () => {
-    const held = { ...move, plan: { ...move.plan, skipped_tools: [{ tool: "musecode", reason: "removed", reason_code: "rule_file_removed" }] } };
-    daemon([scope], [held]);
+  it.each([
+    ["en", "Muse Code won’t get them yet: it has something to review first."],
+    ["zh-Hans", "Muse Code 有项目要先确认，这次先不会收到。"],
+    ["zh-Hant", "Muse Code 有項目要先確認，這次先不會收到。"],
+  ])("UX-SKILL-25: a move that skips a tool needing review stays a row and names that tool in %s", async (locale, line) => {
+    await i18n.changeLanguage(locale);
+    // The daemon leaves Muse Code as it is and still moves the rules for the others.
+    const skipping = { ...move, plan: { ...move.plan, skipped_tools: [{ tool: "musecode", reason: "removed", reason_code: "rule_file_removed" }] } };
+    daemon([scope], [skipping]);
+    mount(<RulesSetupSettings />);
+    const row = await needRow(i18n.t("rulesSetup.need.movePages", { count: 2 }));
+    expect(within(row).getByText(line)).toBeVisible();
+    expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-25: a move that a tool blocks outright stays out of the list", async () => {
+    const blocked = { ...move, plan: { ...move.plan, blocked_tools: ["cursor"] } };
+    daemon([scope], [blocked]);
     mount(<RulesSetupSettings />);
     await needRow("Cursor changed a rule");
     expect(await screen.findByText("1 needs you")).toBeInTheDocument();
     expect(screen.queryByText(/Move 2 rules/)).toBeNull();
     expect(screen.queryByRole("article")).toBeNull();
   });
+
+  it("UX-SKILL-19: a chip whose tool has no row forgets the ask, so a later row never opens by itself", async () => {
+    let cards = [scope];
+    mock.mockImplementation(async (command) => {
+      const setup = { ...status, proposals: cards, tools: [
+        { id: "cursor", name: "Cursor", state: "needs_review" as const, counts },
+        // Codex needs review by its own state but has no card yet.
+        { id: "codex", name: "Codex", state: "needs_review" as const, counts },
+      ], review_tools: Object.fromEntries(cards.map((card) => [card.files[0], card.files[0] === other ? codex : cursor])) };
+      if (command === "rules_setup_status") return setup;
+      if (command === "rules_setup_review_list") return queue(setup);
+      if (command === "get_rules_delivery") return { tools: [delivered("cursor", "Cursor"), delivered("codex", "Codex")] };
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RulesSetupSettings /></QueryClientProvider>);
+    await needRow("Cursor changed a rule");
+    await openToolsLine();
+    await userEvent.click(screen.getByRole("button", { name: "Codex needs review" }));
+    expect(screen.queryByRole("article")).toBeNull();
+    // A Codex card arrives later: its row stays closed until the person opens it.
+    cards = [scope, codexCard];
+    await client.invalidateQueries();
+    await needRow("Codex changed check");
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
   it.each([
     ["en", "hidden path", "A file or folder path is hidden here to keep it private."],
     ["zh-Hans", "隐藏的路径", "这里有一个文件或文件夹路径，为保护隐私已隐藏。"],

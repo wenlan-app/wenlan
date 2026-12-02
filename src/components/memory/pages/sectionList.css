@@ -129,6 +129,14 @@
 .section-list-page:hover { background: var(--mem-hover); }
 .section-list-page-title { min-width: 0; overflow: hidden; font: 16px/1.5 var(--mem-font-body); text-overflow: ellipsis; white-space: nowrap; }
 .section-list-page-time { flex: none; color: var(--mem-text-secondary); font: 14px/1.5 var(--mem-font-body); white-space: nowrap; }
+/* The Spaces under "Only for one Space" look like the rule groups above them. */
+.rules-space-pages { gap: 6px; margin: 0 0 12px; }
+.rules-space-pages .section-list-page { padding: 11px 16px; border-radius: var(--mem-r-10); background: var(--mem-hover); }
+.rules-space-pages .section-list-page:hover { background: var(--mem-hover-strong); }
+.rules-space-pages .section-list-page-title { font: 500 14px/1.4 var(--mem-font-body); }
+@media (max-width: 600px) {
+  .rules-space-pages .section-list-page { padding: 10px 12px; }
+}
 
 .section-list-state { margin: 0; color: var(--mem-text-secondary); }
 .section-list-state button { margin-top: 8px; padding: 0; border: 0; background: transparent; color: var(--mem-link); font: inherit; cursor: pointer; }
