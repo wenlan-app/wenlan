@@ -1,0 +1,48 @@
+# CI time budget. Read by scripts/ci_time_budget.py.
+#
+# Goal: a PR is merged within 30 minutes of its last push. These limits are
+# ceilings that only go down as CI gets faster. Each is compared with the
+# median of recent green PR and merge-queue runs, never with a single run.
+#
+#   total run <minutes>     one whole run of ci.yml, start to finish
+#   total merge <minutes>   last push to merged
+#   total reruns <percent>  merge-queue runs that did not pass
+#   job <id> <minutes>      one job of ci.yml (its slowest part when split)
+#
+# Every job in ci.yml needs a line here, so a new check cannot be added
+# without a limit. Changing this file waits for the maintainer's yes
+# (.github/maintainer-gate.txt). A check that cannot fit runs after merge on
+# main or before a release instead (AGENTS.md, "CI time budget").
+
+total run 45
+total merge 110
+total reruns 15
+
+job detect-changes 2
+job release-base-proof 30
+job fmt 2
+job lint 5
+job linux-nextest-build 9
+job linux-nextest 17
+job macos-nextest-build 25
+job macos-nextest 35
+job test 40
+job mcp-platform 22
+job canonical-acceptance 27
+job release-preflight 30
+job contract-integration 8
+job rulesync-real-renderer 11
+job plugin-rust-contract 10
+job docs 2
+job windows-release-contract 3
+job runtime-image 20
+job merge-group-fail-fast 50
+job native-platform-contracts 3
+job conclusion 1
+job plugin 5
+job npm 5
+job relay-check 4
+job app-check 30
+job app-frontend 12
+job app-e2e 16
+job app-windows-bundle 120

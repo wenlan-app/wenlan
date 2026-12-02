@@ -52,6 +52,9 @@ class MaintainerGate(unittest.TestCase):
         path = "crates/wenlan-server/src/pages.rs"
         self.assertEqual(check([path], {path: ["+    require_person(&caller)?;"]}), [])
 
+    def test_ci_time_limit_waits(self):
+        self.assertIn("CI time limit", check([".github/ci-time-budget.txt"])[0])
+
     def test_reviewer_label_waits(self):
         self.assertIn("direction", check(["src/App.tsx"], labels=["needs-maintainer"])[0])
 

@@ -1204,6 +1204,12 @@ jobs:
           python3 scripts/verify-ort-source-pin.py
       - name: Verify local hook routing contracts
         run: bash scripts/git-hooks.test.sh
+      # Every job needs a line in .github/ci-time-budget.txt, so a check
+      # cannot be added without a time limit (AGENTS.md, "CI time budget").
+      - name: Verify CI time budget
+        run: |
+          python3 scripts/ci_time_budget.test.py
+          python3 scripts/ci_time_budget.py jobs
       - name: Set up Rust for affected-test planning
         if: steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true'
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13

@@ -49,6 +49,22 @@ selected explicitly with `-p wenlan-app`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
 
+## CI time budget
+
+The goal is a PR merged within 30 minutes of its last push. Limits live in
+`.github/ci-time-budget.txt`; `scripts/ci_time_budget.py` checks them on every PR and
+once a day against real runs.
+
+- A new CI job needs a line in the budget file, and that file waits for the
+  maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
+  or move it to the main push after merge or to the release checks.
+- A test that starts a daemon or a browser costs seconds on every PR. Before adding
+  one, extend an existing test that already has that setup, and delete any test the
+  new one makes redundant in the same PR.
+- When the daily check reports a passed limit, the next thread that touches CI fixes
+  the cause first: remove or merge slow tests, or split the job. Raising the limit is
+  the maintainer's call.
+
 ## Writing changes
 
 - Everything a person or AI does through an AI tool (MCP) or the CLI works fully without
