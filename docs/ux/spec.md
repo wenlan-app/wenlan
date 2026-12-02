@@ -2168,10 +2168,13 @@ and wait for evidence that people need them.
   lists one line per Space with accepted rules, with a chevron like the
   group rows, opening that Space's "How I work" page. Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of
-  a skill, a new version): they are rows on Skills (UX-SKILL-42). When an
+  a skill, command or agent, a new version): they are rows on Skills
+  (UX-SKILL-42); a tool's edit of a rules file stays on Rules. When an
   answer waiting on Skills holds back a rules change (the plan skips a tool
   until its new skill is answered), Rules says so in one line under the list,
-  "Waiting on 1 skill answer · Open Skills", instead of a skip line. The
+  "Waiting on 1 skill answer · Open Skills", instead of a skip line. A tool
+  mark whose only waiting items are skill items says so ("Claude Code waits
+  on a skill answer. Open Skills") and opens Skills. The
   overview has no per-rule source yet, so an open group shows its rules
   without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
   Reading the page makes no tool changes. An amber exclamation mark on a tool
@@ -2969,8 +2972,13 @@ and wait for evidence that people need them.
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
-  edit of a skill, "3 skills have new versions" and "2 skills on this
-  computer aren’t in Wenlan". The new-versions row opens one line per skill
+  edit of a skill, command or agent ("Claude Code changed the skill Harness
+  retro"; "Claude Code deleted the command Standup" when the edit removed
+  the file), "3 skills have new versions" and "2 skills on this computer
+  aren’t in Wenlan". While the page loads it says "Loading skills…"; a first
+  read of the list that runs past two minutes, or stops without an answer,
+  gives way to "Wenlan is still busy" with Try again, never an endless
+  "Loading…". The new-versions row opens one line per skill
   ("acpx · 0.23.0") with See changes, Update and Skip, and Update all under
   them when more than one can update. Nothing is downloaded until See
   changes or Update is pressed: Update first asks "Update orca-cli from
@@ -2979,18 +2987,32 @@ and wait for evidence that people need them.
   characters) and which files can run, See changes shows each file with what
   happens to it, and the next Update takes exactly that plan. A refused
   update says Wenlan's sentence and keeps its line. A skill Wenlan can't
-  download offers only Skip, which leaves that version out (略過 in
-  Traditional and 略过 in Simplified Chinese, never 忽略). Update all takes
-  them one at a time ("Updating 1 of 2…"); if some fail it says "Updated 1
-  of 2 skills." and keeps their lines. An answered line goes at once, and
-  the row goes with its last line. The take-in row opens the names and takes
+  download says "Wenlan can't download this one yet. Update it where it came
+  from." and offers only Skip, which leaves that version out (略過 in
+  Traditional and 略过 in Simplified Chinese, never 忽略). "Update all 2"
+  counts the lines it would update and leaves out a line busy with its own
+  Update. Its first press only fetches those plans and asks one question,
+  "Update 2 skills in 8 tools?", with one line per skill from → to, the
+  files that can run, See changes for each file and Cancel; a plan that
+  fails to load is left out and named. The second press takes exactly the
+  plans shown, one at a time ("Updating 1 of 2…"); if some fail it says
+  "Updated 1 of 2 skills." and keeps their lines, and the note goes once
+  those lines are answered or the list changes. An answered line goes at
+  once, and the row goes with its last line. The take-in row opens the names and takes
   them all in with one press; the originals stay. Under the list, "Every AI
-  tool · 31" and "Only in one tool · 6" (one closed line per tool) add up to
-  the header; a skill that also has a page is listed and counted once. The
+  tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some
+  tools · 2" (each line names its tools) add up to the header. A skill is
+  grouped by the tools whose folders hold it on disk, not by where it was
+  meant to go: one kept for every tool that reached two is under "In some
+  tools", and one in no tool's folder is under "Not in any AI tool’s
+  folder". An AI tool reading skills is not told where they sit on disk.
+  A skill that also has a page is listed and counted once. The
   list is sorted by name and never reorders after it loads. Pressing a skill
   opens it in place: what it says it does, where it came from, its text, and
   for a skill Wenlan installed or took in, the person's additions and
-  Remove, which asks first. At 400px no line is cut or scrolls sideways.
+  Remove, which asks first. At 400px no line is cut or scrolls sideways, also
+  after the window narrows: a line too long for one line takes its shorter
+  wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
   Tests named `UX-SKILL-42: …`.
 

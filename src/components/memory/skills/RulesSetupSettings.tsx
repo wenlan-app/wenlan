@@ -7,16 +7,16 @@ import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
   type LocalSkill, type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
-import { RulesNeedYou, answerableRows, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
+import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
-import { SettingsChanges } from "./RulesSetupReviews";
+import { SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
-import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
+import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useReviewReadCap, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
 
 const NO_SKILLS: readonly LocalSkill[] = [];
 import "./rulesSetup.css";
@@ -55,7 +55,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
   const review = useRulesSetupReview(true);
   // A busy refresh keeps the last list; one that failed otherwise shows its
   // error and none of the old rows.
-  const reviewHealth = readHealth(review);
+  // A first read that runs past the busy retries' two minutes offers Try
+  // again instead of loading on and on.
+  const reviewCap = useReviewReadCap(review);
+  const readState = readHealth(review);
+  const reviewHealth = reviewCap.over && readState !== "failed" ? "stillBusy" : readState;
   const reviewData = reviewHealth === "failed" ? undefined : review.data;
   const [dialog, setDialog] = useState<RulesAdoptionPlan | "restore" | null>(null);
   // Set while the dialog shows the plan for one tool that keeps its own version.
@@ -163,7 +167,20 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
     ...(status.can_restore
       ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
   ];
-  const openReview = (toolId?: string) => setFocusTool(toolId ?? null);
+  // On Rules, a tool whose only waiting items are skill items has no row here:
+  // its chip opens Skills, where they are answered.
+  const onlySkills = new Set<string>();
+  if (rulesPage && onOpenSkills && reviewData) {
+    const ruleTools = new Set([...reviewData.items.filter((item) => !isSkillItem(item)).flatMap((item) => reviewItemTools(item, reviewData)),
+      ...toolRows.map((row) => row.id)]);
+    for (const item of reviewData.items.filter(isSkillItem)) {
+      for (const id of reviewItemTools(item, reviewData)) if (!ruleTools.has(id)) onlySkills.add(id);
+    }
+  }
+  const openReview = (toolId?: string) => {
+    if (toolId && onlySkills.has(toolId) && onOpenSkills) onOpenSkills();
+    else setFocusTool(toolId ?? null);
+  };
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
     onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />;
@@ -218,17 +235,18 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
         })()}
       </div>
       {showTools && <div className="rules-setup-tools-detail">
-        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} />
+        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
           dateStyle: "medium", timeStyle: "short",
         }).format(lastCheck) })}</p>}
       </div>}
       {/* Busy is never empty: the last list stays, or this line says it tries again. */}
-      <RulesReadState health={reviewHealth} retry={() => void review.refetch()} failed={t("rulesSetup.reviewLoadFailed")} />
+      <RulesReadState health={reviewHealth} retry={reviewCap.retry} failed={t("rulesSetup.reviewLoadFailed")} />
       {/* On a large setup the list can take a while: say so while a tool has a change on its way. */}
-      {review.isPending && waiting.size > 0 && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
-      {skillLine}
+      {review.isPending && reviewHealth === "ok" && waiting.size > 0 && <p className="rules-setup-status" role="status">{t("rulesSetup.reviewLoading")}</p>}
       {listKnown && list}
+      {/* Under the list, as the last thing that waits (UX-SKILL-25). */}
+      {skillLine}
       {/* A tool that keeps its own version needs nothing, so it is no row of the list; its
           line still offers the way back for that tool alone (UX-SKILL-37). */}
       {rulesPage && status.adopted && problems.some((tool) => ownVersion.has(tool.id)) && <ul className="rules-setup-plan-list rules-setup-problems">

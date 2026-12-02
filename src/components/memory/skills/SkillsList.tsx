@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The skills Wenlan holds, on the Skills page (UX-SKILL-42): "Every AI tool"
-// and "Only in one tool" (one closed line per tool), with counts that add up
-// to the page's count. Pressing a skill opens it in place: its text, where it
+// The skills Wenlan holds, on the Skills page (UX-SKILL-42): "Every AI tool",
+// "Only in one tool" (one closed line per tool) and "In some tools" (each
+// line names its tools), with counts that add up to the page's count. Pressing a skill opens it in place: its text, where it
 // came from, the person's additions and Remove. The list is sorted by name
 // and never reorders after it loads.
 import { useId, useState, type ReactNode } from "react";
@@ -22,21 +22,37 @@ import "./findSkills.css";
 
 const byName = (a: HeldSkill, b: HeldSkill) => a.name.localeCompare(b.name);
 
-/** The held skills in their groups, each sorted by name. */
-export function skillGroups(held: readonly HeldSkill[], language: string | undefined) {
-  const every = held.filter((skill) => skill.scope.kind === "every").sort(byName);
+/** Where a skill is listed: the tools that hold it on disk when the daemon
+ *  says so, otherwise where it is kept. */
+const placed = (skill: HeldSkill) => skill.placed ?? skill.scope;
+/** The distinct tool names a skill is listed in. */
+const toolNames = (skill: HeldSkill) => {
+  const where = placed(skill);
+  return where.kind === "tools" ? [...new Set(where.tools.map(targetDisplayName))] : [];
+};
+
+/** The held skills in their groups, each sorted by name: a skill in one tool
+ *  is in that tool's line, one in several (not all) is under "In some
+ *  tools", and one in no tool's folder says so. */
+export function skillGroups(held: readonly HeldSkill[]) {
+  const every: HeldSkill[] = [];
+  const some: HeldSkill[] = [];
+  const none: HeldSkill[] = [];
   const tools = new Map<string, HeldSkill[]>();
   const spaces = new Map<string, HeldSkill[]>();
   for (const skill of held) {
-    if (skill.scope.kind === "tools") {
-      const label = toolList(language, skill.scope.tools.map(targetDisplayName));
-      tools.set(label, [...tools.get(label) ?? [], skill]);
-    } else if (skill.scope.kind === "space") {
-      spaces.set(skill.scope.name, [...spaces.get(skill.scope.name) ?? [], skill]);
+    const where = placed(skill);
+    if (where.kind === "every") every.push(skill);
+    else if (where.kind === "space") spaces.set(where.name, [...spaces.get(where.name) ?? [], skill]);
+    else {
+      const names = toolNames(skill);
+      if (names.length === 0) none.push(skill);
+      else if (names.length > 1) some.push(skill);
+      else tools.set(names[0], [...tools.get(names[0]) ?? [], skill]);
     }
   }
   const sorted = (groups: Map<string, HeldSkill[]>) => [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([label, skills]) => ({ label, skills: skills.sort(byName) }));
-  return { every, tools: sorted(tools), spaces: sorted(spaces) };
+  return { every: every.sort(byName), some: some.sort(byName), none: none.sort(byName), tools: sorted(tools), spaces: sorted(spaces) };
 }
 
 export function SkillsList({ held, after }: {
@@ -47,10 +63,11 @@ export function SkillsList({ held, after }: {
   const { t, i18n } = useTranslation();
   const id = useId();
   const [open, setOpen] = useState<string | null>(null);
-  const { every, tools, spaces } = skillGroups(held, i18n.resolvedLanguage);
+  const { every, some, none, tools, spaces } = skillGroups(held);
   const toggle = (name: string) => setOpen((current) => current === name ? null : name);
-  const items = (skills: readonly HeldSkill[]) => <ul className="section-list-pages skills-list-items">
-    {skills.map((skill) => <SkillItem key={skill.name} skill={skill} open={open === skill.name} onToggle={() => toggle(skill.name)} />)}
+  const items = (skills: readonly HeldSkill[], withTools = false) => <ul className="section-list-pages skills-list-items">
+    {skills.map((skill) => <SkillItem key={skill.name} skill={skill} open={open === skill.name} onToggle={() => toggle(skill.name)}
+      where={withTools ? toolList(i18n.resolvedLanguage, toolNames(skill)) : undefined} />)}
   </ul>;
   const oneTool = tools.reduce((sum, group) => sum + group.skills.length, 0);
   const oneSpace = spaces.reduce((sum, group) => sum + group.skills.length, 0);
@@ -64,6 +81,14 @@ export function SkillsList({ held, after }: {
         <h2 className="section-list-label" id={`${id}-tools`}>{t("rulesSetup.skillList.oneTool", { count: oneTool })}</h2>
         {tools.map((group) => <SkillGroup key={group.label} label={group.label} count={group.skills.length}>{items(group.skills)}</SkillGroup>)}
       </div>}
+      {some.length > 0 && <>
+        <h2 className="section-list-label" id={`${id}-some`}>{t("rulesSetup.skillList.someTools", { count: some.length })}</h2>
+        {items(some, true)}
+      </>}
+      {none.length > 0 && <>
+        <h2 className="section-list-label" id={`${id}-none`}>{t("rulesSetup.skillList.noTool", { count: none.length })}</h2>
+        {items(none)}
+      </>}
       {spaces.length > 0 && <div role="group" aria-labelledby={`${id}-spaces`}>
         <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.skillList.oneSpace", { count: oneSpace })}</h2>
         {spaces.map((group) => <SkillGroup key={group.label} label={group.label} count={group.skills.length}>{items(group.skills)}</SkillGroup>)}
@@ -87,7 +112,11 @@ function SkillGroup({ label, count, children }: { readonly label: string; readon
   );
 }
 
-function SkillItem({ skill, open, onToggle }: { readonly skill: HeldSkill; readonly open: boolean; readonly onToggle: () => void }) {
+function SkillItem({ skill, open, onToggle, where }: {
+  readonly skill: HeldSkill; readonly open: boolean; readonly onToggle: () => void;
+  /** The tools it is kept for, on a line under "In some tools". */
+  readonly where?: string;
+}) {
   const { t } = useTranslation();
   const detailId = useId();
   return (
@@ -95,6 +124,7 @@ function SkillItem({ skill, open, onToggle }: { readonly skill: HeldSkill; reado
       <button type="button" className="section-list-page skills-list-item" aria-expanded={open} aria-controls={open ? detailId : undefined}
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} onClick={onToggle}>
         <span className="section-list-page-title">{skill.name}</span>
+        {where && <span className="skills-list-where">{where}</span>}
       </button>
       {open && <SkillDetail id={detailId} skill={skill} />}
     </li>

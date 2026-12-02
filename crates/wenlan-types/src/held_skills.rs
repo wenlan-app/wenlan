@@ -59,12 +59,23 @@ pub struct HeldSkillSummary {
     /// The last web-app suggestion for this skill and what became of it.
     #[serde(default)]
     pub last_suggestion: Option<crate::personal_rules::WebSuggestionState>,
+    /// The managed tools (Wenlan's tool ids) whose skills folder holds this
+    /// skill on disk now, which can differ from `scope`. Only for the app's
+    /// Skills page: absent for a Space's skill, without a setup, and in what
+    /// an AI tool reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivered: Option<Vec<String>>,
 }
 
 /// `GET /api/rules/personal/skills`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldSkillsList {
     pub skills: Vec<HeldSkillSummary>,
+    /// The tools Wenlan manages (Wenlan's tool ids): a skill `delivered` to
+    /// all of them is in every AI tool. Empty without a setup and in what an
+    /// AI tool reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
 }
 
 /// `POST /api/rules/personal/skills/read`. Without `file`, the skill's

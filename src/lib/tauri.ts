@@ -1462,6 +1462,13 @@ export interface HeldSkill {
   description: string | null;
   store: "personal" | "saved" | "registry";
   scope: HeldSkillScope;
+  /** The managed tools whose skills folder holds it on disk now; absent for
+   *  a Space's skill and without a setup. */
+  delivered?: string[];
+  /** Where the Skills page lists it: by `delivered` when the daemon says,
+   *  so a skill kept for every tool but sitting in two of them is listed as
+   *  in those two; otherwise by `scope`. Set by `listHeldSkills`. */
+  placed?: HeldSkillScope;
 }
 
 /** Every skill the person holds, merged by name (adopted setup, saved, installed).
@@ -1470,10 +1477,16 @@ export interface HeldSkill {
  *  is listed from the installed list too. */
 export async function listHeldSkills(): Promise<HeldSkill[]> {
   const [list, installed] = await Promise.all([
-    invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills"),
+    invoke<{ skills?: HeldSkill[]; tools?: string[] } | undefined>("rules_setup_held_skills"),
     invoke<InstalledSkill[] | undefined>("skills_installed"),
   ]);
-  const held = list?.skills ?? [];
+  const managed = new Set(list?.tools ?? []);
+  const held = (list?.skills ?? []).map((skill): HeldSkill => {
+    const delivered = skill.delivered ? [...new Set(skill.delivered)] : undefined;
+    if (!delivered || !managed.size || skill.scope.kind === "space") return skill;
+    const every = [...managed].every((tool) => delivered.includes(tool));
+    return { ...skill, placed: every ? { kind: "every" } : { kind: "tools", tools: delivered } };
+  });
   const names = new Set(held.map((skill) => skill.name));
   for (const skill of installed ?? []) {
     if (names.has(skill.name)) continue;

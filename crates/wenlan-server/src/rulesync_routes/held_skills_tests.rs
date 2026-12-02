@@ -453,3 +453,89 @@ async fn held_skill_routes_refuse_a_team_caller() {
         "{refused:?}"
     );
 }
+
+/// A real-shape home: three managed tools; a skill kept for every tool that
+/// is in all three folders, one that reached only two, one only in Codex, a
+/// copy in a tool Wenlan doesn't manage, an adopted skill whose folder has
+/// another name, and a Space's skill. The list says where each one is on
+/// disk, not where it was meant to go.
+#[test]
+fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
+    use wenlan_core::rulesync_personal::personal_target;
+    let home = tempfile::tempdir().unwrap();
+    let root = |tool: &str| personal_target(tool).unwrap().skills.destination;
+    let put = |folder: &Path| {
+        std::fs::create_dir_all(home.path().join(folder)).unwrap();
+        std::fs::write(home.path().join(folder).join("SKILL.md"), "Body.\n").unwrap();
+    };
+    for tool in ["claudecode", "codexcli", "cursor", "opencode"] {
+        put(&Path::new(root(tool)).join("everywhere"));
+    }
+    for tool in ["claudecode", "codexcli"] {
+        put(&Path::new(root(tool)).join("orca-cli"));
+    }
+    put(&Path::new(root("codexcli")).join("orchestration"));
+    // Only in a tool Wenlan doesn't manage.
+    put(&Path::new(root("opencode")).join("elsewhere"));
+    let renamed = Path::new(root("claudecode")).join("retro-v2");
+    put(&renamed);
+    // A folder without its SKILL.md holds nothing.
+    std::fs::create_dir_all(home.path().join(root("cursor")).join("orchestration")).unwrap();
+
+    let mut retro = adopted("retro", false, &["claudecode"], "Body.\n");
+    retro
+        .locations
+        .insert("claudecode".into(), BTreeSet::from([renamed.clone()]));
+    let summary = |name: &str, scope: HeldSkillScope| {
+        one_skill(
+            name.into(),
+            HeldSkillStore::Personal,
+            scope,
+            files(&[("SKILL.md", "Body.\n")]),
+            None,
+        )
+        .unwrap()
+        .summary
+    };
+    let mut skills = vec![
+        summary("everywhere", HeldSkillScope::Every),
+        summary("orca-cli", HeldSkillScope::Every),
+        summary("orchestration", HeldSkillScope::Every),
+        summary("elsewhere", HeldSkillScope::Every),
+        summary(
+            "retro",
+            HeldSkillScope::Tools {
+                tools: vec!["claudecode".into()],
+            },
+        ),
+        summary(
+            "space-only",
+            HeldSkillScope::Space {
+                name: "writing".into(),
+            },
+        ),
+    ];
+    let tools = place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli", "cursor"],
+        &[retro],
+        &mut skills,
+    );
+    assert_eq!(tools, ["claudecode", "codexcli", "cursor"]);
+    let delivered: Vec<_> = skills
+        .iter()
+        .map(|skill| (skill.name.as_str(), skill.delivered.clone()))
+        .collect();
+    let some = |ids: &[&str]| Some(ids.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        delivered,
+        [
+            ("everywhere", some(&["claudecode", "codexcli", "cursor"])),
+            ("orca-cli", some(&["claudecode", "codexcli"])),
+            ("orchestration", some(&["codexcli"])),
+            ("elsewhere", some(&[])),
+            ("retro", some(&["claudecode"])),
+            ("space-only", None),
+        ]
+    );
+}

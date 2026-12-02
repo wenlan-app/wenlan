@@ -150,7 +150,11 @@ type ShownTool = { readonly tool: ToolRulesDelivery; readonly standing: ToolStan
  *  Spaces and when. A click or a tap pins the card open until the next click
  *  or a press elsewhere; Escape closes it however it opened. The pointer can
  *  move into the card, and the card stays inside the window. */
-function ToolChip({ shown, review, onReview, onSkills = false }: { readonly shown: ShownTool; readonly review: boolean; readonly onReview?: (toolId: string) => void; readonly onSkills?: boolean }) {
+function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = false }: {
+  readonly shown: ShownTool; readonly review: boolean; readonly onReview?: (toolId: string) => void; readonly onSkills?: boolean;
+  /** Everything this tool waits on is answered on Skills, so the chip opens Skills. */
+  readonly opensSkills?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -215,7 +219,7 @@ function ToolChip({ shown, review, onReview, onSkills = false }: { readonly show
         type="button"
         className="rules-tools-chip"
         aria-describedby={cardId}
-        aria-label={review ? t("rulesSetup.chipNeedsReview", { tool: name }) : undefined}
+        aria-label={review ? t(opensSkills ? "rulesSetup.chipOpenSkills" : "rulesSetup.chipNeedsReview", { tool: name }) : undefined}
         data-pinned={pinned ? "true" : undefined}
         onFocus={() => { setFocused(true); setDismissed(false); }}
         onBlur={() => { setFocused(false); setDismissed(false); }}
@@ -230,6 +234,7 @@ function ToolChip({ shown, review, onReview, onSkills = false }: { readonly show
           <span className="rules-tools-card-head"><ToolMark id={tool.id} badge={badge} />{name}</span>
           <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(onSkills && standing === "delivered" ? "howIWork.tools.deliveredSkills" : `howIWork.tools.${standing}`)}</span></span>
           {detail ? <span className="rules-tools-card-detail">{detail}</span> : null}
+          {review && opensSkills ? <span className="rules-tools-card-detail">{t("rulesSetup.chipOnSkills")}</span> : null}
         </span>
       </span>
     </span>
@@ -242,7 +247,7 @@ function ToolChip({ shown, review, onReview, onSkills = false }: { readonly show
  *  whether this page gives any; without one, each connected tool reads
  *  "connected" and nothing more. Nothing shows until the daemon answers; an
  *  older daemon that cannot answer shows nothing. */
-export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, reviewCount, skillUpdates, onReview, onSkills = false }: {
+export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, reviewCount, skillUpdates, onReview, onSkills = false, opensSkills }: {
   readonly delivers: boolean;
   /** The caller already says whether a sync is needed; show only the tools. */
   readonly quiet?: boolean;
@@ -252,6 +257,8 @@ export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, r
   readonly skillUpdates?: number;
   /** Opens the waiting changes at this tool's first card. */
   readonly onReview?: (toolId: string) => void;
+  /** Tools whose only waiting items are answered on Skills. */
+  readonly opensSkills?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();
@@ -296,7 +303,7 @@ export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, r
       ) : (
         <div className="rules-tools-row">
           <ul className="rules-tools-list">
-            {shown.map((item) => <li key={item.tool.id}><ToolChip shown={item} review={pendingToolIds.has(item.tool.id)} onReview={onReview} onSkills={onSkills} /></li>)}
+            {shown.map((item) => <li key={item.tool.id}><ToolChip shown={item} review={pendingToolIds.has(item.tool.id)} onReview={onReview} onSkills={onSkills} opensSkills={opensSkills?.has(item.tool.id)} /></li>)}
           </ul>
           {others.length > 0 && <button type="button" className="rules-tools-other" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}>{t("howIWork.tools.otherConnections", { count: others.length })}</button>}
           {showOthers && <><p className="rules-tools-other-note">{t("howIWork.tools.otherConnectionsNote")}</p><ul className="rules-tools-other-list">{others.map(({ tool }) => <li key={tool.id}>{otherConnectionName(tool.id, rulesSetupName(tool.display_name))}</li>)}</ul></>}

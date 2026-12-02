@@ -56,19 +56,20 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   const setup = await openSetup(page, "merged");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
-  await expect(rows).toHaveCount(3);
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("3 need you");
+  // The rule card and the settings change; a tool's edit of a command is on Skills.
+  await expect(rows).toHaveCount(2);
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("2 need you");
   await expect(setup).not.toContainText(/changes are waiting/);
   await expect(setup.locator(".rules-setup-problems")).toHaveCount(0);
-  await expect(list).not.toContainText(/skill|new version/i);
+  await expect(list).not.toContainText(/skill|new version|command/i);
   // Each row opens its own card in place, one at a time.
-  for (let index = 0; index < 3; index += 1) {
+  for (let index = 0; index < 2; index += 1) {
     await rows.nth(index).getByRole("button", { name: /^(Review|See changes)$/u }).click();
     await expect(setup.getByRole("article")).toHaveCount(1);
     await expect(rows.nth(index).getByRole("article")).toHaveCount(1);
   }
   await expect(list).toContainText("MCP servers, hooks and permissions");
-  await rows.nth(2).getByRole("button", { name: "Hide" }).click();
+  await rows.nth(1).getByRole("button", { name: "Hide" }).click();
   await expect(setup.getByRole("article")).toHaveCount(0);
   // The tool chip, behind the status line, opens that tool's row.
   await setup.locator(".rules-setup-line-toggle").click();
@@ -78,22 +79,23 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
   await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
 
+  // Skills: the tool's edit of a command, the new skill, the new version and the skills on this computer, with no banner.
+  const skills = await openSkills(page);
+  const skillRows = skills.getByRole("region", { name: "To review" }).locator(".rules-need-row");
+  await expect(skillRows.locator(".rules-need-title")).toHaveText([
+    "Cursor changed the command Release", "New skill: Summarize", "1 skill has a new version", "3 skills on this computer aren’t in Wenlan",
+  ]);
+  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("4 need you");
+  await expect(skills).not.toContainText(/changes are waiting/);
   // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
-  const release = rows.filter({ hasText: "Cursor changed the command Release" });
+  const release = skillRows.filter({ hasText: "Cursor changed the command Release" });
   await release.getByRole("button", { name: "Review" }).click();
   await release.getByRole("article").getByRole("button", { name: "No", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
-  await expect(rows).toHaveCount(2);
-  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("2 need you");
-
-  // Skills: the new skill, the new version and the skills on this computer, with no banner.
-  const skills = await openSkills(page);
-  const skillRows = skills.getByRole("region", { name: "To review" }).locator(".rules-need-row");
-  await expect(skillRows.locator(".rules-need-title")).toHaveText(["New skill: Summarize", "1 skill has a new version", "3 skills on this computer aren’t in Wenlan"]);
+  await expect(skillRows).toHaveCount(3);
   await expect(skills.locator(".rules-setup-line-toggle")).toContainText("3 need you");
-  await expect(skills).not.toContainText(/changes are waiting/);
   expect(errors.pageErrors).toEqual([]);
 });
 
@@ -140,9 +142,9 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([
-    "Claude Code changed the skill Harness retro", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
+    "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
   ]);
-  await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeVisible();
   const ship = rows.filter({ hasText: "New skill: Ship" });
   await expect(ship).toContainText("Replaces Cursor’s own version of Ship");
   await expect(ship.getByRole("button", { name: "Leave it out" })).toBeEnabled();
@@ -161,8 +163,9 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await takeIn.getByRole("button", { name: "Take in" }).click();
   await takeIn.getByRole("button", { name: "Take all 2 in" }).click();
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
-  await expect(directory.getByRole("heading", { name: "Every AI tool · 33" })).toBeVisible();
+  await expect(directory.getByRole("heading", { name: "Every AI tool · 31" })).toBeVisible();
   await expect(directory.getByRole("heading", { name: "Only in one tool · 6" })).toBeVisible();
+  await expect(directory.getByRole("heading", { name: "In some tools · 2" })).toBeVisible();
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
   await expect(directory.getByRole("region", { name: "acpx" })).toContainText("1. Read what the person asked.");

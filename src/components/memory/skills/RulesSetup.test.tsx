@@ -454,7 +454,8 @@ it("UX-SKILL-37: preparing one tool's preview shows a loading line until it open
 it("UX-SKILL-37: a tool that keeps its own version but has another change waiting offers Review in its row", async () => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
-  const command = ".claude/commands/retro.md";
+  // Another rules file of the same tool (a command's edit would be on Skills).
+  const command = ".claude/rules/retro.md";
   const claude = { id: "claude-code", name: "Claude Code" };
   const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
   mock.mockImplementation(async (name) => {
@@ -476,14 +477,14 @@ it("UX-SKILL-37: a tool that keeps its own version but has another change waitin
   const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
-  await openNeedRow("Claude Code changed the command Retro");
-  expect(await screen.findByRole("article", { name: "Claude Code changed the command Retro" })).toBeInTheDocument();
+  await openNeedRow("Claude Code changed a file");
+  expect(await screen.findByRole("article", { name: "Claude Code changed a file" })).toBeInTheDocument();
 });
 
 it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-SKILL-39: a held rules file's tool still offers Review for another file's card waiting (%s)", async (code) => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
-  const command = ".codex/prompts/retro.md";
+  const command = ".codex/rules/retro.md";
   const codex = { id: "codex", name: "Codex" };
   const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
   mock.mockImplementation(async (name) => {
@@ -499,8 +500,8 @@ it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-S
   // Two rows: the held file says why and the one step, and Codex's other file opens its card.
   const held = await needRow(`Codex · ${i18n.t("rulesSetup.statusNotDelivered")}`);
   expect(held).toHaveTextContent(i18n.t(`rulesSetup.messages.${code}` as never));
-  await openNeedRow("Codex changed the command Retro");
-  expect(await screen.findByRole("article", { name: "Codex changed the command Retro" })).toBeInTheDocument();
+  await openNeedRow("Codex changed a file");
+  expect(await screen.findByRole("article", { name: "Codex changed a file" })).toBeInTheDocument();
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
 });
 
@@ -998,10 +999,10 @@ describe("setup settings", () => {
   });
 
   it.each([
-    ["en", "To review", "3 need you", "2 need you"],
-    ["zh-Hant", "待確認", "3 項等你決定", "2 項等你決定"],
-    ["zh-Hans", "待确认", "3 项等你决定", "2 项等你决定"],
-  ] as const)("UX-SKILL-25, UX-SKILL-42: the merged 5-item queue splits into 3 rows on Rules and 2 on Skills, each under a pill that counts them, in %s", async (locale, review, rulesPill, skillsPill) => {
+    ["en", "To review", "2 need you", "3 need you"],
+    ["zh-Hant", "待確認", "2 項等你決定", "3 項等你決定"],
+    ["zh-Hans", "待确认", "2 项等你决定", "3 项等你决定"],
+  ] as const)("UX-SKILL-25, UX-SKILL-42: the merged 5-item queue splits into 2 rows on Rules and 3 on Skills, each under a pill that counts them, in %s", async (locale, review, rulesPill, skillsPill) => {
     await i18n.changeLanguage(locale);
     const fixture = createRulesSetupFixture();
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
@@ -1009,8 +1010,8 @@ describe("setup settings", () => {
     const view = mount(<RulesSetupSettings />);
     const list = await screen.findByRole("region", { name: review });
     expect(await screen.findByText(rulesPill)).toBeInTheDocument();
-    // The rule card, the command card and the settings change; the skill items are on Skills.
-    expect(list.querySelectorAll(".rules-need-row")).toHaveLength(3);
+    // The rule card and the settings change; the command card and the skill items are on Skills.
+    expect(list.querySelectorAll(".rules-need-row")).toHaveLength(2);
     expect(screen.queryByRole("article")).toBeNull();
     // Each row opens its own card in place, one at a time.
     for (const button of within(list).getAllByRole("button", { name: i18n.t("rulesSetup.banner.review") })) {
@@ -1020,11 +1021,12 @@ describe("setup settings", () => {
     }
     view.unmount();
 
-    // Skills has the same one list, never a banner: the new skill and the new version.
+    // Skills has the same one list, never a banner: the tool's edit of a command,
+    // the new skill and the new version.
     mount(<RulesSetupSettings onSkills />);
     const skills = await screen.findByRole("region", { name: review });
     expect(await screen.findByText(skillsPill)).toBeInTheDocument();
-    expect(skills.querySelectorAll(".rules-need-row")).toHaveLength(2);
+    expect(skills.querySelectorAll(".rules-need-row")).toHaveLength(3);
     expect(skills.querySelector('[data-row="updates"]')).not.toBeNull();
     expect(screen.queryByText(/changes are waiting|改動待確認|改动待确认/)).toBeNull();
   });
@@ -1450,14 +1452,16 @@ describe("rules setup diff lines", () => {
 describe("Rules page review fixes from the real-setup walk", () => {
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   const delivered = (id: string, name: string) => ({ id, display_name: name, connected: true, method: "file", state: "delivered", rule_count: 1 });
-  const codexCard: PullbackCard = { ...conflict, id: "r2", files: [other], diff: diff(other, "Before", "After") };
+  // Codex's own rules file: a tool's edit of a command or agent is on Skills (UX-SKILL-42).
+  const codexRule = ".codex/rules/check.md";
+  const codexCard: PullbackCard = { ...conflict, id: "r2", files: [codexRule], diff: diff(codexRule, "Before", "After") };
 
   /** A daemon whose cards go away once answered, like the real one. */
   function daemon(cards: PullbackCard[], extra: RulesReviewList["items"] = [], tools: RulesSetupStatus["tools"] = []) {
     const answered = new Set<string>();
     const live = () => cards.filter((card) => !answered.has(card.id));
     const setup = () => ({ ...status, proposals: live(), tools,
-      review_tools: Object.fromEntries(live().map((card) => [card.files[0], card.files[0] === other ? codex : cursor])) });
+      review_tools: Object.fromEntries(live().map((card) => [card.files[0], card.files[0] === codexRule ? codex : cursor])) });
     mock.mockImplementation(async (command, args) => {
       if (command === "rules_setup_status") return setup();
       if (command === "rules_setup_review_list") return { ...queue(setup()), items: [...extra, ...queue(setup()).items] };
@@ -1484,13 +1488,13 @@ describe("Rules page review fixes from the real-setup walk", () => {
       // One row per waiting card; no tool rows beside them.
       const list = await screen.findByRole("region", { name: "To review" });
       await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
-        .toEqual(["Cursor changed a rule", "Codex changed the command Check"]));
+        .toEqual(["Cursor changed a rule", "Codex changed a file"]));
       expect(document.querySelector(".rules-setup-problems")).toBeNull();
       expect(screen.queryByRole("article")).toBeNull();
       // The amber chip in the tools line opens Codex's row, the second one, where it is.
       await openToolsLine();
       await user.click(screen.getByRole("button", { name: "Codex needs review" }));
-      const card = await screen.findByRole("article", { name: "Codex changed the command Check" });
+      const card = await screen.findByRole("article", { name: "Codex changed a file" });
       expect(screen.getAllByRole("article")).toEqual([card]);
       await waitFor(() => expect(document.activeElement).toBe(card.closest("li")));
       expect(scrolled).toHaveBeenCalledTimes(1);
@@ -1509,7 +1513,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     mount(<RulesSetupSettings />);
     const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
     await waitFor(() => expect(list.querySelectorAll(".rules-need-row")).toHaveLength(1));
-    expect(list).toHaveTextContent(i18n.t("rulesSetup.need.toolChanged_command", { tool: "Codex", item: "Check" }));
+    expect(list).toHaveTextContent(i18n.t("rulesSetup.toolChanged", { tool: "Codex" }));
     expect(list).not.toHaveTextContent("Cursor");
     expect(screen.getByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/changes below|看下面/u);
@@ -1529,7 +1533,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     // The list still holds the row that is waiting, and says what the answer did.
     const list = screen.getByRole("region", { name: "To review" });
     expect(list).toContainElement(done);
-    expect(within(list).getByText("Codex changed the command Check")).toBeInTheDocument();
+    expect(within(list).getByText("Codex changed a file")).toBeInTheDocument();
     expect(screen.getByText("1 needs you")).toBeInTheDocument();
   });
 
@@ -1666,7 +1670,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
         { id: "cursor", name: "Cursor", state: "needs_review" as const, counts },
         // Codex needs review by its own state but has no card yet.
         { id: "codex", name: "Codex", state: "needs_review" as const, counts },
-      ], review_tools: Object.fromEntries(cards.map((card) => [card.files[0], card.files[0] === other ? codex : cursor])) };
+      ], review_tools: Object.fromEntries(cards.map((card) => [card.files[0], card.files[0] === codexRule ? codex : cursor])) };
       if (command === "rules_setup_status") return setup;
       if (command === "rules_setup_review_list") return queue(setup);
       if (command === "get_rules_delivery") return { tools: [delivered("cursor", "Cursor"), delivered("codex", "Codex")] };
@@ -1681,7 +1685,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     // A Codex card arrives later: its row stays closed until the person opens it.
     cards = [scope, codexCard];
     await client.invalidateQueries();
-    await needRow("Codex changed the command Check");
+    await needRow("Codex changed a file");
     expect(screen.queryByRole("article")).toBeNull();
   });
 

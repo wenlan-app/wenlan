@@ -391,3 +391,5 @@
 }
 /* Rules: a change held back by a skill answer, and the way to it. */
 .rules-need-skills { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+/* Update all's own question, under the lines it covers. */
+.rules-need-update-all { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mem-border); }

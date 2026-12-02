@@ -382,6 +382,7 @@ fn ux_skill_12_the_everyday_tools_include_the_skill_readers() {
     }
 }
 
+/// The daemon's list, with where each skill sits on disk (for the app).
 fn held_list() -> serde_json::Value {
     serde_json::json!({"skills": [{
         "name": "release-notes",
@@ -391,8 +392,9 @@ fn held_list() -> serde_json::Value {
         "files": [
             {"path": "SKILL.md", "readable": true},
             {"path": "run.sh", "readable": false}
-        ]
-    }]})
+        ],
+        "delivered": ["claudecode"]
+    }], "tools": ["claudecode", "codexcli"]})
 }
 
 fn held_read() -> serde_json::Value {
@@ -717,8 +719,11 @@ async fn ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills() {
         .read_skill_impl(ReadSkillParams::default())
         .await
         .unwrap();
-    let list: wenlan_types::held_skills::HeldSkillsList =
-        serde_json::from_value(listed.structured_content.unwrap()).unwrap();
+    let content = listed.structured_content.unwrap();
+    // Where a skill sits on disk is the app's, not the AI tool's.
+    assert!(content.get("tools").is_none(), "{content}");
+    assert!(content["skills"][0].get("delivered").is_none(), "{content}");
+    let list: wenlan_types::held_skills::HeldSkillsList = serde_json::from_value(content).unwrap();
     assert_eq!(list.skills[0].name, "release-notes");
     let read = web
         .read_skill_impl(ReadSkillParams {

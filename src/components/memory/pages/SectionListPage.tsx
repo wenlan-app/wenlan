@@ -404,7 +404,7 @@ export function SectionListPage({
       )}
 
       {sections.pending ? (
-        <p className="section-list-state" role="status">{t("pages.overview.loading")}</p>
+        <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>
       ) : sections.failed ? (
         <div className="section-list-state" role="alert">
           <p>{t("pages.overview.error")}</p>

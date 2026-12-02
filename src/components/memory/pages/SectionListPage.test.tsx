@@ -335,6 +335,13 @@ describe("section list page", () => {
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
 
+  it("UX-SKILL-42: the Skills page says it is loading skills, not pages", async () => {
+    active.mockReturnValue(new Promise(() => {}));
+    setup({ section: "skills" });
+    expect(await screen.findByText("Loading skills…")).toBeInTheDocument();
+    expect(screen.queryByText("Loading pages…")).toBeNull();
+  });
+
   it("UX-FIND-4: a section with nothing in it keeps its page and says so briefly", async () => {
     active.mockResolvedValue([page("Pricing", { storage_path: "pricing.md" })]);
     setup({ section: "skills" });

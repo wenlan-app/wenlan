@@ -78,3 +78,5 @@
 .skills-detail { display: grid; gap: 8px; min-width: 0; padding: 6px 10px 14px; }
 .skills-detail-what { margin: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
 .skills-detail-from { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+/* Under "In some tools", each line names its tools after the skill's name. */
+.skills-list-where { min-width: 0; color: var(--mem-text-secondary); font: 14px/1.5 var(--mem-font-body); text-align: right; }

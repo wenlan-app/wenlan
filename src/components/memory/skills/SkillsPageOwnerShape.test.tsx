@@ -62,20 +62,28 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount();
     const list = await needList();
     expect(titles(list)).toEqual([
-      "Claude Code changed the skill Harness retro", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
+      "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
     ]);
     expect(await screen.findByRole("heading", { level: 1, name: "Skills · 37" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeInTheDocument();
     // Nothing from Rules: no plan, no Spaces, no deleted rules file, no tool rows.
     expect(list).not.toHaveTextContent(/proposes new rules|Spaces|rules file|Needs review/);
     expect(screen.queryByText(/changes are waiting for you/)).toBeNull();
-    const every = screen.getByRole("heading", { name: "Every AI tool · 31" });
+    // Grouped by where each skill is on disk: orca-cli and orchestration are
+    // kept for every tool but reached only two tools and one.
+    const every = screen.getByRole("heading", { name: "Every AI tool · 29" });
     const one = screen.getByRole("heading", { name: "Only in one tool · 6" });
-    expect(31 + 6).toBe(37);
-    expect(every).toBeInTheDocument();
+    const some = screen.getByRole("heading", { name: "In some tools · 2" });
+    expect(29 + 6 + 2).toBe(37);
+    expect(every.nextElementSibling).not.toHaveTextContent(/orca-cli|orchestration/);
     const groups = [...one.parentElement!.querySelectorAll<HTMLDetailsElement>("details")];
-    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(["Claude Code4 skills", "Codex1 skill", "Gemini CLI1 skill"]);
+    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(["Claude Code3 skills", "Codex2 skills", "Gemini CLI1 skill"]);
     expect(groups.every((group) => !group.open)).toBe(true);
+    expect(groups[1]).toHaveTextContent("orchestration");
+    // A skill in two tools is never filed under one of them: its line names both.
+    expect([...some.nextElementSibling!.querySelectorAll("li")].map((item) => item.textContent))
+      .toEqual(["orca-cliClaude Code and Codex", "statuslineClaude Code and Codex"]);
+    expect(within(one.parentElement!).queryByText("statusline")).toBeNull();
     // A skill that also has a page is listed once and counted once.
     expect(screen.getAllByText("handoff")).toHaveLength(1);
   });
@@ -84,7 +92,8 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount(createOwnerRulesFixture(), "rules");
     const list = await screen.findByRole("region", { name: "To review" });
     await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
-    expect(list).not.toHaveTextContent(/skill|Ship|new version|aren’t in Wenlan/);
+    // A tool's edit of a command (Claude Code deleted Standup) is answered on Skills too.
+    expect(list).not.toHaveTextContent(/skill|Ship|new version|aren’t in Wenlan|Standup|command/);
     expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
   });
 
@@ -110,8 +119,11 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(line(row, "orchestration")).toHaveTextContent(`orchestration${shortVersion("9c41e07d2b5a8f31")}`);
     expect(shortVersion("9c41e07d2b5a8f31")).toBe("9c41e07");
     expect(within(line(row, "acpx")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Skip"]);
+    // A Skip-only line says why, and Update all says how many it covers: acpx is not one of them.
+    expect(line(row, "acpx")).toHaveTextContent("Wenlan can’t download this one yet. Update it where it came from.");
+    expect(line(row, "orca-cli")).not.toHaveTextContent("can’t download");
     expect(within(line(row, "orca-cli")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["See changes", "Update", "Skip"]);
-    expect(within(row).getByRole("button", { name: "Update all" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Update all 2" })).toBeInTheDocument();
     expect(calls("rules_setup_update_plan")).toHaveLength(0);
   });
 
@@ -192,7 +204,82 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(row).not.toHaveTextContent("忽略");
   });
 
-  it("UX-SKILL-42: Update all takes one at a time, says which it is on, and a partial run keeps the lines that failed", async () => {
+  it("UX-SKILL-42: Update all first asks one question with each skill's versions and what can run, and takes nothing before its yes", async () => {
+    mount();
+    const row = await updates();
+    await userEvent.click(within(row).getByRole("button", { name: "Update all 2" }));
+    const asked = await within(row).findByRole("group", { name: "Update all" });
+    expect(within(asked).getByText("Update 2 skills in 8 tools?")).toBeInTheDocument();
+    expect([...asked.querySelectorAll(".rules-need-update-line")].map((item) => item.textContent)).toEqual([
+      "Update 2 skills in 8 tools?", "orca-cli · v1.4.0 → v1.6.0", "orchestration → 9c41e07",
+    ]);
+    expect(asked).toHaveTextContent("orca-batch.sh can run on your computer.");
+    expect(calls("rules_setup_update_plan").map(([, args]) => args)).toEqual([{ id: "owner-update-orca" }, { id: "owner-update-orchestration" }]);
+    expect(calls("rules_setup_take_update")).toHaveLength(0);
+    // Each skill's files are behind its See changes.
+    expect(asked.querySelector(".rules-need-update-files")).toBeNull();
+    await userEvent.click(within(asked).getByRole("button", { name: "See changes in orca-cli" }));
+    expect(within(asked).getByRole("heading", { level: 3, name: "Adds scripts/orca-batch.sh · can run" })).toBeInTheDocument();
+    // The yes takes exactly the plans shown, with their tokens.
+    await userEvent.click(within(asked).getByRole("button", { name: "Update all 2" }));
+    await waitFor(() => expect(calls("rules_setup_take_update").map(([, args]) => args)).toEqual([
+      { id: "owner-update-orca", token: "owner-update-orca-token" }, { id: "owner-update-orchestration", token: "owner-update-orchestration-token" },
+    ]));
+    expect(await screen.findByText("Updated 2 skills.")).toBeInTheDocument();
+    expect(calls("rules_setup_update_plan")).toHaveLength(2);
+  });
+
+  it("UX-SKILL-42: Cancel leaves Update all's question with nothing taken", async () => {
+    mount();
+    const row = await updates();
+    await userEvent.click(within(row).getByRole("button", { name: "Update all 2" }));
+    const asked = await within(row).findByRole("group", { name: "Update all" });
+    await userEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    expect(within(row).queryByRole("group", { name: "Update all" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "Update all 2" })).toBeInTheDocument();
+    expect(calls("rules_setup_take_update")).toHaveLength(0);
+  });
+
+  it("UX-SKILL-42: a version that can't be fetched is left out of Update all and named", async () => {
+    const owner = createOwnerRulesFixture();
+    mount((command, args, clear) => {
+      if (command === "rules_setup_update_plan" && args?.id === "owner-update-orchestration") throw new Error("network down");
+      return owner(command, args, clear);
+    });
+    const row = await updates();
+    await userEvent.click(within(row).getByRole("button", { name: "Update all 2" }));
+    const asked = await within(row).findByRole("group", { name: "Update all" });
+    expect(within(asked).getByText("Update 1 skill in 8 tools?")).toBeInTheDocument();
+    expect(within(asked).getByRole("alert")).toHaveTextContent("Couldn’t get orchestration’s new version, so it’s left out.");
+    await userEvent.click(within(asked).getByRole("button", { name: "Update all 1" }));
+    await waitFor(() => expect(calls("rules_setup_take_update").map(([, args]) => args)).toEqual([{ id: "owner-update-orca", token: "owner-update-orca-token" }]));
+  });
+
+  it("UX-SKILL-42: Update all leaves a line busy with its own Update to it, so no skill is sent twice", async () => {
+    const owner = createOwnerRulesFixture();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mount(owner);
+    mock.mockImplementation(async (command, args) => {
+      const request = args as Record<string, unknown> | undefined;
+      if (command === "rules_setup_update_plan" && request?.id === "owner-update-orca") await gate;
+      return owner(command, request, false);
+    });
+    const row = await updates();
+    await userEvent.click(within(line(row, "orca-cli")!).getByRole("button", { name: "Update orca-cli" }));
+    await within(line(row, "orca-cli")!).findByText("Getting the new version…");
+    // orca-cli is busy getting its own plan: Update all covers only orchestration.
+    await userEvent.click(within(row).getByRole("button", { name: "Update all 1" }));
+    const asked = await within(row).findByRole("group", { name: "Update all" });
+    expect(within(asked).getByText("Update 1 skill in 8 tools?")).toBeInTheDocument();
+    expect(asked).not.toHaveTextContent("orca-cli");
+    release();
+    await within(line(row, "orca-cli")!).findByText("Update orca-cli from v1.4.0 to v1.6.0 in 8 tools?");
+    await userEvent.click(within(asked).getByRole("button", { name: "Update all 1" }));
+    await waitFor(() => expect(calls("rules_setup_take_update").map(([, args]) => args)).toEqual([{ id: "owner-update-orchestration", token: "owner-update-orchestration-token" }]));
+  });
+
+  it("UX-SKILL-42: Update all takes one at a time, says which it is on, and a partial run keeps the lines that failed until they are answered", async () => {
     const owner = createOwnerRulesFixture();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -204,16 +291,19 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
       return owner(command, request, false);
     });
     const row = await updates();
-    await userEvent.click(within(row).getByRole("button", { name: "Update all" }));
+    await userEvent.click(within(row).getByRole("button", { name: "Update all 2" }));
+    const asked = await within(row).findByRole("group", { name: "Update all" });
+    await userEvent.click(within(asked).getByRole("button", { name: "Update all 2" }));
     expect(await within(row).findByText("Updating 1 of 2…")).toBeInTheDocument();
     release();
     expect(await within(row).findByText("Updated 1 of 2 skills.")).toBeInTheDocument();
     await waitFor(() => expect(line(row, "orca-cli")).toBeNull());
-    expect(line(row, "orchestration")).not.toBeNull();
+    expect(line(row, "orchestration")).toHaveTextContent("Claude Code changed its copy of this skill.");
     expect(line(row, "acpx")).not.toBeNull();
-    // One plan and one yes per skill, never acpx.
-    expect(calls("rules_setup_update_plan").map(([, args]) => args)).toEqual([{ id: "owner-update-orca" }, { id: "owner-update-orchestration" }]);
     expect(calls("rules_setup_take_update")).toHaveLength(2);
+    // Answering the line that failed by hand takes the note away.
+    await userEvent.click(within(line(row, "orchestration")!).getByRole("button", { name: "Skip this version of orchestration" }));
+    await waitFor(() => expect(within(row).queryByText("Updated 1 of 2 skills.")).toBeNull());
   });
 });
 
@@ -311,6 +401,25 @@ describe("UX-SKILL-42: Rules waits on a skill answer", () => {
     expect(screen.queryByText("New skill: Ship")).toBeNull();
     await userEvent.click(within(line).getByRole("button", { name: "Open Skills" }));
     expect(handlers.onOpenSkills).toHaveBeenCalledOnce();
+  });
+
+  it("UX-SKILL-42: the waiting line sits under the list", async () => {
+    mount(createOwnerRulesFixture({ skillWait: true }), "rules");
+    const status = await screen.findByText("Waiting on 1 skill answer");
+    const list = screen.getByRole("region", { name: "To review" });
+    expect(list.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("UX-SKILL-42: on Rules, a tool chip whose only waiting items are skills opens Skills", async () => {
+    const handlers = mount(createOwnerRulesFixture(), "rules");
+    const list = await screen.findByRole("region", { name: "To review" });
+    await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
+    await userEvent.click(document.querySelector<HTMLButtonElement>(".rules-setup-line-toggle")!);
+    const chip = await screen.findByRole("button", { name: "Claude Code waits on a skill answer. Open Skills" });
+    await userEvent.click(chip);
+    expect(handlers.onOpenSkills).toHaveBeenCalledOnce();
+    // A tool with a rule change waiting still opens its row on Rules.
+    expect(screen.getByRole("button", { name: "Muse Code needs review" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: with no skill answer holding anything back, the line is not there", async () => {

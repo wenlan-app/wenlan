@@ -576,7 +576,18 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
   const kind = toolItemKind(file);
   const itemName = tool && label.startsWith(`${tool} · `) ? humanName(label.slice(tool.length + 3)) : "";
   if (!kind || !itemName || item.card.reason_code === "read_when_needed_edit" || item.card.reason_code === "rule_file_removed") return [title];
-  return [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
+  return removesFile(item.card)
+    ? [t(`rulesSetup.need.toolDeleted_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolDeletedItem", { tool, item: itemName })]
+    : [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
+}
+
+/** A tool's edit that deleted its file: every hunk takes the whole file out
+ *  ("@@ -1,N +0,0 @@"), or the file was empty and is gone. The row says
+ *  "deleted", not "changed". */
+export function removesFile(card: Pick<PullbackCard, "diff" | "diff_codes">): boolean {
+  if (card.diff_codes?.includes("remove_empty")) return true;
+  const hunks = card.diff.split("\n").filter((line) => line.startsWith("@@"));
+  return hunks.length > 0 && hunks.every((line) => /^@@ -1,\d+ \+0,0 @@/u.test(line));
 }
 
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
@@ -601,7 +612,8 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   // "Claude Code changed harness-retro": the skill, command or agent by its name.
   const prefix = `${names[0]} · `;
   const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
-  return itemName ? t("rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) }) : t("rulesSetup.toolChanged", { tool: names[0] });
+  if (!itemName) return t("rulesSetup.toolChanged", { tool: names[0] });
+  return t(removesFile(card) ? "rulesSetup.need.toolDeletedItem" : "rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) });
 }
 
 function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy }: {

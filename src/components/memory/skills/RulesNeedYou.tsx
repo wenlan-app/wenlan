@@ -53,13 +53,15 @@ export type NeedRow =
   | { readonly key: string; readonly kind: "takeIn"; readonly skills: readonly LocalSkill[] };
 
 /** Whether a waiting item is answered on the Skills page, not on Rules: a
- *  new skill, a skill's new version, or a tool's edit of a skill ("Claude Code
- *  changed the skill Harness retro"). Each page lists only its own items, so
+ *  new skill, a skill's new version, or a tool's edit of a skill, command or
+ *  agent ("Claude Code changed the command Harness retro"). Each page lists only its own items, so
  *  nothing is counted twice (UX-SKILL-42). */
 export function isSkillItem(item: RulesReviewItem): boolean {
   if (item.kind === "skill_proposal" || item.kind === "skill_update") return true;
+  // A tool's edit of a skill, command or agent: the Skills page manages those
+  // files; rule-file edits stay on Rules.
   return item.kind === "tool_edit" && item.card.reason_code !== "rule_file_removed" && item.card.files.length > 0
-    && item.card.files.every((file) => toolItemKind(file) === "skill");
+    && item.card.files.every((file) => toolItemKind(file) !== undefined);
 }
 
 /** The Skills page's rows, in order: each new skill, each tool's edit of a

@@ -8,7 +8,8 @@
 // twenty Spaces with rules drawn from pages, 55 shared rules in seven groups
 // plus an empty General, 32 rules kept for one tool, and the Skills page's
 // side: 37 skills, three with new versions (two that can update, acpx from
-// npm that comes without can_update, so Skip only), a tool's edit of harness-retro, and two
+// npm that comes without can_update, so Skip only), a tool's edit of harness-retro, a command
+// Claude Code deleted (a tool's edit of a command is answered on Skills too), and two
 // skills on the computer that Wenlan doesn't hold yet.
 import type {
   HeldSkill, InstalledSkill, LocalSkill, Page, PersonalRulePlan, RulesReviewItem, RulesReviewList, RulesSetupStatus,
@@ -23,6 +24,7 @@ const TOOLS = [
 const counts = { rules: 87, skills: 37, commands: 4, subagents: 2, mcp: 1 };
 const reviewTools = {
   ".claude/skills/harness-retro/SKILL.md": { id: "claude-code", name: "Claude Code" },
+  ".claude/commands/standup.md": { id: "claude-code", name: "Claude Code" },
   ".codex/AGENTS.md": { id: "codex", name: "Codex" },
   ".muse/AGENTS.md": { id: "muse-code", name: "Muse Code" },
   "owner-ship": { id: "claude-code", name: "Claude Code" },
@@ -104,6 +106,10 @@ function reviewItems(skillWait: boolean): RulesReviewItem[] {
       id: "owner-retro", kind: "conflict", files: [".claude/skills/harness-retro/SKILL.md"], reason_code: "personal_file_edit",
       reason: "Claude Code changed this skill after delivery.",
       diff: "--- SKILL.md\n+++ SKILL.md\n@@ -3,1 +3,1 @@\n-List what went wrong.\n+List what went wrong and the one fix to try next.\n" } },
+    { id: "owner-standup", kind: "tool_edit", answers: ["tool_only", "all_tools", "revert"], card: {
+      id: "owner-standup", kind: "conflict", files: [".claude/commands/standup.md"], reason_code: "personal_file_edit",
+      reason: "Claude Code changed this command after delivery.",
+      diff: "--- standup.md\n+++ standup.md\n@@ -1,3 +0,0 @@\n-# Standup\n-\n-Say what changed since yesterday.\n" } },
     { id: "owner-codex-gone", kind: "tool_edit", answers: ["tool_only", "revert"], card: {
       id: "owner-codex-gone", kind: "conflict", files: [".codex/AGENTS.md"], reason_code: "rule_file_removed",
       reason: "This file was removed outside Wenlan.", diff: "--- .codex/AGENTS.md\n+++ .codex/AGENTS.md\n@@ -1,1 +0,0 @@\n-- Codex: rule 1.\n" } },
@@ -156,8 +162,11 @@ export const OWNER_SPACES: SpaceRulesSuggestion[] = SPACE_NAMES.map((name, index
 }));
 
 /** The skills the person holds: they belong on Skills, never on Rules.
- *  35 come from the adopted setup (29 in every tool, 6 kept for one tool) and
- *  two were installed from a skills source, so the page counts 37. */
+ *  35 come from the adopted setup (29 kept for every tool, 5 for one tool, one
+ *  for two) and two were installed from a skills source, so the page counts
+ *  37. Like the maintainer's disk, two kept for every tool did not reach them
+ *  all: orca-cli is in Claude Code and Codex, orchestration only in Codex. The
+ *  page lists each by where it is on disk: every tool 29, one tool 6, some 2. */
 const EVERY_SKILLS = [
   "acpx", "brainstorming", "changelog", "code-review", "commit-message", "debugging", "deep-research", "design-critique",
   "docs-writer", "e2e-testing", "eval-runner", "find-skills", "git-worktrees", "handoff", "i18n-check", "issue-triage",
@@ -165,13 +174,20 @@ const EVERY_SKILLS = [
   "security-review", "simplify", "tdd", "ux-copy", "writing-plans",
 ] as const;
 const TOOL_SKILLS = [
-  ["claude-code", "harness-retro"], ["claude-code", "hooks-setup"], ["claude-code", "subagent-design"], ["claude-code", "statusline"],
+  ["claude-code", "harness-retro"], ["claude-code", "hooks-setup"], ["claude-code", "subagent-design"],
   ["codex", "codex-review"], ["gemini-cli", "gemini-search"],
 ] as const;
 const describe = (name: string) => `Use when the work calls for ${name.replace(/-/g, " ")}.`;
+/** The managed tools, by Wenlan's tool ids, as the daemon lists them. */
+const MANAGED = ["claudecode", "codexcli", "copilotcli", "cursor", "geminicli", "antigravity-ide", "opencode", "musecode"];
+const TARGET: Readonly<Record<string, string>> = { "claude-code": "claudecode", codex: "codexcli", "gemini-cli": "geminicli" };
+/** Kept for every tool but on disk in only some of them. */
+const PARTLY: Readonly<Record<string, string[]>> = { "orca-cli": ["claudecode", "codexcli"], orchestration: ["codexcli"] };
 export const OWNER_SKILLS: HeldSkill[] = [
-  ...EVERY_SKILLS.map((name): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "every" } })),
-  ...TOOL_SKILLS.map(([tool, name]): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "tools", tools: [tool] } })),
+  ...EVERY_SKILLS.map((name): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "every" }, delivered: PARTLY[name] ?? MANAGED })),
+  ...TOOL_SKILLS.map(([tool, name]): HeldSkill => ({ name, description: describe(name), store: "personal", scope: { kind: "tools", tools: [tool] }, delivered: [TARGET[tool]] })),
+  // Kept for two tools, not all of them.
+  { name: "statusline", description: describe("statusline"), store: "personal", scope: { kind: "tools", tools: ["claude-code", "codex"] }, delivered: ["claudecode", "codexcli"] },
 ];
 const installed = (name: string, source: string, description: string): InstalledSkill => ({
   name, source, skillId: name, repoPath: `skills/${name}`, commit: "4f1c2a9e0b7d", hash: "sha256-preview", verdict: "pass",
@@ -275,7 +291,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       };
       case "rules_setup_skill_updates": return [];
       // A copy: the app adds the installed skills to the list it gets.
-      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS] };
+      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
       case "skills_remove":
         removedSkills.add(String(args?.name));

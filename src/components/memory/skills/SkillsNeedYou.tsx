@@ -49,24 +49,41 @@ function runsLine(t: TFunction, language: string | undefined, plan: SkillUpdateP
 
 type LineState = { plan?: SkillUpdatePlan; loading?: boolean; busy?: boolean; failed?: string; seeing?: boolean };
 
+/** Update all's own question: the plans it fetched, shown before its yes. */
+type AllPlans = { shown: { item: SkillUpdateItem; plan: SkillUpdatePlan }[]; leftOut: string[]; seeing: Set<string> };
+
+/** One skill's line under Update all's question: its versions, then what can run. */
+function versionLine(t: TFunction, plan: SkillUpdatePlan): string {
+  const to = shortVersion(plan.to);
+  return plan.from ? t("rulesSetup.need.updateFromToLine", { name: plan.name, from: shortVersion(plan.from), to })
+    : t("rulesSetup.need.updateToLine", { name: plan.name, to });
+}
+
 /** Every new version of an adopted skill, as one row: one line per skill
  *  ("acpx · 0.23.0 · See changes · Update · Skip") and Update all under them.
  *  The plan downloads the version, so it is asked only on See changes or
  *  Update; Update then asks the plan's one question, and its yes takes exactly
- *  that plan. A skill Wenlan can't download offers only Skip. */
+ *  that plan. Update all asks every plan first and one question for all of
+ *  them, and its yes takes exactly those. A skill Wenlan can't download offers
+ *  only Skip, and says where to update it. */
 export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
   readonly rowKey: string; readonly items: readonly SkillUpdateItem[]; readonly open: boolean;
   readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const titleId = useId();
   const client = useQueryClient();
   const [lines, setLines] = useState<Record<string, LineState>>({});
+  const [all, setAll] = useState<AllPlans | null>(null);
+  const [allLoading, setAllLoading] = useState(false);
   const [progress, setProgress] = useState<{ at: number; count: number } | null>(null);
-  const [allFailed, setAllFailed] = useState<string | null>(null);
+  // A partial Update all says so while the list is what it left behind.
+  const [allFailed, setAllFailed] = useState<{ message: string; left: string } | null>(null);
   const patch = (id: string, next: Partial<LineState>) => setLines((current) => ({ ...current, [id]: { ...current[id], ...next } }));
   const failure = (error: unknown) => isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed");
+  const idle = (item: SkillUpdateItem) => !lines[item.id]?.busy && !lines[item.id]?.loading;
   const updatable = items.filter((item) => item.can_update);
+  const ids = items.map((item) => item.id).join("\u0000");
 
   /** Asks for the plan (it downloads the version) and shows its question. */
   async function plan(item: SkillUpdateItem): Promise<SkillUpdatePlan | undefined> {
@@ -123,34 +140,59 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
     if (!state?.plan) await plan(item);
   }
 
-  /** One plan and one yes per skill, in order; a skill that fails keeps its line. */
-  async function updateAll() {
+  /** Update all's first press: every plan, one at a time, then one question.
+   *  A line busy with its own Update is left to it. */
+  async function askAll() {
     setAllFailed(null);
+    setAllLoading(true);
+    const shown: AllPlans["shown"] = [];
+    const leftOut: string[] = [];
+    for (const item of updatable.filter(idle)) {
+      try {
+        shown.push({ item, plan: await planRulesSkillUpdate(item.id) });
+      } catch {
+        leftOut.push(item.update.name);
+      }
+    }
+    setAllLoading(false);
+    setAll({ shown, leftOut, seeing: new Set() });
+  }
+
+  /** Update all's yes: exactly the plans its question showed, one at a time.
+   *  A skill that fails keeps its line; only the skills it tried are counted. */
+  async function takeAll(asked: AllPlans) {
+    setAll(null);
+    const present = new Set(items.map((item) => item.id));
+    const tried = asked.shown.filter(({ item }) => present.has(item.id) && idle(item));
+    const left = new Set(items.map((item) => item.id));
     let done = 0;
-    for (const [index, item] of updatable.entries()) {
-      setProgress({ at: index + 1, count: updatable.length });
-      const shown = lines[item.id]?.plan ?? await plan(item);
-      if (shown && await take(item, shown)) done += 1;
+    for (const [index, { item, plan: shown }] of tried.entries()) {
+      setProgress({ at: index + 1, count: tried.length });
+      if (await take(item, shown)) { done += 1; left.delete(item.id); }
     }
     setProgress(null);
-    if (done === updatable.length) onNote({ failed: false, message: t("rulesSetup.need.updatedAll", { count: done }) });
-    else setAllFailed(t("rulesSetup.need.updatedSome", { done, count: updatable.length }));
+    if (done === tried.length) onNote({ failed: false, message: t("rulesSetup.need.updatedAll", { count: done }) });
+    else setAllFailed({ message: t("rulesSetup.need.updatedSome", { done, count: tried.length }), left: items.filter((item) => left.has(item.id)).map((item) => item.id).join("\u0000") });
     await refreshRulesSetup(client, true);
   }
 
-  const running = progress !== null;
+  const running = progress !== null || allLoading;
+  const asking = all !== null;
+  // The partial note goes once its lines are answered another way or the list changes.
+  const partial = allFailed && allFailed.left === ids ? allFailed.message : null;
+  const toolCount = all ? new Set(all.shown.flatMap(({ plan }) => plan.tools)).size : 0;
   return (
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.skillUpdateCount", { count: items.length })} open={open}
       extra={<>
         <FitText className="rules-need-sub rules-need-why" texts={[t(items.length === 1 ? "rulesSetup.need.whySkillUpdate" : "rulesSetup.need.whySkillUpdates")]} />
         {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.updating", progress)}</p>}
-        {allFailed && !open && <p className="rules-setup-note" role="alert">{allFailed}</p>}
+        {partial && !open && <p className="rules-setup-note" role="alert">{partial}</p>}
       </>}
       actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <ul className="rules-need-updates" aria-labelledby={titleId}>
         {items.map((item) => {
           const state = lines[item.id] ?? {};
-          const disabled = running || !!state.busy || !!state.loading;
+          const disabled = running || asking || !!state.busy || !!state.loading;
           return <li key={item.id} data-update={item.update.name}>
             {state.plan
               ? <FitText className="rules-need-update-line" texts={updateQuestion(t, state.plan)} />
@@ -158,7 +200,8 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
                 <span className="rules-need-update-name">{item.update.name}</span>
                 {offeredVersion(item) && <span className="rules-need-update-version">{offeredVersion(item)}</span>}
               </span>}
-            {state.plan && <p className="rules-need-sub">{runsLine(t, undefined, state.plan)}</p>}
+            {state.plan && <p className="rules-need-sub">{runsLine(t, i18n.resolvedLanguage, state.plan)}</p>}
+            {!item.can_update && <FitText className="rules-need-sub" texts={[t("rulesSetup.need.cantDownload"), t("rulesSetup.need.cantDownloadShort")]} />}
             {state.loading && <p className="rules-need-sub" role="status">{t("rulesSetup.need.updateGetting")}</p>}
             {state.failed && <p className="rules-setup-note" role="alert">{state.failed}</p>}
             <div className="rules-need-actions">
@@ -176,10 +219,45 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
           </li>;
         })}
       </ul>
-      {updatable.length > 1 && <div className="rules-setup-actions">
-        <Button type="button" size="sm" variant="primary" disabled={running} onClick={() => void updateAll()}>{t("rulesSetup.need.updateAll")}</Button>
+      {all && <div className="rules-need-update-all" role="group" aria-label={t("rulesSetup.need.updateAll")}>
+        {all.shown.length > 0 && <FitText className="rules-need-update-line" texts={[
+          t("rulesSetup.need.updateAllQuestion", { count: all.shown.length, tools: t("rulesSetup.need.toolCount", { count: toolCount }) }),
+          t("rulesSetup.need.updateAllShort", { count: all.shown.length }),
+        ]} />}
+        <ul className="rules-need-updates">
+          {all.shown.map(({ item, plan: shown }) => {
+            const seeing = all.seeing.has(item.id);
+            const runs = shown.files.some((file) => file.runs && file.change !== "removed");
+            return <li key={item.id} data-update-all={shown.name}>
+              <span className="rules-need-update-line">{versionLine(t, shown)}</span>
+              {runs && <p className="rules-need-sub">{runsLine(t, i18n.resolvedLanguage, shown)}</p>}
+              <div className="rules-need-actions">
+                <button type="button" className="rules-need-link" aria-expanded={seeing}
+                  aria-label={t("rulesSetup.need.seeChangesFor", { name: shown.name })}
+                  onClick={() => setAll((current) => {
+                    if (!current) return current;
+                    const next = new Set(current.seeing);
+                    if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+                    return { ...current, seeing: next };
+                  })}>{t(seeing ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>
+              </div>
+              {seeing && <UpdateFiles plan={shown} />}
+            </li>;
+          })}
+        </ul>
+        {all.leftOut.map((name) => <p key={name} className="rules-setup-note" role="alert">{t("rulesSetup.need.updateLeftOut", { name })}</p>)}
+        <div className="rules-setup-actions">
+          {all.shown.length > 0 && <Button type="button" size="sm" variant="primary" onClick={() => void takeAll(all)}>
+            {t("rulesSetup.need.updateAllCount", { count: all.shown.length })}</Button>}
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAll(null)}>{t("rulesSetup.cancel")}</Button>
+        </div>
       </div>}
-      {allFailed && <p className="rules-setup-note" role="alert">{allFailed}</p>}
+      {!all && updatable.length > 1 && <div className="rules-setup-actions">
+        <Button type="button" size="sm" variant="primary" disabled={running || updatable.filter(idle).length === 0} onClick={() => void askAll()}>
+          {t("rulesSetup.need.updateAllCount", { count: updatable.filter(idle).length })}</Button>
+      </div>}
+      {allLoading && <p className="rules-need-sub" role="status">{t("rulesSetup.need.updateAllGetting")}</p>}
+      {partial && <p className="rules-setup-note" role="alert">{partial}</p>}
     </Row>
   );
 }
