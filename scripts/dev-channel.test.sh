@@ -211,11 +211,17 @@ check "first update links the CLI at the build" \
   '[ "$(readlink "$root/home/.wenlan/bin/wenlan")" = "$(dev "$root")/builds/aaaaaaaa/wenlan" ]'
 check "stable setup is saved" '[ -f "$(dev "$root")/stable/server.plist" ] && [ -f "$(dev "$root")/stable/bin/wenlan" ]'
 check "the watcher is written" 'grep -q "<string>update</string>" "$root/home/Library/LaunchAgents/com.wenlan.dev-channel.plist"'
+web_app="$root/home/Applications/Wenlan Web.app"
+check "the Wenlan Web launcher runs this account's wenlan open" \
+  '[ -x "$web_app/Contents/MacOS/wenlan-web" ] && grep -q "/.wenlan/bin/wenlan\" open" "$web_app/Contents/MacOS/wenlan-web" && grep -q "<string>wenlan-web</string>" "$web_app/Contents/Info.plist"'
 
 # 2. Main did not move: nothing is rebuilt and no new backup is taken.
 before=$(nbackups "$root")
 run "$root" update >/dev/null 2>&1
 check "unchanged main takes no new backup" '[ "$(nbackups "$root")" = "$before" ]'
+rm -rf "$web_app"
+run "$root" update >/dev/null 2>&1 || true
+check "an unchanged main writes a missing launcher" '[ -x "$web_app/Contents/MacOS/wenlan-web" ]'
 
 # 3. A broken new build: back on the previous build, data untouched.
 echo bbbbbbbb22 >"$root/state/main_sha"
@@ -329,6 +335,7 @@ check "stable is served by the app again" '[ "$(served_by "$root")" = "$STABLE_E
 check "stable puts the app CLI back" '[ ! -L "$root/home/.wenlan/bin/wenlan" ] && grep -q "background" "$root/home/.wenlan/bin/wenlan"'
 check "stable restores the service plist" 'grep -q "stable plist" "$root/home/Library/LaunchAgents/com.wenlan.server.plist"'
 check "stable removes the watcher" '[ ! -f "$root/home/Library/LaunchAgents/com.wenlan.dev-channel.plist" ]'
+check "stable removes the Wenlan Web launcher" '[ ! -e "$root/home/Applications/Wenlan Web.app" ]'
 
 # 12. try <PR>: runs on a copy in its own HOME and data dir; real stays put.
 root=$(make_fixture try_pr)

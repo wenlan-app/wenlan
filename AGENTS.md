@@ -42,6 +42,12 @@ selected explicitly with `-p wenlan-app`.
   walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
   or the maintainer's dev build after merge), screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
+- Live testing is in the browser by default, for agents and for the maintainer. Walk
+  screens in the web build, and when asking the maintainer to try something, point him
+  at the web screens: after merge, the **Wenlan Web** app on his Mac (`dev-channel.sh
+  open`, which opens http://127.0.0.1:7878/ as him); before merge, `dev-channel.sh try
+  <PR>`. Use the desktop app only when the change is native (window, tray, menus,
+  installer, updater, file pickers) or the web build cannot show it, and say why.
 - Work that changes rules, skills, sync or delivery is not done on sample data alone:
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
