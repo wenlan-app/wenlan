@@ -555,10 +555,10 @@ describe("section list page", () => {
     // One Space needs no Accept all.
     expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
     expect(row.textContent).not.toMatch(/follow|obey/i);
-    // The rules show on press, each with the page it came from.
-    expect(within(row).queryByText("Thank the customer first")).toBeNull();
-    await user.click(within(row).getByRole("button", { name: "Wenlan · 1 rule", expanded: false }));
-    expect(within(row).getByText("Thank the customer first")).toBeInTheDocument();
+    // Opened, the Space's rules are on screen beside its Accept, each with the page it came from.
+    const space = within(row).getByRole("listitem", { name: "Wenlan · 1 rule" });
+    expect(within(space).getByText("Thank the customer first")).toBeInTheDocument();
+    expect(within(space).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "from “Replies”" }));
     expect(handlers.onOpenPageId).toHaveBeenCalledWith("src");
   });
@@ -577,8 +577,8 @@ describe("section list page", () => {
     const row = (await within(list).findByText("2 Spaces have rules from your pages")).closest("li")!;
     expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
     await user.click(within(row).getByRole("button", { name: "Review" }));
-    expect(within(row).getByRole("button", { name: "Wenlan · 1 rule" })).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Support · 2 rules" })).toBeInTheDocument();
+    expect(within(row).getByRole("listitem", { name: "Wenlan · 1 rule" })).toHaveTextContent("Thank the customer first");
+    expect(within(row).getByRole("listitem", { name: "Support · 2 rules" })).toHaveTextContent("Never promise a date");
     await user.click(within(row).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: true }));
     expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
@@ -622,7 +622,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(store).queryByRole("textbox")).toBeNull();
     expect(within(store).queryByRole("button")).toBeNull();
     expect(screen.queryByText("No rules yet")).toBeNull();
-    expect(screen.queryByText("Rules on pages")).toBeNull();
+    expect(screen.queryByText(/^Rules on pages/)).toBeNull();
   });
 
   const readWhenNeeded = [
@@ -673,24 +673,26 @@ describe("rules every tool gets on the Rules page", () => {
     const handlers = setup({ section: "rules" });
     expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toBeInTheDocument();
     // One line per Space with accepted rules, opening that Space's page.
-    const spaces = await screen.findByRole("list", { name: "Only for one Space" });
+    const spaces = await screen.findByRole("list", { name: "Only for one Space · 1" });
     expect(within(spaces).getAllByRole("button").map((line) => line.textContent)).toEqual(["Wenlan"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open Wenlan" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
-    expect(await screen.findByRole("heading", { name: "Rules on pages" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Rules on pages · 1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Git rules/ })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-19: hides a group with no rule in it and keeps the totals equal to the sidebar's count", async () => {
+  it("UX-SKILL-19: hides only a group with no text, and counts numbered and + rules too", async () => {
     active.mockResolvedValue([]);
     const { storeRuleCount } = await import("../skills/RulesStoreList");
-    const store = { ...overview, shared: `An opening line that is not a rule.\n\n${overview.shared}` };
+    const store = { ...overview, shared: `${overview.shared}\n## General\n\n## Git\n\n1. Rebase before merging.\n2) Squash fixups.\n\n## Notes\n\n+ Keep a changelog.\n\n## Tone\n\nWrite the way you talk.\n` };
     mockRules(store);
     setup({ section: "rules" });
-    const list = await screen.findByRole("region", { name: "Rules every tool gets · 3" });
-    expect([...list.querySelectorAll("details > summary")].map((summary) => summary.textContent)).not.toContain("General");
-    // 3 every tool gets + 1 for one tool: what the sidebar counts.
-    expect(storeRuleCount(store)).toBe(4);
+    // 3 dashed rules, 2 numbered, 1 "+" bullet.
+    const list = await screen.findByRole("region", { name: "Rules every tool gets · 6" });
+    // The empty General is not listed; prose with no list item still is, without a count.
+    expect([...list.querySelectorAll(":scope > details > summary")].map((summary) => summary.textContent))
+      .toEqual(["Working together2 rules", "Evidence1 rule", "Git2 rules", "Notes1 rule", "Tone"]);
+    expect(storeRuleCount(store)).toBe(7);
     expect(within(list).getByRole("group", { name: "Only for one tool · 1" })).toBeInTheDocument();
   });
 

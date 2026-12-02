@@ -326,14 +326,19 @@
 .rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
 /* A card opened in place is part of its row, not a card inside a card. */
 .rules-setup-review.is-embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
-.rules-need-spaces { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rules-need-spaces { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .rules-need-spaces > li { display: grid; gap: 4px; min-width: 0; }
+/* The Space's name gives way before Accept and No leave its line. */
+.rules-need-space-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rules-need-space-head > .rules-need-actions { flex: none; flex-wrap: nowrap; }
 .rules-need-space {
-  display: inline-flex; flex: 1 1 12rem; align-items: baseline; gap: 8px; min-width: 0;
-  padding: 2px 6px; margin-inline-start: -6px; border-radius: var(--mem-radius-sm);
-  color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); text-align: start;
+  display: inline-flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0;
+  color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body);
 }
-.rules-need-space:hover, .rules-need-space[aria-expanded="true"] { background: var(--mem-hover); }
 .rules-need-space-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rules-need-space-count { flex: none; color: var(--mem-text-secondary); font-variant-numeric: tabular-nums; }
+.rules-need-space-count { flex: none; color: var(--mem-text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rules-need-space-lines { padding-inline-start: 12px; }
+/* Each part of a plan under its label; the diff sits on the row's fill with no extra band. */
+.rules-need-change { display: grid; gap: 4px; min-width: 0; }
+.rules-need-change > h3 { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
+.rules-need-body .rules-setup-diff { padding: 0; }

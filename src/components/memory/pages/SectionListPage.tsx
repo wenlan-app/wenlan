@@ -411,7 +411,7 @@ export function SectionListPage({
           )}
           {spaceRulePages.length > 0 && (
             <>
-              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace")}</h2>
+              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace", { count: spaceRulePages.length })}</h2>
               <ul className="section-list-pages rules-space-pages" aria-labelledby={`${id}-spaces`}>
                 {spaceRulePages.map((page) => {
                   const space = ruleSpace(page);
@@ -432,7 +432,7 @@ export function SectionListPage({
           {(pageRows.length > 0 || localUpdates.length > 0 || heldRows.length > 0) && (
             <>
               {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
-              {section === "rules" && (storeHasRules || spaceRulePages.length > 0) && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules")}</h2>}
+              {section === "rules" && (storeHasRules || spaceRulePages.length > 0) && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules", { count: pageRows.length })}</h2>}
               <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "rules" && (storeHasRules || spaceRulePages.length > 0)) ? `${id}-pages` : `${id}-title`}>
                 {pageRows.map((page) => {
                   const draft = page.status === "draft";

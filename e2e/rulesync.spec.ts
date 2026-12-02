@@ -73,6 +73,16 @@ test("UX-SKILL-25 one list holds every kind in the shared queue, its pill counts
   await expect(setup.locator('[data-change="removed"]').first()).toBeVisible();
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
   await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
+
+  // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
+  const release = rows.filter({ hasText: "Cursor changed release" });
+  await release.getByRole("button", { name: "Review" }).click();
+  await release.getByRole("article").getByRole("button", { name: "No", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Restore" }).click();
+  await expect(rows).toHaveCount(4);
+  await expect(setup.locator(".rules-setup-line-toggle")).toContainText("4 need you");
   expect(errors.pageErrors).toEqual([]);
 });
 

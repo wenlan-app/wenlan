@@ -325,12 +325,16 @@ export function PersonalRuleReview({ plan, labelledBy }: { readonly plan: Person
 /** What a plan's card shows between its title and its buttons: who proposed
  *  it, who it reaches, the exact text, its "Also does" steps, and the tools it
  *  leaves as they are. */
-export function PersonalRuleDetails({ plan, alsoDoes = true }: { readonly plan: PersonalRulePlan; readonly alsoDoes?: boolean }) {
+/** `inRow`: the plan's row on the Rules page shows it. Its title already names
+ *  who proposed it and its lines the "Also does" steps, so each change is
+ *  labelled by where it goes and the tools it reaches are named. */
+export function PersonalRuleDetails({ plan, inRow = false }: { readonly plan: PersonalRulePlan; readonly inRow?: boolean }) {
   const { t, i18n } = useTranslation();
   const move = plan.page_merge;
   const { onlyReadWhenNeeded, single, singleWhen } = planShape(plan);
   // How many AI tools the change reaches: the union of what each change says it affects.
-  const reach = new Set(plan.changes.flatMap((change) => change.affected_tools ?? [])).size;
+  const reachTools = [...new Set(plan.changes.flatMap((change) => change.affected_tools ?? []))];
+  const reach = reachTools.length;
   // Tools that keep their own version get no shared change; the card names them
   // and never claims every tool (UX-SKILL-37).
   const kept = plan.kept_tools ?? [];
@@ -341,15 +345,17 @@ export function PersonalRuleDetails({ plan, alsoDoes = true }: { readonly plan: 
     : reach > 0 ? "rulesSetup.personalRuleEffectOthers" : "rulesSetup.personalRuleEffectNone";
 
   return <>
-    {plan.proposer && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
+    {plan.proposer && !inRow && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(plan.proposer) })}</p>}
     {plan.base_changed && <p>{t("rulesSetup.baseChanged", { agent: toolDisplayName(plan.proposer ?? "") })}</p>}
     {plan.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
-    {!move && reach > 0 && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: reach })}</p>}
+    {!move && reach > 0 && <p className="rules-setup-files">{inRow
+      ? t("rulesSetup.need.reaches", { tools: toolList(i18n.resolvedLanguage, reachTools.map(targetDisplayName)) })
+      : t("rulesSetup.reachesTools", { count: reach })}</p>}
     {move?.excludes_space_only && <p>{t("rulesSetup.keepSpaceRules")}</p>}
     {/* The heading card says first that every rule stays, then shows only the heading going. */}
     {plan.removes_heading && !move && <p>{t("rulesSetup.removeHeadingEffect")}</p>}
-    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} />)}
-    {alsoDoes && <AlsoDoesLines plan={plan} />}
+    {plan.changes.map((change, index) => <PersonalRuleChange key={index} change={change} titled={!(single && singleWhen)} exact={!!plan.proposer} hideMoved={plan.removes_heading} labelled={inRow} />)}
+    {!inRow && <AlsoDoesLines plan={plan} />}
     {!!move?.excluded.length && <>
       <p>{t("rulesSetup.credentialSkipped")}</p>
       <ul className="rules-setup-files">{move.excluded.map(({ page_id, line }) => (
@@ -359,7 +365,7 @@ export function PersonalRuleDetails({ plan, alsoDoes = true }: { readonly plan: 
     {!!skipped.length && <p>{t("rulesSetup.skippedToolsUnchanged", { count: skipped.length, tools: toolList(i18n.resolvedLanguage, skipped.map(targetDisplayName)) })}</p>}
     <SkippedToolReasons skipped={plan.skipped_tools ?? []} />
     {!!kept.length && <p>{t("rulesSetup.keptToolsUnchanged", { count: kept.length, tools: toolList(i18n.resolvedLanguage, kept.map(targetDisplayName)) })}</p>}
-    {!move && !plan.removes_heading && <p>{t(effect)}</p>}
+    {!move && !plan.removes_heading && <p>{t(inRow && reach > 0 && effect === "rulesSetup.personalRuleEffect" ? "rulesSetup.need.applyEffect" : effect)}</p>}
   </>;
 }
 
@@ -387,15 +393,24 @@ export function readWhenNeededScope(t: TFunction, language: string | undefined, 
     : t("rulesSetup.readWhenNeededAllTools");
 }
 
-function PersonalRuleChange({ change, titled, exact, hideMoved = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly exact: boolean; readonly hideMoved?: boolean }) {
+function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly exact: boolean; readonly hideMoved?: boolean; readonly labelled?: boolean }) {
   const { t, i18n } = useTranslation();
-  if (change.layer?.kind !== "read_when_needed") return change.diff ? <RulesSetupDiff diff={change.diff} exact={exact} hideMoved={hideMoved} skipBlank={hideMoved} /> : null;
+  if (change.layer?.kind !== "read_when_needed") {
+    const diff = change.diff ? <RulesSetupDiff diff={change.diff} exact={exact} hideMoved={hideMoved} skipBlank={hideMoved} /> : null;
+    if (!labelled || !diff) return diff;
+    // Where this part of the change goes: the shared rules or one tool's own lines.
+    return <section className="rules-need-change">
+      <h3>{change.layer?.kind === "tool" ? t("rulesSetup.need.layerTool", { tool: targetDisplayName(change.layer.tool) }) : t("rulesSetup.need.layerShared")}</h3>
+      {diff}
+    </section>;
+  }
   const kind = readWhenNeededKind(change);
   const text = kind === "remove" ? change.before : change.after;
   const when = readWhenNeededWhen(text);
   // The heading and the scope line already say the When and Only fields, so the diff shows only the rule's text.
-  return <section>
-    {titled && <h3>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
+  return <section className={labelled ? "rules-need-change" : undefined}>
+    {titled && <h3>{when && labelled ? t("rulesSetup.need.layerReadWhenNeeded", { title: t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) })
+      : when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
     <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, readWhenNeededOnly(text))}</p>
     {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
   </section>;

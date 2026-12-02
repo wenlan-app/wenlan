@@ -196,7 +196,7 @@ function PlanRow({ rowKey, plan, open, onToggle }: { readonly rowKey: string; re
         {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
       </>}>
       <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
-        <PersonalRuleDetails plan={plan} alsoDoes={false} />
+        <PersonalRuleDetails plan={plan} inRow />
       </article>
     </Row>
   );
@@ -230,9 +230,10 @@ function ToolRow({ rowKey, tool }: { readonly rowKey: string; readonly tool: Nee
   );
 }
 
-/** Every Space with rules the AI drew from its pages, as one row. Opened, one
- *  line per Space with Accept and No, its rules shown on press, and Accept all
- *  at the bottom. Each answer is for that Space only (UX-SKILL-1). */
+/** Every Space with rules the AI drew from its pages, as one row. Opened, each
+ *  Space shows all its rules with Accept and No beside its name, and Accept all
+ *  sits after them. An answer only ever follows rules the person was shown, and
+ *  each is for that Space only (UX-SKILL-1). */
 function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   readonly rowKey: string; readonly spaces: readonly SpaceRulesSuggestion[]; readonly open: boolean;
   readonly onToggle: () => void; readonly onOpenPage: (pageId: string) => void; readonly onNote: (note: ReviewNote) => void;
@@ -240,9 +241,8 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   const { t } = useTranslation();
   const titleId = useId();
   const client = useQueryClient();
-  const [shown, setShown] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const answered = (spaceId: string) => client.setQueryData<SpaceRulesSuggestion[]>(
     HOW_I_WORK_QUERY_KEYS.spaceSuggestions, (current) => current?.filter((item) => item.space_id !== spaceId) ?? []);
   const changedPages = (names: readonly string[]) => {
@@ -252,7 +252,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   // Accept all is the same per-Space Accept, once for each Space listed, in order.
   async function run(list: readonly SpaceRulesSuggestion[], accept: boolean) {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     const done: string[] = [];
     try {
       for (const space of list) {
@@ -262,7 +262,9 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
       }
       if (accept && list.length > 1) onNote({ failed: false, message: t("rulesSetup.need.spacesAccepted", { count: list.length }) });
     } catch {
-      setFailed(true);
+      setFailed(accept && list.length > 1 && done.length
+        ? t("rulesSetup.need.spacesPartly", { done: done.length, count: list.length })
+        : t("howIWork.ask.failed"));
     } finally {
       if (accept && done.length) changedPages(done);
       setBusy(false);
@@ -273,15 +275,13 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
       actions={<ReviewToggle open={open} onToggle={onToggle} />}>
       <ul className="rules-need-spaces" aria-labelledby={titleId}>
         {spaces.map((space) => {
-          const lines = shown === space.space_id;
-          return <li key={space.space_id}>
-            <div className="rules-need-head">
-              <button type="button" className="rules-need-space" aria-expanded={lines} title={space.space_name}
-                aria-label={`${space.space_name} · ${t("rulesSetup.ruleCount", { count: space.lines.length })}`}
-                onClick={() => setShown(lines ? null : space.space_id)}>
+          const label = `${space.space_name} · ${t("rulesSetup.ruleCount", { count: space.lines.length })}`;
+          return <li key={space.space_id} aria-label={label}>
+            <div className="rules-need-space-head">
+              <span className="rules-need-space" title={space.space_name}>
                 <span className="rules-need-space-name">{space.space_name}</span>
                 <span className="rules-need-space-count">{t("rulesSetup.ruleCount", { count: space.lines.length })}</span>
-              </button>
+              </span>
               <span className="rules-need-actions">
                 <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
                   onClick={() => void run([space], true)}>{t("rulesSetup.need.accept")}</Button>
@@ -289,15 +289,15 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
                   onClick={() => void run([space], false)}>{t("rulesSetup.no")}</Button>
               </span>
             </div>
-            {lines && <div className="rules-need-space-lines"><HowIWorkLines lines={space.lines} onOpenPage={onOpenPage} showEdited={false} /></div>}
+            <div className="rules-need-space-lines"><HowIWorkLines lines={space.lines} onOpenPage={onOpenPage} showEdited={false} /></div>
           </li>;
         })}
       </ul>
-      {/* After the person has seen them; one Space has its own Accept. */}
+      {/* After every Space's rules were shown; one Space has its own Accept. */}
       {spaces.length > 1 && <div className="rules-setup-actions">
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void run(spaces, true)}>{t("rulesSetup.need.acceptAll")}</Button>
       </div>}
-      {failed && <p className="rules-setup-note" role="alert">{t("howIWork.ask.failed")}</p>}
+      {failed && <p className="rules-setup-note" role="alert">{failed}</p>}
     </Row>
   );
 }

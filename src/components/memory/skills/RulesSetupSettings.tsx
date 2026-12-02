@@ -124,7 +124,7 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
   const held = (tool: (typeof tools)[number]) => tool.reason_code === "rule_file_linked" || tool.reason_code === "rule_file_unreadable"
     || tool.reason_code === "rule_encoding" || tool.reason_code === "rule_file_credential";
   // On the Rules page a tool gets a row of its own only when it has no card to
-  // answer but still needs a step: its file is held, or it isn't managed yet.
+  // answer but still needs a step: its file is held. Bring in sits in "⋯".
   const toolRows: NeedToolRow[] = !rulesPage || !status.adopted ? [] : problems.flatMap((tool): NeedToolRow[] => {
     if (ownVersion.has(tool.id)) return [];
     const name = rulesSetupName(tool.name) || t("rulesSetup.thisTool");
@@ -132,9 +132,11 @@ function EnabledRulesSetupSettings({ status, skillUpdates, onSkills, menuSlot, o
     return [];
   });
   const rows = rulesPage ? needRows(review.data, spaces, toolRows) : [];
-  // Sync now can't fix a tool that waits for an answer or is held, so the Rules page offers it only when none is.
-  const stuck = tools.some((tool) => !ownVersion.has(tool.id) && (shownState(tool) === "needs_review" || held(tool)));
-  const showSync = status.adopted && syncNeeded && (!rulesPage || !stuck);
+  // Sync now writes only to tools that can take it: not one that waits for an
+  // answer, is held or keeps its own version. A tool held for good (a linked
+  // file) never hides it from the others; it hides only when no tool could sync.
+  const canTakeSync = !tools.length || managed.some((tool) => shownState(tool) !== "needs_review" && !held(tool));
+  const showSync = status.adopted && syncNeeded && (!rulesPage || canTakeSync);
   const toolsLine = tools.length === 0 ? t("rulesSetup.line.noTools")
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
     // The Rules page says only who uses the rules; what waits is the pill and the list under it.

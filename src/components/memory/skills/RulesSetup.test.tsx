@@ -117,7 +117,8 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
   expect(screen.queryByRole("article")).toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
   const card = await screen.findByRole("article", { name: "Example assistant proposes new rules" });
-  expect(card).toHaveTextContent("Proposed by Example assistant");
+  // The row's title names who proposed it; the details don't repeat it.
+  expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "plan-one" });
@@ -201,7 +202,7 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
   const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).toHaveTextContent("Apply changes your rules in every AI tool. No keeps them as they are.");
-  expect(card).toHaveTextContent("Proposed by Codex");
+  expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
@@ -649,9 +650,10 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   const row = await needRow("Muse proposes new rules");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
   const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
-  expect(card).toHaveTextContent("Proposed by Muse");
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
-  expect(card).toHaveTextContent("Will reach 3 AI tools");
+  // The tools it reaches by name, and Apply's effect on those tools, never "every AI tool".
+  expect(card).toHaveTextContent("Reaches Claude Code, Codex, and Cursor");
+  expect(card).toHaveTextContent("Apply changes the rules in these tools.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
   expect(card).toHaveTextContent("Rule line 40.");
@@ -1253,27 +1255,29 @@ describe("setup settings", () => {
     expect(screen.getByRole("menuitem", { name: "Bring in" })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-19: Sync now shows when a sync is needed and no tool is stuck, and hides while one is", async () => {
+  it("UX-SKILL-19: Sync now shows while a sync is needed and some tool can take it, even beside a tool held for good", async () => {
     const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
     const delivered = (id: string) => ({ id, display_name: id, connected: true, method: "file", state: "delivered", rule_count: 1 });
-    let stuck = false;
+    let codex: "up_to_date" | "needs_review" = "up_to_date";
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return { ...status, in_sync: false, review_tools: {}, tools: [
-        { id: "cursor", name: "Cursor", state: stuck ? "needs_review" : "up_to_date", counts },
-        { id: "codex", name: "Codex", state: "up_to_date", counts },
+        // A linked rules file is held as long as it stays a link.
+        { id: "cursor", name: "Cursor", state: "needs_review", counts, reason_code: "rule_file_linked" },
+        { id: "codex", name: "Codex", state: codex, counts },
       ] };
       if (command === "get_rules_delivery") return { tools: [delivered("cursor"), delivered("codex")] };
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       return undefined;
     });
     const view = mount(<RulesSetupSettings />);
+    // Codex can take the sync, so the held Cursor file doesn't hide it.
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
-    // Nothing waits: no pill, and the line only says who uses the rules.
-    expect(screen.getByRole("button", { name: "Used by 2 tools" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 needs you" })).toBeInTheDocument();
     view.unmount();
-    stuck = true;
+    // No tool could take it: Cursor is held and Codex waits for an answer.
+    codex = "needs_review";
     mount(<RulesSetupSettings />);
-    await screen.findByRole("button", { name: "Used by 2 tools" });
+    await screen.findByRole("button", { name: /^Used by 2 tools/ });
     await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
   });

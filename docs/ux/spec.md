@@ -1136,8 +1136,10 @@ and wait for evidence that people need them.
   for candidates; the ask leaves every Space's page at once. Cleared, the
   answer is for this Space only and other Spaces still ask. On the Rules page
   every Space still asking is one row of the list (UX-SKILL-25), closed until
-  opened; there each Space's Accept and No is for that Space only, and Accept
-  all, at the bottom of the opened row, runs that Accept for each listed Space.
+  opened. Opened, every Space shows all its rules with its Accept and No beside
+  its name, so nothing is accepted unseen; each answer is for that Space only,
+  and Accept all, after the last Space's rules, runs that Accept for each
+  listed Space. If it stops partway it says how many Spaces were accepted.
   One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
   from pages; a rule the person wrote themselves needs none of them
@@ -2118,13 +2120,17 @@ and wait for evidence that people need them.
   unreadable), with the reason and its one step. A tool not managed yet is no
   row: Bring in sits in the "⋯" beside New, with Restore. A tool that
   keeps its own version needs nothing and keeps its line under the list
-  (UX-SKILL-37). Sync now appears only when a sync is needed and can work: not
-  while any tool waits for an answer or is held. Under the list, "Rules every
-  tool gets · 55" and "Only for one tool · 32" (one closed row per tool) carry
-  their totals, so the page adds up to the sidebar's count; groups start
-  closed with their counts, and a group with no rule (an empty General) is not
-  listed. "Only for one Space" lists one line per Space with accepted rules,
-  opening that Space's "How I work" page. Skills never show on the Rules page;
+  (UX-SKILL-37). Sync now appears when a sync is needed and at least one tool
+  can take it; a tool that waits for an answer or is held (a linked file can
+  stay so for good) never hides it from the others. Under the list, "Rules
+  every tool gets · 55", "Only for one tool · 32" (one closed row per tool),
+  "Only for one Space · 3" and "Rules on pages · 1" carry their totals, which
+  add up to the sidebar's Rules count (rules plus rules pages). A rule is a
+  list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
+  with their counts; only a group with no text at all (an empty General) is
+  left out, so prose with no list item still shows. "Only for one Space"
+  lists one line per Space with accepted rules, opening that Space's "How I
+  work" page. Skills never show on the Rules page;
   they are listed on Skills only, and skill proposals stay in the list. The
   overview has no per-rule source yet, so an open group shows its rules
   without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
@@ -2212,14 +2218,16 @@ and wait for evidence that people need them.
   thing to answer, one open at a time, opening in place: a plan an AI tool
   proposed ("Claude Code proposes new rules" · See changes · Apply · No, with
   short lines from the plan, such as "Shared rules: 3 sections rewritten", and
-  one line per "Also does" step; See changes shows the exact text, and Apply
+  one line per "Also does" step; See changes shows the exact text, each part
+  under where it goes ("Shared rules", "Claude Code only", "Read when needed:
+  …") and the tools it reaches by name, and Apply
   takes the steps too, so a tool card a step answers folds into the plan's
   row and is not listed twice); each tool edit, skill proposal, skill update
   and settings change ("Claude Code changed harness-retro" · Review) with its
   card and the answers it supports; all Spaces with rules from pages as one
-  row ("20 Spaces have rules from your pages" · Review), which opens one line
-  per Space ("writing · 18 rules" · Accept · No, its rules shown on press)
-  and Accept all at the bottom, which only runs that Space's Accept for each
+  row ("20 Spaces have rules from your pages" · Review), which opens every
+  Space ("writing · 18 rules" · Accept · No) with all its rules shown under
+  it, and Accept all after them, which only runs that Space's Accept for each
   listed Space; and "Move 2 rules from pages to your rules", only while the
   move can work (no tool it needs is held or waiting). With nothing waiting,
   nothing shows. The Skills page keeps one banner that says how many changes

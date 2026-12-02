@@ -31,7 +31,7 @@ export const OWNER_GROUPS = [
   ["Working together", 6], ["Evidence and verification", 8], ["Delegation", 8], ["Integration and autonomy", 9],
   ["Skills and continuity", 7], ["Communication", 6], ["On-demand procedures", 11],
 ] as const;
-const SHARED = `# AGENTS.md\n\n## General\n\nThese rules hold in every project.\n\n${
+const SHARED = `# AGENTS.md\n\n## General\n\n${
   OWNER_GROUPS.map(([heading, count]) => `## ${heading}\n\n${bullets(`${heading}: rule`, count)}\n`).join("\n")}`;
 /** Each tool's own lines: 12 + 5 + 9 + 6 = 32. */
 export const OWNER_TOOL_RULES = [["claude-code", 12], ["codex", 5], ["gemini-cli", 9], ["muse-code", 6]] as const;
@@ -128,11 +128,13 @@ export const OWNER_PAGES: Page[] = [
 /** `clear`: the same setup with nothing waiting for the person. */
 export function createOwnerRulesFixture() {
   const resolved = new Set<string>();
+  const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
   return (command: string, args: Record<string, unknown> | undefined, clear: boolean): unknown => {
     const items = clear ? [] : reviewItems().filter((item) => !resolved.has(item.id)
-      // Apply puts back the Codex file too, so its card goes with the plan.
-      && !(item.id === "owner-codex-gone" && resolved.has("owner-plan")));
+      // Apply puts back the Codex file too, so its card goes with the plan;
+      // after No the file is still gone and its card stays.
+      && !(item.id === "owner-codex-gone" && applied.has("owner-plan")));
     const removed = (id: string) => items.some((item) => item.kind === "tool_edit" && item.card.reason_code === "rule_file_removed" && reviewTools[item.card.files[0] as keyof typeof reviewTools]?.id === id);
     switch (command) {
       case "rules_setup_status": return {
@@ -161,6 +163,9 @@ export function createOwnerRulesFixture() {
         answeredSpaces.add(String(args?.spaceId));
         return { space_id: args?.spaceId, status: command === "accept_space_rules" ? "accepted" : "declined", rules_page_id: null, undo_available: false };
       case "rules_setup_apply_personal_plan":
+        applied.add(String(args?.planId));
+        resolved.add(String(args?.planId));
+        return null;
       case "rules_setup_decline_page_merge":
         resolved.add(String(args?.planId));
         return null;

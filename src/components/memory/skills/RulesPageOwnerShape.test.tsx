@@ -9,20 +9,27 @@ import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
+import Sidebar from "../Sidebar";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
-import { storeRuleCount } from "./RulesStoreList";
-import { createOwnerRulesFixture, OWNER_GROUPS, OWNER_PAGES, OWNER_PLAN, OWNER_SKILLS, OWNER_TOOL_RULES } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, OWNER_GROUPS, OWNER_PLAN, OWNER_SKILLS, OWNER_SPACES } from "../../../../preview/rulesOwnerFixture";
+
+vi.mock("../IdentityCard", () => ({ default: () => null }));
 
 const mock = vi.mocked(invoke);
+type Fixture = ReturnType<typeof createOwnerRulesFixture>;
 
-function mount(clear = false, fixture = createOwnerRulesFixture()) {
+function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), withSidebar = false) {
   mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, clear));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
   const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
-  render(<QueryClientProvider client={client}><SectionListPage section="rules" {...handlers} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}>
+    {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
+      onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
+    <SectionListPage section="rules" {...handlers} />
+  </QueryClientProvider>);
   return handlers;
 }
 
@@ -59,8 +66,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(screen.queryByText(/is waiting for you|are waiting for you/)).toBeNull();
     expect(screen.queryByText(/Move 2 rules/)).toBeNull();
     expect(document.querySelector(".rules-setup-problems")).toBeNull();
-    // Sync can't fix the stuck tools, so it is not offered.
-    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    // Five tools can still take a sync, so the three stuck ones don't hide it.
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-25, UX-SKILL-40: the plan row lists its parts and its Also does line, and folds in the Codex card", async () => {
@@ -77,64 +84,113 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(plan).queryByRole("button", { name: /without/i })).toBeNull();
   });
 
-  it("UX-SKILL-25: See changes shows the exact text, and Apply sends the plan with its steps", async () => {
+  it("UX-SKILL-25: See changes labels each part by where it goes and names the tools it reaches", async () => {
+    mount();
+    const user = userEvent.setup();
+    const plan = row(await needList(), "Claude Code proposes new rules");
+    await user.click(within(plan).getByRole("button", { name: "See changes" }));
+    expect(await within(plan).findByText(/Act on a clear request and carry it through to the end\./)).toBeInTheDocument();
+    expect(within(plan).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      "Shared rules", "Claude Code only", "Codex only",
+      "Read when needed: Add “Before pr proof”", "Read when needed: Add “Before release notes”",
+      "Read when needed: Add “Before screen review”", "Read when needed: Add “Before data copy”",
+    ]);
+    // The title already names who proposed it, and the reach names the real tools.
+    expect(plan).not.toHaveTextContent("Proposed by");
+    expect(plan).toHaveTextContent("Reaches Claude Code, Codex, Cursor, Gemini CLI, and Muse Code");
+    expect(plan).not.toHaveTextContent(/every AI tool/);
+    expect(within(plan).getByRole("button", { name: "Hide changes" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-25: Apply sends the plan with its steps and the Codex card goes with it", async () => {
     mount();
     const user = userEvent.setup();
     const list = await needList();
-    const plan = row(list, "Claude Code proposes new rules");
-    await user.click(within(plan).getByRole("button", { name: "See changes" }));
-    expect(await within(plan).findByText(/Act on a clear request and carry it through to the end\./)).toBeInTheDocument();
-    expect(within(plan).getByRole("button", { name: "Hide changes" })).toBeInTheDocument();
-    await user.click(within(plan).getByRole("button", { name: "Apply" }));
+    await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan",
       { planId: OWNER_PLAN.id, expectedPlan: OWNER_PLAN, withAlso: true }));
-    // The plan and the Codex card it answered leave the list together.
     await waitFor(() => expect(within(list).queryByText("Claude Code proposes new rules")).toBeNull());
     expect(within(list).queryByText(/Codex rules file/)).toBeNull();
   });
 
-  it("UX-SKILL-1, UX-SKILL-25: the Spaces row starts closed; opened it lists each Space and only then offers Accept all", async () => {
+  it("UX-SKILL-25: after No the Codex file is still gone, so its card comes back as its own row", async () => {
     mount();
     const user = userEvent.setup();
     const list = await needList();
-    const spaces = row(list, "20 Spaces have rules from your pages");
-    expect(within(spaces).queryByRole("button", { name: "Accept all" })).toBeNull();
-    expect(within(spaces).queryByText("writing")).toBeNull();
+    await user.click(within(row(list, "Claude Code proposes new rules")).getByRole("button", { name: "No" }));
+    await waitFor(() => expect(within(list).queryByText("Claude Code proposes new rules")).toBeNull());
+    expect(await within(list).findByText("Codex rules file was removed")).toBeInTheDocument();
+    expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
+  });
+
+  it("UX-SKILL-1, UX-SKILL-25: no Accept is reachable before that Space's rules are on screen, and Accept all comes after all of them", async () => {
+    mount();
+    const user = userEvent.setup();
+    const spaces = row(await needList(), "20 Spaces have rules from your pages");
+    // Closed: no Space, no Accept.
+    expect(within(spaces).queryAllByRole("button", { name: /^Accept/ })).toHaveLength(0);
     await user.click(within(spaces).getByRole("button", { name: "Review" }));
-    const writing = within(spaces).getByRole("button", { name: "writing · 18 rules" });
-    expect(within(spaces).getAllByRole("button", { name: /^Accept the rules for / })).toHaveLength(20);
-    // Accept all sits after the Spaces.
+    const accepts = within(spaces).getAllByRole("button", { name: /^Accept the rules for / });
+    expect(accepts).toHaveLength(20);
+    for (const accept of accepts) {
+      const space = OWNER_SPACES.find(({ space_name }) => accept.getAttribute("aria-label") === `Accept the rules for ${space_name}`)!;
+      const item = accept.closest("li")!;
+      // Every rule of that Space is rendered beside its Accept.
+      for (const line of space.lines) expect(within(item).getByText(line.text)).toBeInTheDocument();
+    }
+    expect(within(spaces).getByRole("listitem", { name: "writing · 18 rules" })).toBeInTheDocument();
     const acceptAll = within(spaces).getByRole("button", { name: "Accept all" });
-    expect(writing.compareDocumentPosition(acceptAll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // A Space's rules show on press.
-    await user.click(writing);
-    expect(within(spaces).getByText("writing: keep rule 18 short and plain.")).toBeInTheDocument();
+    const lastLine = within(spaces).getByText(OWNER_SPACES[OWNER_SPACES.length - 1].lines[OWNER_SPACES[OWNER_SPACES.length - 1].lines.length - 1].text);
+    expect(lastLine.compareDocumentPosition(acceptAll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Accept all is the per-Space accept, once per Space, for that Space only.
     await user.click(acceptAll);
     await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "accept_space_rules")).toHaveLength(20));
     expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
   });
 
-  it("UX-SKILL-19: lists the 55 shared rules in closed groups, 32 for one tool, one line per Space, and no skills", async () => {
+  it("UX-SKILL-1: Accept all that stops partway says how many Spaces were accepted", async () => {
+    const owner = createOwnerRulesFixture();
+    let accepted = 0;
+    const fixture: Fixture = (command, args, clear) => {
+      if (command === "accept_space_rules" && ++accepted > 3) throw new Error("disk full");
+      return owner(command, args, clear);
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const spaces = row(await needList(), "20 Spaces have rules from your pages");
+    await user.click(within(spaces).getByRole("button", { name: "Review" }));
+    await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
+    expect(await within(spaces).findByRole("alert")).toHaveTextContent("Accepted 3 of 20 Spaces. Couldn’t save the rest.");
+  });
+
+  it("UX-SKILL-19: lists the shared rules in closed groups, the tool-only rules, one line per Space, and no skills", async () => {
     const handlers = mount();
     const store = await screen.findByRole("region", { name: "Rules every tool gets · 55" });
     const groups = [...store.querySelectorAll<HTMLDetailsElement>(":scope > details")];
-    // General holds no rule, so it is not listed; every group starts closed.
+    // General holds no text at all, so it is not listed; every group starts closed.
     expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(OWNER_GROUPS.map(([name, count]) => `${name}${count} rules`));
     expect(groups.every((group) => !group.open)).toBe(true);
     const oneTool = within(store).getByRole("group", { name: "Only for one tool · 32" });
     expect([...oneTool.querySelectorAll("summary")].map((summary) => summary.textContent)).toEqual(["Claude Code12 rules", "Codex5 rules", "Gemini CLI9 rules", "Muse Code6 rules"]);
-    const spaces = await screen.findByRole("list", { name: "Only for one Space" });
+    const spaces = await screen.findByRole("list", { name: "Only for one Space · 3" });
     expect(within(spaces).getAllByRole("button").map((button) => button.textContent).sort()).toEqual(["Wenlan", "research", "teaching"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open research" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
     expect(screen.queryByText(/owner-skill-/)).toBeNull();
-    // The page's totals add up to the sidebar's Rules count: pages plus the store's rules.
-    const overview = await (mock.getMockImplementation()!("rules_setup_personal_overview") as Promise<Parameters<typeof storeRuleCount>[0]>);
-    expect(storeRuleCount(overview)).toBe(55 + OWNER_TOOL_RULES.reduce((sum, [, count]) => sum + count, 0));
-    const rulesPages = OWNER_PAGES.filter((page) => !page.storage_path?.startsWith("Skills/")).length;
-    expect(document.querySelectorAll(".section-list-pages li")).toHaveLength(rulesPages);
+  });
+
+  it("UX-SKILL-19: the page's section totals add up to the sidebar's Rules count", async () => {
+    mount(true, createOwnerRulesFixture(), true);
+    const page = await screen.findByTestId("section-list");
+    await screen.findByRole("list", { name: /^Rules on pages · / });
+    const rulesButton = screen.getByRole("button", { name: "Rules" });
+    await waitFor(() => expect(rulesButton.textContent).toMatch(/\d+$/));
+    const sidebar = Number(/(\d+)$/.exec(rulesButton.textContent ?? "")![1]);
+    const totals = [...page.querySelectorAll("h2.section-list-label")]
+      .map((heading) => /· (\d+)$/.exec(heading.textContent ?? "")?.[1]).filter(Boolean).map(Number);
+    expect(totals).toEqual([55, 32, 3, 1]);
+    expect(totals.reduce((sum, value) => sum + value, 0)).toBe(sidebar);
   });
 
   it("UX-SKILL-19: with nothing waiting the list and the pill are gone and the line names who uses the rules", async () => {

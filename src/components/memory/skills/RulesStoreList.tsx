@@ -34,7 +34,8 @@ export function ruleGroups(text: string): RuleGroup[] {
     const heading = /^##\s+(.*)$/.exec(line);
     if (heading) { groups.push({ heading: heading[1].trim(), lines: [], rules: 0 }); continue; }
     current.lines.push(line);
-    if (/^\s*[-*]\s+\S/.test(line)) current.rules += 1;
+    // A rule is a list item: "-", "*" or "+" bullets, or numbered "1." / "1)".
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) current.rules += 1;
   }
   return groups
     .map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }))
@@ -76,15 +77,17 @@ export function RulesStoreList() {
   const overview = useRulesOverview();
   if (overview.isError) return <p className="section-list-state" role="alert">{t("rulesSetup.store.loadFailed")}</p>;
   if (!overview.isSuccess) return null;
-  // A group with no rule in it (an opening paragraph, an empty General) is not listed.
-  const shared = ruleGroups(overview.data.shared).filter((group) => group.rules > 0);
+  // A group with no text at all (an empty General) is not listed; one with
+  // prose and no list item still is, so no written rule goes unseen.
+  const shared = ruleGroups(overview.data.shared);
   const tools = overview.data.tools
     .map((tool) => ({ name: toolDisplayName(tool.tool), groups: ruleGroups(tool.text) }))
     .map((tool) => ({ ...tool, rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }))
-    .filter((tool) => tool.rules > 0);
+    .filter((tool) => tool.groups.length > 0);
   const readWhenNeeded = overview.data.read_when_needed ?? [];
   if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
-  // Each heading carries its total, so the page adds up to the sidebar's count.
+  // Each heading carries its total; with the page's "Only for one Space" and
+  // "Rules on pages" counts they add up to the sidebar's Rules count.
   const sharedTotal = shared.reduce((sum, group) => sum + group.rules, 0);
   const toolTotal = tools.reduce((sum, tool) => sum + tool.rules, 0);
   return (
