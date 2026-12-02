@@ -649,6 +649,9 @@ cmd_try() {
   # The PR makes its own person key: with the real one it would accept the
   # browser sign-in of your live Wenlan, and the PR's code would hold it.
   rm -f "$data/person.key"
+  # Shared Spaces, library sync and team memberships name real folders (a
+  # Google Drive folder, say); the PR's code must never write into them.
+  rm -f "$data/shared-spaces.json"
   pages=$(sed -n 's/.*"knowledge_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$DATA_ROOT/config.json" 2>/dev/null | sed -n 1p)
   [[ -n $pages ]] || pages="$HOME_STATE/pages"
