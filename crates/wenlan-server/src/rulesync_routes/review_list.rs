@@ -216,13 +216,13 @@ fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem 
         id,
         answers: vec![PullbackAction::Dismiss],
         content: RulesReviewContent::SkillUpdate {
-            // Wenlan takes a version it downloaded itself from a GitHub
-            // repository. A skill inside the person's own Git checkout is
-            // updated there, by them.
+            // Wenlan takes a version it downloaded itself, from a GitHub
+            // repository or an npm package. A skill inside the person's own
+            // Git checkout is updated there, by them.
             can_update: matches!(
                 (&update.upstream, &update.status),
                 (
-                    SkillUpstream::GitHub { checkout: None, .. },
+                    SkillUpstream::GitHub { checkout: None, .. } | SkillUpstream::Npm { .. },
                     SkillUpdateStatus::Available {
                         content: Some(_),
                         ..

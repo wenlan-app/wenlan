@@ -2817,9 +2817,13 @@ and wait for evidence that people need them.
   skill's own files change again. Only the person updates, from their own
   terminal (`wenlan rules review <id>`, which lists the files and asks the
   one question) or a screen built on the same plan; an AI tool cannot
-  (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself
-  from a public GitHub repository; a skill that came with an npm package, or
-  sits in the person's own Git checkout, shows Skip only.
+  (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself,
+  from a public GitHub repository or from the skill's npm package on the npm
+  registry (the archive is read after its checksum matched; the package on
+  the computer is not touched and nothing is installed or run). A new
+  package version whose skill files did not change is not offered. A skill
+  in the person's own Git checkout, or a package Wenlan cannot read, shows
+  Skip only.
   Tests named `ux_skill_41_*`.
 
 ## From the terminal

@@ -36,6 +36,7 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 regex = { workspace = true }
 base64 = "0.22"
+flate2 = "1"
 dirs = { workspace = true }
 log = { workspace = true }
 uuid = { workspace = true }
