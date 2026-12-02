@@ -1544,7 +1544,7 @@ fn apply(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersi
 /// "Apply without these": the plan without its "Also does" steps.
 fn apply_without(fixture: &Fixture, plan: &PersonalRulePlan) -> Result<PersonalRuleVersion> {
     let answer = super::Answer {
-        skip_also: true,
+        with_also: false,
         via: None,
     };
     // The plan as the app shows it, without the steps.
@@ -5807,7 +5807,7 @@ fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
             &crate::skill_grow::tfl(&generated),
             Some(snapshot),
             super::Answer {
-                skip_also: false,
+                with_also: true,
                 via: Some(AnsweredVia::AiTool),
             },
             &fixture_rule_renderer,
@@ -5921,7 +5921,7 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
             &crate::skill_grow::tfl(&[]),
             None,
             super::Answer {
-                skip_also: false,
+                with_also: true,
                 via: Some(AnsweredVia::AiTool),
             },
             &fixture_rule_renderer,

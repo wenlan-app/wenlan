@@ -218,6 +218,10 @@ pub struct PersonalRulePlan {
     /// skips those tools as `skipped_tools` does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<AlsoStep>,
+    /// Without its "Also does" steps the change would reach no tool it is
+    /// for, so "Apply without these" is refused and is not offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_steps: bool,
     /// Named or previously enrolled tools that will not receive this change.
     #[serde(default)]
     pub unmanaged_tools: Vec<String>,
@@ -274,6 +278,7 @@ impl PersonalRulePlan {
             }
         }
         plan.also_does.clear();
+        plan.needs_steps = false;
         plan
     }
 

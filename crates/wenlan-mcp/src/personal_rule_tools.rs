@@ -324,8 +324,9 @@ impl WenlanMcpServer {
                 ));
             }
             return match within_plan_deadline(
-                self.client
-                    .get::<Option<PersonalRulePlan>>("/api/rules/personal/merge-pages"),
+                self.client.get::<Option<PersonalRulePlan>>(
+                    "/api/rules/personal/merge-pages?with_also=true",
+                ),
             )
             .await
             {
@@ -377,7 +378,7 @@ impl WenlanMcpServer {
         let request = PersonalRuleProposeRequest { edits };
         match within_plan_deadline(
             self.client
-                .post::<_, PersonalRulePlan>("/api/rules/personal/propose", &request),
+                .post::<_, PersonalRulePlan>("/api/rules/personal/propose?with_also=true", &request),
         )
         .await
         {

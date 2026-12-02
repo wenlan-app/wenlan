@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::extract::Path as RoutePath;
+use axum::extract::Query;
 use serde::Serialize;
 use uuid::Uuid;
 use wenlan_core::rulesync_rule_plan::{
@@ -67,6 +68,7 @@ struct Prepared {
     page_origins: Option<Vec<Option<PersonalRuleOrigin>>>,
 }
 
+#[derive(Clone, Copy)]
 struct PlanEdits<'a> {
     edits: &'a [PersonalRuleEdit],
     pages: Option<&'a PagePlan>,
@@ -76,11 +78,32 @@ struct PlanEdits<'a> {
     skip_also: bool,
 }
 
+/// `?with_also=true` is sent by a client that shows a plan's "Also does"
+/// steps. Any other client gets the plan without them, as it was before the
+/// steps existed, and applies it that way (UX-SKILL-40).
+#[derive(Debug, Default, Clone, Copy, serde::Deserialize)]
+pub(super) struct AlsoQuery {
+    #[serde(default)]
+    pub(super) with_also: bool,
+}
+
+impl AlsoQuery {
+    /// The plan as this client shows it.
+    pub(super) fn shown(self, plan: PersonalRulePlan) -> PersonalRulePlan {
+        if self.with_also {
+            plan
+        } else {
+            plan.without_steps()
+        }
+    }
+}
+
 /// How the person answered a waiting plan.
 #[derive(Clone, Copy, Default)]
 struct Answer {
-    /// "Apply without these": the plan's "Also does" steps are left out.
-    skip_also: bool,
+    /// The person saw the plan's "Also does" steps and said yes to them.
+    /// Without it the steps are left out ("Apply without these").
+    with_also: bool,
     /// Where the person answered, when not in Wenlan itself.
     via: Option<AnsweredVia>,
 }
@@ -660,7 +683,6 @@ impl Setup {
             let target_name =
                 personal_target(target).map_or(target.as_str(), |item| item.tool.display_name());
             let expected = receipt.observed.as_ref().unwrap_or(&receipt.delivered);
-            let mut seen = expected.clone();
             // A rule file removed outside Wenlan loses nothing by being put
             // back, so Apply writes it with the change, over its absence, as
             // the card's "put it back" answer does (UX-SKILL-40). "Apply
@@ -675,25 +697,106 @@ impl Setup {
                 && root
                     .read(path, false)
                     .is_ok_and(|snapshot| snapshot == Snapshot::Absent);
-            if put_back {
-                let (reason_code, reason) = stuck_reason(&mut stuck, path);
-                also_does.push(AlsoStep {
-                    tool: target.clone(),
-                    kind: AlsoStepKind::PutBackRemovedFile,
-                    line: format!(
-                        "{target_name}: puts back {} (it was removed outside Wenlan)",
-                        path.strip_prefix(&self.home).unwrap_or(path).display()
-                    ),
-                    reason,
-                    reason_code,
-                    skipped_before: skipped.len(),
-                });
-                seen = Snapshot::Absent;
-            }
+            // What the tool's file gets, or why the change is held for it. A
+            // tool that needs review is not asked: its file stays as it is.
+            let authored_before = next_authored.get(path).cloned();
+            let built = if is_stuck(path, receipt, target) && !put_back {
+                None
+            } else {
+                Some((|| -> Result<Result<Pending, String>> {
+                    let source_text = pointing_master
+                        .rule_text(target, delivery_generated, &self.home)
+                        .map_err(|error| {
+                            open_card_conflict(&waiting_cards, target, &error, |other| {
+                                text_clashes(
+                                    &pointing_master,
+                                    other,
+                                    delivery_generated,
+                                    &self.home,
+                                )
+                            })
+                            .unwrap_or_else(|| {
+                                anyhow::anyhow!(
+                                    "{target_name}: the rule change conflicts with a local edit."
+                                )
+                            })
+                        })?;
+                    if let Some(authored) = next_authored.get_mut(path) {
+                        *authored = authored.for_plan(
+                            &source_text,
+                            &manifest.master.shared,
+                            &next_master.shared,
+                            current_master
+                                .overlays
+                                .get(target)
+                                .map_or("", String::as_str),
+                            next_master.overlays.get(target).map_or("", String::as_str),
+                        )?;
+                    }
+                    let output = render(target, &source_text).map_err(|_| {
+                        anyhow::anyhow!("Could not render rules for {target_name}.")
+                    })?;
+                    let bytes = output.get(path).with_context(|| {
+                        format!(
+                            "Could not render the managed file {} for {target_name}.",
+                            path.display()
+                        )
+                    })?;
+                    let desired = with_bytes(expected, bytes.clone());
+                    if snapshot_has_credentials(&desired) {
+                        return Ok(Err(format!(
+                            "{target_name}: the rendered rules may contain a credential."
+                        )));
+                    }
+                    if expected != &desired {
+                        if let Some(reason) =
+                            worktrees.unreviewed(path, &manifest.worktree_writes)?
+                        {
+                            return Ok(Err(format!("{target_name}: {reason}")));
+                        }
+                    }
+                    Ok(Ok(Pending {
+                        path: path.clone(),
+                        seen: if put_back {
+                            Snapshot::Absent
+                        } else {
+                            expected.clone()
+                        },
+                        desired,
+                        kind: Some(Kind::rule(
+                            &pointing_master,
+                            target,
+                            delivery_generated,
+                            source_text,
+                            &self.home,
+                        )),
+                        allow_link: false,
+                    }))
+                })())
+            };
+            let operation = match built {
+                Some(Ok(Ok(operation))) => Some(operation),
+                // A file that cannot be put back with the change is skipped
+                // and listed, as it was before the step existed.
+                Some(_) if put_back => {
+                    if let (Some(authored), Some(before)) =
+                        (next_authored.get_mut(path), authored_before)
+                    {
+                        *authored = before;
+                    }
+                    None
+                }
+                Some(Ok(Err(reason))) => {
+                    blocked.push(reason);
+                    continue;
+                }
+                Some(Err(error)) => return Err(error),
+                None => None,
+            };
             // A tool that needs review is left as it is and listed with the
             // reason and step its Rules page row shows; the others still
             // get the change (skip and list).
-            if is_stuck(path, receipt, target) && !put_back {
+            let Some(operation) = operation else {
                 let (reason_code, reason) = stuck_reason(&mut stuck, path);
                 // Its file stays as it is, but its record still follows the
                 // shared rules, so a shared line it once added and the plan
@@ -711,65 +814,23 @@ impl Setup {
                     reason_code,
                 });
                 continue;
+            };
+            // The step is listed only once its write is part of the plan.
+            if put_back {
+                let (reason_code, reason) = stuck_reason(&mut stuck, path);
+                also_does.push(AlsoStep {
+                    tool: target.clone(),
+                    kind: AlsoStepKind::PutBackRemovedFile,
+                    line: format!(
+                        "{target_name}: puts back {} (it was removed outside Wenlan)",
+                        path.strip_prefix(&self.home).unwrap_or(path).display()
+                    ),
+                    reason,
+                    reason_code,
+                    skipped_before: skipped.len(),
+                });
             }
-            let source_text = pointing_master
-                .rule_text(target, delivery_generated, &self.home)
-                .map_err(|error| {
-                    open_card_conflict(&waiting_cards, target, &error, |other| {
-                        text_clashes(&pointing_master, other, delivery_generated, &self.home)
-                    })
-                    .unwrap_or_else(|| {
-                        anyhow::anyhow!(
-                            "{target_name}: the rule change conflicts with a local edit."
-                        )
-                    })
-                })?;
-            if let Some(authored) = next_authored.get_mut(path) {
-                *authored = authored.for_plan(
-                    &source_text,
-                    &manifest.master.shared,
-                    &next_master.shared,
-                    current_master
-                        .overlays
-                        .get(target)
-                        .map_or("", String::as_str),
-                    next_master.overlays.get(target).map_or("", String::as_str),
-                )?;
-            }
-            let output = render(target, &source_text)
-                .map_err(|_| anyhow::anyhow!("Could not render rules for {target_name}."))?;
-            let bytes = output.get(path).with_context(|| {
-                format!(
-                    "Could not render the managed file {} for {target_name}.",
-                    path.display()
-                )
-            })?;
-            let desired = with_bytes(expected, bytes.clone());
-            if snapshot_has_credentials(&desired) {
-                blocked.push(format!(
-                    "{target_name}: the rendered rules may contain a credential."
-                ));
-                continue;
-            }
-            if expected != &desired {
-                if let Some(reason) = worktrees.unreviewed(path, &manifest.worktree_writes)? {
-                    blocked.push(format!("{target_name}: {reason}"));
-                    continue;
-                }
-            }
-            operations.push(Pending {
-                path: path.clone(),
-                seen,
-                desired,
-                kind: Some(Kind::rule(
-                    &pointing_master,
-                    target,
-                    delivery_generated,
-                    source_text,
-                    &self.home,
-                )),
-                allow_link: false,
-            });
+            operations.push(operation);
         }
         let mut bodies = read_when_needed::Bodies::default();
         if !items_changed.is_empty() {
@@ -957,6 +1018,20 @@ impl Setup {
             unmanaged: &unmanaged,
         };
         let signature = fingerprint(&binding)?;
+        // Asked once, with the steps left out: would any tool still get it?
+        let needs_steps = !also_does.is_empty()
+            && self
+                .prepare_plan(
+                    manifest,
+                    PlanEdits {
+                        skip_also: true,
+                        ..request
+                    },
+                    generated,
+                    proposer.clone(),
+                    render,
+                )
+                .is_err_and(|error| error.is::<NeedsReviewFirst>());
         Ok(Prepared {
             plan: PersonalRulePlan {
                 id: String::new(),
@@ -966,6 +1041,7 @@ impl Setup {
                 blocked_tools: blocked,
                 skipped_tools: skipped,
                 also_does,
+                needs_steps,
                 unmanaged_tools: unmanaged,
                 kept_tools,
                 page_merge: request.pages.and_then(PagePlan::preview),
@@ -1241,6 +1317,7 @@ fn has_readable_lines(text: &str) -> bool {
 pub(super) async fn propose(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(also): Query<AlsoQuery>,
     Json(request): Json<PersonalRuleProposeRequest>,
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
@@ -1269,6 +1346,7 @@ pub(super) async fn propose(
                     &generated,
                     tool,
                     None,
+                    also,
                 )
             })
             .map_err(preview_error);
@@ -1353,11 +1431,12 @@ pub(crate) async fn merge_snapshot_within(
 pub(super) async fn plan(
     headers: HeaderMap,
     RoutePath(id): RoutePath<String>,
+    Query(also): Query<AlsoQuery>,
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     tokio::task::spawn_blocking(move || {
         let setup = Setup::system()?;
-        Ok::<_, anyhow::Error>(find_plan(&setup, &id, false)?.response)
+        Ok::<_, anyhow::Error>(also.shown(find_plan(&setup, &id, false)?.response))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -1372,7 +1451,7 @@ pub(super) async fn apply(
 ) -> Result<Json<PersonalRuleVersion>, ServerError> {
     require_local_person(&headers)?;
     let answer = Answer {
-        skip_also: !request.with_also,
+        with_also: request.with_also,
         via: None,
     };
     apply_waiting(&state, request.plan_id, request.expected_plan, answer)
@@ -1445,7 +1524,10 @@ pub(super) fn apply_and_settle(
     merge: Option<PageRuleSnapshot>,
     render: &impl Fn(&str, &str) -> Result<SkillFiles>,
 ) -> Result<PersonalRuleVersion> {
-    let answer = Answer::default();
+    let answer = Answer {
+        with_also: true,
+        via: None,
+    };
     apply_and_settle_answered(setup, plan_id, expected, generated, merge, answer, render)
 }
 
@@ -1481,9 +1563,17 @@ fn pages_setup() -> Result<Setup> {
 pub(super) async fn preview_merge_pages(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    Query(also): Query<AlsoQuery>,
 ) -> Result<Json<Option<PersonalRulePlan>>, ServerError> {
     require_local_reader(&headers)?;
-    Ok(Json(merge_preview(&state).await?))
+    // An offer that cannot apply without its steps is not made to a client
+    // that cannot show them.
+    Ok(Json(
+        merge_preview(&state)
+            .await?
+            .filter(|plan| also.with_also || !plan.needs_steps)
+            .map(|plan| also.shown(plan)),
+    ))
 }
 
 pub(super) async fn merge_preview(
@@ -1704,7 +1794,8 @@ pub(crate) async fn propose_shared_line(
             text,
             remove: false,
         }];
-        Ok(build_plan(&setup, edits, &generated, tool, None)?.id)
+        let also = AlsoQuery { with_also: true };
+        Ok(build_plan(&setup, edits, &generated, tool, None, also)?.id)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -1897,10 +1988,7 @@ impl Setup {
         if confirmed {
             let held = find_plan(self, &plan.id, false)?;
             // Applied at once, so nobody saw "Also does": its steps are left out.
-            let answer = Answer {
-                skip_also: true,
-                via: None,
-            };
+            let answer = Answer::default();
             let result = self.commit_rule_plan(&held, generated, answer, render);
             self.settle_plan(&plan.id, false, result)?;
             // Applied at once: the tools it left as they are still need saying.
@@ -1956,6 +2044,7 @@ pub(super) async fn propose_restore(
     State(state): State<SharedState>,
     headers: HeaderMap,
     RoutePath(id): RoutePath<String>,
+    Query(also): Query<AlsoQuery>,
 ) -> Result<Json<PersonalRulePlan>, ServerError> {
     require_local_reader(&headers)?;
     let tool = proposer(&headers)?;
@@ -1965,7 +2054,7 @@ pub(super) async fn propose_restore(
         let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
         let version = read_version(&setup, &manifest, &id)?;
         let edits = restore_edits(&manifest, &version)?;
-        build_plan(&setup, edits, &generated, tool, Some(version))
+        build_plan(&setup, edits, &generated, tool, Some(version), also)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2149,23 +2238,33 @@ fn build_plan(
     generated: &crate::skill_grow::ToolFileLines,
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
+    also: AlsoQuery,
 ) -> Result<PersonalRulePlan> {
     let _lock = setup.lock_quick()?;
     let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
     let session = RenderSession::new(&setup.binary);
-    let prepared = setup.prepare_plan(
-        &manifest,
-        PlanEdits {
-            edits: &edits,
-            pages: None,
-            restore: restore.as_ref(),
-            skip_also: false,
-        },
-        generated,
-        proposer,
-        &|tool, text| setup.render_member_rule(&session, tool, text),
-    )?;
-    remember_plan(setup, prepared, edits, restore, None, false)
+    let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
+    let prepare = |skip_also| {
+        setup.prepare_plan(
+            &manifest,
+            PlanEdits {
+                edits: &edits,
+                pages: None,
+                restore: restore.as_ref(),
+                skip_also,
+            },
+            generated,
+            proposer.clone(),
+            &render,
+        )
+    };
+    let prepared = prepare(false)?;
+    // A client that does not show the steps is refused as it was before
+    // them, and no card is left that it could never apply.
+    if !also.with_also && prepared.plan.needs_steps {
+        prepare(true)?;
+    }
+    remember_plan(setup, prepared, edits, restore, None, false).map(|plan| also.shown(plan))
 }
 
 /// History files are written before the manifest checkpoint. This intent is
@@ -2983,7 +3082,11 @@ impl Setup {
         current_merge: Option<PageRuleSnapshot>,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<PersonalRuleVersion> {
-        let answer = Answer::default();
+        // "Apply", with the steps the plan lists.
+        let answer = Answer {
+            with_also: true,
+            via: None,
+        };
         self.apply_plan_answered(id, expected, generated, current_merge, answer, render)
     }
 
@@ -3004,7 +3107,7 @@ impl Setup {
         // plan file holds under that id now.
         ensure!(
             expected.is_none_or(|expected| *expected == held.response
-                || answer.skip_also && *expected == held.response.without_steps()),
+                || !answer.with_also && *expected == held.response.without_steps()),
             "The change waiting is not the one you reviewed. Review it again."
         );
         if held.pages.as_ref().is_some_and(PagePlan::is_merge) {
@@ -3090,7 +3193,19 @@ impl Setup {
         };
         let now_skipped = skipped_ids(&prepared.plan.skipped_tools);
         let shown_skipped = skipped_ids(&held.response.skipped_tools);
-        if shown_skipped.difference(&now_skipped).next().is_some() {
+        // A plan shown before steps existed listed such a tool as skipped;
+        // nobody reviewed it, so that reason is not given for it.
+        let reviewed = |tool: &&String| {
+            !prepared
+                .plan
+                .also_does
+                .iter()
+                .any(|step| step.tool == **tool)
+        };
+        if shown_skipped
+            .difference(&now_skipped)
+            .any(|tool| reviewed(&tool))
+        {
             return Err(PlanOutOfDate(SKIPPED_CHANGED_AFTER_PREVIEW).into());
         }
         if now_skipped.difference(&shown_skipped).next().is_some() {
@@ -3120,8 +3235,19 @@ impl Setup {
         // "Apply without these" is the plan as it was before its steps
         // existed, checked against the plan the person saw first. A change
         // only those tools would get is refused as it was then.
-        let prepared = if answer.skip_also && !prepared.plan.also_does.is_empty() {
-            prepare(true)?
+        let prepared = if !answer.with_also && !prepared.plan.also_does.is_empty() {
+            let without = prepare(true)?;
+            // The tools left out are the ones the plan said it would leave.
+            if skipped_ids(&without.plan.skipped_tools)
+                != skipped_ids(&held.response.without_steps().skipped_tools)
+                || !without.plan.also_does.is_empty()
+            {
+                return Err(PlanOutOfDate(
+                    "The rules or tool files changed after the preview. Propose the change again.",
+                )
+                .into());
+            }
+            without
         } else {
             prepared
         };

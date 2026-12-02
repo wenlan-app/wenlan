@@ -76,19 +76,10 @@ pub(super) async fn existing_update_check() -> Result<Vec<AdoptedSkillUpdate>, S
     visible_updates(updates(&home, &skills).await.map_err(conflict)?, &dismissed).map_err(conflict)
 }
 
-/// `?with_also=true` is sent by a client that shows a plan's "Also does"
-/// steps. Any other client gets each plan without them, as it was before the
-/// steps existed, and applies it that way (UX-SKILL-40).
-#[derive(Debug, Default, serde::Deserialize)]
-pub(super) struct ListQuery {
-    #[serde(default)]
-    with_also: bool,
-}
-
 pub(super) async fn list(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    axum::extract::Query(query): axum::extract::Query<ListQuery>,
+    axum::extract::Query(query): axum::extract::Query<super::personal_rules::AlsoQuery>,
 ) -> Result<Json<RulesReviewList>, ServerError> {
     require_local_rules_access(&headers)?;
     if !enabled() {
@@ -238,7 +229,11 @@ fn settings_item(plan: wenlan_types::rulesync_settings::SettingsPlan) -> RulesRe
 
 /// Each plan as a client that does not show "Also does" must see it: the
 /// tools its steps would reach are skipped and listed, as before the steps.
+/// A plan that cannot apply without its steps is not listed for it.
 fn without_unshown_steps(queue: &mut RulesReviewList) {
+    queue.items.retain(|item| {
+        !matches!(&item.content, RulesReviewContent::PersonalPlan { plan } if plan.needs_steps)
+    });
     for item in &mut queue.items {
         if let RulesReviewContent::PersonalPlan { plan } = &mut item.content {
             *plan = plan.without_steps();
@@ -401,6 +396,17 @@ mod tests {
         assert!(shown.also_does.is_empty());
         assert_eq!(shown.skipped_tools[0].tool, "codexcli");
         assert_eq!(shown.changes[0].affected_tools, ["claudecode"]);
+
+        // A plan that cannot apply without its steps is not listed at all.
+        let mut queue = RulesReviewList {
+            items: vec![page_plan_item(PersonalRulePlan {
+                needs_steps: true,
+                ..plan
+            })],
+            ..Default::default()
+        };
+        without_unshown_steps(&mut queue);
+        assert!(queue.items.is_empty(), "{queue:?}");
     }
 
     #[test]

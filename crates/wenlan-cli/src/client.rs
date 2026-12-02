@@ -1066,7 +1066,8 @@ impl WenlanClient {
         &self,
         request: &wenlan_types::personal_rules::PersonalRuleProposeRequest,
     ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
-        self.post_json("/api/rules/personal/propose", request).await
+        self.post_json("/api/rules/personal/propose?with_also=true", request)
+            .await
     }
 
     pub(crate) async fn personal_rule_plan(
@@ -1074,14 +1075,17 @@ impl WenlanClient {
         id: &str,
     ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
         validate_personal_rule_id(id)?;
-        self.get_json(&format!("/api/rules/personal/plan/{id}"), false)
-            .await
+        self.get_json(
+            &format!("/api/rules/personal/plan/{id}?with_also=true"),
+            false,
+        )
+        .await
     }
 
     pub(crate) async fn preview_merge_page_rules(
         &self,
     ) -> Result<Option<wenlan_types::personal_rules::PersonalRulePlan>> {
-        self.get_json("/api/rules/personal/merge-pages", false)
+        self.get_json("/api/rules/personal/merge-pages?with_also=true", false)
             .await
     }
 
@@ -1122,7 +1126,7 @@ impl WenlanClient {
     ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
         validate_personal_rule_id(id)?;
         self.post_json(
-            &format!("/api/rules/personal/history/{id}/propose"),
+            &format!("/api/rules/personal/history/{id}/propose?with_also=true"),
             &serde_json::json!({}),
         )
         .await

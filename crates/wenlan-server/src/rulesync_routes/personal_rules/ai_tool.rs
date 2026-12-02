@@ -147,7 +147,7 @@ pub(crate) async fn answer(
     let id = shown.id.clone();
     // The person's yes in their AI tool is Apply, with the steps it showed.
     let answer = Answer {
-        skip_also: false,
+        with_also: true,
         via: Some(AnsweredVia::AiTool),
     };
     apply_waiting(&state, id, Some(shown), answer)

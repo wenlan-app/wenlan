@@ -343,7 +343,8 @@ async fn confirm_and_apply_personal_plan(
         expected_plan: Some(plan.clone()),
     };
     let choice = plan_choice(plan);
-    let also = !plan.also_does.is_empty();
+    // "Apply without these" is offered only when it could apply.
+    let also = !plan.also_does.is_empty() && !plan.needs_steps;
     let answer = person_rule_answer(
         &mut io::stdin().lock(),
         &mut io::stdout(),
@@ -371,7 +372,7 @@ async fn confirm_and_apply_personal_plan(
         return Ok(());
     }
     // The card above listed the steps, so a yes takes them.
-    request.with_also = answer == Some(PlanAnswer::Yes);
+    request.with_also = answer == Some(PlanAnswer::Yes) && !plan.also_does.is_empty();
     let version = client.apply_personal_rule_plan(&request).await?;
     println!("Applied as personal rule version {}.", version.summary.id);
     print!(
@@ -3159,6 +3160,7 @@ mod tests {
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: vec!["claudecode".into()],
             page_merge: None,
             removes_heading: false,
@@ -3187,6 +3189,7 @@ mod tests {
             }],
             unmanaged_tools: Vec::new(),
             also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,
@@ -3244,6 +3247,7 @@ mod tests {
                 step("codexcli", ".codex/AGENTS.md", "Codex"),
                 step("musecode", ".config/muse/AGENTS.md", "Muse Code"),
             ],
+            needs_steps: false,
             unmanaged_tools: Vec::new(),
             kept_tools: Vec::new(),
             page_merge: None,
@@ -3315,6 +3319,7 @@ mod tests {
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: true,
@@ -3938,6 +3943,7 @@ mod tests {
             skipped_tools: Vec::new(),
             unmanaged_tools: Vec::new(),
             also_does: Vec::new(),
+            needs_steps: false,
             kept_tools: Vec::new(),
             page_merge: None,
             removes_heading: false,

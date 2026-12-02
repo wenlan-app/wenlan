@@ -30,7 +30,7 @@ fn ux_skill_40_removed_file_returned_after_preview_refuses_apply() {
     );
     let claude = f.text(CLAUDE);
     f.write(CODEX, &original);
-    assert!(apply(&f, &plan).is_err());
+    refused_as_out_of_date(&f, &plan);
     assert_eq!(f.text(CLAUDE), claude);
     assert_eq!(f.text(CODEX), original);
 }
@@ -48,9 +48,113 @@ fn ux_skill_40_removed_card_answered_after_preview_refuses_apply() {
     review_file(&f, &card, PullbackAction::Revert, None).unwrap();
     let claude = f.text(CLAUDE);
     let codex = f.text(CODEX);
-    assert!(apply(&f, &plan).is_err());
+    refused_as_out_of_date(&f, &plan);
     assert_eq!(f.text(CLAUDE), claude);
     assert_eq!(f.text(CODEX), codex);
+}
+
+/// Apply is refused because the plan no longer matches, and its card leaves.
+fn refused_as_out_of_date(f: &Fixture, plan: &super::PersonalRulePlan) {
+    let error = apply(f, plan).unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<super::super::PlanOutOfDate>()
+            .is_some(),
+        "{error:#}"
+    );
+    assert!(
+        error.to_string().ends_with("Propose the change again."),
+        "{error:#}"
+    );
+    assert!(super::super::find_plan(&f.setup, &plan.id, false).is_err());
+}
+
+/// The yes is bound to what was shown: a client shown the plan without its
+/// steps cannot apply it with them, and the card stays.
+#[test]
+fn ux_skill_40_plan_shown_without_steps_cannot_apply_with_them() {
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    assert!(!plan.needs_steps, "{plan:?}");
+    let error = f
+        .setup
+        .apply_plan(
+            &plan.id,
+            Some(&plan.without_steps()),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &super::fixture_rule_renderer,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not the one you reviewed"), "{error}");
+    assert!(!f.setup.home.join(CODEX).exists());
+    assert!(!f.text(CLAUDE).contains(LINE));
+}
+
+/// The terminal's "without": the person saw the steps and left them out.
+#[test]
+fn ux_skill_40_full_plan_answered_without_skips_the_steps() {
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let plan = add_shared_line(&f, LINE);
+    f.setup
+        .apply_plan_answered(
+            &plan.id,
+            Some(&plan),
+            &crate::skill_grow::tfl(&[]),
+            None,
+            super::super::Answer::default(),
+            &super::fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(f.text(CLAUDE).contains(LINE));
+    assert!(!f.setup.home.join(CODEX).exists());
+}
+
+/// A removed file whose new text cannot be made is skipped and listed, as
+/// before the step existed: no step, and the others still get the change.
+#[test]
+fn ux_skill_40_file_that_cannot_be_put_back_is_skipped_not_listed_as_a_step() {
+    let f = adopted_fixture();
+    fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    pullback_file(&f.sync_with(""), CODEX);
+    let manifest = f.setup.load_if_present().unwrap().unwrap();
+    let edits = super::canonical_edits(vec![super::PersonalRuleEdit {
+        layer: super::PersonalRuleLayer::Shared,
+        text: format!("{}{LINE}\n", manifest.master.shared),
+        remove: false,
+    }])
+    .unwrap();
+    let plan = f
+        .setup
+        .prepare_rule_plan(
+            &manifest,
+            &edits,
+            &crate::skill_grow::tfl(&[]),
+            None,
+            &|tool, text| {
+                anyhow::ensure!(tool != "codexcli", "no renderer");
+                super::fixture_rule_renderer(tool, text)
+            },
+        )
+        .unwrap()
+        .plan;
+    assert!(
+        plan.also_does.is_empty() && plan.blocked_tools.is_empty(),
+        "{plan:?}"
+    );
+    assert_eq!(plan.skipped_tools.len(), 1, "{plan:?}");
+    assert_eq!(plan.skipped_tools[0].tool, "codexcli");
+    assert!(
+        plan.changes
+            .iter()
+            .all(|change| !change.affected_tools.iter().any(|tool| tool == "codexcli")),
+        "{plan:?}"
+    );
 }
 
 /// What Codex's rule file is on disk, read without following a link.
@@ -618,7 +722,7 @@ fn ux_skill_39_stuck_tool_a_page_move_with_one_kept_and_two_removed_files() {
         &crate::skill_grow::tfl(&generated),
         Some(snapshot),
         super::super::Answer {
-            skip_also: true,
+            with_also: false,
             via: None,
         },
         &super::fixture_rule_renderer,
@@ -806,6 +910,8 @@ fn ux_skill_40_without_these_a_change_only_for_it_is_refused() {
         }],
     );
     assert_eq!(plan.also_does.len(), 1, "{plan:?}");
+    // The plan says so, so a client offers only Apply.
+    assert!(plan.needs_steps, "{plan:?}");
     let error = super::apply_without(&f, &plan).unwrap_err().to_string();
     assert!(error.contains("was removed outside Wenlan"), "{error}");
     assert!(!f.setup.home.join(CODEX).exists());

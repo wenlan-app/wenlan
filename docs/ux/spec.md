@@ -2797,7 +2797,11 @@ and wait for evidence that people need them.
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them; the app does not show them yet,
-  so it gets and applies such a plan without them.
+  so it gets and applies such a plan without them. A step is listed only
+  when its write is part of the plan; a file that cannot be put back is
+  skipped and listed as before. When no tool would get the change without the
+  steps, "Apply without these" is not offered, and a client that does not
+  show steps is not given the plan.
   Tests named `ux_skill_40_*`.
 
 ## From the terminal
