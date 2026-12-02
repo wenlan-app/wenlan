@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SettingsSidebar from "./SettingsSidebar";
 
@@ -9,6 +9,14 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: vi.fn(() => Promise.resolve()) }));
+
+const getDaemonVersion = vi.hoisted(() => vi.fn(() => Promise.resolve("0.30.1")));
+vi.mock("../../../lib/tauri", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/tauri")>()),
+  getDaemonVersion,
+}));
+
+const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Team", "Experiments"];
 
 function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof SettingsSidebar>> = {}) {
   return render(
@@ -23,16 +31,29 @@ function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof S
 }
 
 describe("SettingsSidebar", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  });
 
-  it("shows only browser-safe groups in the web build", () => {
+  it("shows the owner every group in the web build, with the daemon's version", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     renderSettingsSidebar();
 
-    expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Appearance" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Connections" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(ALL_GROUPS);
+    expect(await screen.findByText("v0.30.1")).toBeInTheDocument();
+  });
+
+  it("shows a team member only General and Appearance", () => {
+    getDaemonVersion.mockClear();
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.replaceState(null, "", "/app");
+    renderSettingsSidebar();
+
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["General", "Appearance"]);
+    expect(getDaemonVersion).not.toHaveBeenCalled();
   });
 
   it("starts with Back to home and aligned General navigation without a Settings caption", async () => {

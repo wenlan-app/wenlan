@@ -13,6 +13,7 @@ import AddSourceMenu from "./AddSourceMenu";
 import ZoteroDisconnectDialog from "./ZoteroDisconnectDialog";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import { Button } from "../settings/primitives";
+import { isWebBuild } from "../../../web/runtime";
 
 function relativeTime(ts: number | null): string {
   if (!ts) return "Never synced";
@@ -33,6 +34,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [justSyncedId, setJustSyncedId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  // A browser cannot show a folder on this computer in Finder or Explorer.
+  const canRevealHere = !isWebBuild();
 
   const { data: sources = [] } = useQuery({
     queryKey: ["registeredSources"],
@@ -223,7 +226,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                           role="menu"
                           className="absolute right-0 top-full mt-1 z-10 w-44 rounded-[var(--mem-radius-md)] border border-[var(--mem-popover-border)] bg-[var(--mem-popover)] shadow-[var(--mem-shadow-overlay)] py-1"
                         >
-                          {source.source_type !== "zotero" && <button
+                          {source.source_type !== "zotero" && canRevealHere && <button
                             role="menuitem"
                             onClick={() => handleReveal(source.path)}
                             className="w-full px-3 py-1.5 text-left text-xs text-[var(--mem-text)] hover:bg-[var(--mem-hover)]"
@@ -253,7 +256,7 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                     isSyncing={isSyncing}
                     onRetry={() => syncMutation.mutate(source.id)}
                     onReveal={() => handleReveal(source.path)}
-                    canReveal={source.source_type !== "zotero"}
+                    canReveal={source.source_type !== "zotero" && canRevealHere}
                   />
                 )}
               </div>

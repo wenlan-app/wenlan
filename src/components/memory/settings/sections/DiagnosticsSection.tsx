@@ -32,7 +32,8 @@ import {
   type KnownActivityStep,
 } from "../../../../lib/activitySentence";
 import "./diagnosticsContent.css";
-import { Button, Card, SectionHeader, Skeleton, StatusChip, type ProbeState } from "../primitives";
+import { AppOnlyNote, Button, Card, SectionHeader, Skeleton, StatusChip, type ProbeState } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 
 /** A daemon from before `/api/activity` answers it with a plain 404. */
 function isOldDaemonError(error: unknown): boolean {
@@ -963,12 +964,16 @@ function OverviewRow({
 }
 
 function DiagnosticsOverview({
+  web,
   wireQuery,
   activityQuery,
   onOpenConnections,
   onOpenIntelligence,
   onOpenActivity,
 }: {
+  /** The owner's web build: no wiring report (it reads this computer's AI
+   *  tool configs), so the service row comes from the daemon's own answer. */
+  web: boolean;
   wireQuery: UseQueryResult<WireState>;
   activityQuery: UseQueryResult<ActivityResponse>;
   onOpenConnections?: () => void;
@@ -979,7 +984,16 @@ function DiagnosticsOverview({
   let serviceState: ProbeState = { kind: "probing" };
   let serviceLabel = t("settings.diagnostics.overview.checking");
   let serviceMessage: string[] = [];
-  if (wireQuery.isError) {
+  if (web) {
+    if (activityQuery.isSuccess) {
+      serviceState = { kind: "up" };
+      serviceLabel = t("settings.diagnostics.overview.responding");
+    } else if (activityQuery.isError) {
+      serviceState = { kind: "unknown" };
+      serviceLabel = t("settings.diagnostics.overview.unknown");
+      serviceMessage = [t("settings.diagnostics.overview.serviceCheckUnknown")];
+    }
+  } else if (wireQuery.isError) {
     serviceState = { kind: "unknown" };
     serviceLabel = t("settings.diagnostics.overview.unknown");
     serviceMessage = [t("settings.diagnostics.overview.serviceCheckUnknown")];
@@ -994,7 +1008,11 @@ function DiagnosticsOverview({
   let integrationState: ProbeState = { kind: "probing" };
   let integrationLabel = t("settings.diagnostics.overview.checking");
   let integrationMessages: string[] = [];
-  if (wireQuery.isError) {
+  if (web) {
+    integrationState = { kind: "unknown" };
+    integrationLabel = t("settings.diagnostics.overview.unknown");
+    integrationMessages = [t("settings.appOnly")];
+  } else if (wireQuery.isError) {
     integrationState = { kind: "unknown" };
     integrationLabel = t("settings.diagnostics.overview.unknown");
     integrationMessages = [t("settings.diagnostics.overview.integrationCheckUnknown")];
@@ -1021,7 +1039,7 @@ function DiagnosticsOverview({
     needsIntelligence = summary.needsIntelligence;
   }
 
-  const wireIssue = wireQuery.isError || Boolean(wireQuery.data && (!wireQuery.data.daemon.reachable || integrationState.kind === "down" || integrationState.kind === "unknown"));
+  const wireIssue = !web && (wireQuery.isError || Boolean(wireQuery.data && (!wireQuery.data.daemon.reachable || integrationState.kind === "down" || integrationState.kind === "unknown")));
   return (
     <div className="settings-diagnostics-overview" data-testid="diagnostics-overview">
       <OverviewRow
@@ -1098,14 +1116,16 @@ export default function DiagnosticsSection({
 }) {
   const { t } = useTranslation();
   const [showDetails, setShowDetails] = useState(false);
+  const web = isWebBuild();
   const wireQuery = useQuery({
     queryKey: ["wireState"],
     queryFn: getWireState,
     retry: false,
+    enabled: !web,
   });
   const activityQuery = useActivity();
   const refreshChecks = () => {
-    void wireQuery.refetch();
+    if (!web) void wireQuery.refetch();
     void activityQuery.refetch();
   };
 
@@ -1126,6 +1146,7 @@ export default function DiagnosticsSection({
         {!showDetails ? (
           <Card padding="rows">
             <DiagnosticsOverview
+              web={web}
               wireQuery={wireQuery}
               activityQuery={activityQuery}
               onOpenConnections={onOpenConnections}
@@ -1137,6 +1158,11 @@ export default function DiagnosticsSection({
           <div className="settings-diagnostics-details">
             {wireQuery.isError && wireQuery.data && <StaleSnapshot error={wireQuery.error} />}
             {activityQuery.isError && activityQuery.data && <StaleSnapshot error={activityQuery.error} />}
+            {web ? (
+              <DetailSection title={t("settings.diagnostics.overview.aiIntegration")}>
+                <div className="px-5 py-4"><AppOnlyNote /></div>
+              </DetailSection>
+            ) : (<>
             <DetailSection title={t("settings.diagnostics.wiring.daemonTitle")}>
               {wireQuery.isLoading && <WireLoading announce />}
               {wireQuery.isError && <WiringError onRetry={() => wireQuery.refetch()} />}
@@ -1152,6 +1178,7 @@ export default function DiagnosticsSection({
               {wireQuery.isError && <WireUnavailable />}
               {wireQuery.data && <ClientsWiring clients={wireQuery.data.clients} />}
             </DetailSection>
+            </>)}
             <DetailSection title={t("settings.diagnostics.backgroundTitle")}>
               {activityQuery.isLoading && <ActivityPending loading />}
               {activityQuery.isError && <DiagnosticsError error={activityQuery.error} onRetry={() => activityQuery.refetch()} />}

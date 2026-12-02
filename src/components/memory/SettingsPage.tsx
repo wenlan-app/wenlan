@@ -13,7 +13,7 @@ import SyncSection from "./settings/sections/SyncSection";
 import TeamSection from "./settings/sections/TeamSection";
 import ExperimentsSection from "./settings/sections/ExperimentsSection";
 import { SettingsView } from "./settings/SettingsView";
-import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
 import "./settings/settingsControls.css";
 
 interface SettingsPageProps {
@@ -46,7 +46,9 @@ export default function SettingsPage({
   currentSpace,
 }: SettingsPageProps) {
   const { t } = useTranslation();
-  const effectiveSection = isWebBuild() && section !== "general" && section !== "appearance"
+  // A team member's web view has only General and Appearance; the owner's
+  // web build shows every section the app shows.
+  const effectiveSection = isTeamMemberMode() && section !== "general" && section !== "appearance"
     ? "general"
     : section;
 
