@@ -80,15 +80,17 @@ pub fn check_folder(
 }
 
 /// `canonicalize` on Windows answers `\\?\C:\…`; the person typed `C:\…`.
+/// Elsewhere a full path starts with `/`, so the prefixes never match.
 fn display_path(path: &Path) -> String {
-    let text = path.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{rest}");
-        }
-        if let Some(rest) = text.strip_prefix(r"\\?\") {
-            return rest.to_string();
-        }
+    plain_path(path.to_string_lossy().into_owned())
+}
+
+fn plain_path(text: String) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return rest.to_string();
     }
     text
 }
@@ -118,6 +120,16 @@ mod tests {
             expand_home("   ", Some(home)),
             Err(FolderCheckRefusal::Empty)
         );
+    }
+
+    #[test]
+    fn long_path_prefixes_are_shown_as_typed() {
+        assert_eq!(plain_path(r"\\?\C:\Users\me".into()), r"C:\Users\me");
+        assert_eq!(
+            plain_path(r"\\?\UNC\server\share".into()),
+            r"\\server\share"
+        );
+        assert_eq!(plain_path("/Users/me".into()), "/Users/me");
     }
 
     #[test]
