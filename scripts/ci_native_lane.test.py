@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from ci_native_lane import LaneError, lane_allowed, native_relevant  # noqa: E402
+from ci_native_lane import LaneError, lane_allowed, native_only, native_relevant  # noqa: E402
 
 SCRIPT = ROOT / "scripts" / "ci_native_lane.py"
 
@@ -65,33 +65,56 @@ class NativeLaneTests(unittest.TestCase):
                     (platform, files),
                 )
 
-    def test_merge_queue_runs_windows_only_for_native_relevant_files(self):
-        self.assertFalse(
-            lane_allowed(
-                platform="windows",
-                event_name="merge_group",
-                head_ref="",
-                files=[".github/workflows/ci.yml", "src/App.tsx"],
-            )
-        )
-        self.assertFalse(
-            lane_allowed(platform="windows", event_name="merge_group", head_ref="", files=[])
-        )
-        for files in (
-            [".github/workflows/ci.yml", "app/src/lib.rs"],
-            ["Cargo.lock", "crates/c/src/shared.rs"],
-        ):
-            self.assertTrue(
-                lane_allowed(platform="windows", event_name="merge_group", head_ref="", files=files),
-                files,
-            )
+    def test_only_native_code_needs_a_native_runner(self):
+        for path in [
+            "app/src/lib.rs",
+            "app/tauri.conf.json",
+            "scripts/first-run/windows-zip.ps1",
+            "scripts/stage-onnxruntime-windows.ps1",
+            "crates/wenlan-core/build.rs",
+            "crates/wenlan-core/native/shim.c",
+            "crates/wenlan-cli/src/commands/service_windows.rs",
+        ]:
+            self.assertTrue(native_only(path), path)
+        for path in [
+            "crates/wenlan-core/src/config.rs",
+            "crates/wenlan-server/src/routes.rs",
+            "crates/wenlan-mcp/src/lib.rs",
+            "Cargo.lock",
+            "package.json",
+            "scripts/ci_test_plan.py",
+            "src/App.tsx",
+            ".github/workflows/ci.yml",
+        ]:
+            self.assertFalse(native_only(path), path)
 
-    def test_pull_request_keeps_windows_and_defers_macos(self):
+    def test_pull_requests_and_the_queue_run_windows_only_for_native_code(self):
+        # 2026-12-02: the Windows service tests had grown from 16 to 38 minutes
+        # and set the pace of every PR. Shared Rust, CLI, MCP and web changes
+        # are proved on Linux; Windows follows on the main push and the
+        # Release PR.
+        for event in ("pull_request", "merge_group"):
+            for files in (
+                [],
+                [".github/workflows/ci.yml", "src/App.tsx"],
+                ["Cargo.lock", "crates/c/src/shared.rs"],
+            ):
+                self.assertFalse(
+                    lane_allowed(platform="windows", event_name=event, head_ref="x", files=files),
+                    (event, files),
+                )
+            for files in (
+                ["crates/c/src/shared.rs", "app/src/lib.rs"],
+                ["scripts/first-run/windows-nsis.ps1"],
+            ):
+                self.assertTrue(
+                    lane_allowed(platform="windows", event_name=event, head_ref="x", files=files),
+                    (event, files),
+                )
+
+    def test_pull_request_defers_macos_and_the_release_pr_keeps_every_lane(self):
         self.assertFalse(
             lane_allowed(platform="macos", event_name="pull_request", head_ref="x", files=["app/a.rs"])
-        )
-        self.assertTrue(
-            lane_allowed(platform="windows", event_name="pull_request", head_ref="x", files=[])
         )
         for platform in ("macos", "windows"):
             self.assertTrue(
@@ -132,7 +155,7 @@ class NativeLaneTests(unittest.TestCase):
                     "--files-json",
                     "",
                     "--files-json",
-                    '["crates/wenlan-cli/src/commands/service.rs"]',
+                    '["app/src/lib.rs"]',
                     "--github-output",
                     str(output),
                 ],

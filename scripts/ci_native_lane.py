@@ -11,9 +11,11 @@ short: a queued macOS job that waits 15 minutes for a runner is cancelled
   the backstop. A macOS break found there is fixed forward before the next
   release; the Release PR runs every native lane, including the darwin
   release preflight, before it can merge.
-- Windows runs in the merge queue when a file that woke its filters can
-  change native behavior. The React frontend and its browser tooling, and
-  this workflow file itself, never do.
+- Windows runs on a PR push and in the merge queue only when native code
+  changed: the desktop app shell, Windows packaging and scripts, or C-family
+  and build-script sources. Shared Rust, the CLI, the MCP server, the web UI
+  and this workflow are proved on Linux; a Windows-only break in them shows
+  on the main push and is fixed forward before the next release.
 
 Every other event keeps the lane: main push, manual runs and release-please.
 
@@ -54,6 +56,26 @@ NATIVE_IRRELEVANT_FILES = frozenset(
 )
 
 
+# Paths whose change can only be proved on a native runner. Everything else is
+# proved on Linux for a PR and on every native lane after merge.
+NATIVE_ONLY_DIRS = ("app/",)
+NATIVE_ONLY_SUFFIXES = (
+    ".ps1", ".nsi", ".wxs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm",
+)
+
+
+def native_only(path: str) -> bool:
+    if not native_relevant(path):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    return (
+        path.startswith(NATIVE_ONLY_DIRS)
+        or "windows" in path.lower()
+        or name == "build.rs"
+        or name.endswith(NATIVE_ONLY_SUFFIXES)
+    )
+
+
 class LaneError(Exception):
     pass
 
@@ -73,17 +95,14 @@ def lane_allowed(
 ) -> bool:
     if platform not in ("macos", "windows", "darwin-preflight"):
         raise LaneError(f"unknown platform {platform!r}")
-    if event_name == "pull_request":
-        if head_ref.startswith("release-please--branches--"):
-            return True
-        # Ordinary PR pushes leave macOS to the merge queue and keep Windows.
-        return platform == "windows"
-    if event_name == "merge_group":
+    if event_name == "pull_request" and head_ref.startswith("release-please--branches--"):
+        return True
+    if event_name in ("pull_request", "merge_group"):
         # macOS and the darwin preflight wait for the main push and the
-        # Release PR; the queue never waits for a macOS runner.
+        # Release PR; nothing that lands waits for a macOS runner.
         if platform in ("macos", "darwin-preflight"):
             return False
-        return any(native_relevant(path) for path in files)
+        return any(native_only(path) for path in files)
     if event_name in ("push", "workflow_dispatch"):
         return True
     raise LaneError(f"unsupported event {event_name!r}")
@@ -123,10 +142,10 @@ def _main(argv: list[str]) -> int:
         print("ci_native_lane: bad output name", file=sys.stderr)
         return 1
     line = f"{args.output_name}={'true' if allowed else 'false'}"
-    relevant = [path for path in files if native_relevant(path)]
+    native = [path for path in files if native_only(path)]
     print(f"{args.platform} lane on {args.event_name}: {line}")
-    if args.event_name == "merge_group":
-        print(f"native-relevant files: {relevant or 'none'}")
+    if args.event_name in ("pull_request", "merge_group"):
+        print(f"native files: {native or 'none'}")
     if args.github_output:
         with Path(args.github_output).open("a", encoding="utf-8") as output:
             output.write(line + "\n")

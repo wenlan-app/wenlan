@@ -83,13 +83,16 @@ so a release never ships without a macOS pass. For a change aimed at macOS
 (the app, the updater, packaging, `target_os = "macos"` code), run the workflow
 by hand on the branch before queueing.
 
-**Windows runs in the queue only when native code changed.** In a merge-queue
-run, `scripts/ci_native_lane.py` reads the files that woke any macOS or Windows
-filter. Windows (`windows-allowed`) runs unless every such file is React
-frontend (`src/`, `e2e/`, `preview/`, `review/`, `public/`, root Vite/TS
-configs) or `.github/workflows/ci.yml` alone. `tooling/` stays native: its Vite
-configs decide where the Tauri and Review bundles land. The PR run already
-exercised Windows on the same diff.
+**Windows runs before merge only when native code changed.** On a PR push and
+in the merge queue, `scripts/ci_native_lane.py` reads the files that woke any
+macOS or Windows filter. Windows (`windows-allowed`) runs only when one of them
+is native code: the desktop app (`app/`), a Windows script or packaging file
+(`*.ps1`, `*.nsi`, `*.wxs`, any path naming Windows), a `build.rs`, or a
+C-family source. Shared Rust, the CLI, the MCP server and the web UI are proved
+on Linux. Like macOS, the main push after merge and the Release PR run every
+Windows job, so a Windows-only break shows up red on main and is fixed forward
+before the next release. Until 2026-12-02 every PR ran the Windows service
+tests; they had grown from 16 to 38 minutes and set the pace of every PR.
 
 **Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
 CI runs. When every failed job is one GitHub never gave a runner (no steps, a

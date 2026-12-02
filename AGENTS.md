@@ -55,6 +55,10 @@ The goal is a PR merged within 30 minutes of its last push. Limits live in
 `.github/ci-time-budget.txt`; `scripts/ci_time_budget.py` checks them on every PR and
 once a day against real runs.
 
+- PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
+  on Linux. Desktop app, Windows and macOS checks run only when native code changes
+  (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
+  Do not add a native check to every PR.
 - A new CI job needs a line in the budget file, and that file waits for the
   maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
   or move it to the main push after merge or to the release checks.
