@@ -30,7 +30,7 @@ function statusOf(check: FolderCheck): Status {
 /** A full path: from the top of the disk, the home folder, a drive or a
  *  network share. Anything else is answered here, in the person's language. */
 export function isFullPath(typed: string): boolean {
-  return typed.startsWith("/") || typed.startsWith("~") || /^[A-Za-z]:[\\/]/.test(typed) || typed.startsWith("\\\\");
+  return typed.startsWith("/") || /^~([\\/]|$)/.test(typed) || /^[A-Za-z]:[\\/]/.test(typed) || typed.startsWith("\\\\");
 }
 
 export function FolderPathDialog({ title, defaultPath, onDone }: {

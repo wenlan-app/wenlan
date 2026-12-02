@@ -76,7 +76,7 @@ describe("pickFolder on the owner's web build", () => {
   it("says a part path needs to be full without asking the daemon", async () => {
     const picked = pickFolder();
     await userEvent.type(await screen.findByLabelText("Folder path"), "Documents");
-    expect(await screen.findByText("Type the full path, starting with / or ~.")).toBeInTheDocument();
+    expect(await screen.findByText("Type the full path, like ~/Documents.")).toBeInTheDocument();
     expect(checkFolder).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await expect(picked).resolves.toBeNull();

@@ -100,3 +100,14 @@ async fn folder_check_expands_a_leading_tilde() {
         .unwrap()
         .ends_with(&*expected.file_name().unwrap().to_string_lossy()));
 }
+
+#[test]
+fn looks_past_the_cap_are_refused_until_one_ends() {
+    static TEST_LOOKS: AtomicUsize = AtomicUsize::new(0);
+    let mut running: Vec<Look> = (0..MAX_LOOKS)
+        .map(|_| Look::start_on(&TEST_LOOKS).expect("under the cap"))
+        .collect();
+    assert!(Look::start_on(&TEST_LOOKS).is_none());
+    running.pop();
+    assert!(Look::start_on(&TEST_LOOKS).is_some());
+}

@@ -35,20 +35,23 @@ const MAX_LOOKS: usize = 4;
 static LOOKS: AtomicUsize = AtomicUsize::new(0);
 
 /// Counts one running look until its thread really ends.
-struct Look;
+struct Look(&'static AtomicUsize);
 impl Look {
     fn start() -> Option<Self> {
-        LOOKS
+        Self::start_on(&LOOKS)
+    }
+    fn start_on(looks: &'static AtomicUsize) -> Option<Self> {
+        looks
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_LOOKS).then_some(n + 1)
             })
             .ok()
-            .map(|_| Look)
+            .map(|_| Look(looks))
     }
 }
 impl Drop for Look {
     fn drop(&mut self) {
-        LOOKS.fetch_sub(1, Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 const CHECK_TIMED_OUT: &str =
