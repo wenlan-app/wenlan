@@ -32,28 +32,44 @@ pub async fn run(client: &WenlanClient) -> anyhow::Result<()> {
     } else {
         client.browser_pass_as_person().await.ok()
     };
-    println!("Wenlan in your browser: {plain}");
+    println!("{}", running_line(&plain));
     let version = std::fs::read_to_string("/proc/version").unwrap_or_default();
     if !can_open_a_browser(
         |name| std::env::var_os(name).is_some_and(|value| !value.is_empty()),
         &version,
     ) {
-        println!("No desktop session was found here, so no browser was opened. Open the address above in a browser.");
+        println!("{NO_DESKTOP}");
         return Ok(());
     }
     match pass {
-        Some(answer) => open_with_pass(&browser_url_with_pass(client.base_url(), &answer.pass))
-            .with_context(|| format!("open {plain} in the default browser")),
+        Some(answer) => {
+            let opened = open_with_pass(&browser_url_with_pass(client.base_url(), &answer.pass))
+                .with_context(|| format!("open {plain} in the default browser"))?;
+            println!("{}", if opened { OPENED } else { NOT_OPENED });
+        }
         None => {
-            println!(
-                "This page cannot tell it is you, so installing skills and accepting cards stay \
-                 in the Wenlan app."
-            );
             open::that_detached(&plain)
-                .with_context(|| format!("open {plain} in the default browser"))
+                .with_context(|| format!("open {plain} in the default browser"))?;
+            println!("{OPENED}");
+            println!("{NOT_CONNECTED}");
         }
     }
+    Ok(())
 }
+
+/// The first line, like any local dev server prints.
+fn running_line(plain: &str) -> String {
+    format!("Wenlan is running at {plain}")
+}
+const OPENED: &str = "Opened it in your browser.";
+const NOT_OPENED: &str = "No browser opened it. Open the address above in a browser yourself.";
+const NO_DESKTOP: &str =
+    "No desktop session was found here, so no browser was opened. Open the address above in a browser.";
+/// Only when this terminal could not connect the tab (an AI tool ran it, or
+/// the daemon gave no pass). There are no accounts: the fix is opening it
+/// from Wenlan, never signing in.
+const NOT_CONNECTED: &str = "That tab isn't connected to your Wenlan, so installing skills and \
+     accepting cards stay in the Wenlan app. Run `wenlan open` in your own terminal to connect one.";
 
 /// Whether a browser can be started from here. On Linux that needs a display
 /// or a `BROWSER` command, or WSL (where opening goes through Windows);
@@ -72,22 +88,19 @@ fn can_open_a_browser(has_var: impl Fn(&str) -> bool, version_text: &str) -> boo
 /// and the file is removed once the browser read it (at the latest when the
 /// pass runs out).
 #[cfg(unix)]
-fn open_with_pass(url: &str) -> anyhow::Result<()> {
+fn open_with_pass(url: &str) -> anyhow::Result<bool> {
     let launcher = Launcher::write(url)?;
     open::that_detached(launcher.path())?;
-    if !launcher.remove_once_read(BROWSER_WAIT) {
-        println!("No browser opened the page. Open the address above in a browser yourself.");
-    }
-    Ok(())
+    Ok(launcher.remove_once_read(BROWSER_WAIT))
 }
 
 /// Windows: the address goes to the browser directly. Another account
 /// without administrator rights cannot read this account's process command
 /// lines there, so the pass stays with this account.
 #[cfg(not(unix))]
-fn open_with_pass(url: &str) -> anyhow::Result<()> {
+fn open_with_pass(url: &str) -> anyhow::Result<bool> {
     open::that_detached(url)?;
-    Ok(())
+    Ok(true)
 }
 
 /// A small page, in a folder only this account can open (`0700`) and a file
@@ -219,6 +232,27 @@ mod tests {
             ));
         } else {
             assert!(super::can_open_a_browser(none, ""));
+        }
+    }
+
+    /// `wenlan open` reads like a local dev server, and nothing it prints
+    /// talks about signing in: there are no accounts here.
+    #[test]
+    fn open_prints_like_a_dev_server_and_never_says_sign_in() {
+        assert_eq!(
+            super::running_line("http://127.0.0.1:7878/"),
+            "Wenlan is running at http://127.0.0.1:7878/"
+        );
+        for line in [
+            super::OPENED,
+            super::NOT_OPENED,
+            super::NO_DESKTOP,
+            super::NOT_CONNECTED,
+        ] {
+            let lower = line.to_ascii_lowercase();
+            for word in ["sign", "log in", "login", "account"] {
+                assert!(!lower.contains(word), "{line}");
+            }
         }
     }
 

@@ -50,7 +50,7 @@ struct Cli {
 enum Commands {
     /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
-    /// Open Wenlan's personal browser UI.
+    /// Open Wenlan in your browser.
     Open,
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
@@ -303,7 +303,7 @@ const FIRST_PAGE_GROUPS: usize = 3;
 const FIRST_PAGE_LINES: &[(&str, &str)] = &[
     ("setup", "Set Wenlan up (once per computer)"),
     ("init", "Set this repository up (once per repo)"),
-    ("open", "Open Wenlan in the browser"),
+    ("open", "Open Wenlan in your browser"),
     ("status", "Is Wenlan running, and which Space is this"),
     ("capture", "Save something"),
     ("recall", "Find memories and pages"),
