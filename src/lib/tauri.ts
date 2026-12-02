@@ -1380,6 +1380,21 @@ export interface PersonalRulePlan {
   };
   /** The plan only takes out the older "How I work" heading (UX-SKILL-31). */
   removes_heading?: boolean;
+  /** Steps Apply also takes so a tool that needs review gets the change too (UX-SKILL-40). */
+  also_does?: AlsoStep[];
+  /** The change can't be made without its "Also does" steps: Apply is the only yes. */
+  needs_steps?: boolean;
+}
+
+/** One step Apply takes besides the rule change itself (UX-SKILL-40). */
+export interface AlsoStep {
+  /** The tool's rules id, as in `affected_tools`. */
+  tool: string;
+  kind: string;
+  /** The line the daemon writes for it, in English. */
+  line: string;
+  reason?: string;
+  reason_code?: string;
 }
 
 export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
@@ -1466,8 +1481,9 @@ export async function listHeldSkills(): Promise<HeldSkill[]> {
   return held.sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
-export const applyPersonalRulePlan = (plan: PersonalRulePlan) =>
-  invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan });
+/** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */
+export const applyPersonalRulePlan = (plan: PersonalRulePlan, withAlso = true) =>
+  invoke<void>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
 export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setup_decline_page_merge", { planId });
 export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
 export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });
