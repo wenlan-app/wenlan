@@ -27,7 +27,7 @@ const scope: PullbackCard = { id: "r1", kind: "scope", files: [ruleFile], reason
 const conflict: PullbackCard = { ...scope, kind: "conflict", files: [file],
   diff: diff(file, "Before", "After"), reason_code: "personal_file_edit" };
 const status: RulesSetupStatus = {
-  enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: false, proposals: [],
+  enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: false, sync_needed: true, proposals: [],
   review_tools: { [ruleFile]: cursor, [file]: cursor, [other]: codex },
 };
 const receipt = { written: [], blocked: [], proposals: [], message: "" };
@@ -69,6 +69,18 @@ function ToolReviews({ status }: { readonly status: RulesSetupStatus }) {
 }
 
 const mock = vi.mocked(invoke);
+/** One row of the Rules page's list of what waits for the person, by its title. */
+async function needRow(title: string | RegExp) {
+  const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
+  const shown = await within(list).findByText(title, { selector: ".rules-need-title" });
+  return shown.closest("li")!;
+}
+/** Opens a row of that list in place and returns it. */
+async function openNeedRow(title: string | RegExp) {
+  const row = await needRow(title);
+  await userEvent.click(within(row).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+  return row;
+}
 /** The tool chips and "Last check" sit behind the status line; open it. */
 async function openToolsLine(root: ParentNode = document) {
   const toggle = await waitFor(() => {
@@ -100,14 +112,15 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const banner = await screen.findByRole("region", { name: "To review" });
-  expect(banner).toHaveTextContent("1 change is waiting for you");
+  const row = await needRow("Example assistant proposes new rules");
+  expect(await screen.findByText("1 needs you")).toBeInTheDocument();
   expect(screen.queryByRole("article")).toBeNull();
-  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
-  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
-  expect(card).toHaveTextContent("Proposed by Example assistant");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  const card = await screen.findByRole("article", { name: "Example assistant proposes new rules" });
+  // The row's title names who proposed it; the details don't repeat it.
+  expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
-  await userEvent.click(within(card).getByRole("button", { name: "No" }));
+  await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "plan-one" });
 });
 
@@ -157,20 +170,24 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const card = await screen.findByRole("article", { name: "Move 1 rule from your pages into your rules" });
+  // The move can work, so it is a row of the one list. A line left out for a key
+  // is listed with the rule, so the rule opens in place behind See the rule.
+  const row = await needRow("Move 1 rule from pages to every tool");
+  await userEvent.click(within(row).getByRole("button", { name: "See the rule" }));
+  const card = await screen.findByRole("article", { name: "Move 1 rule from pages to every tool" });
   expect(card).toHaveTextContent("Check the receipt.");
   expect(card).toHaveTextContent("Rules for one Space stay on their pages.");
   expect(card).toHaveTextContent("fixture-page, line 4");
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await userEvent.click(within(card).getByRole("button", { name: "Move rules" }));
-  expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: move.plan });
+  await userEvent.click(within(row).getByRole("button", { name: "Move it" }));
+  expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: move.plan, withAlso: true });
   await waitFor(() => expect(screen.queryByRole("article", { name: /Move 1 rule/ })).toBeNull());
 });
 
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
-      id: "ai-plan", proposer: "codex", changes: [{ diff: diff("shared rules", "Before", "Reply in my language.") }],
+      id: "ai-plan", proposer: "codex", changes: [{ layer: { kind: "shared" }, affected_tools: ["claudecode", "codexcli"], diff: diff("shared rules", "Before", "Reply in my language.") }],
       blocked_tools: [], unmanaged_tools: [],
     },
   };
@@ -182,16 +199,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const banner = await screen.findByRole("region", { name: "To review" });
-  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
-  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
+  const row = await needRow("Codex proposes new rules");
+  // Closed, the row names the tools Apply updates.
+  expect(row).toHaveTextContent("Updates Claude Code and Codex");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
-  expect(card).toHaveTextContent("Apply changes your rules in every AI tool. No keeps them as they are.");
-  expect(card).toHaveTextContent("Proposed by Codex");
-  await userEvent.click(within(card).getByRole("button", { name: "No" }));
+  expect(card).not.toHaveTextContent("Proposed by Codex");
+  await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: "Review this change to your rules" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "Codex proposes new rules" })).toBeNull());
 });
 
 it.each([
@@ -249,22 +267,25 @@ it.each([
   ["en", "Not updated by Wenlan · This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file back in its place."],
   ["zh-Hant", "Wenlan 不更新 · 這個檔案現在指向電腦上別處的另一個檔案，所以 Wenlan 不會改它。想讓 Wenlan 再更新它，請在原處放回一般檔案。"],
   ["zh-Hans", "Wenlan 不更新 · 这个文件现在指向电脑上别处的另一个文件，所以 Wenlan 不会改它。想让 Wenlan 再更新它，请在原处放回一般文件。"],
-])("UX-SKILL-30: a tool whose rules file became a link says why in its row in %s", async (locale, row) => {
+])("UX-SKILL-30: a tool whose rules file became a link says why in its row in %s", async (locale, line) => {
+  const [label, reason] = line.split(" · ");
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
     if (command === "rules_setup_status") return { ...status, review_tools: {}, tools: [
       { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: "rule_file_linked" },
     ] };
-    if (command === "get_rules_delivery") return [];
+    if (command === "get_rules_delivery") return { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "blocked", rule_count: 1 }] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const shown = await screen.findByText(row);
-  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
+  // One row of the list: the tool and what Wenlan does, then why and the one step.
+  const row = await needRow(`Codex · ${label}`);
+  expect(row).toHaveTextContent(reason);
+  expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
   // Nothing waits to be reviewed, so the row promises no review.
-  expect(shown.closest("li")?.querySelector("button")).toBeNull();
+  expect(row.querySelector("button")).toBeNull();
 });
 
 it.each([
@@ -284,14 +305,16 @@ it.each([
     if (command === "rules_setup_status") return { ...status, review_tools: {}, tools: [
       { id: "codex", name: "Codex", state: "needs_review", counts, reason_code: code },
     ] };
-    if (command === "get_rules_delivery") return [];
+    if (command === "get_rules_delivery") return { tools: [{ id: "codex", display_name: "Codex", connected: true, method: "file", state: "blocked", rule_count: 1 }] };
     if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && !!element.textContent?.endsWith(` · ${reason}`));
-  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
-  expect(shown.closest("li")?.querySelector("button")).toBeNull();
+  const row = await needRow(`Codex · ${i18n.t("rulesSetup.statusNotDelivered")}`);
+  expect(row).toHaveTextContent(reason);
+  expect(row.querySelector("button")).toBeNull();
+  // A held tool can't be synced either, so Sync now stays away.
+  expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.sync") })).toBeNull();
 });
 
 it.each([
@@ -363,7 +386,7 @@ it.each([
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, sync_needed: false, review_tools: {}, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ] };
@@ -405,7 +428,7 @@ it("UX-SKILL-37: preparing one tool's preview shows a loading line until it open
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   let release: (value: unknown) => void = () => {};
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, sync_needed: false, review_tools: {}, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ] };
@@ -434,7 +457,7 @@ it("UX-SKILL-37: a tool that keeps its own version but has another change waitin
   const claude = { id: "claude-code", name: "Claude Code" };
   const card: PullbackCard = { ...conflict, id: "c1", files: [command], diff: diff(command, "Before", "After") };
   mock.mockImplementation(async (name) => {
-    if (name === "rules_setup_status") return { ...status, adopted: true, in_sync: true, proposals: [card], review_tools: { [command]: claude }, tools: [
+    if (name === "rules_setup_status") return { ...status, adopted: true, in_sync: true, sync_needed: false, proposals: [card], review_tools: { [command]: claude }, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ] };
@@ -447,16 +470,16 @@ it("UX-SKILL-37: a tool that keeps its own version but has another change waitin
   });
   mount(<RulesSetupSettings />);
   await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
-  // Counted as needing attention, so its row says where to look.
-  expect(await screen.findByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 1 })))).toBeInTheDocument();
-  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again · Review";
+  // Its line still offers the shared rules again; the waiting change is a row of the list.
+  const row = "keeps its own version · Wenlan doesn’t update this file · Use the shared rules again";
   const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && element.textContent === row);
   expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Claude Code");
-  await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
-  expect(await screen.findByRole("article")).toBeInTheDocument();
+  expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
+  await openNeedRow("Claude Code changed the command Retro");
+  expect(await screen.findByRole("article", { name: "Claude Code changed the command Retro" })).toBeInTheDocument();
 });
 
-it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-SKILL-39: a held rules file keeps Review in its row while another file of that tool has a card waiting (%s)", async (code) => {
+it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-SKILL-39: a held rules file's tool still offers Review for another file's card waiting (%s)", async (code) => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 1, subagents: 0, mcp: 0 };
   const command = ".codex/prompts/retro.md";
@@ -472,13 +495,12 @@ it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-S
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  // The waiting list has loaded: one card, for Codex's other file.
-  expect(await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") })).toBeInTheDocument();
-  const reason: string = i18n.t(`rulesSetup.messages.${code}` as never);
-  const shown = await screen.findByText((_, element) => element?.tagName === "SPAN" && !!element.textContent?.includes(reason) && !!element.textContent?.endsWith(" · Review"));
-  expect(shown.closest("li")?.querySelector("strong")?.textContent).toBe("Codex");
-  await userEvent.click(within(shown).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
-  expect(await screen.findByRole("article")).toBeInTheDocument();
+  // Two rows: the held file says why and the one step, and Codex's other file opens its card.
+  const held = await needRow(`Codex · ${i18n.t("rulesSetup.statusNotDelivered")}`);
+  expect(held).toHaveTextContent(i18n.t(`rulesSetup.messages.${code}` as never));
+  await openNeedRow("Codex changed the command Retro");
+  expect(await screen.findByRole("article", { name: "Codex changed the command Retro" })).toBeInTheDocument();
+  expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
 });
 
 it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
@@ -486,7 +508,7 @@ it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", as
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   const reason = "~/.claude/CLAUDE.md is a link to another file, so Wenlan leaves it alone.";
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, review_tools: {}, tools: [
+    if (command === "rules_setup_status") return { ...status, adopted: true, in_sync: true, sync_needed: false, review_tools: {}, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts, reason_code: "rule_file_own_version" },
     ] };
     if (command === "get_rules_delivery") return { tools: [] };
@@ -553,7 +575,7 @@ it.each([
   ["en", "Loading the changes waiting for you…"],
   ["zh-Hant", "正在載入待確認的變更…"],
   ["zh-Hans", "正在载入待确认的变更…"],
-])("Review says the list is loading at once while it is still on its way in %s", async (locale, line) => {
+])("the Rules page says the list is loading while a tool has a change on its way in %s", async (locale, line) => {
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
@@ -567,22 +589,21 @@ it.each([
   mount(<RulesSetupSettings />);
   await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  const row = (await screen.findByText("Codex")).closest("li")!;
-  expect(screen.queryByText(line)).toBeNull();
-  await userEvent.click(within(row as HTMLElement).getByRole("button"));
+  // On a large setup the list can take a while: the page says so instead of an empty list.
   expect(await screen.findByText(line)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: i18n.t("rulesSetup.reviewAction") })).toBeNull();
 });
 
 
 it.each([
-  ["en", "3 tools need attention", "1 change is waiting for you"],
-  ["zh-Hant", "3 個工具要處理", "1 處改動待確認"],
-  ["zh-Hans", "3 个工具要处理", "1 处改动待确认"],
-])("UX-SKILL-30: the tools line counts tools and the banner counts changes in %s", async (locale, line, banner) => {
+  ["en", "Used by 3 tools", "2 need you"],
+  ["zh-Hant", "3 個工具在用", "2 項等你決定"],
+  ["zh-Hans", "3 个工具在用", "2 项等你决定"],
+])("UX-SKILL-30: the tools line names who uses the rules and its pill counts the rows of the one list in %s", async (locale, line, pill) => {
   await i18n.changeLanguage(locale);
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, in_sync: true, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+    if (command === "rules_setup_status") return { ...status, in_sync: true, sync_needed: false, review_tools: { ".codex/AGENTS.md": codex }, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
       { id: "opencode", name: "OpenCode", state: "not_managed", counts },
@@ -596,10 +617,16 @@ it.each([
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  expect(await screen.findByText(new RegExp(line))).toBeInTheDocument();
-  expect(await screen.findByText(banner)).toBeInTheDocument();
-  // One row per tool counted, so the number matches what the person sees.
-  expect(document.querySelectorAll(".rules-setup-problems > li")).toHaveLength(3);
+  expect(await screen.findByText(line)).toBeInTheDocument();
+  expect(await screen.findByText(pill)).toBeInTheDocument();
+  // The removed file's card and the linked tool: the pill is the number of rows the
+  // person sees, and no second count sits beside it. OpenCode, not managed yet, is
+  // no row: Bring in sits in "⋯".
+  const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
+  await waitFor(() => expect(list.querySelectorAll(".rules-need-row")).toHaveLength(2));
+  expect(list).not.toHaveTextContent("OpenCode");
+  expect(document.querySelector(".rules-setup-problems")).toBeNull();
+  expect(screen.queryByText(new RegExp(i18n.t("rulesSetup.line.attention", { count: 2 })))).toBeNull();
 });
 
 it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change", async () => {
@@ -623,16 +650,18 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const banner = await screen.findByRole("region", { name: "To review" });
-  await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
-  const card = await screen.findByRole("article", { name: "Review this change to your rules" });
-  expect(card).toHaveTextContent("Proposed by Muse");
+  const row = await needRow("Muse proposes new rules");
+  // The tools Apply updates, by name on the closed row, never "every AI tool".
+  expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
+  expect(row).not.toHaveTextContent(/every AI tool/u);
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
-  expect(card).toHaveTextContent("Will reach 3 AI tools");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
   expect(card).toHaveTextContent("Rule line 40.");
-  const proposal = await screen.findByRole("article", { name: "Skill proposal for release-notes" });
+  await openNeedRow("New skill: Release notes");
+  const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
   expect(proposal).toHaveTextContent("Proposed by Muse");
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
@@ -964,22 +993,33 @@ describe("setup settings", () => {
   });
 
   it.each([
-    ["en", "To review", "5 changes are waiting for you", ["12 rules", "5 skills", "3 commands", "2 subagents", "1 MCP server"]],
-    ["zh-Hant", "待確認", "5 處改動待確認", ["12 條規則", "5 個技能", "3 個指令", "2 個子代理", "1 個 MCP 伺服器"]],
-    ["zh-Hans", "待确认", "5 处改动待确认", ["12 条规则", "5 个技能", "3 条命令", "2 个子代理", "1 个 MCP 服务器"]],
-  ] as const)("UX-SKILL-25: uses the merged 5-item count and localized tool totals in %s", async (locale, review, count, totals) => {
+    ["en", "To review", "5 need you", "5 changes are waiting for you", ["12 rules", "5 skills", "3 commands", "2 subagents", "1 MCP server"]],
+    ["zh-Hant", "待確認", "5 項等你決定", "5 處改動待確認", ["12 條規則", "5 個技能", "3 個指令", "2 個子代理", "1 個 MCP 伺服器"]],
+    ["zh-Hans", "待确认", "5 项等你决定", "5 处改动待确认", ["12 条规则", "5 个技能", "3 条命令", "2 个子代理", "1 个 MCP 服务器"]],
+  ] as const)("UX-SKILL-25: the merged 5-item queue is 5 rows under a pill that counts them, and Skills keeps its banner and tool totals, in %s", async (locale, review, pill, count, totals) => {
     await i18n.changeLanguage(locale);
     const fixture = createRulesSetupFixture();
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
     const user = userEvent.setup();
-    mount(<RulesSetupSettings />);
+    const view = mount(<RulesSetupSettings />);
+    const list = await screen.findByRole("region", { name: review });
+    expect(await screen.findByText(pill)).toBeInTheDocument();
+    expect(list.querySelectorAll(".rules-need-row")).toHaveLength(5);
+    expect(screen.queryByRole("article")).toBeNull();
+    // Each row opens its own card in place, one at a time.
+    for (const button of within(list).getAllByRole("button", { name: i18n.t("rulesSetup.banner.review") })) {
+      await user.click(button);
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      await user.click(within(list).getByRole("button", { name: i18n.t("rulesSetup.banner.hide") }));
+    }
+    view.unmount();
+
+    mount(<RulesSetupSettings onSkills />);
     const banner = await screen.findByRole("region", { name: review });
     expect(banner).toHaveTextContent(count);
-    const button = within(banner).getByRole("button", { name: i18n.t("rulesSetup.banner.review") });
-    expect(screen.queryByRole("article")).toBeNull();
-    const cursorRow = screen.getAllByRole("listitem").find((row) => row.querySelector("strong")?.textContent === "Cursor");
+    const cursorRow = (await screen.findAllByRole("listitem")).find((row) => row.querySelector("strong")?.textContent === "Cursor");
     if (cursorRow) for (const total of totals) expect(cursorRow).toHaveAttribute("title", expect.stringContaining(total));
-    await user.click(button);
+    await user.click(within(banner).getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
     expect(screen.getAllByRole("article")).toHaveLength(5);
   });
 
@@ -1170,18 +1210,25 @@ describe("setup settings", () => {
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       return undefined;
     });
-    mount(<RulesSetupSettings />);
-    // Cursor needs review by its own state, but no card waits for it, so the row points nowhere.
+    const view = mount(<RulesSetupSettings />);
+    // Rules: Cursor needs review by its own state, but nothing waits for an answer,
+    // so it is no row of the list, and Sync now can't help it.
+    expect(await screen.findByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    view.unmount();
+    // Skills keeps a row for it that points nowhere, and Sync now.
+    mount(<RulesSetupSettings onSkills />);
     const rows = await screen.findAllByText("Needs review · Nothing to answer yet");
     expect(rows.map((row) => row.closest("li")?.querySelector("strong")?.textContent)).toContain("Cursor");
     expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-19: the banner Review button shows and hides the review list and swaps its styling", async () => {
+  it("UX-SKILL-19: on Skills the banner Review button shows and hides the review list and swaps its styling", async () => {
     const fixture = createRulesSetupFixture();
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
     const user = userEvent.setup();
-    mount(<RulesSetupSettings />);
+    mount(<RulesSetupSettings onSkills />);
     const banner = await screen.findByRole("region", { name: "To review" });
     // No tabs: the only way to the list is the banner's own button.
     expect(screen.queryByRole("button", { name: "Status" })).toBeNull();
@@ -1204,7 +1251,56 @@ describe("setup settings", () => {
     mount(<RulesSetupSettings />);
     await openToolsLine();
     expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "To review" })).not.toBeInTheDocument();
+    // Nothing waits: OpenCode isn't managed yet, but that is Bring in in "⋯", not a row.
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    expect(screen.queryByText(/needs? you/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "More rules actions" }));
+    expect(screen.getByRole("menuitem", { name: "Bring in" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-19: Sync now follows the daemon's sync_needed, never a held file alone, and needs a tool that can take the write", async () => {
+    const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
+    const tool = (id: string, state: string) => ({ id, display_name: id, connected: true, method: "file", state, rule_count: 1 });
+    let linked = true;
+    let syncNeeded = false;
+    let codexState: "up_to_date" | "needs_review" = "up_to_date";
+    mock.mockImplementation(async (command) => {
+      // The daemon reports "not in sync" for as long as any file is held.
+      if (command === "rules_setup_status") return { ...status, in_sync: false, sync_needed: syncNeeded, review_tools: {}, tools: [
+        // A linked rules file is held as long as it stays a link.
+        linked ? { id: "cursor", name: "Cursor", state: "needs_review", counts, reason_code: "rule_file_linked" }
+          : { id: "cursor", name: "Cursor", state: "up_to_date", counts },
+        { id: "codex", name: "Codex", state: codexState, counts },
+      ] };
+      // Page deliveries can all read "delivered" while the shared rules are not.
+      if (command === "get_rules_delivery") return { tools: [tool("cursor", linked ? "blocked" : "delivered"), tool("codex", "delivered")] };
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+      return undefined;
+    });
+    // 1. Only the linked file: its row says what to do, and Sync now stays hidden.
+    let view = mount(<RulesSetupSettings />);
+    expect(await screen.findByRole("button", { name: "Used by 2 tools · 1 needs you" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    view.unmount();
+    // 2. Beside the linked file, Codex's rules are out of date: Sync now shows.
+    syncNeeded = true;
+    view = mount(<RulesSetupSettings />);
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    view.unmount();
+    // 3. Codex waits for an answer first: no tool can take the write.
+    codexState = "needs_review";
+    view = mount(<RulesSetupSettings />);
+    await screen.findByRole("button", { name: /^Used by 2 tools/ });
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    view.unmount();
+    // 4. Nothing held, every page delivery says delivered, but the shared rules
+    //    are not delivered yet: the daemon says so, and Sync now shows.
+    linked = false;
+    codexState = "up_to_date";
+    mount(<RulesSetupSettings />);
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeInTheDocument();
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("get_rules_delivery"));
+    expect(screen.getByRole("button", { name: "Sync now" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-19: the off result hides Settings controls", async () => {
@@ -1389,7 +1485,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     });
   }
 
-  it("UX-SKILL-19: a tool's Review, on its row or its chip, opens the list at that tool's own card", async () => {
+  it("UX-SKILL-19: a tool's chip opens that tool's own row of the list in place", async () => {
     const scrolled = vi.fn();
     Element.prototype.scrollIntoView = scrolled;
     try {
@@ -1399,31 +1495,25 @@ describe("Rules page review fixes from the real-setup walk", () => {
       ]);
       const user = userEvent.setup();
       mount(<RulesSetupSettings />);
-      const row = (await screen.findByText("Codex", { selector: ".rules-setup-problems strong" })).closest("li")!;
-      await user.click(within(row).getByRole("button", { name: "Review" }));
-      const cards = await screen.findAllByRole("article");
-      // Codex's card is not the first one, so opening the list alone would not reach it.
-      expect(cards.map((card) => card.getAttribute("aria-labelledby") && within(card).getByRole("heading").textContent))
-        .toEqual(["Cursor changed a rule", "Codex changed a file"]);
-      await waitFor(() => expect(document.activeElement).toBe(cards[1]));
-      expect(scrolled).toHaveBeenCalledTimes(1);
-
-      // The amber chip in the tools line goes to the same card.
-      await user.click(screen.getByRole("button", { name: "Hide" }));
+      // One row per waiting card; no tool rows beside them.
+      const list = await screen.findByRole("region", { name: "To review" });
+      await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
+        .toEqual(["Cursor changed a rule", "Codex changed the command Check"]));
+      expect(document.querySelector(".rules-setup-problems")).toBeNull();
+      expect(screen.queryByRole("article")).toBeNull();
+      // The amber chip in the tools line opens Codex's row, the second one, where it is.
       await openToolsLine();
       await user.click(screen.getByRole("button", { name: "Codex needs review" }));
-      await waitFor(() => expect(document.activeElement).toHaveAccessibleName("Codex changed a file"));
-      expect(scrolled).toHaveBeenCalledTimes(2);
+      const card = await screen.findByRole("article", { name: "Codex changed the command Check" });
+      expect(screen.getAllByRole("article")).toEqual([card]);
+      await waitFor(() => expect(document.activeElement).toBe(card.closest("li")));
+      expect(scrolled).toHaveBeenCalledTimes(1);
     } finally {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     }
   });
 
-  it.each([
-    ["en", "Needs review", "Nothing to answer yet"],
-    ["zh-Hans", "待确认", "暂时没有要你确认的改动"],
-    ["zh-Hant", "待確認", "暫時沒有要你確認的改動"],
-  ])("UX-SKILL-19: with no card waiting for a tool, its row does not point at changes below in %s", async (locale, needs, nothing) => {
+  it.each(["en", "zh-Hans", "zh-Hant"])("UX-SKILL-19: a tool with no card waiting gets no row that points at changes below in %s", async (locale) => {
     await i18n.changeLanguage(locale);
     // Another tool's card waits, so the list is not empty, but none of it is Cursor's.
     daemon([codexCard], [], [
@@ -1431,27 +1521,30 @@ describe("Rules page review fixes from the real-setup walk", () => {
       { id: "codex", name: "Codex", state: "up_to_date", counts },
     ]);
     mount(<RulesSetupSettings />);
-    await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
-    const row = (await screen.findByText("Cursor", { selector: ".rules-setup-problems strong" })).closest("li")!;
-    await waitFor(() => expect(row).toHaveTextContent(`Cursor${needs} · ${nothing}`));
-    expect(within(row).queryByRole("button")).toBeNull();
+    const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
+    await waitFor(() => expect(list.querySelectorAll(".rules-need-row")).toHaveLength(1));
+    expect(list).toHaveTextContent(i18n.t("rulesSetup.need.toolChanged_command", { tool: "Codex", item: "Check" }));
+    expect(list).not.toHaveTextContent("Cursor");
+    expect(screen.getByText(i18n.t("rulesSetup.need.pill", { count: 1 }))).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/changes below|看下面/u);
   });
 
-  it("UX-SKILL-20: Keep in that tool only says what happened, where the card was", async () => {
+  it("UX-SKILL-20: Keep in that tool only says what happened, in the list where the row was", async () => {
     daemon([scope, codexCard]);
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    await user.click(within(await screen.findByRole("region", { name: "To review" })).getByRole("button", { name: "Review" }));
-    const card = await screen.findByRole("article", { name: "Cursor changed a rule" });
+    const row = await openNeedRow("Cursor changed a rule");
+    const card = await within(row).findByRole("article", { name: "Cursor changed a rule" });
     await user.click(within(card).getByRole("button", { name: "Keep in Cursor only" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep in Cursor only" }));
     const done = await screen.findByRole("status");
     expect(done).toHaveTextContent("Cursor keeps its own version. Your other tools stay as they are.");
-    expect(screen.queryByRole("article", { name: "Cursor changed a rule" })).toBeNull();
-    // It sits where the answered card was, above the card that is still waiting.
-    const next = screen.getByRole("article", { name: "Codex changed a file" });
-    expect(done.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Cursor changed a rule")).toBeNull());
+    // The list still holds the row that is waiting, and says what the answer did.
+    const list = screen.getByRole("region", { name: "To review" });
+    expect(list).toContainElement(done);
+    expect(within(list).getByText("Codex changed the command Check")).toBeInTheDocument();
+    expect(screen.getByText("1 needs you")).toBeInTheDocument();
   });
 
   it.each([
@@ -1462,13 +1555,14 @@ describe("Rules page review fixes from the real-setup walk", () => {
     daemon([scope]);
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    await user.click(within(await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") }))
-      .getByRole("button", { name: i18n.t("rulesSetup.banner.review") }));
+    await openNeedRow(i18n.t("rulesSetup.ruleChanged", { tool: "Cursor" }));
     await user.click(within(await screen.findByRole("article")).getByRole("button", { name: only }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: only }));
     expect(await screen.findByRole("status")).toHaveTextContent(message);
+    // Nothing waits any more: the list and its pill are gone, the confirmation stays.
     await waitFor(() => expect(screen.queryByRole("region", { name: i18n.t("rulesSetup.reviewAction") })).toBeNull());
     expect(screen.getByRole("status")).toHaveTextContent(message);
+    expect(document.querySelector(".rules-need-pill")).toBeNull();
   });
 
   const move = {
@@ -1478,23 +1572,129 @@ describe("Rules page review fixes from the real-setup walk", () => {
     },
   };
 
-  it("UX-SKILL-25: the move of page rules shows once and the banner counts only what it opens", async () => {
+  it("UX-SKILL-25: the move of page rules is one row of the list when it can work, counted once", async () => {
     daemon([scope], [move]);
     const user = userEvent.setup();
     mount(<RulesSetupSettings />);
-    const banner = await screen.findByRole("region", { name: "To review" });
-    expect(banner).toHaveTextContent("1 change is waiting for you");
-    await user.click(within(banner).getByRole("button", { name: "Review" }));
-    await screen.findByRole("article", { name: "Cursor changed a rule" });
-    expect(screen.getAllByRole("article", { name: "Move 2 rules from your pages into your rules" })).toHaveLength(1);
-    expect(screen.getAllByRole("article")).toHaveLength(2);
+    const row = await needRow("Move 2 rules from pages to every tool");
+    expect(await screen.findByText("2 need you")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Move them" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "See the 2 rules" }));
+    expect(screen.getAllByRole("article", { name: "Move 2 rules from pages to every tool" })).toHaveLength(1);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
   });
 
-  it("UX-SKILL-25: a move of page rules alone shows its card and no banner that opens nothing", async () => {
-    daemon([], [move]);
+  it.each([
+    ["en", "Skips Muse Code until its review is answered."],
+    ["zh-Hans", "先跳过 Muse Code，待确认的项目处理后再给。"],
+    ["zh-Hant", "先跳過 Muse Code，待確認的項目處理後再給。"],
+  ])("UX-SKILL-25: a move that skips a tool needing review stays a row and names that tool in %s", async (locale, line) => {
+    await i18n.changeLanguage(locale);
+    // The daemon leaves Muse Code as it is and still moves the rules for the others.
+    const skipping = { ...move, plan: { ...move.plan, skipped_tools: [{ tool: "musecode", reason: "removed", reason_code: "rule_file_removed" }] } };
+    daemon([scope], [skipping]);
     mount(<RulesSetupSettings />);
-    expect(await screen.findAllByRole("article", { name: "Move 2 rules from your pages into your rules" })).toHaveLength(1);
-    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    const row = await needRow(i18n.t("rulesSetup.need.movePages", { count: 2 }));
+    expect(within(row).getByText(line)).toBeVisible();
+    expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Skips Claude Code: its rules file links elsewhere.", "Skips Codex: its rules file is held as is.",
+      "Skips Muse Code until its review is answered.", "Skips Cursor: its rules file holds a key."],
+    ["zh-Hans", "跳过 Claude Code：规则文件链接到别处。", "跳过 Codex：规则文件先保持原样。",
+      "先跳过 Muse Code，待确认的项目处理后再给。", "跳过 Cursor：规则文件里有密钥。"],
+    ["zh-Hant", "跳過 Claude Code：規則檔連結到別處。", "跳過 Codex：規則檔先維持原樣。",
+      "先跳過 Muse Code，待確認的項目處理後再給。", "跳過 Cursor：規則檔裡有金鑰。"],
+  ])("UX-SKILL-25: the move row says why each skipped tool won't get the rules, by its reason, in %s", async (locale, linked, held, review, key) => {
+    await i18n.changeLanguage(locale);
+    const skipping = { ...move, plan: { ...move.plan, skipped_tools: [
+      { tool: "claudecode", reason: "linked", reason_code: "rule_file_linked" },
+      // No card waits for Codex and its reason is no review: it is held for now.
+      { tool: "codexcli", reason: "recovery", reason_code: "recovery_needed" },
+      { tool: "musecode", reason: "removed", reason_code: "rule_file_removed" },
+      // Cursor has a card waiting, but a key in its file comes first.
+      { tool: "cursor", reason: "key", reason_code: "rule_file_credential" },
+    ] } };
+    daemon([scope], [skipping]);
+    mount(<RulesSetupSettings />);
+    const row = await needRow(i18n.t("rulesSetup.need.movePages", { count: 2 }));
+    expect([...row.querySelectorAll(".rules-need-sub:not(.rules-need-why)")].map((line) => line.textContent).sort()).toEqual([linked, held, review, key].sort());
+    expect(row).not.toHaveTextContent(/Claude Code[^.。]*review|Codex[^.。]*review/u);
+  });
+
+  it("UX-SKILL-25: a skipped tool with a card waiting has something to review first, whatever the plan's code", async () => {
+    const skipping = { ...move, plan: { ...move.plan, skipped_tools: [{ tool: "cursor", reason: "edited", reason_code: "changed_since_delivery" }] } };
+    daemon([scope], [skipping]);
+    mount(<RulesSetupSettings />);
+    const row = await needRow("Move 2 rules from pages to every tool");
+    expect(within(row).getByText("Skips Cursor until its review is answered.")).toBeVisible();
+  });
+
+  it("UX-SKILL-40, UX-SKILL-25: a move that puts back a deleted rules file says so on its row, which answers that file's card", async () => {
+    const gone = ".codex/AGENTS.md";
+    const removed: PullbackCard = { id: "gone", kind: "conflict", files: [gone], reason: "This file was removed outside Wenlan.",
+      reason_code: "rule_file_removed", diff: diff(gone, "Codex rule.", "") };
+    // The daemon builds the move with its steps: Move them puts Codex's file back too.
+    const putsBack = { ...move, plan: { ...move.plan, also_does: [{ tool: "codexcli", kind: "put_back_removed_file" as const,
+      reason_code: "rule_file_removed" as const, line: `Codex: puts back ${gone} (it was removed outside Wenlan)` }] } };
+    let applied = false;
+    mock.mockImplementation(async (command) => {
+      const tools = { [gone]: codex };
+      if (command === "rules_setup_status") return { ...status, proposals: applied ? [] : [removed], review_tools: tools };
+      if (command === "rules_setup_review_list") return { review_tools: tools, items: applied ? []
+        : [{ id: "gone", kind: "tool_edit", card: removed, answers: ["tool_only", "revert"] }, putsBack] };
+      if (command === "rules_setup_apply_personal_plan") { applied = true; return; }
+      return undefined;
+    });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    const list = await screen.findByRole("region", { name: "To review" });
+    // One row: the deleted file's own Put it back / Leave it row is folded into the move.
+    await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
+      .toEqual(["Move 2 rules from pages to every tool"]));
+    const row = await needRow("Move 2 rules from pages to every tool");
+    expect(row).toHaveTextContent("Puts back Codex’s deleted rules file");
+    expect(within(list).queryByRole("button", { name: "Put it back" })).toBeNull();
+    expect(screen.getByText("1 needs you")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Move them" }));
+    expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: putsBack.plan, withAlso: true });
+  });
+
+  it("UX-SKILL-25: a move that a tool blocks outright stays out of the list", async () => {
+    const blocked = { ...move, plan: { ...move.plan, blocked_tools: ["cursor"] } };
+    daemon([scope], [blocked]);
+    mount(<RulesSetupSettings />);
+    await needRow("Cursor changed a rule");
+    expect(await screen.findByText("1 needs you")).toBeInTheDocument();
+    expect(screen.queryByText(/Move 2 rules/)).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("UX-SKILL-19: a chip whose tool has no row forgets the ask, so a later row never opens by itself", async () => {
+    let cards = [scope];
+    mock.mockImplementation(async (command) => {
+      const setup = { ...status, proposals: cards, tools: [
+        { id: "cursor", name: "Cursor", state: "needs_review" as const, counts },
+        // Codex needs review by its own state but has no card yet.
+        { id: "codex", name: "Codex", state: "needs_review" as const, counts },
+      ], review_tools: Object.fromEntries(cards.map((card) => [card.files[0], card.files[0] === other ? codex : cursor])) };
+      if (command === "rules_setup_status") return setup;
+      if (command === "rules_setup_review_list") return queue(setup);
+      if (command === "get_rules_delivery") return { tools: [delivered("cursor", "Cursor"), delivered("codex", "Codex")] };
+      return undefined;
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RulesSetupSettings /></QueryClientProvider>);
+    await needRow("Cursor changed a rule");
+    await openToolsLine();
+    await userEvent.click(screen.getByRole("button", { name: "Codex needs review" }));
+    expect(screen.queryByRole("article")).toBeNull();
+    // A Codex card arrives later: its row stays closed until the person opens it.
+    cards = [scope, codexCard];
+    await client.invalidateQueries();
+    await needRow("Codex changed the command Check");
+    expect(screen.queryByRole("article")).toBeNull();
   });
 
   it.each([
