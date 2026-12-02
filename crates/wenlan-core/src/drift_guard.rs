@@ -3128,7 +3128,7 @@ fn ci_routing_contract_violations(
             violations.push(format!("{job} sccache mode is not read-only"));
         }
     }
-    let fmt_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'";
+    let fmt_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"')";
     if ci["jobs"]["fmt"]["if"].as_str() != Some(fmt_condition) {
         violations.push("fmt does not derive exactly from its source-class owner".into());
     }
@@ -3136,7 +3136,7 @@ fn ci_routing_contract_violations(
     if ci["jobs"]["lint"]["if"].as_str() != Some(clippy_condition) {
         violations.push("Clippy does not derive exactly from its compiler-input owner".into());
     }
-    let contract_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true'";
+    let contract_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"contract-integration\"')";
     if ci["jobs"]["contract-integration"]["if"].as_str() != Some(contract_condition) {
         violations.push(
             "required contract integration job does not derive exactly from its planner output"
@@ -3262,11 +3262,11 @@ fn ci_routing_contract_violations(
             ));
         }
     }
-    let run_fmt = "run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' }}'";
+    let run_fmt = "run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"') }}'";
     let run_clippy = "run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'";
     let run_macos_archive = "run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'";
     let run_platform = "run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'";
-    let run_integration = "run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' }}'";
+    let run_integration = "run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-integration\"') }}'";
     for (name, expected) in [
         ("run_fmt", run_fmt),
         ("run_clippy", run_clippy),
@@ -3320,7 +3320,7 @@ fn ci_routing_contract_violations(
         ("fmt", "\"$run_fmt\""),
         ("lint", "\"$run_clippy\""),
         ("linux-nextest-build", "\"$run_workspace_lib\""),
-        ("linux-nextest", "\"$run_workspace_lib\""),
+        ("linux-nextest", "\"$run_nextest_slices\""),
         ("macos-nextest-build", "\"$run_macos_archive\""),
         ("macos-nextest", "\"$run_macos_archive\""),
         ("test", "\"$run_platform\""),
@@ -3743,7 +3743,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             1,
         )
         .replacen(
-            "if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'",
+            "if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"')",
             "if: needs.detect-changes.outputs.rust == 'true'",
             1,
         )
@@ -4225,9 +4225,14 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         ["detect-changes", "linux-nextest-build"],
         "Linux partition consumers must wait for the one archive producer"
     );
+    // The archive always runs on main (it writes the sccache PRs read); only
+    // the slices skip when the merge queue already passed them.
+    let slice_condition = format!(
+        "{archive_condition} && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-nextest\"')"
+    );
     assert_eq!(
         ci["jobs"]["linux-nextest"]["if"].as_str(),
-        Some(archive_condition),
+        Some(slice_condition.as_str()),
         "Linux partition consumers must use the canonical workspace-lib gate"
     );
     let partitions = ci["jobs"]["linux-nextest"]["strategy"]["matrix"]["partition"]
@@ -4331,10 +4336,13 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         conclusion.contains(proof_ref),
         "conclusion can accept skipped main jobs without the verified release proof"
     );
-    for job in ["linux-nextest-build", "linux-nextest"] {
+    for (job, variable) in [
+        ("linux-nextest-build", "run_workspace_lib"),
+        ("linux-nextest", "run_nextest_slices"),
+    ] {
         assert!(
             conclusion.lines().any(|line| {
-                line.contains(&format!("expect_job {job} \"$run_workspace_lib\""))
+                line.contains(&format!("expect_job {job} \"${variable}\""))
                     && line.contains(&format!("needs.{job}.result"))
             }),
             "conclusion does not fail closed on {job}"
@@ -4967,7 +4975,7 @@ fn plugin_rust_contract_violations(ci_workflow: &str) -> Vec<String> {
         .unwrap_or_default();
     if job_needs(&ci, "plugin-rust-contract") != ["detect-changes"]
         || condition
-            != "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true'"
+            != "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"plugin-rust-contract\"')"
         || ci["jobs"]["plugin-rust-contract"]["continue-on-error"].as_bool() == Some(true)
         || ci["jobs"]["plugin-rust-contract"]["runs-on"].as_str() != Some("ubuntu-24.04")
         || ci["jobs"]["plugin-rust-contract"]["timeout-minutes"].as_u64() != Some(20)
@@ -7046,7 +7054,7 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     }
     if job["if"].as_str()
         != Some(
-            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true'",
+            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"canonical-acceptance\"')",
         )
     {
         violations.push(
@@ -7116,7 +7124,7 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     if job_needs(&ci, "linux-integration") != ["detect-changes"]
         || integration_job["if"].as_str()
             != Some(
-                "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true'",
+                "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-integration\"')",
             )
         || integration_job["runs-on"].as_str() != Some("ubuntu-24.04")
         || integration_job["timeout-minutes"].as_str()

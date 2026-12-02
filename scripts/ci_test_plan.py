@@ -87,6 +87,10 @@ DETECT_CONTRACT_INPUTS = {
     ".github/workflows/ci-runner-retry.yml",
     "scripts/ci_runner_retry.py",
     "scripts/ci_runner_retry.test.py",
+    # Main-push skip of Linux lanes the merge queue passed; its tests run in
+    # detect-changes.
+    "scripts/ci_queue_tested.py",
+    "scripts/ci_queue_tested.test.py",
     # CI time budget; its tests and the job check run in detect-changes.
     ".github/ci-time-budget.txt",
     ".github/workflows/ci-time-budget.yml",

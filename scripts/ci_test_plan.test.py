@@ -527,8 +527,16 @@ class AppFrontendJobTests(unittest.TestCase):
                 "(needs.detect-changes.outputs.app == 'true' && "
                 "(github.event_name != 'pull_request' || "
                 "startsWith(github.head_ref, 'release-please--branches--'))))"
-            )
-        return (self.macos_prefix if name == "app-check" else "") + self.predicate
+            ) + self.queue_skip(name)
+        if name == "app-check":
+            return self.macos_prefix + self.predicate
+        return self.predicate + self.queue_skip(name)
+
+    @staticmethod
+    def queue_skip(name):
+        # Linux lanes the merge queue already passed on the same commit are
+        # skipped on the main push (scripts/ci_queue_tested.py).
+        return " && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"" + name + "\"')"
 
     def job(self, name):
         match = re.search(r"(?ms)^  " + re.escape(name) + r":\n(.*?)(?=^  [a-z][\w-]*:|\Z)", self.workflow)
@@ -767,7 +775,10 @@ class PlatformPlanTests(unittest.TestCase):
                      ".github/workflows/ci.yml", "scripts/ci_test_plan.test.py"):
             self.assertIn(f"- '{path}'", relay_filter)
         job = workflow.split("\n  relay-check:\n", 1)[1].split("\n  # Desktop app", 1)[0]
-        predicate = "needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch'"
+        predicate = (
+            "(needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && "
+            "!contains(needs.detect-changes.outputs.queue-passed-jobs, '\"relay-check\"')"
+        )
         self.assertIn(f"    if: {predicate}\n", job)
         self.assertIn("    timeout-minutes: 15\n", job)
         self.assertIn("    needs: detect-changes\n", job)

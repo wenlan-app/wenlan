@@ -1515,6 +1515,84 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(resolved["run_attempt"], 2)
         self.assertEqual(sleeps, [15, 15])
 
+    def test_main_ci_proof_accepts_linux_lanes_skipped_after_a_passed_queue_run(self) -> None:
+        # On a main push whose commit already passed the merge queue, the
+        # Linux lanes are skipped (scripts/ci_queue_tested.py) and
+        # `conclusion` expects them skipped, so the run is still a success.
+        # Neither the release base proof nor the promotion receipt may demand
+        # that those lanes ran on main.
+        main_sha = "3" * 40
+        run = {
+            "id": 100,
+            "run_attempt": 1,
+            "workflow_id": 9,
+            "path": PROMOTION.CI_WORKFLOW_PATH,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "head_branch": "main",
+            "head_sha": main_sha,
+            "repository": {"id": 2, "full_name": REPOSITORY},
+            "head_repository": {"id": 2, "full_name": REPOSITORY, "fork": False},
+        }
+        jobs_path = f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs"
+        skipped = [
+            "fmt", "lint", "linux-nextest archive", "linux-nextest", "linux integration tests",
+            "contract integration", "canonical-acceptance (ubuntu)", "docs provenance",
+            "app-frontend", "app-e2e", "relay-check",
+        ]
+        jobs = [
+            {
+                "id": 70 + index,
+                "name": name,
+                "run_id": 100,
+                "run_attempt": 1,
+                "head_sha": main_sha,
+                "status": "completed",
+                "conclusion": "skipped",
+            }
+            for index, name in enumerate(skipped)
+        ]
+        jobs += [
+            {
+                "id": 90 + index,
+                "name": name,
+                "run_id": 100,
+                "run_attempt": 1,
+                "head_sha": main_sha,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            for index, name in enumerate(
+                ("detect-changes", "macos-nextest archive", "test (windows-2022)", "conclusion")
+            )
+        ]
+        api = FakeApi(
+            {
+                (f"/repos/{REPOSITORY}", ()): {"id": 2, "full_name": REPOSITORY},
+                (
+                    f"/repos/{REPOSITORY}/actions/workflows/{PROMOTION.CI_WORKFLOW_FILE}/runs",
+                    (("event", "push"), ("head_sha", main_sha), ("per_page", 100)),
+                ): {"total_count": 1, "workflow_runs": [{"id": 100}]},
+                (f"/repos/{REPOSITORY}/actions/runs/100", ()): run,
+                (f"/repos/{REPOSITORY}/actions/workflows/9", ()): {
+                    "id": 9,
+                    "path": PROMOTION.CI_WORKFLOW_PATH,
+                    "state": "active",
+                },
+                (jobs_path, (("page", 1), ("per_page", 100))): {
+                    "total_count": len(jobs),
+                    "jobs": jobs,
+                },
+            }
+        )
+
+        self.assertEqual(PROMOTION.verify_main_ci(api, REPOSITORY, main_sha)["id"], 100)
+        self.assertFalse(any("/jobs" in path for path, _ in api.calls))
+        detect = PROMOTION._detect_changes_job(api, REPOSITORY, 100, 1, main_sha)
+        self.assertEqual(detect["name"], "detect-changes")
+        self.assertEqual(detect["conclusion"], "success")
+
     def test_verify_main_ci_rejects_ambiguity_and_terminal_failure(self) -> None:
         main_sha = "3" * 40
         list_path = (
