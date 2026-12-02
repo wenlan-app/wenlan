@@ -1151,6 +1151,37 @@ impl Setup {
             && manifest.scope_reviews.is_empty()
             && manifest.shared_rule_proposals.is_empty();
         status.in_sync &= !stale_key_receipt;
+        // Only what a sync itself fixes: a pending or failed write, an
+        // unfinished addition, a tool edit no card waits on, or a tool not
+        // given the saved rules yet. A held file, a card, a scope review, a
+        // shared-rule proposal or a stale key receipt waits for the person,
+        // and a sync leaves each as it is.
+        let waits_for_person: BTreeSet<&Path> = blocked
+            .keys()
+            .map(PathBuf::as_path)
+            .chain(
+                cards
+                    .iter()
+                    .flat_map(|card| card.paths.iter().map(PathBuf::as_path)),
+            )
+            .chain(
+                manifest
+                    .current_scope_reviews()
+                    .map(|review| review.path.as_path()),
+            )
+            .collect();
+        let edit_without_card = group_drafts(&drafts)
+            .iter()
+            .any(|group| !needs_conflict_card(&drafts, group));
+        status.sync_needed = manifest.adopted
+            && (edit_without_card
+                || !manifest.pending.is_empty()
+                || !manifest.extension_paths.is_empty()
+                || !manifest.delivery_issues.is_empty()
+                || (!manifest.settings_only
+                    && !deliveries_match_master_except(&manifest, |path| {
+                        waits_for_person.contains(path.as_path())
+                    })));
         if manifest.adopted && !manifest.settings_only && !deliveries_match_master(&manifest) {
             status.in_sync = false;
             let note = format!(
@@ -1219,6 +1250,12 @@ impl Setup {
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
+        // A settings file whose change waits for the person's answer needs
+        // that answer, not a sync; any other settings file still counts.
+        let settings_waiting: BTreeSet<String> = settings
+            .iter()
+            .flat_map(|card| card.files.iter().cloned())
+            .collect();
         status.proposals.extend(settings);
         let enrolled: BTreeSet<&str> = PERSONAL_TARGETS
             .iter()
@@ -1241,6 +1278,10 @@ impl Setup {
         status.in_sync &= skill_reviews.is_empty()
             && manifest.stages.is_empty()
             && manifest.settings_batch.is_none();
+        // An interrupted stage or settings write is finished by a sync; a
+        // skill review waits for the person.
+        status.sync_needed |=
+            manifest.adopted && !(manifest.stages.is_empty() && manifest.settings_batch.is_none());
         let mut skills = BTreeMap::<&str, BTreeSet<&Path>>::new();
         for (path, delivery) in manifest.active_deliveries() {
             let Some(target) = tool_for_path(path) else {
@@ -1285,6 +1326,13 @@ impl Setup {
                     if current != delivery.delivered {
                         affected.insert(target.tool);
                         status.in_sync = false;
+                        // Cards name a settings file by its parts joined with "/".
+                        let shown = path
+                            .iter()
+                            .map(|part| part.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        status.sync_needed |= !settings_waiting.contains(&shown);
                     }
                     if let Snapshot::File { bytes, .. } = current {
                         row.counts.mcp +=
@@ -1786,25 +1834,34 @@ const TEAM_RULES_MOVED_NOTICE: &str =
     "Team rules now appear only in your team's repositories, not in your global tool files.";
 
 fn deliveries_match_master(manifest: &Manifest) -> bool {
-    manifest.active_deliveries().all(|(_, delivery)| {
-        let Kind::Rule {
-            target,
-            base,
-            authored_ends,
-            ..
-        } = &delivery.kind
-        else {
-            return true;
-        };
-        let Some([shared_end, _]) = authored_ends else {
-            return legacy_delivery_matches(
-                base,
-                &manifest.master.authored_rule_text(target),
+    deliveries_match_master_except(manifest, |_| false)
+}
+
+/// Like [`deliveries_match_master`], leaving out the files `skip` names: a
+/// held file is never written, so its delivery stays behind on purpose.
+fn deliveries_match_master_except(manifest: &Manifest, skip: impl Fn(&PathBuf) -> bool) -> bool {
+    manifest
+        .active_deliveries()
+        .filter(|(path, _)| !skip(path))
+        .all(|(_, delivery)| {
+            let Kind::Rule {
                 target,
-            );
-        };
-        base.get(..*shared_end) == Some(manifest.master.shared_rule_text(target).as_str())
-    })
+                base,
+                authored_ends,
+                ..
+            } = &delivery.kind
+            else {
+                return true;
+            };
+            let Some([shared_end, _]) = authored_ends else {
+                return legacy_delivery_matches(
+                    base,
+                    &manifest.master.authored_rule_text(target),
+                    target,
+                );
+            };
+            base.get(..*shared_end) == Some(manifest.master.shared_rule_text(target).as_str())
+        })
 }
 
 /// A legacy delivery recorded no layer ends, so compare it with the whole
@@ -8773,6 +8830,154 @@ mod tests {
         fs::remove_file(&link).unwrap();
         let card = pullback_file(&f.sync_with(""), CODEX);
         assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+    }
+
+    /// UX-SKILL-19: a held file alone keeps `in_sync` false but never makes a
+    /// sync needed; shared rules not yet delivered to the other tools do.
+    #[cfg(unix)]
+    #[test]
+    fn ux_skill_19_a_held_file_alone_needs_no_sync_but_undelivered_shared_rules_do() {
+        let f = Fixture::with_tool_files(&[(CODEX, "One rule.\n"), (CLAUDE, "One rule.\n")]);
+        f.adopt_from_plan();
+        f.sync_with("");
+        let status = f.setup.status().unwrap();
+        assert!(status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Codex's file becomes a link: held as it is.
+        fs::write(f.setup.home.join("elsewhere.md"), "Elsewhere.\n").unwrap();
+        let link = f.setup.home.join(CODEX);
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("../elsewhere.md", &link).unwrap();
+        f.sync_with("");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // The shared rules change in Wenlan and are not delivered yet: Claude
+        // Code can take them, so a sync is needed, beside the held file too.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest.master.shared = "# Shared\n\nA new rule.\n".into();
+        f.setup.save(&manifest).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && status.sync_needed, "{status:?}");
+
+        // Sync delivers them to Claude Code; the held link alone is left.
+        f.sync_with("");
+        assert!(f.text(CLAUDE).contains("A new rule."));
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Claude Code's file is removed: its card waits for the person, and a
+        // sync would not write it back.
+        fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
+        let card = pullback_file(&f.sync_with(""), CLAUDE);
+        assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+    }
+
+    /// UX-SKILL-19: a settings file whose change waits for the person's
+    /// answer stops counting for a sync; another settings file that differs
+    /// from what Wenlan delivered still does.
+    #[test]
+    fn ux_skill_19_only_the_settings_file_with_a_waiting_change_skips_sync() {
+        let f = Fixture::new();
+        let home = &f.setup.home;
+        let claude = home.join(".claude.json");
+        let cursor = home.join(".cursor/mcp.json");
+        fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+        fs::write(&cursor, "{}\n").unwrap();
+        fs::write(
+            &claude,
+            r#"{"mcpServers":{"example":{"command":"before"}}}"#,
+        )
+        .unwrap();
+        let preview = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(
+                &preview.token,
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        f.sync_with("");
+        // Cursor's file as a whole-file settings write left it; Claude Code's
+        // server stays managed in place, so its edits wait as a card.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let root = FileRoot::open_home(home).unwrap();
+        let path = ".cursor/mcp.json";
+        manifest.delivered.insert(
+            PathBuf::from(path),
+            Delivery {
+                kind: Kind::Settings,
+                delivered: root.read(Path::new(path), false).unwrap(),
+                observed: None,
+                reviewed: false,
+                at: 1,
+                rule_revision: None,
+            },
+        );
+        f.setup.save(&manifest).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(!status.sync_needed, "{status:?}");
+
+        // Claude Code's server changes: that change waits for the person.
+        fs::write(&claude, r#"{"mcpServers":{"example":{"command":"after"}}}"#).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(
+            status
+                .proposals
+                .iter()
+                .any(|card| card.files == [".claude.json"]),
+            "{status:?}"
+        );
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Cursor's file differs too, with no change waiting on it: a sync puts it right.
+        fs::write(&cursor, "{\"unrelated\": 7}\n").unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(
+            !status
+                .proposals
+                .iter()
+                .any(|card| card.files == [".cursor/mcp.json"]),
+            "{status:?}"
+        );
+        assert!(status.sync_needed, "{status:?}");
+    }
+
+    /// UX-SKILL-19: a review that waits for the person (a tool edit's card, a
+    /// scope review) is not a reason to sync.
+    #[test]
+    fn ux_skill_19_a_waiting_review_alone_needs_no_sync() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.sync_with("");
+        // A new line in Codex's file needs the person's answer.
+        f.write(CODEX, &format!("{}Codex added this.\n", f.text(CODEX)));
+        let pending = f.sync_with("");
+        assert!(!pending.proposals.is_empty(), "{pending:?}");
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // An older delivery's edit becomes a scope review instead.
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        forget_layer_tags(&f, CODEX);
+        f.write(
+            CODEX,
+            &f.text(CODEX).replace("Codex only.", "Legacy local change."),
+        );
+        let pending = f.sync_with("");
+        assert_eq!(
+            pending.proposals[0].kind,
+            PullbackKind::Scope,
+            "{pending:?}"
+        );
+        let status = f.setup.status().unwrap();
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
     }
 
     pub(super) struct Fixture {

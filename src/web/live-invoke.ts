@@ -42,9 +42,11 @@ class HttpError extends Error {
 // person marker below only next to it, or next to a browser session token it
 // handed out. The page `wenlan open` opened carries such a token once in a
 // meta tag, never the key itself; it is kept for this tab only, taken out of
-// the page and the address, and ends when Wenlan stops. A page opened any
-// other way has none, and the person's own actions are refused there with
-// the daemon's plain sentence.
+// the page and the address, and ends when Wenlan stops. That same answer
+// gives the browser an HttpOnly sign-in cookie, so later pages at the same
+// address count as the person too, until the key changes. A browser that
+// never went through `wenlan open` has neither, and the person's own actions
+// are refused there with the daemon's plain sentence.
 export const PERSON_SESSION_META = "wenlan-person-session";
 export const PERSON_KEY_HEADER = "x-wenlan-person-key";
 const PERSON_KEY_STORE = "wenlan-person-key";
@@ -1495,14 +1497,14 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_restore: () => post("/api/rules/setup/restore", {}, AS_PERSON),
   rules_setup_sync: () => post("/api/rules/setup/sync", {}, AS_PERSON),
   rules_setup_skill_updates: () => post("/api/rules/setup/skill-updates", {}, AS_PERSON),
-  rules_setup_review_list: () => get("/api/rules/setup/review", AS_PERSON),
+  rules_setup_review_list: () => get("/api/rules/setup/review?with_also=true", AS_PERSON),
   rules_setup_personal_overview: () => get("/api/rules/personal/overview", AS_PERSON),
   rules_setup_held_skills: () => get("/api/rules/personal/skills", AS_PERSON),
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
   // One personal-rule plan, applied only as the person (the daemon checks it).
-  rules_setup_apply_personal_plan: (a) => post("/api/rules/personal/apply", { plan_id: a.planId, ...(a.expectedPlan ? { expected_plan: a.expectedPlan } : {}) }, AS_PERSON),
+  rules_setup_apply_personal_plan: (a) => post("/api/rules/personal/apply", { plan_id: a.planId, with_also: a.withAlso === true, ...(a.expectedPlan ? { expected_plan: a.expectedPlan } : {}) }, AS_PERSON),
   // The person declines the one-time move of page rules; nothing is moved.
   rules_setup_decline_page_merge: (a) => post("/api/rules/personal/merge-pages", { plan_id: a.planId }, AS_PERSON),
   rules_setup_review_preview: (a) => post("/api/rules/setup/review/preview", a.decision, AS_PERSON),

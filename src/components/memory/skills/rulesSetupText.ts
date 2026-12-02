@@ -105,3 +105,59 @@ export function toolList(language: string | undefined, names: readonly string[])
     .replace(/([\p{Script=Latin}\d)])([和与])/gu, "$1 $2")
     .replace(/([和与])([\p{Script=Latin}\d(])/gu, "$1 $2");
 }
+
+/** The tool lists a line can show, longest first: every name, then fewer
+ *  names and "and N more", so a narrow row can pick the first that fits
+ *  (FitText). */
+export function toolListsToFit(t: TFunction, language: string | undefined, names: readonly string[]): string[] {
+  const lists = [toolList(language, names)];
+  for (let shown = names.length - 1; shown >= 1; shown -= 1) {
+    lists.push(t("rulesSetup.need.andMore", { tools: names.slice(0, shown).join(language?.startsWith("zh") ? "、" : ", "), count: names.length - shown }));
+  }
+  return lists;
+}
+
+/** Words a slug spells in capitals when it is shown as a name. */
+const ACRONYMS = new Set(["ai", "api", "ci", "cli", "css", "html", "id", "json", "llm", "mcp", "pdf", "pr", "qa", "sql", "ui", "url", "ux", "yaml"]);
+
+/** A slug as a name a person reads: "pr-proof" is "PR proof", "ship" is
+ *  "Ship". A name already written with spaces or capitals stays as written. */
+export function humanName(slug: string): string {
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u.test(slug)) return slug;
+  return slug.split(/[-_]/u).map((word, index) => ACRONYMS.has(word) ? word.toUpperCase()
+    : index === 0 ? word[0].toUpperCase() + word.slice(1) : word).join(" ");
+}
+
+/** The kind of item a tool path holds, named on a row's title. */
+export function toolItemKind(path: string): "skill" | "command" | "subagent" | undefined {
+  const directory = path.split(/[\\/]/u).find((part) => /^(?:skills|commands?|agents?|prompts)$/u.test(part));
+  return !directory ? undefined : directory === "skills" ? "skill" : /^agents?$/u.test(directory) ? "subagent" : "command";
+}
+
+/** Where each tool keeps its skills, home-relative, a folder inside another
+ *  tool's first. The daemon's own list is `PERSONAL_TARGETS` in wenlan-core's
+ *  rulesync_personal.rs. */
+const SKILL_FOLDERS: readonly (readonly [string, string])[] = [
+  [".config/opencode/skills/", "opencode"], [".gemini/config/skills/", "antigravity"], [".config/muse/skills/", "muse-code"],
+  [".copilot/skills/", "copilot-cli"], [".claude/skills/", "claude-code"], [".agents/skills/", "codex"], [".codex/skills/", "codex"],
+  [".cursor/skills/", "cursor"], [".gemini/skills/", "gemini-cli"],
+];
+
+/** The tool (agent id) a skill's delivery path belongs to. */
+export function skillPathTool(path: string): string | undefined {
+  const slashed = path.replace(/\\/gu, "/").replace(/^\.?\//u, "");
+  return SKILL_FOLDERS.find(([folder]) => slashed.startsWith(folder))?.[1];
+}
+
+/** What a skill says it does: its `description:` or, without one, the first
+ *  sentence of its text, without headings. */
+export function skillSummary(text: string | null | undefined): string {
+  if (!text) return "";
+  const body = text.replace(/\r\n?/gu, "\n");
+  const front = /^---\n([\s\S]*?)\n---\n?/u.exec(body);
+  const described = front ? /^description:[ \t]*(.+)$/mu.exec(front[1])?.[1].trim().replace(/^(["'])(.*)\1$/u, "$2") : undefined;
+  const prose = described || body.slice(front?.[0].length ?? 0).split("\n\n").map((part) => part.trim())
+    .find((part) => part && !part.startsWith("#") && !part.startsWith("```")) || "";
+  const flat = prose.replace(/\s+/gu, " ").trim();
+  return /^(.+?[.!?。！？])(?:\s|$)/u.exec(flat)?.[1] ?? flat;
+}

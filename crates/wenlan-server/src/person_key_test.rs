@@ -1061,3 +1061,61 @@ async fn team_library_draft_says_memory_sharing_is_on_when_the_team_takes_memori
     }
     assert!(draft_memories_shareable().await);
 }
+
+/// A browser that signed in once (`wenlan open`) keeps counting as the
+/// person through its cookie, only with the marker, only with this key's
+/// cookie, and never for a call the team gate forwards.
+#[test]
+fn signed_in_browser_cookie_counts_as_the_person() {
+    let key = PersonKey::new("ab".repeat(32));
+    let (name, value) = key.browser_cookie();
+    assert!(name.starts_with("wenlan-person-"));
+    assert_ne!(value, "ab".repeat(32), "the cookie is not the key");
+    let with_cookie = |cookie: &str| {
+        let mut headers = marked(None);
+        headers.insert(
+            axum::http::header::COOKIE,
+            HeaderValue::from_str(cookie).unwrap(),
+        );
+        headers
+    };
+    let good = format!("theme=dark; {name}={value}");
+    assert!(crate::memory_routes::caller_is_person(&sifted(
+        Some(&key),
+        with_cookie(&good)
+    )));
+    // Without the marker the cookie makes nobody the person.
+    let mut unmarked = with_cookie(&good);
+    unmarked.remove(CALLER_HEADER);
+    assert!(!crate::memory_routes::caller_is_person(&sifted(
+        Some(&key),
+        unmarked
+    )));
+    // Another key's cookie, a wrong value, or the same name twice: refused.
+    let other = PersonKey::new("cd".repeat(32));
+    let (other_name, other_value) = other.browser_cookie();
+    for bad in [
+        format!("{other_name}={other_value}"),
+        format!("{name}={}", "00".repeat(32)),
+        format!("{name}={value}; {name}={value}"),
+    ] {
+        assert!(
+            !crate::memory_routes::caller_is_person(&sifted(Some(&key), with_cookie(&bad))),
+            "{bad}"
+        );
+    }
+    // A forwarded member call never counts, cookie or not.
+    let mut forwarded = with_cookie(&good);
+    forwarded.insert(
+        crate::team_actor::SECRET_HEADER,
+        HeaderValue::from_static("guess"),
+    );
+    assert!(!crate::memory_routes::caller_is_person(&sifted(
+        Some(&key),
+        forwarded
+    )));
+    // The cookie the page gets is script-proof and same-site only.
+    let set = key.set_browser_cookie();
+    assert!(set.starts_with(&format!("{name}={value};")));
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict"));
+}

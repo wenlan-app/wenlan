@@ -585,6 +585,13 @@ pub struct RulesSetupStatus {
     pub can_adopt: bool,
     pub can_restore: bool,
     pub in_sync: bool,
+    /// A sync would change something for a reason other than a held or
+    /// blocked tool file: shared rules not yet delivered, a failed write, or
+    /// pending, staged, settings or draft changes. `in_sync` is also false
+    /// while any file is held; this one is not, so a held file alone never
+    /// asks for a sync.
+    #[serde(default)]
+    pub sync_needed: bool,
     pub proposals: Vec<PullbackCard>,
     /// Source files for these cards, with their actual owning tool.
     pub review_tools: BTreeMap<String, RulesSetupTool>,

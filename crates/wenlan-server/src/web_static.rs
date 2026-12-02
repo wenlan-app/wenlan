@@ -78,7 +78,8 @@ fn page_with_person_key(
         .filter(|pass| wenlan_types::person_key::well_formed(pass))?;
     // Only a page that can be served uses up the pass.
     let index = assets.iter().find(|asset| asset.path == "index.html")?;
-    let token = key?.redeem_browser_pass(pass)?;
+    let key = key?;
+    let token = key.redeem_browser_pass(pass)?;
     let page = String::from_utf8_lossy(index.bytes);
     let meta = format!(r#"<meta name="{PERSON_SESSION_META}" content="{token}">"#);
     let page = match page.find("</head>") {
@@ -87,6 +88,10 @@ fn page_with_person_key(
     };
     let mut answer = response(StatusCode::OK, index.content_type, b"", "no-store");
     *answer.body_mut() = Body::from(page);
+    // The browser stays signed in at the plain address from now on.
+    if let Ok(cookie) = HeaderValue::from_str(&key.set_browser_cookie()) {
+        answer.headers_mut().append(header::SET_COOKIE, cookie);
+    }
     Some(answer)
 }
 
@@ -435,6 +440,12 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("frame-ancestors 'none'"));
+        // The browser also gets its sign-in cookie, never the key.
+        assert_eq!(
+            page.headers()[header::SET_COOKIE],
+            key.set_browser_cookie().as_str()
+        );
+        assert!(!key.set_browser_cookie().contains(&"cd".repeat(32)));
         let html = body(page).await;
         assert!(!html.contains(&"cd".repeat(32)), "never the key: {html}");
         let token = html
@@ -460,8 +471,52 @@ mod tests {
         )
         .is_none());
         // The ordinary page never carries a token.
-        let plain = body(response_for(&Method::GET, "/", true, TEST_ASSETS)).await;
+        let plain = response_for(&Method::GET, "/", true, TEST_ASSETS);
+        assert!(!plain.headers().contains_key(header::SET_COOKIE));
+        let plain = body(plain).await;
         assert!(!plain.contains("wenlan-person-session"));
+    }
+
+    /// `wenlan open` reaches the page from a launcher file, which Chrome
+    /// marks `cross-site`: opening `/` in a tab is let through, while the
+    /// same mark on any fetch, frame, other path or Origin stays refused.
+    #[tokio::test]
+    async fn opening_the_page_from_a_launcher_file_is_let_through() {
+        let app = Router::new()
+            .route("/api/probe", get(|| async { "secret" }))
+            .fallback(handle)
+            .layer(middleware::from_fn(crate::security::guard_local_only));
+        let send = |path: &str, mode: &str, dest: &str, origin: Option<&str>| {
+            let mut request = Request::builder()
+                .uri(path)
+                .header(header::ACCEPT, "text/html")
+                .header("sec-fetch-site", "cross-site")
+                .header("sec-fetch-mode", mode)
+                .header("sec-fetch-dest", dest);
+            if let Some(origin) = origin {
+                request = request.header(header::ORIGIN, origin);
+            }
+            app.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        let opened = send("/?pass=ab", "navigate", "document", None)
+            .await
+            .unwrap();
+        assert_ne!(opened.status(), StatusCode::FORBIDDEN);
+        for (path, mode, dest, origin) in [
+            ("/api/probe", "navigate", "document", None),
+            ("/somewhere", "navigate", "document", None),
+            ("/", "cors", "empty", None),
+            ("/", "no-cors", "script", None),
+            ("/", "navigate", "iframe", None),
+            ("/", "navigate", "document", Some("null")),
+            ("/", "navigate", "document", Some("https://evil.example")),
+        ] {
+            assert_eq!(
+                send(path, mode, dest, origin).await.unwrap().status(),
+                StatusCode::FORBIDDEN,
+                "{path} {mode} {dest} {origin:?}"
+            );
+        }
     }
 
     #[tokio::test]
