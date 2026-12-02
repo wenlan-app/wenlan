@@ -51,6 +51,10 @@ const COPIES_DIFFER: &str =
     "Your tools hold different versions of this skill, so one update cannot replace them.";
 const INTERRUPTED: &str =
     "A tool update was interrupted. Run `wenlan rules status --sync` to finish it, then try again.";
+const WRITE_FAILED: &str =
+    "The update could not be written, so it was not applied. Run `wenlan rules status --sync`, then try again.";
+const REMOVE_FAILED: &str =
+    "The update was applied, but a file the new version drops could not be removed. Run `wenlan rules status --sync` to finish.";
 /// A changed text file longer than this is listed without its lines.
 const MOST_DIFFED_BYTES: usize = 64 * 1024;
 
@@ -189,14 +193,13 @@ impl Setup {
                         }
                         let path = folder.join(relative);
                         // Also a file where the new version has a folder.
-                        let in_the_way = root.read(&path, false)? != Snapshot::Absent
-                            || relative.ancestors().skip(1).any(|parent| {
-                                !parent.as_os_str().is_empty()
-                                    && matches!(
-                                        root.read(&folder.join(parent), false),
-                                        Ok(Snapshot::File { .. } | Snapshot::Symlink { .. })
-                                    )
-                            });
+                        let in_the_way = relative.ancestors().skip(1).any(|parent| {
+                            !parent.as_os_str().is_empty()
+                                && matches!(
+                                    root.read(&folder.join(parent), false),
+                                    Ok(Snapshot::File { .. } | Snapshot::Symlink { .. })
+                                )
+                        }) || root.read(&path, false)? != Snapshot::Absent;
                         ensure!(
                             !in_the_way,
                             "{tool} already has a file where the new version adds {}. Move it away, then update.",
@@ -279,7 +282,10 @@ impl Setup {
             .into_iter()
             .partition(|operation| operation.desired == Snapshot::Absent);
         ensure!(
-            applied(self.apply_batch(&root, &mut manifest, writes, BatchMode::Continue)?),
+            applied(
+                self.apply_batch(&root, &mut manifest, writes, BatchMode::Continue)
+                    .context(WRITE_FAILED)?
+            ),
             "A tool's copy of this skill changed during the update, so it was not applied. Run `{SYNC_COMMAND}`, then try again."
         );
         for index in indices {
@@ -289,7 +295,10 @@ impl Setup {
         }
         self.save(&manifest)?;
         ensure!(
-            applied(self.apply_batch(&root, &mut manifest, removals, BatchMode::Continue)?),
+            applied(
+                self.apply_batch(&root, &mut manifest, removals, BatchMode::Continue)
+                    .context(REMOVE_FAILED)?
+            ),
             "The update was applied, but a file the new version drops could not be removed. Run `{SYNC_COMMAND}` to finish."
         );
         Ok(SkillUpdateTaken {
@@ -747,6 +756,15 @@ mod tests {
         );
         fs::remove_file(f.setup.home.join(".agents/skills/notes/docs/new/guide.md")).unwrap();
         fs::remove_dir(f.setup.home.join(".agents/skills/notes/docs/new")).unwrap();
+
+        // A file where the new version has a folder.
+        f.write(".agents/skills/notes/docs/new", "Mine.\n");
+        let reason = refusal(plan(&f, &change));
+        assert!(
+            reason.contains("already has a file where the new version adds docs/new/guide.md"),
+            "{reason}"
+        );
+        fs::remove_file(f.setup.home.join(".agents/skills/notes/docs/new")).unwrap();
 
         f.write(".agents/skills/notes/SKILL.md", "My own words.\n");
         let reason = refusal(plan(&f, &change));
