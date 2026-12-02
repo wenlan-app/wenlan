@@ -517,6 +517,17 @@ class AppFrontendJobTests(unittest.TestCase):
         cls.macos_prefix = "needs.detect-changes.outputs.macos-allowed == 'true' && "
 
     def guard(self, name):
+        if name == "app-e2e":
+            # Browser e2e runs once in the merge queue, not on ordinary PR pushes;
+            # manual runs force it so a branch can be checked before queueing.
+            return (
+                "needs.detect-changes.outputs.verified-release-merge != 'true' && "
+                "needs.detect-changes.outputs.trusted-release-candidate != 'true' && "
+                "(github.event_name == 'workflow_dispatch' || "
+                "(needs.detect-changes.outputs.app == 'true' && "
+                "(github.event_name != 'pull_request' || "
+                "startsWith(github.head_ref, 'release-please--branches--'))))"
+            )
         return (self.macos_prefix if name == "app-check" else "") + self.predicate
 
     def job(self, name):
@@ -524,7 +535,7 @@ class AppFrontendJobTests(unittest.TestCase):
         self.assertIsNotNone(match, f"missing required job {name}")
         return match.group(1)
 
-    def test_native_frontend_and_browser_checks_start_in_parallel_with_same_guard(self):
+    def test_native_frontend_and_browser_checks_start_in_parallel_with_their_guards(self):
         for name in ("app-check", "app-frontend", "app-e2e"):
             body = self.job(name)
             self.assertRegex(body, r"(?m)^    needs: detect-changes$")
