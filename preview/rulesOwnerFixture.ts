@@ -178,7 +178,9 @@ const SHIP_PREVIEW = {
   },
 };
 
-export function createOwnerRulesFixture() {
+/** `keepWrites`: keeping the new skill in Claude Code only also changes its
+ *  copy's permissions there, so that answer lists it and asks once more. */
+export function createOwnerRulesFixture({ keepWrites = false }: { readonly keepWrites?: boolean } = {}) {
   const resolved = new Set<string>();
   const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
@@ -228,7 +230,8 @@ export function createOwnerRulesFixture() {
       case "rules_setup_skill_review": {
         const request = args?.request as { id: string; action: string; scope?: { kind: string } };
         if (request.action === "preview") return request.scope?.kind === "shared" ? SHIP_PREVIEW
-          : { ...SHIP_PREVIEW, delivery: { token: "owner-ship-tool", blocked: [], files: [] } };
+          : { ...SHIP_PREVIEW, delivery: { token: "owner-ship-tool", blocked: [], files: keepWrites
+            ? [{ path: ".claude/skills/ship/SKILL.md", before: { permissions: "755" }, after: { permissions: "644" } }] : [] } };
         resolved.add(request.id);
         return request.action === "dismiss" ? { status: "dismissed" } : { status: "saved" };
       }

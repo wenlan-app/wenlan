@@ -329,6 +329,13 @@
   color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); text-align: start;
 }
 .rules-need-space-source:hover { color: var(--mem-text); text-decoration: underline; }
+/* See changes on a row whose answers need the whole button row. */
+.rules-need-link {
+  justify-self: start; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--mem-text-secondary); font: 500 12.5px/1.5 var(--mem-font-body); text-decoration: underline; text-underline-offset: 2px;
+}
+.rules-need-link:hover { color: var(--mem-text); }
+.rules-need-keep { display: grid; gap: 2px; min-width: 0; }
 .rules-need-parts { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .rules-need-parts > li { overflow-wrap: anywhere; }
 .rules-need-parts > li::before { content: "+ "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }

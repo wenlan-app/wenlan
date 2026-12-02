@@ -249,8 +249,9 @@ export function createRulesSetupFixture() {
           can_adopt: true,
           can_restore: adopted,
           in_sync: adopted && cards.length === 0 && state !== "merged" && state !== "removed",
-          // Changes from the tools wait to go out; a held or removed file alone needs no sync.
-          sync_needed: adopted && (cards.length > 0 || state === "merged"),
+          // As the daemon says: a card, a skill review, a settings change or a
+          // held or removed file waits for the person, never for a sync.
+          sync_needed: false,
           proposals: cards,
           review_tools: reviewTools,
           last_checked_at: adopted ? 1795266000 : undefined,

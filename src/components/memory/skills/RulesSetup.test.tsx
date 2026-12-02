@@ -1631,6 +1631,36 @@ describe("Rules page review fixes from the real-setup walk", () => {
     expect(within(row).getByText("Skips Cursor until its review is answered.")).toBeVisible();
   });
 
+  it("UX-SKILL-40, UX-SKILL-25: a move that puts back a deleted rules file says so on its row, which answers that file's card", async () => {
+    const gone = ".codex/AGENTS.md";
+    const removed: PullbackCard = { id: "gone", kind: "conflict", files: [gone], reason: "This file was removed outside Wenlan.",
+      reason_code: "rule_file_removed", diff: diff(gone, "Codex rule.", "") };
+    // The daemon builds the move with its steps: Move them puts Codex's file back too.
+    const putsBack = { ...move, plan: { ...move.plan, also_does: [{ tool: "codexcli", kind: "put_back_removed_file" as const,
+      reason_code: "rule_file_removed" as const, line: `Codex: puts back ${gone} (it was removed outside Wenlan)` }] } };
+    let applied = false;
+    mock.mockImplementation(async (command) => {
+      const tools = { [gone]: codex };
+      if (command === "rules_setup_status") return { ...status, proposals: applied ? [] : [removed], review_tools: tools };
+      if (command === "rules_setup_review_list") return { review_tools: tools, items: applied ? []
+        : [{ id: "gone", kind: "tool_edit", card: removed, answers: ["tool_only", "revert"] }, putsBack] };
+      if (command === "rules_setup_apply_personal_plan") { applied = true; return; }
+      return undefined;
+    });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    const list = await screen.findByRole("region", { name: "To review" });
+    // One row: the deleted file's own Put it back / Leave it row is folded into the move.
+    await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
+      .toEqual(["Move 2 rules from pages to every tool"]));
+    const row = await needRow("Move 2 rules from pages to every tool");
+    expect(row).toHaveTextContent("Puts back Codex’s deleted rules file");
+    expect(within(list).queryByRole("button", { name: "Put it back" })).toBeNull();
+    expect(screen.getByText("1 needs you")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Move them" }));
+    expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", { planId: "page-move", expectedPlan: putsBack.plan, withAlso: true });
+  });
+
   it("UX-SKILL-25: a move that a tool blocks outright stays out of the list", async () => {
     const blocked = { ...move, plan: { ...move.plan, blocked_tools: ["cursor"] } };
     daemon([scope], [blocked]);

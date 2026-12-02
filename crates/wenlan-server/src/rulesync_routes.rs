@@ -1241,8 +1241,12 @@ impl Setup {
         );
         let settings = self.personal_setting_proposals(&root, &manifest)?;
         status.in_sync &= settings.is_empty();
-        // A settings change waits for the person's answer, not for a sync.
-        let settings_waiting = !settings.is_empty();
+        // A settings file whose change waits for the person's answer needs
+        // that answer, not a sync; any other settings file still counts.
+        let settings_waiting: BTreeSet<String> = settings
+            .iter()
+            .flat_map(|card| card.files.iter().cloned())
+            .collect();
         status.proposals.extend(settings);
         let enrolled: BTreeSet<&str> = PERSONAL_TARGETS
             .iter()
@@ -1313,7 +1317,13 @@ impl Setup {
                     if current != delivery.delivered {
                         affected.insert(target.tool);
                         status.in_sync = false;
-                        status.sync_needed |= !settings_waiting;
+                        // Cards name a settings file by its parts joined with "/".
+                        let shown = path
+                            .iter()
+                            .map(|part| part.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        status.sync_needed |= !settings_waiting.contains(&shown);
                     }
                     if let Snapshot::File { bytes, .. } = current {
                         row.counts.mcp +=
@@ -8854,6 +8864,80 @@ mod tests {
         assert_eq!(card.reason_code, Some(Code::RuleFileRemoved), "{card:?}");
         let status = f.setup.status().unwrap();
         assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+    }
+
+    /// UX-SKILL-19: a settings file whose change waits for the person's
+    /// answer stops counting for a sync; another settings file that differs
+    /// from what Wenlan delivered still does.
+    #[test]
+    fn ux_skill_19_only_the_settings_file_with_a_waiting_change_skips_sync() {
+        let f = Fixture::new();
+        let home = &f.setup.home;
+        let claude = home.join(".claude.json");
+        let cursor = home.join(".cursor/mcp.json");
+        fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+        fs::write(&cursor, "{}\n").unwrap();
+        fs::write(
+            &claude,
+            r#"{"mcpServers":{"example":{"command":"before"}}}"#,
+        )
+        .unwrap();
+        let preview = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(
+                &preview.token,
+                fixture_rule_renderer,
+                fixture_skill_renderer,
+            )
+            .unwrap();
+        f.sync_with("");
+        // Cursor's file as a whole-file settings write left it; Claude Code's
+        // server stays managed in place, so its edits wait as a card.
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let root = FileRoot::open_home(home).unwrap();
+        for path in [".cursor/mcp.json"] {
+            manifest.delivered.insert(
+                PathBuf::from(path),
+                Delivery {
+                    kind: Kind::Settings,
+                    delivered: root.read(Path::new(path), false).unwrap(),
+                    observed: None,
+                    reviewed: false,
+                    at: 1,
+                    rule_revision: None,
+                },
+            );
+        }
+        f.setup.save(&manifest).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(!status.sync_needed, "{status:?}");
+
+        // Claude Code's server changes: that change waits for the person.
+        fs::write(&claude, r#"{"mcpServers":{"example":{"command":"after"}}}"#).unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(
+            status
+                .proposals
+                .iter()
+                .any(|card| card.files == [".claude.json"]),
+            "{status:?}"
+        );
+        assert!(!status.in_sync && !status.sync_needed, "{status:?}");
+
+        // Cursor's file differs too, with no change waiting on it: a sync puts it right.
+        fs::write(&cursor, "{\"unrelated\": 7}\n").unwrap();
+        let status = f.setup.status().unwrap();
+        assert!(
+            !status
+                .proposals
+                .iter()
+                .any(|card| card.files == [".cursor/mcp.json"]),
+            "{status:?}"
+        );
+        assert!(status.sync_needed, "{status:?}");
     }
 
     /// UX-SKILL-19: a review that waits for the person (a tool edit's card, a

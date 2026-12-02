@@ -18,6 +18,16 @@ export function isRulesBusy(error: unknown): boolean {
   return /Wenlan is busy/iu.test(text) || (/\b409\b/u.test(text) && /busy/iu.test(text));
 }
 
+/** The daemon refused a skill answer because what it showed changed since
+ *  (a token from an older preview, or a newer saved skill). */
+export function isSkillReviewStale(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /changed or hasn't been previewed|Review (?:it|this proposal|this skill) again/iu.test(text);
+}
+
+/** The query key of a skill proposal's delivery preview, by proposal and scope. */
+export const SKILL_PREVIEW_KEY = ["rules-skill-preview"] as const;
+
 /** How many times a busy read is tried again: 2 s, 4 s, 8 s, 16 s, then 30 s
  *  each, about two minutes in all. Then the page says Wenlan is still busy and
  *  offers Try again. */
@@ -121,6 +131,8 @@ export async function refreshRulesSetup(client: QueryClient, refreshSkills = fal
     // Adopting, restoring or reviewing a saved skill changes what Wenlan holds.
     client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
     client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
+    // Another answer can change what a waiting skill's answers would write.
+    client.invalidateQueries({ queryKey: SKILL_PREVIEW_KEY }),
     ...(refreshSkills ? [client.invalidateQueries({ queryKey: SKILL_UPDATES })] : []),
   ]);
 }

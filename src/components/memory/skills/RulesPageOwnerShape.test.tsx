@@ -410,7 +410,7 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
     expect(skill).not.toHaveTextContent("Stops if a test fails.");
     // Until what Use in all tools changes is known, no answer can be given.
     expect(within(skill).getByText("Checking what this changes…")).toBeInTheDocument();
-    for (const name of ["Use in all tools", "Keep in Claude Code only", "No"]) expect(within(skill).getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Use in all tools", "Claude Code only", "No"]) expect(within(skill).getByRole("button", { name })).toBeDisabled();
     release();
     // Cursor keeps its own version of the skill: the shared one replaces it, and the row says so first.
     const replaces = await within(skill).findByText("Replaces Cursor’s own version of Ship");
@@ -439,9 +439,85 @@ describe("UX-SKILL-25: one tap answers on the Rules page", () => {
     const skill = row(await needList(), "New skill: Ship");
     expect(await within(skill).findByText("Couldn’t check what Use in all tools changes.")).toBeInTheDocument();
     expect(within(skill).getByRole("button", { name: "Use in all tools" })).toBeDisabled();
-    await user.click(within(skill).getByRole("button", { name: "Keep in Claude Code only" }));
+    // Kept in Claude Code it writes nothing, so it answers in one tap.
+    await user.click(within(skill).getByRole("button", { name: "Claude Code only" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
       { request: { id: "owner-ship", action: "accept", scope: { kind: "tool", tool: "claude-code" }, token: "owner-ship-tool" } }));
+  });
+
+  it("UX-SKILL-16: Claude Code only that writes files lists them and asks once more before it saves", async () => {
+    mount(false, createOwnerRulesFixture({ keepWrites: true }));
+    const user = userEvent.setup();
+    const skill = row(await needList(), "New skill: Ship");
+    await within(skill).findByText("Replaces Cursor’s own version of Ship");
+    await user.click(within(skill).getByRole("button", { name: "Claude Code only" }));
+    // What it writes shows first, and nothing is saved yet.
+    const keep = await within(skill).findByRole("group", { name: "Claude Code only" });
+    expect(keep).toHaveTextContent("This also changes:");
+    expect(keep).toHaveTextContent("Claude Code: Update the copy. · 755 → 644");
+    expect(mock).not.toHaveBeenCalledWith("rules_setup_skill_review", { request: expect.objectContaining({ action: "accept" }) });
+    expect(within(skill).queryByRole("button", { name: "Use in all tools" })).toBeNull();
+    // Cancel goes back to the answers; asking again and confirming saves it with that preview.
+    await user.click(within(skill).getByRole("button", { name: "Cancel" }));
+    expect(within(skill).queryByRole("group", { name: "Claude Code only" })).toBeNull();
+    await user.click(within(skill).getByRole("button", { name: "Claude Code only" }));
+    await within(skill).findByRole("group", { name: "Claude Code only" });
+    await user.click(within(skill).getByRole("button", { name: "Claude Code only" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
+      { request: { id: "owner-ship", action: "accept", scope: { kind: "tool", tool: "claude-code" }, token: "owner-ship-tool" } }));
+  });
+
+  it("UX-SKILL-16: a destination Wenlan can't write turns Use in all tools off and names the tool", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear) as { status?: string; delivery?: object };
+      const request = (args as { request?: { action: string; scope?: { kind: string } } } | undefined)?.request;
+      if (command === "rules_setup_skill_review" && request?.action === "preview" && request.scope?.kind === "shared") {
+        return { ...answer, delivery: { ...answer.delivery, blocked: [".cursor/skills/ship"] } };
+      }
+      return answer;
+    };
+    mount(false, fixture);
+    const skill = row(await needList(), "New skill: Ship");
+    expect(await within(skill).findByText("Use in all tools is off: Wenlan can’t write to Cursor’s skills folder.")).toBeInTheDocument();
+    expect(within(skill).queryByText(/Couldn’t check/)).toBeNull();
+    expect(within(skill).getByRole("button", { name: "Use in all tools" })).toBeDisabled();
+    expect(within(skill).getByRole("button", { name: "Claude Code only" })).toBeEnabled();
+  });
+
+  it("UX-SKILL-16: an answer refused because the skill changed says so and checks again", async () => {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      const request = (args as { request?: { action: string } } | undefined)?.request;
+      if (command === "rules_setup_skill_review" && request?.action === "accept") {
+        throw new Error(`HTTP POST /api/rules/setup/skills/review returned 409 Conflict: ${JSON.stringify({ error: "The skill delivery changed or hasn't been previewed. Review it again before accepting." })}`);
+      }
+      return owner(command, args, clear);
+    };
+    mount(false, fixture);
+    const user = userEvent.setup();
+    const skill = row(await needList(), "New skill: Ship");
+    await within(skill).findByText("Replaces Cursor’s own version of Ship");
+    const previews = () => mock.mock.calls.filter(([command, args]) => command === "rules_setup_skill_review"
+      && (args as { request: { action: string; scope?: { kind: string } } }).request.scope?.kind === "shared"
+      && (args as { request: { action: string } }).request.action === "preview").length;
+    const before = previews();
+    await user.click(within(skill).getByRole("button", { name: "Use in all tools" }));
+    expect(await within(skill).findByRole("alert")).toHaveTextContent("This changed. Check it again.");
+    await waitFor(() => expect(previews()).toBeGreaterThan(before));
+  });
+
+  it("UX-SKILL-16: answering another row checks again what Use in all tools changes", async () => {
+    mount();
+    const user = userEvent.setup();
+    const list = await needList();
+    const skill = row(list, "New skill: Ship");
+    await within(skill).findByText("Replaces Cursor’s own version of Ship");
+    const previews = () => mock.mock.calls.filter(([command, args]) => command === "rules_setup_skill_review"
+      && (args as { request: { action: string } }).request.action === "preview").length;
+    const before = previews();
+    await user.click(within(row(list, "Muse Code’s rules file was deleted outside Wenlan")).getByRole("button", { name: "Put it back" }));
+    await waitFor(() => expect(previews()).toBeGreaterThan(before));
   });
 
   it("UX-SKILL-30, UX-SKILL-25: a deleted rules file is put back or left in one tap on its row", async () => {

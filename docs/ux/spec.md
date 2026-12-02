@@ -1920,7 +1920,14 @@ and wait for evidence that people need them.
   of Ship") or copies it removes, and one line says when a file's
   permissions change; See changes lists each file per tool. Until that is
   known the answers stay off ("Checking what this changes…"); if it can't be
-  read, Use in all tools stays off and the other answers still work.
+  read, Use in all tools stays off and the other answers still work. If a
+  tool's skills folder can't be written, Use in all tools stays off and the
+  row names that tool ("Use in all tools is off: Wenlan can’t write to
+  Cursor’s skills folder."). "Claude Code only" answers in one tap only when
+  it writes nothing; otherwise the row lists the files it changes ("This also
+  changes:") and asks once more. An answer refused because the skill or what
+  it writes changed since the row showed it says "This changed. Check it
+  again." and checks again; any other answer on the page also checks again.
   Tests `rulesync_skill_agent_proposal_survives_reopen_and_requires_review`,
   `ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag` and
   `UX-SKILL-16, UX-SKILL-25: a new skill says what Use in all tools changes before its buttons, then answers in one tap`.
@@ -2271,8 +2278,9 @@ and wait for evidence that people need them.
   Code’s rules file was deleted outside Wenlan", "If you leave it, Muse Code
   gets no rules.") is answered on its row: Put it back or Leave it. A new
   skill found in a tool ("New skill: Ship") shows the first sentence of what
-  it says it does, then what Use in all tools changes (UX-SKILL-16), then
-  Use in all tools, Keep in Claude Code only and No, each one tap. A tool's
+  it says it does, then what Use in all tools changes (UX-SKILL-16) and a
+  See changes link, then Use in all tools, Claude Code only and No in one
+  row (a tool name too long for that row reads "This tool only"). A tool's
   edit of a skill, command or subagent ("Claude Code changed the skill
   Harness retro", "Share it with all tools, or undo it in Claude Code.")
   keeps its Review, preview and confirm (UX-SKILL-20); a skill proposal an AI
@@ -2283,7 +2291,10 @@ and wait for evidence that people need them.
   all its rules shown under it, and Accept all after them, which only runs
   that Space's Accept for each listed Space. "Move 2 rules from pages to
   every tool" names up to three rules on its row, and opens more behind
-  "See the N rules" (or a line kept back for a key); "Move them" answers. It
+  "See the N rules" (or a line kept back for a key); "Move them" answers. Like
+  a plan's Apply, Move them takes its "Also does" steps, so the row lists them
+  ("Puts back Codex’s deleted rules file") and the card of a removed file a
+  step puts back folds into it, listed once. It
   is listed unless a tool blocks it outright: a tool that needs review first
   is skipped and the others still get the rules, so the row stays and says
   in one line per reason who is skipped, the same way the plan does: "until
@@ -2902,10 +2913,10 @@ and wait for evidence that people need them.
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them. The app shows them, one line
-  each in the person's language ("Puts back the Codex rules file, which was
-  deleted outside Wenlan", the
-  daemon's own line with paths hidden for a step it does not know), and its
-  Apply takes them (UX-SKILL-25); it offers no "Apply without these", so a
+  each in the person's language ("Puts back Codex’s deleted rules file", the
+  daemon's own line with paths hidden for a step it does not know), on the
+  row of every change that takes them, the move of page rules included, and
+  its Apply or Move them takes them (UX-SKILL-25); it offers no "Apply without these", so a
   plan that needs its steps shows only Apply and No. A step is listed only
   when its write is part of the plan; a file that cannot be put back is
   skipped and listed as before. When no tool would get the change without the

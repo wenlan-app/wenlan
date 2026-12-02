@@ -19,7 +19,7 @@ import {
 import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { useRulesOverview } from "./RulesStoreList";
-import { BUSY_RETRY, isRulesBusy, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
+import { BUSY_RETRY, SKILL_PREVIEW_KEY, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolList, toolListsToFit } from "./rulesSetupText";
 import "./rulesSetup.css";
@@ -42,7 +42,7 @@ export interface SpacesRead { readonly health: Exclude<ReadHealth, "ok">; readon
 /** One thing the person must answer, as one row of the Rules page's list. */
 export type NeedRow =
   | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[] }
-  | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" } }
+  | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" }; readonly tools: string[] }
   | { readonly key: string; readonly kind: "item"; readonly item: RulesReviewItem; readonly tools: string[] }
   | { readonly key: string; readonly kind: "spaces"; readonly spaces: readonly SpaceRulesSuggestion[] }
   | { readonly key: string; readonly kind: "spacesRead"; readonly read: SpacesRead }
@@ -141,8 +141,9 @@ function putsBackFile(plan: PersonalRulePlan, file: string, toolId: string | und
 /** The rows of the one list, in order: plans an AI tool proposed (each with
  *  the tool cards its "Also does" steps answer folded in), every other waiting
  *  item, the Spaces with rules from pages as one row (or the line that their
- *  read is busy or failed), the move of page rules when it can work, then
- *  tools with nothing to answer but a step to take. */
+ *  read is busy or failed), the move of page rules when it can work (with the
+ *  cards its own steps answer folded in the same way), then tools with
+ *  nothing to answer but a step to take. */
 export function needRows(
   review: RulesReviewList | undefined,
   spaces: readonly SpaceRulesSuggestion[],
@@ -151,8 +152,10 @@ export function needRows(
 ): NeedRow[] {
   const items = review?.items ?? [];
   const plans = items.filter((item): item is RulesReviewItem & { kind: "personal_plan" } => item.kind === "personal_plan" && !item.plan.page_merge);
+  const moves = items.filter((item): item is RulesReviewItem & { kind: "personal_plan" } => item.kind === "personal_plan" && !!item.plan.page_merge && moveCanWork(item.plan));
+  // A removed file that Apply or Move them puts back is answered by that row, listed once.
   const folded = new Map<string, string>();
-  for (const { plan } of plans) {
+  for (const { plan } of [...plans, ...moves]) {
     if (!plan.also_does?.length) continue;
     for (const item of items) {
       if (item.kind !== "tool_edit" || item.card.reason_code !== "rule_file_removed" || folded.has(item.id) || !review) continue;
@@ -160,19 +163,16 @@ export function needRows(
       if (files.length && files.every((file) => putsBackFile(plan, file, review.review_tools[file]?.id))) folded.set(item.id, plan.id);
     }
   }
-  const rows: NeedRow[] = plans.map(({ id, plan }) => ({
-    key: `plan:${id}`, kind: "plan", plan,
-    tools: [...planAlsoTools(plan), ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])],
-  }));
+  const stepTools = (plan: PersonalRulePlan) => [...planAlsoTools(plan),
+    ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])];
+  const rows: NeedRow[] = plans.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan) }));
   for (const item of items) {
     if (item.kind === "personal_plan" || folded.has(item.id) || !review) continue;
     rows.push({ key: `item:${item.id}`, kind: "item", item, tools: reviewItemTools(item, review) });
   }
   if (spacesRead) rows.push({ key: "spaces", kind: "spacesRead", read: spacesRead });
   else if (spaces.length) rows.push({ key: "spaces", kind: "spaces", spaces });
-  for (const item of items) {
-    if (item.kind === "personal_plan" && item.plan.page_merge && moveCanWork(item.plan)) rows.push({ key: `move:${item.id}`, kind: "move", item });
-  }
+  for (const item of moves) rows.push({ key: `move:${item.id}`, kind: "move", item, tools: stepTools(item.plan) });
   // A held file is its own step even while another file of that tool has a card.
   for (const tool of tools) rows.push({ key: `tool:${tool.id}`, kind: "tool", tool });
   return rows;
@@ -197,7 +197,7 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage }:
     const row = rows.find((candidate) => (candidate.kind === "tool" ? [candidate.tool.id] : "tools" in candidate ? candidate.tools : []).includes(focusTool));
     // No row answers that tool: forget the ask, so a row that comes later never opens by itself.
     if (!row) { onFocused(); return; }
-    if (row.kind !== "plan") setOpen(row.key);
+    if (row.kind !== "plan" && row.kind !== "move") setOpen(row.key);
     const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.key)}"]`);
     element?.scrollIntoView?.({ block: "nearest" });
     element?.focus({ preventScroll: true });
@@ -332,6 +332,8 @@ function MoveRow({ rowKey, item, review, open, onToggle }: {
       extra={<>
         {inline && <ul className="rules-need-rules" aria-label={t("rulesSetup.need.movedRules")}>{rules.map((rule) => <li key={rule}>{rule}</li>)}</ul>}
         <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.whyMove")}</p>
+        {/* Move them takes these steps too (UX-SKILL-40), so the row says so. */}
+        <AlsoDoesLines plan={plan} className="rules-need-parts rules-need-also" />
         <SkipLines plan={plan} review={review} ownId={item.id} />
         {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
       </>}
@@ -425,11 +427,40 @@ function skillConsequences(t: TFunction, language: string | undefined, name: str
   };
 }
 
+/** Each file an answer writes, one line per tool: create, update or remove
+ *  its copy, and any permission change. */
+function SkillDeliveryFiles({ files }: { readonly files: SkillPreview["delivery"]["files"] }) {
+  const { t } = useTranslation();
+  return <ul className="rules-setup-files">{files.map((file, index) => {
+    const owner = file.path ? skillPathTool(file.path) : undefined;
+    const change = rulesSetupMessage(t, !file.before ? "create_copy" : !file.after ? "remove_copy" : "replace_copy");
+    const mode = file.before && file.after && file.before.permissions !== file.after.permissions ? ` · ${file.before.permissions} → ${file.after.permissions}` : "";
+    return <li key={`${file.path ?? ""}:${index}`}>{owner ? `${toolDisplayName(owner)}: ` : ""}{change}{mode}</li>;
+  })}</ul>;
+}
+
+/** Why Use in all tools is off when the preview holds blocked destinations,
+ *  naming the tools whose skills folder Wenlan can't write. */
+function skillBlockedLines(t: TFunction, language: string | undefined, blocked: readonly string[]): string[] {
+  const tools = [...new Set(blocked.flatMap((path) => {
+    const tool = skillPathTool(path);
+    return tool ? [toolDisplayName(tool)] : [];
+  }))];
+  if (!tools.length) return [t("rulesSetup.need.skillBlockedUnknown")];
+  const list = toolList(language, tools);
+  return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
+}
+
+/** A tool name short enough for its "<tool> only" button to share one row
+ *  with the others at 400px; a longer one reads "This tool only". */
+const SHORT_TOOL_NAME = 12;
+
 /** A new skill written in one tool: what it does, where it came from, and
- *  what Use in all tools changes, before the buttons (UX-SKILL-16). The
- *  answers sit on the row and answer in one tap; they wait until what Use in
- *  all tools changes is known. See changes shows the skill's text and each
- *  file every tool gets. */
+ *  what Use in all tools changes, before the buttons (UX-SKILL-16). Use in
+ *  all tools and No answer in one tap and wait until what Use in all tools
+ *  changes is known; "<tool> only" answers in one tap only when it writes
+ *  nothing, and otherwise lists what it writes and asks once more. See
+ *  changes shows the skill's text and each file every tool gets. */
 function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   readonly rowKey: string; readonly item: RulesReviewItem & { kind: "skill_proposal" }; readonly review: RulesReviewList;
   readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
@@ -443,38 +474,53 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const name = humanName(proposal.name);
   const offersAll = item.answers.includes("all_tools");
   const shared = useQuery({
-    queryKey: ["rules-skill-preview", proposal.id, "shared"],
+    queryKey: [...SKILL_PREVIEW_KEY, proposal.id, "shared"],
     queryFn: () => reviewRulesSkill({ id: proposal.id, action: "preview", scope: { kind: "shared" } }),
     enabled: offersAll, staleTime: 15_000, ...BUSY_RETRY,
   });
   const sharedFailed = readHealth(shared) === "failed";
   const data = shared.data;
-  const preview: SkillPreview | undefined = isSkillPreview(data) && !data.delivery.blocked.length && !sharedFailed ? data : undefined;
+  const loaded = isSkillPreview(data) && !sharedFailed ? data : undefined;
+  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked) : undefined;
+  const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  // "<tool> only" writes files: they are listed here and the answer asks once more.
+  const [keep, setKeep] = useState<SkillPreview | null>(null);
   const summary = skillSummary(proposal.files.find((file) => /(?:^|[\\/])SKILL\.md$/iu.test(file.path))?.text ?? proposal.files[0]?.text);
   const consequences = preview ? skillConsequences(t, i18n.resolvedLanguage, name, preview) : undefined;
-  async function answer(action: PullbackAction) {
+  const toolScope = { kind: "tool" as const, tool: origin ?? "" };
+  async function answer(action: PullbackAction | "keep_confirmed") {
     setBusy(true);
     setFailed(null);
+    let answered = true;
     try {
       if (action === "dismiss") await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
       else if (action === "all_tools") {
         if (!preview) return;
         await reviewRulesSkill({ id: proposal.id, action: "accept", scope: { kind: "shared" }, token: preview.delivery.token });
+      } else if (action === "keep_confirmed") {
+        if (!keep) return;
+        await reviewRulesSkill({ id: proposal.id, action: "accept", scope: toolScope, token: keep.delivery.token });
       } else {
-        // Kept in the tool it came from, it reaches no other tool.
-        const scope = { kind: "tool" as const, tool: origin ?? "" };
-        const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
-        if (result.status !== "review_preview" || result.delivery.blocked.length) throw new Error("Skill review is blocked");
-        await reviewRulesSkill({ id: proposal.id, action: "accept", scope, token: result.delivery.token });
+        // Kept in the tool it came from it usually writes nothing; if it does, show what first.
+        const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope: toolScope });
+        if (!isSkillPreview(result) || result.delivery.blocked.length) throw new Error("Skill review is blocked");
+        if (result.delivery.files.length) {
+          answered = false;
+          setKeep(result);
+          return;
+        }
+        await reviewRulesSkill({ id: proposal.id, action: "accept", scope: toolScope, token: result.delivery.token });
       }
+      setKeep(null);
       onNote({ failed: false, message: t(action === "dismiss" ? "rulesSetup.need.skillDismissed" : "rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
-      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : "rulesSetup.changeFailed"));
+      setKeep(null);
+      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
       void shared.refetch();
     } finally {
-      await refreshRulesSetup(client, true);
+      if (answered) await refreshRulesSetup(client, true);
       setBusy(false);
     }
   }
@@ -482,6 +528,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // can't be known, Use in all tools stays off and the other answers work.
   const health = readHealth(shared);
   const loading = offersAll && shared.data === undefined && (health === "ok" || health === "busy");
+  const only = tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
   return (
     <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.skillProposal", { name })} open={open}
       extra={<>
@@ -489,15 +536,24 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         <FitText className="rules-need-sub rules-need-why" texts={[t("rulesSetup.need.whySkillFrom", { tool })]} />
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={consequences.reaches} /> : null}
         {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
-        {offersAll && !preview && (loading ? <p className="rules-need-sub" role="status">{t("rulesSetup.need.skillChecking")}</p>
+        {blocked && <FitText className="rules-need-sub rules-need-effect" texts={blocked} />}
+        {offersAll && !loaded && (loading ? <p className="rules-need-sub" role="status">{t("rulesSetup.need.skillChecking")}</p>
           : <RulesReadState health={health === "stillBusy" ? health : "failed"} retry={() => void shared.refetch()}
             failed={t("rulesSetup.need.skillCheckFailed")} className="rules-need-sub" />)}
+        <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
+          {t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>
+        {keep && <div className="rules-need-keep" role="group" aria-label={only}>
+          <p className="rules-need-sub">{t("rulesSetup.need.skillKeepAlso")}</p>
+          <SkillDeliveryFiles files={keep.delivery.files} />
+        </div>}
         {failed && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}
-      actions={<>
-        <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>
+      actions={keep ? <>
+        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer("keep_confirmed")}>{only}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKeep(null)}>{t("rulesSetup.cancel")}</Button>
+      </> : <>
         {offersAll && <Button type="button" size="sm" variant="primary" disabled={busy || !preview} onClick={() => void answer("all_tools")}>{t("rulesSetup.allTools")}</Button>}
-        {item.answers.includes("tool_only") && origin && <Button type="button" size="sm" disabled={busy || loading} onClick={() => void answer("tool_only")}>{t("rulesSetup.toolOnly", { tool })}</Button>}
+        {item.answers.includes("tool_only") && origin && <Button type="button" size="sm" disabled={busy || loading} onClick={() => void answer("tool_only")}>{only}</Button>}
         {item.answers.includes("dismiss") && <Button type="button" size="sm" variant="ghost" disabled={busy || loading} onClick={() => void answer("dismiss")}>{t("rulesSetup.no")}</Button>}
       </>}>
       <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
@@ -505,12 +561,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
           : file.text !== null && <RulesSetupDiff key={file.path} diff={addedText(file.text)} />)}
         {preview && <>
           <h3 className="rules-need-subhead">{t("rulesSetup.need.skillFilesTitle")}</h3>
-          <ul className="rules-setup-files">{preview.delivery.files.map((file, index) => {
-            const owner = file.path ? skillPathTool(file.path) : undefined;
-            const change = rulesSetupMessage(t, !file.before ? "create_copy" : !file.after ? "remove_copy" : "replace_copy");
-            const mode = file.before && file.after && file.before.permissions !== file.after.permissions ? ` · ${file.before.permissions} → ${file.after.permissions}` : "";
-            return <li key={`${file.path ?? ""}:${index}`}>{owner ? `${toolDisplayName(owner)}: ` : ""}{change}{mode}</li>;
-          })}</ul>
+          <SkillDeliveryFiles files={preview.delivery.files} />
         </>}
       </article>
     </Row>
