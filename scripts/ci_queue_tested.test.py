@@ -142,6 +142,11 @@ class PassedLanesTests(unittest.TestCase):
         jobs = full_queue_jobs() + [job("linux-nextest (slice:1/6)")]
         self.assertNotIn("linux-nextest", passed_lanes(jobs))
 
+    def test_main_cache_writers_are_never_lanes(self):
+        passed = passed_lanes(full_queue_jobs())
+        self.assertNotIn("lint", passed)
+        self.assertIn("linux-nextest", passed)  # the slices; the archive job is not gated
+
     def test_nextest_needs_the_archive_and_its_slices(self):
         no_archive = [j for j in full_queue_jobs() if j["name"] != "linux-nextest archive"]
         self.assertNotIn("linux-nextest", passed_lanes(no_archive))
@@ -252,9 +257,12 @@ def clause(lane: str) -> str:
 class WorkflowWiringTests(unittest.TestCase):
     """The lane table, the job guards and `conclusion` must agree."""
 
+    # Jobs that save a Rust cache only main may write. They always run on
+    # main: skipping them would leave the cache stale and PRs would build cold.
+    MAIN_CACHE_WRITERS = {"lint", "linux-nextest-build"}
     # Linux jobs that never repeat queue work: the routing job itself, the
     # release-candidate proof, the queue-only watcher and the aggregate.
-    LINUX_KEPT = {"detect-changes", "release-base-proof", "merge-group-fail-fast", "conclusion"}
+    LINUX_KEPT = {"detect-changes", "release-base-proof", "merge-group-fail-fast", "conclusion"} | MAIN_CACHE_WRITERS
 
     def gated(self) -> dict[str, str]:
         gated = {}
@@ -281,6 +289,24 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertTrue(name in gated or name in self.LINUX_KEPT, f"{name} runs on Linux but is not gated")
             else:
                 self.assertNotIn(name, gated)
+
+    def test_jobs_that_write_main_caches_always_run_on_main(self):
+        writers = {
+            name
+            for name in job_names()
+            if "save-if: ${{ github.ref == 'refs/heads/main' }}" in job_body(name)
+            or "github.ref == 'refs/heads/main' && 'READ_WRITE'" in job_body(name)
+        }
+        linux_writers = {n for n in writers if re.search(r"(?m)^    runs-on: ubuntu-24\.04$", job_body(n))}
+        self.assertEqual(linux_writers, self.MAIN_CACHE_WRITERS)
+        for name in writers:
+            self.assertNotIn("queue-passed-jobs", job_if(name), name)
+
+    def test_conclusion_names_the_queue_only_for_gated_jobs(self):
+        body = job_body("conclusion")
+        self.assertEqual(body.count("queue-passed-jobs"), len(self.gated()))
+        self.assertIn('expect_job linux-nextest-build "$run_workspace_lib"', body)
+        self.assertNotIn("queue-passed-jobs", re.search(r"(?m)^          run_workspace_lib='.*'$", body).group(0))
 
     def test_lane_patterns_match_the_job_display_names(self):
         render = {"${{ matrix.partition }}": "slice:1/5", "${{ matrix.shard }}": "1"}

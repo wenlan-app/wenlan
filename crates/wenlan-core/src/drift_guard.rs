@@ -3132,7 +3132,7 @@ fn ci_routing_contract_violations(
     if ci["jobs"]["fmt"]["if"].as_str() != Some(fmt_condition) {
         violations.push("fmt does not derive exactly from its source-class owner".into());
     }
-    let clippy_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"lint\"')";
+    let clippy_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true'";
     if ci["jobs"]["lint"]["if"].as_str() != Some(clippy_condition) {
         violations.push("Clippy does not derive exactly from its compiler-input owner".into());
     }
@@ -3263,7 +3263,7 @@ fn ci_routing_contract_violations(
         }
     }
     let run_fmt = "run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"') }}'";
-    let run_clippy = "run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"lint\"') }}'";
+    let run_clippy = "run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'";
     let run_macos_archive = "run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'";
     let run_platform = "run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'";
     let run_integration = "run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-integration\"') }}'";
@@ -3320,7 +3320,7 @@ fn ci_routing_contract_violations(
         ("fmt", "\"$run_fmt\""),
         ("lint", "\"$run_clippy\""),
         ("linux-nextest-build", "\"$run_workspace_lib\""),
-        ("linux-nextest", "\"$run_workspace_lib\""),
+        ("linux-nextest", "\"$run_nextest_slices\""),
         ("macos-nextest-build", "\"$run_macos_archive\""),
         ("macos-nextest", "\"$run_macos_archive\""),
         ("test", "\"$run_platform\""),
@@ -4161,7 +4161,7 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         );
     }
 
-    let archive_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-nextest\"')";
+    let archive_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'";
     assert_eq!(
         job_needs(&ci, "linux-nextest-build"),
         ["detect-changes"],
@@ -4225,9 +4225,14 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         ["detect-changes", "linux-nextest-build"],
         "Linux partition consumers must wait for the one archive producer"
     );
+    // The archive always runs on main (it writes the sccache PRs read); only
+    // the slices skip when the merge queue already passed them.
+    let slice_condition = format!(
+        "{archive_condition} && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-nextest\"')"
+    );
     assert_eq!(
         ci["jobs"]["linux-nextest"]["if"].as_str(),
-        Some(archive_condition),
+        Some(slice_condition.as_str()),
         "Linux partition consumers must use the canonical workspace-lib gate"
     );
     let partitions = ci["jobs"]["linux-nextest"]["strategy"]["matrix"]["partition"]
@@ -4331,10 +4336,13 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         conclusion.contains(proof_ref),
         "conclusion can accept skipped main jobs without the verified release proof"
     );
-    for job in ["linux-nextest-build", "linux-nextest"] {
+    for (job, variable) in [
+        ("linux-nextest-build", "run_workspace_lib"),
+        ("linux-nextest", "run_nextest_slices"),
+    ] {
         assert!(
             conclusion.lines().any(|line| {
-                line.contains(&format!("expect_job {job} \"$run_workspace_lib\""))
+                line.contains(&format!("expect_job {job} \"${variable}\""))
                     && line.contains(&format!("needs.{job}.result"))
             }),
             "conclusion does not fail closed on {job}"

@@ -5,7 +5,9 @@ The merge queue tests a commit, then main is fast-forwarded to that same
 commit and CI runs again on the push. The macOS and Windows lanes are why the
 main push exists (the queue skips them). The Linux lanes would only repeat
 work the queue just did on the same tree, so `ci.yml` skips each Linux lane
-named in `queue-passed-jobs`.
+named in `queue-passed-jobs`. Jobs that write a cache only main may save
+(`lint`'s rust-cache, the `linux-nextest archive` sccache) are never lanes:
+skipping them would leave those caches stale and every PR would build cold.
 
 A lane is named only when all of this holds; anything else names nothing:
 
@@ -44,9 +46,9 @@ API = "https://api.github.com"
 # scripts/ci_queue_tested.test.py checks this table against ci.yml.
 LANES: dict[str, tuple[str, ...]] = {
     "fmt": (r"fmt",),
-    "lint": (r"lint",),
-    # One lane for the compile-once archive and its slices: the slices need
-    # the archive, so they are skipped together or not at all.
+    # The slices of the compile-once archive. The archive job itself always
+    # runs on main (it writes the sccache PRs read), so only the slices skip;
+    # they still require the queue's archive to have passed.
     "linux-nextest": (r"linux-nextest archive", r"linux-nextest \(slice:(\d+)/(\d+)\)"),
     "canonical-acceptance": (r"canonical-acceptance \(ubuntu\)",),
     "linux-integration": (r"linux integration tests",),

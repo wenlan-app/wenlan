@@ -105,6 +105,11 @@ macOS and Windows lane, still runs. A direct push, a commit with no passing
 queue run, or any API error lists nothing and runs every lane. Linux jobs with
 a macOS or Windows leg in the same matrix (`release-preflight`, `test`,
 `mcp-platform`, `native-platform-contracts`) are not split and keep running.
+Jobs that save a cache only `main` may write (`lint`'s Rust cache and the
+`linux-nextest archive` sccache) always run on main too: PRs and the queue only
+read those caches, so skipping them would leave them stale and every PR would
+build cold. The nextest slices still skip; the archive they would use is then
+just unused.
 
 **Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
 CI runs. When every failed job is one GitHub never gave a runner (no steps, a
