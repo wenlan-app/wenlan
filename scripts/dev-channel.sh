@@ -649,6 +649,10 @@ cmd_try() {
   # The PR makes its own person key: with the real one it would accept the
   # browser sign-in of your live Wenlan, and the PR's code would hold it.
   rm -f "$data/person.key"
+  # Shared Spaces name real folders (a Google Drive folder, say) and the
+  # repo wiki names a real repository it commits to; the PR's code must
+  # never write into them.
+  rm -f "$data/shared-spaces.json" "$data/repo-wiki.json"
   pages=$(sed -n 's/.*"knowledge_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$DATA_ROOT/config.json" 2>/dev/null | sed -n 1p)
   [[ -n $pages ]] || pages="$HOME_STATE/pages"
