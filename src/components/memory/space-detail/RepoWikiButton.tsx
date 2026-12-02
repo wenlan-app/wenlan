@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GithubLogo } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { pickFolder } from "../../../lib/pickFolder";
 import {
   bindRepoWiki,
   getRepoWiki,
@@ -324,8 +324,8 @@ function ConnectPanel({
         <button
           className="repo-wiki-secondary"
           onClick={() => {
-            void openDialog({ directory: true, multiple: false }).then((picked) => {
-              if (typeof picked === "string") setRepoRoot(picked);
+            void pickFolder().then((picked) => {
+              if (picked !== null) setRepoRoot(picked);
             }).catch(() => {});
           }}
           type="button"

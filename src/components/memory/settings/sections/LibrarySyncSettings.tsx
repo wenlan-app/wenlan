@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import {
   listShares,
@@ -23,7 +22,8 @@ import { relativeMs } from "../../page/format";
 import { FolderIcon } from "../../sharing/ShareDialog";
 import { SHARES_KEY, cloudName, shortFolder, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
-import { AppOnlyNote, Button, Select, SettingRow } from "../primitives";
+import { Button, Select, SettingRow } from "../primitives";
+import { pickFolder } from "../../../../lib/pickFolder";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -89,33 +89,24 @@ export default function LibrarySyncSettings() {
   const last = share?.last;
   const problem = error ?? last?.error ?? null;
   const warning = last?.held_back ? t("librarySync.heldBack") : null;
-  // Starting sync, or moving it, needs a folder picked on this computer; the
-  // owner's web build can show it and stop it, and sends the rest to the app.
+  // A browser cannot show the folder in Finder or Explorer; the owner's web
+  // build still starts and moves syncing, choosing the folder by its path.
   const web = isWebBuild();
   return (
     <SettingsGroup className="mem-fade-up" style={{ animationDelay: "0ms" }}>
-      {web && shares.data !== undefined && !share ? (
-        <SettingRow
-          title={t("librarySync.title")}
-          description={t("librarySync.hint")}
-          control={<AppOnlyNote />}
-          error={problem ? t("librarySync.failed", { message: problem }) : null}
-        />
-      ) : (
-        <SettingRow
-          title={t("librarySync.title")}
-          description={share ? syncLine(share, t, locale) : t("librarySync.hint")}
-          enabled={Boolean(share)}
-          valueUnknown={shares.data === undefined}
-          unknownState={shares.isPending ? "loading" : "unavailable"}
-          onToggle={() => {
-            if (share) setConfirmingStop(true);
-            else setDialog(true);
-          }}
-          warning={warning}
-          error={problem ? t("librarySync.failed", { message: problem }) : null}
-        />
-      )}
+      <SettingRow
+        title={t("librarySync.title")}
+        description={share ? syncLine(share, t, locale) : t("librarySync.hint")}
+        enabled={Boolean(share)}
+        valueUnknown={shares.data === undefined}
+        unknownState={shares.isPending ? "loading" : "unavailable"}
+        onToggle={() => {
+          if (share) setConfirmingStop(true);
+          else setDialog(true);
+        }}
+        warning={warning}
+        error={problem ? t("librarySync.failed", { message: problem }) : null}
+      />
       {share && <NextSteps share={share} t={t} />}
       {share && (
         <ComputersRow
@@ -131,11 +122,13 @@ export default function LibrarySyncSettings() {
           title={t("librarySync.folder")}
           description={shortFolder(share.folder, t)}
           controlLayout="inline"
-          control={web ? <AppOnlyNote /> : (
+          control={(
             <div className="library-sync-buttons">
-              <Button variant="secondary" size="sm" onClick={() => void revealSharedFolder(share.folder).catch(() => undefined)}>
-                {t("librarySync.open")}
-              </Button>
+              {!web && (
+                <Button variant="secondary" size="sm" onClick={() => void revealSharedFolder(share.folder).catch(() => undefined)}>
+                  {t("librarySync.open")}
+                </Button>
+              )}
               <Button variant="secondary" size="sm" onClick={() => setDialog(true)}>
                 {t("librarySync.change")}
               </Button>
@@ -339,6 +332,9 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
   };
   const chosenByHand = useRef(false);
   useEffect(() => {
+    // A browser cannot look for this computer's cloud drive; the folder hint
+    // shows instead of a "no Google Drive" that may not be true.
+    if (isWebBuild()) return;
     let live = true;
     suggestLibraryFolder()
       .then(async (suggested) => {
@@ -372,8 +368,8 @@ export function LibrarySyncDialog({ onClose }: { readonly onClose: () => void })
   }, [pending]);
 
   const choose = async () => {
-    const chosen = await openDialog({ directory: true, multiple: false });
-    if (typeof chosen !== "string") return;
+    const chosen = await pickFolder();
+    if (chosen === null) return;
     chosenByHand.current = true;
     setPicked(null);
     await lookIn(chosen);

@@ -755,6 +755,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/library/shared/main", { device_id: String(a.deviceId) }),
   stop_sharing_page: (a) => del(`/api/pages/${enc(String(a.id))}/shared`),
   look_in_shared_folder: (a) => post("/api/shared/folder", { folder: String(a.folder) }),
+  // The browser has no folder dialog, so the owner's web build types a path
+  // and this checks it (`GET /api/fs/folder-check`, person only). The app
+  // uses its native dialog and has no such command.
+  check_folder: (a) => get(`/api/fs/folder-check?path=${enc(String(a?.path ?? ""))}`, AS_PERSON),
   // The browser cannot look for a cloud drive; a harness may name one.
   suggest_library_folder: async () => {
     const folder = (globalThis as { __WENLAN_PREVIEW_SUGGESTED_FOLDER?: unknown }).__WENLAN_PREVIEW_SUGGESTED_FOLDER;

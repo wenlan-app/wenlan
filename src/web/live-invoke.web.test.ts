@@ -94,6 +94,22 @@ describe("owner web settings mappings", () => {
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
   });
 
+  it("checks a typed folder path as the person, with the key", async () => {
+    sessionStorage.setItem("wenlan-person-key", "ab".repeat(32));
+    try {
+      const answer = { exists: true, is_dir: true, path: "/Users/me/My Drive", readable: true };
+      stubDaemon(answer);
+      await expect(liveInvoke("check_folder", { path: "~/My Drive" })).resolves.toEqual(answer);
+      const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit][];
+      const [url, init] = calls[calls.length - 1];
+      expect(url).toBe("/api/fs/folder-check?path=~%2FMy%20Drive");
+      expect(init.method).toBe("GET");
+      expect(init.headers).toMatchObject({ "x-wenlan-caller": "person", "x-wenlan-person-key": "ab".repeat(32) });
+    } finally {
+      sessionStorage.clear();
+    }
+  });
+
   it("keeps the preview fixtures outside the web build", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
