@@ -1438,11 +1438,6 @@ jobs:
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
-    # checks: write is for scripts/ci-vitals.sh only (merge queue runs).
-    permissions:
-      actions: read
-      contents: read
-      checks: write
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -1484,19 +1479,19 @@ jobs:
         if: steps.nextest-install.outcome == 'failure'
         shell: bash
         run: bash scripts/ci-install-nextest.sh
-      # This build takes 5 to 9 minutes. Four merge-queue runs sat here about
-      # 50 minutes and then lost their runner with no log (PR #1439 on
-      # 2026-11-30, PR #1466 twice and PR #1467 on 2026-12-02); PR runs of the
-      # same build never have. The 20-minute stop did not fire on the fourth,
-      # so the machine is gone before then. In the merge queue, write memory,
-      # disk and load to a check run every 30 seconds (scripts/ci-vitals.sh):
-      # after a dead run its last line is the last thing the machine said.
-      - name: Report machine vitals while the archive builds
-        if: github.event_name == 'merge_group'
+      # This build takes 5 to 9 minutes. Now and then it takes its runner down
+      # instead: the job sits until GitHub gives up (about 50 minutes in the
+      # merge queue and on main, the 30-minute job limit on a PR) and leaves
+      # no log. Seen on PR #1439's queue run (2026-11-30), two PR runs on
+      # 2026-12-01, and on 2026-12-02 PR #1466's queue runs twice, PR #1467's
+      # once and a main push. The 20-minute step stop below did not fire on
+      # the later ones, so the runner is gone before then. ci-runner-retry
+      # re-runs or re-queues such a run. The cause is not known: record
+      # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
+      # that survive show how close the machine comes.
+      - name: Record machine vitals while the archive builds
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-vitals.sh start "linux-nextest archive"
+        run: bash scripts/ci-vitals.sh start
       - name: Build workspace-lib nextest archive
         timeout-minutes: 20
         env:
@@ -1513,12 +1508,10 @@ jobs:
           df -h || true
           ps -eo pid,etimes,rss,comm --sort=-rss | head -15 || true
           sccache --show-stats || true
-      - name: Finish machine vitals
-        if: always() && github.event_name == 'merge_group'
+      - name: Report machine vitals
+        if: always()
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-vitals.sh stop
+        run: bash scripts/ci-vitals.sh report
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

@@ -162,10 +162,13 @@ def _annotations(repo: str, job: dict) -> list[str]:
         return [
             item.get("message", "")
             for item in _gh_lines(
-                "api", f"repos/{repo}/check-runs/{job['id']}/annotations", "--jq", ".[]"
+                "api", f"repos/{repo}/check-runs/{job['id']}/annotations?per_page=100", "--jq", ".[]"
             )
         ]
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as error:
+        # Could not read is not "no annotation": say so. The run is then not
+        # retried, which is the safe side.
+        print(f"could not read annotations of job {job.get('name', job['id'])}: {error.stderr.strip()}")
         return []
 
 
