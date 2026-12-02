@@ -219,6 +219,9 @@ check "the Wenlan Web launcher runs this account's wenlan open" \
 before=$(nbackups "$root")
 run "$root" update >/dev/null 2>&1
 check "unchanged main takes no new backup" '[ "$(nbackups "$root")" = "$before" ]'
+rm -rf "$web_app"
+run "$root" update >/dev/null 2>&1 || true
+check "an unchanged main writes a missing launcher" '[ -x "$web_app/Contents/MacOS/wenlan-web" ]'
 
 # 3. A broken new build: back on the previous build, data untouched.
 echo bbbbbbbb22 >"$root/state/main_sha"

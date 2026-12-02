@@ -370,7 +370,12 @@ cmd_update() {
     # Main has not moved. Take the service back if something replaced it.
     local got
     got=$(listener_exe) || rc=$?
-    if [[ $rc -eq 0 && $got == "$BUILDS/$short/wenlan-server" ]]; then exit 0; fi
+    if [[ $rc -eq 0 && $got == "$BUILDS/$short/wenlan-server" ]]; then
+      # A watcher that took this script from main only after its last update
+      # has not written the launcher yet.
+      [[ -d $WEB_APP ]] || ensure_web_launcher || say "could not write $WEB_APP"
+      exit 0
+    fi
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
@@ -561,6 +566,7 @@ LAUNCH
 }
 
 cmd_open() {
+  [[ -x $HOME_STATE/bin/wenlan ]] || die "no wenlan CLI in $HOME_STATE/bin; run install first"
   exec "$HOME_STATE/bin/wenlan" open
 }
 
