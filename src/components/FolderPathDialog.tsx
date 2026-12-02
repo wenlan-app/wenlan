@@ -4,7 +4,7 @@
 // as they type, whether a folder is there. `pickFolder` (src/lib) opens it.
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { checkFolder, daemonErrorMessage, type FolderCheck } from "../lib/tauri";
+import { checkFolder, type FolderCheck } from "../lib/tauri";
 import "./memory/sharing/sharing.css";
 
 type Status =
@@ -14,7 +14,8 @@ type Status =
   | { kind: "missing" }
   | { kind: "file" }
   | { kind: "unreadable" }
-  | { kind: "failed"; message: string };
+  | { kind: "notFull" }
+  | { kind: "failed" };
 
 /** How long typing pauses before the path is checked. */
 export const CHECK_DELAY_MS = 250;
@@ -26,8 +27,10 @@ function statusOf(check: FolderCheck): Status {
   return { kind: "found", path: check.path };
 }
 
-function errorText(error: unknown): string {
-  return daemonErrorMessage(error) ?? (error instanceof Error ? error.message : String(error));
+/** A full path: from the top of the disk, the home folder, a drive or a
+ *  network share. Anything else is answered here, in the person's language. */
+export function isFullPath(typed: string): boolean {
+  return typed.startsWith("/") || typed.startsWith("~") || /^[A-Za-z]:[\\/]/.test(typed) || typed.startsWith("\\\\");
 }
 
 export function FolderPathDialog({ title, defaultPath, onDone }: {
@@ -55,11 +58,15 @@ export function FolderPathDialog({ title, defaultPath, onDone }: {
       setStatus({ kind: "empty" });
       return;
     }
+    if (!isFullPath(typed)) {
+      setStatus({ kind: "notFull" });
+      return;
+    }
     setStatus({ kind: "checking" });
     const timer = window.setTimeout(() => {
       checkFolder(typed).then(
         (answer) => { if (check === checks.current) setStatus(statusOf(answer)); },
-        (error: unknown) => { if (check === checks.current) setStatus({ kind: "failed", message: errorText(error) }); },
+        () => { if (check === checks.current) setStatus({ kind: "failed" }); },
       );
     }, CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
@@ -77,7 +84,8 @@ export function FolderPathDialog({ title, defaultPath, onDone }: {
       case "missing": return <p className="share-warning" role="alert">{t("folderPicker.missing")}</p>;
       case "file": return <p className="share-warning" role="alert">{t("folderPicker.file")}</p>;
       case "unreadable": return <p className="share-warning" role="alert">{t("folderPicker.unreadable")}</p>;
-      case "failed": return <p className="share-warning" role="alert">{t("folderPicker.failed", { message: status.message })}</p>;
+      case "notFull": return <p className="share-warning" role="alert">{t("folderPicker.notFull")}</p>;
+      case "failed": return <p className="share-warning" role="alert">{t("folderPicker.failed")}</p>;
     }
   })();
   return (

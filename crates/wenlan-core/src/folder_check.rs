@@ -68,11 +68,9 @@ pub fn check_folder(
         });
     };
     let is_dir = resolved.is_dir();
-    let readable = if is_dir {
-        std::fs::read_dir(&resolved).is_ok()
-    } else {
-        std::fs::File::open(&resolved).is_ok()
-    };
+    // Only a folder is opened: opening anything else (a pipe, a device) to
+    // test it can block or have side effects, and only folders are chosen.
+    let readable = is_dir && std::fs::read_dir(&resolved).is_ok();
     Ok(FolderCheckResponse {
         exists: true,
         is_dir,

@@ -12,6 +12,7 @@ use axum::extract::Query;
 use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use wenlan_types::responses::FolderCheckResponse;
 
@@ -27,6 +28,29 @@ pub(crate) const CHECK_NEEDS_THIS_COMPUTER: &str =
     "This Wenlan listens beyond this computer (WENLAN_BIND_ADDR), so it does not look at folders for a browser.";
 /// A folder on a cloud drive can leave a look blocked with no end.
 const CHECK_DEADLINE: Duration = Duration::from_secs(5);
+/// Looks still running, including ones stuck on a drive that stopped
+/// answering after their deadline passed. A stuck look keeps its thread, so
+/// past this many the next path is refused instead of starting another.
+const MAX_LOOKS: usize = 4;
+static LOOKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one running look until its thread really ends.
+struct Look;
+impl Look {
+    fn start() -> Option<Self> {
+        LOOKS
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_LOOKS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Look)
+    }
+}
+impl Drop for Look {
+    fn drop(&mut self) {
+        LOOKS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 const CHECK_TIMED_OUT: &str =
     "That folder did not answer. Check that its drive is connected, then try again.";
 
@@ -64,7 +88,11 @@ async fn check(
     path: String,
     home: Option<std::path::PathBuf>,
 ) -> Result<Json<FolderCheckResponse>, ServerError> {
+    let Some(running) = Look::start() else {
+        return Err(ServerError::ValidationError(CHECK_TIMED_OUT.into()));
+    };
     let look = tokio::task::spawn_blocking(move || {
+        let _running = running;
         wenlan_core::folder_check::check_folder(&path, home.as_deref())
     });
     match tokio::time::timeout(CHECK_DEADLINE, look).await {

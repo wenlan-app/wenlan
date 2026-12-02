@@ -73,11 +73,20 @@ describe("pickFolder on the owner's web build", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("shows the daemon's refusal and answers null on Cancel", async () => {
-    vi.mocked(checkFolder).mockRejectedValue(new Error(JSON.stringify({ error: "Only you can look at folders on this computer." })));
+  it("says a part path needs to be full without asking the daemon", async () => {
+    const picked = pickFolder();
+    await userEvent.type(await screen.findByLabelText("Folder path"), "Documents");
+    expect(await screen.findByText("Type the full path, starting with / or ~.")).toBeInTheDocument();
+    expect(checkFolder).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await expect(picked).resolves.toBeNull();
+  });
+
+  it("says a check failed in the person's own words and answers null on Cancel", async () => {
+    vi.mocked(checkFolder).mockRejectedValue(new Error(JSON.stringify({ error: "That folder did not answer." })));
     const picked = pickFolder();
     await userEvent.type(await screen.findByLabelText("Folder path"), "/x");
-    expect(await screen.findByText("Couldn't check this path: Only you can look at folders on this computer.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't check this path. If it's on a cloud or network drive, check that it's connected.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await expect(picked).resolves.toBeNull();
   });
