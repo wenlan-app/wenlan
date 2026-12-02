@@ -68,7 +68,6 @@ struct Prepared {
     page_origins: Option<Vec<Option<PersonalRuleOrigin>>>,
 }
 
-#[derive(Clone, Copy)]
 struct PlanEdits<'a> {
     edits: &'a [PersonalRuleEdit],
     pages: Option<&'a PagePlan>,
@@ -699,7 +698,7 @@ impl Setup {
                     .is_ok_and(|snapshot| snapshot == Snapshot::Absent);
             // What the tool's file gets, or why the change is held for it. A
             // tool that needs review is not asked: its file stays as it is.
-            let authored_before = next_authored.get(path).cloned();
+            let authored_before = next_authored.get(path).filter(|_| put_back).cloned();
             let built = if is_stuck(path, receipt, target) && !put_back {
                 None
             } else {
@@ -875,6 +874,7 @@ impl Setup {
         // a read-when-needed item that tool points to (it would read the new
         // body, or lose it, with its file left as it is), is refused with
         // that tool's reason and step.
+        let mut needs_steps = false;
         for (path, receipt) in manifest.active_deliveries() {
             let Kind::Rule { target, .. } = &receipt.kind else {
                 continue;
@@ -898,11 +898,13 @@ impl Setup {
             }
             let reason = match skipped.iter().find(|skipped| skipped.tool == *target) {
                 Some(skipped) => skipped.reason.clone(),
-                None if is_stuck(path, receipt, target)
-                    && !also_does.iter().any(|step: &AlsoStep| step.tool == *target) =>
-                {
-                    stuck_reason(&mut stuck, path).1
+                // Only its step lets the change reach it: without the step
+                // this is the refusal below.
+                None if also_does.iter().any(|step: &AlsoStep| step.tool == *target) => {
+                    needs_steps = true;
+                    continue;
                 }
+                None if is_stuck(path, receipt, target) => stuck_reason(&mut stuck, path).1,
                 None => continue,
             };
             let name =
@@ -918,6 +920,15 @@ impl Setup {
         let any_tool_gets_it = operations
             .iter()
             .any(|operation| matches!(operation.kind, Some(Kind::Rule { .. })));
+        // The same question with the steps left out: their tools would be
+        // skipped, so the change must reach some other tool.
+        let gets_it_without_steps = operations.iter().any(|operation| {
+            matches!(&operation.kind, Some(Kind::Rule { target, .. })
+                if !also_does.iter().any(|step| step.tool == *target))
+        });
+        if shared_changed && !also_does.is_empty() && !gets_it_without_steps {
+            needs_steps = true;
+        }
         if shared_changed && !skipped.is_empty() && !any_tool_gets_it {
             let names: Vec<&str> = skipped
                 .iter()
@@ -1018,20 +1029,6 @@ impl Setup {
             unmanaged: &unmanaged,
         };
         let signature = fingerprint(&binding)?;
-        // Asked once, with the steps left out: would any tool still get it?
-        let needs_steps = !also_does.is_empty()
-            && self
-                .prepare_plan(
-                    manifest,
-                    PlanEdits {
-                        skip_also: true,
-                        ..request
-                    },
-                    generated,
-                    proposer.clone(),
-                    render,
-                )
-                .is_err_and(|error| error.is::<NeedsReviewFirst>());
         Ok(Prepared {
             plan: PersonalRulePlan {
                 id: String::new(),
@@ -3240,7 +3237,6 @@ impl Setup {
             // The tools left out are the ones the plan said it would leave.
             if skipped_ids(&without.plan.skipped_tools)
                 != skipped_ids(&held.response.without_steps().skipped_tools)
-                || !without.plan.also_does.is_empty()
             {
                 return Err(PlanOutOfDate(
                     "The rules or tool files changed after the preview. Propose the change again.",
