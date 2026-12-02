@@ -1417,7 +1417,7 @@ async fn ux_skill_41_a_new_version_is_read_from_the_skills_npm_package() {
             directory: "skills/acpx".into(),
         }),
     };
-    let long = format!("package/skills/acpx/{}/guide.md", "deep/".repeat(30));
+    let long = format!("package/skills/acpx/{}guide.md", "deep/".repeat(30));
     let pax = format!("path={long}\n");
     let pax = format!("{} {pax}", pax.len() + 4);
     assert_eq!(
@@ -1487,9 +1487,30 @@ async fn ux_skill_41_a_new_version_is_read_from_the_skills_npm_package() {
         ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
         ("package/skills/acpx/run", b'2', b""),
     ]);
+    let twice = npm_archive(&[
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/SKILL.md", b'0', b"Another text"),
+    ]);
+    let dotted = npm_archive(&[
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+        ("package/skills/acpx/docs/./a.md", b'0', b"A"),
+    ]);
+    // An archive at any other address than the registry's own for this
+    // version is never fetched.
+    let elsewhere = npm_release("0.23.0", &archive).replace(
+        "acpx/-/acpx-0.23.0.tgz",
+        "acpx/-/../../other/-/acpx-0.23.0.tgz",
+    );
     for http in [
         fake(&archive, npm_release("0.23.0", b"another archive")),
         fake(&linked, npm_release("0.23.0", &linked)),
+        fake(&twice, npm_release("0.23.0", &twice)),
+        fake(&dotted, npm_release("0.23.0", &dotted)),
+        fake(&archive, elsewhere).with(
+            "https://registry.npmjs.org/acpx/-/../../other/-/acpx-0.23.0.tgz",
+            200,
+            archive.clone(),
+        ),
     ] {
         assert!(matches!(
             adopted_update_files(&http, &ep(), &adopted).await,
@@ -1504,4 +1525,66 @@ async fn ux_skill_41_a_new_version_is_read_from_the_skills_npm_package() {
             }
         );
     }
+
+    // A download that failed says nothing about the package: no offer, so
+    // one the person skipped does not come back under another name.
+    let http = Fake::default()
+        .with(
+            "https://registry.npmjs.org/acpx/latest",
+            200,
+            npm_release("0.23.0", &archive),
+        )
+        .with("https://registry.npmjs.org/acpx/-/acpx-0.23.0.tgz", 503, "");
+    assert!(matches!(
+        adopted_updates(&http, &ep(), scratch.path(), std::slice::from_ref(&adopted)).await[0]
+            .status,
+        SkillUpdateStatus::Unavailable { .. }
+    ));
+    assert!(matches!(
+        adopted_update_files(&http, &ep(), &adopted).await,
+        Err(RegistryError::Network(_))
+    ));
+
+    // A package that is itself the skill, and two skills from one package:
+    // the archive is downloaded once.
+    let root = AdoptedSkill {
+        name: "whole".into(),
+        upstream: Some(SkillUpstream::Npm {
+            package: "acpx".into(),
+            version: "0.14.0".into(),
+            directory: String::new(),
+        }),
+        ..adopted.clone()
+    };
+    let whole = npm_archive(&[
+        ("package/SKILL.md", b'0', b"The package is the skill"),
+        ("package/docs/", b'0', b""),
+        ("package/docs/a.md", b'0', b"A"),
+        ("package/skills/acpx/SKILL.md", b'0', b"New skill text"),
+    ]);
+    let http = fake(&whole, npm_release("0.23.0", &whole));
+    let (files, _) = adopted_update_files(&http, &ep(), &root).await.unwrap();
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md", "docs/a.md", "skills/acpx/SKILL.md"]
+    );
+    let http = fake(&whole, npm_release("0.23.0", &whole));
+    let both = adopted_updates(&http, &ep(), scratch.path(), &[adopted.clone(), root]).await;
+    assert!(both.iter().all(|update| matches!(
+        update.status,
+        SkillUpdateStatus::Available {
+            content: Some(_),
+            ..
+        }
+    )));
+    assert_eq!(
+        http.seen()
+            .iter()
+            .filter(|url| url.ends_with(".tgz"))
+            .count(),
+        1
+    );
 }
