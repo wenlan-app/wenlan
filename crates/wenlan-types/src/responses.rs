@@ -3151,6 +3151,18 @@ mod page_write_response_warnings_tests {
     }
 }
 
+/// `GET /api/fs/folder-check?path=…`: what is at a path the person typed on
+/// the owner's web build, which has no folder dialog. `path` is the absolute,
+/// resolved path (a leading `~` expanded, links followed) when something is
+/// there, and `null` when nothing is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderCheckResponse {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub path: Option<String>,
+    pub readable: bool,
+}
+
 #[cfg(test)]
 mod restore_page_error_code_tests {
     use super::RestorePageErrorCode;

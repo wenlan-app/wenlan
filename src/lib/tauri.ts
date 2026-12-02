@@ -2073,6 +2073,20 @@ export async function lookInSharedFolder(folder: string): Promise<SharedFolder |
   return response.shared;
 }
 
+/** What is at a folder path typed on the owner's web build (no folder dialog
+ *  there). The daemon answers the person only; `path` is the full path with
+ *  `~` expanded, or null when nothing is there. */
+export interface FolderCheck {
+  exists: boolean;
+  is_dir: boolean;
+  path: string | null;
+  readable: boolean;
+}
+
+export function checkFolder(path: string): Promise<FolderCheck> {
+  return invoke<FolderCheck>("check_folder", { path });
+}
+
 export async function revealSharedFolder(folder: string): Promise<void> {
   await invoke("reveal_shared_folder", { folder });
 }

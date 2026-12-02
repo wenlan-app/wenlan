@@ -126,11 +126,12 @@ describe("SettingsPage language selector", () => {
     expect(screen.getByText("Share optional usage stats")).toBeInTheDocument();
     expect(await screen.findByText("/Users/test/Wenlan/pages")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
-    // Run at login, the welcome screen, the photo and the export folder need the app.
-    expect(screen.getAllByTestId("settings-app-only")).toHaveLength(4);
+    // Run at login, the welcome screen and the photo need the app; the export
+    // folder is chosen by typing its path.
+    expect(screen.getAllByTestId("settings-app-only")).toHaveLength(3);
     expect(screen.queryByRole("button", { name: "Change photo" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose folder" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Language"), "zh-Hant");

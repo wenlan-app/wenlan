@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { i18n } from "../../../../i18n";
 import {
+  checkFolder,
   listShares,
   lookInSharedFolder,
   setLibraryMainDevice,
@@ -18,6 +19,7 @@ import { open as openExternal } from "@tauri-apps/plugin-shell";
 import LibrarySyncSettings from "./LibrarySyncSettings";
 
 vi.mock("../../../../lib/tauri", () => ({
+  checkFolder: vi.fn(),
   listShares: vi.fn(),
   lookInSharedFolder: vi.fn(),
   revealSharedFolder: vi.fn(() => Promise.resolve()),
@@ -61,9 +63,41 @@ beforeEach(async () => {
   vi.mocked(suggestLibraryFolder).mockResolvedValue({ folder: null, cloud: null });
   localStorage.clear();
 });
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("library sync row", () => {
+  it("starts syncing on the owner's web build with a typed folder path", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(checkFolder).mockResolvedValue({ exists: true, is_dir: true, path: FOLDER, readable: true });
+    vi.mocked(lookInSharedFolder).mockResolvedValue(null);
+    renderRow();
+    await userEvent.click(await screen.findByRole("button", { name: "Sync to other computers and phone" }));
+    // The browser cannot look for a cloud drive, so it does not claim there is none.
+    expect(suggestLibraryFolder).not.toHaveBeenCalled();
+    expect(screen.queryByText(/No Google Drive on this computer/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    await userEvent.type(await screen.findByLabelText("Folder path"), "~/Drive/Wenlan");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose" })).toBeEnabled());
+    expect(checkFolder).toHaveBeenLastCalledWith("~/Drive/Wenlan");
+    await userEvent.click(screen.getByRole("button", { name: "Choose" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start syncing" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Start syncing" }));
+    await waitFor(() => expect(shareLibrary).toHaveBeenCalledWith(FOLDER, null));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("offers Change but not Open for a synced folder on the owner's web build", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.mocked(listShares).mockResolvedValue([on]);
+    renderRow();
+    expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-app-only")).not.toBeInTheDocument();
+  });
+
   it("is off by default and starts syncing with the chosen folder", async () => {
     vi.mocked(open).mockResolvedValue(FOLDER);
     vi.mocked(lookInSharedFolder).mockResolvedValue(null);
