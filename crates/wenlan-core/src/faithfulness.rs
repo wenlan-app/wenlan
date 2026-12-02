@@ -52,7 +52,7 @@ pub fn split_sentences(body: &str) -> Vec<&str> {
 pub fn content_tokens(sentence: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     for word in sentence.split(|c: char| !c.is_alphanumeric()) {
-        if !word.chars().any(is_cjk_char) {
+        if !word.chars().any(splits_into_pieces) {
             let lowered = word.to_ascii_lowercase();
             if lowered.len() >= 4 && !STOPWORDS.contains(&lowered.as_str()) {
                 tokens.push(lowered);
@@ -62,7 +62,7 @@ pub fn content_tokens(sentence: &str) -> Vec<String> {
         let mut latin = String::new();
         let mut cjk: Vec<char> = Vec::new();
         for c in word.chars().chain(std::iter::once(' ')) {
-            if is_cjk_char(c) {
+            if splits_into_pieces(c) {
                 push_latin(&mut tokens, &mut latin);
                 cjk.push(c);
             } else {
@@ -85,27 +85,45 @@ fn push_latin(tokens: &mut Vec<String>, latin: &mut String) {
     latin.clear();
 }
 
-/// Two-character pieces of a CJK run. A piece made only of kana is dropped:
-/// Japanese grammar pairs (して, ます, てい) sit in almost every sentence and
-/// would let an unrelated sentence reach the overlap floor.
+/// Two-character pieces of a Chinese or Japanese run. A piece made only of
+/// hiragana is dropped: Japanese grammar (して, ます, てい) sits in almost
+/// every sentence and would let an unrelated sentence reach the overlap floor.
+/// A run that is nothing but hiragana keeps all its pieces, so an all-hiragana
+/// claim still has to match something rather than passing with no tokens.
 fn push_cjk(tokens: &mut Vec<String>, run: &mut Vec<char>) {
-    for pair in run.windows(2) {
-        if pair.iter().all(|c| is_kana(*c)) {
-            continue;
-        }
-        tokens.push(pair.iter().collect());
-    }
+    let pieces = run
+        .windows(2)
+        .map(|pair| pair.iter().collect::<String>())
+        .collect::<Vec<_>>();
+    let meaningful = pieces
+        .iter()
+        .filter(|piece| !piece.chars().all(is_hiragana))
+        .cloned()
+        .collect::<Vec<_>>();
+    tokens.extend(if meaningful.is_empty() {
+        pieces
+    } else {
+        meaningful
+    });
     run.clear();
 }
 
-fn is_kana(c: char) -> bool {
-    matches!(c as u32, 0x3040..=0x30FF)
+fn is_hiragana(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x309F)
 }
 
-/// Chinese, Japanese kana and Korean Hangul.
-pub(crate) fn is_cjk_char(c: char) -> bool {
+/// Han characters and Japanese kana: scripts written without spaces between
+/// words, so they are compared in two-character pieces. Korean puts spaces
+/// between words and keeps the whole-word comparison.
+/// Whether a [`content_tokens`] token is a two-character CJK piece, matched
+/// anywhere rather than as a whole word.
+pub(crate) fn is_cjk_piece(token: &str) -> bool {
+    token.chars().any(splits_into_pieces)
+}
+
+fn splits_into_pieces(c: char) -> bool {
     matches!(c as u32,
-        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
 }
 
 /// A Latin token as a whole word, where a CJK character next to it also ends
@@ -114,7 +132,7 @@ pub(crate) fn is_cjk_char(c: char) -> bool {
 fn latin_word_beside_cjk(token: &str, lowered_source: &str) -> bool {
     let edge = |c: Option<char>| match c {
         None => true,
-        Some(c) => is_cjk_char(c) || !(c.is_alphanumeric() || c == '_'),
+        Some(c) => splits_into_pieces(c) || !(c.is_alphanumeric() || c == '_'),
     };
     lowered_source.match_indices(token).any(|(start, found)| {
         edge(lowered_source[..start].chars().next_back())
@@ -126,10 +144,10 @@ fn latin_word_beside_cjk(token: &str, lowered_source: &str) -> bool {
 /// ASCII-lowercased): a whole word for Latin tokens, anywhere for CJK pieces,
 /// since CJK text has no word boundaries to match against.
 pub fn token_found(token: &str, lowered_source: &str) -> bool {
-    if token.chars().any(is_cjk_char) {
+    if token.chars().any(splits_into_pieces) {
         return lowered_source.contains(token);
     }
-    if lowered_source.chars().any(is_cjk_char) {
+    if lowered_source.chars().any(splits_into_pieces) {
         return latin_word_beside_cjk(token, lowered_source);
     }
     let pattern = format!(r"\b{}\b", regex::escape(token));

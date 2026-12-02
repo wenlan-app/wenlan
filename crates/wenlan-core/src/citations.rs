@@ -744,7 +744,7 @@ fn evidence_window(claim: &str, source: &NumberedSource) -> String {
     let matchers = crate::faithfulness::content_tokens(claim)
         .into_iter()
         .map(|token| {
-            let pattern = if token.chars().any(crate::faithfulness::is_cjk_char) {
+            let pattern = if crate::faithfulness::is_cjk_piece(&token) {
                 regex::escape(&token)
             } else {
                 format!(r"\b{}\b", regex::escape(&token))
