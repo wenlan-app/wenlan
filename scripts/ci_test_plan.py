@@ -1017,8 +1017,10 @@ def clippy_command_for(plan: object, cargo_metadata: object) -> list[str]:
     # `--profile test` compiles the lib and bins in test mode, so the unit
     # tests inside them (`#[cfg(test)]`) are linted too. Without it a narrow
     # plan never lints them, and a Clippy error in a unit test reaches main and
-    # fails the next full plan (#1474, 2026-12-02). Code outside tests is still
-    # linted in that mode.
+    # fails the next full plan (#1474, 2026-12-02). A lib's ordinary code is
+    # still linted, because a selected bin or dependent builds the lib the
+    # normal way; `#[cfg(not(test))]` code inside a bin's own tree would not be
+    # (none exists today), and the full plan's --all-targets covers both.
     target_scope = (
         ["--all-targets"] if direct_test_change else ["--lib", "--bins", "--profile", "test"]
     )
