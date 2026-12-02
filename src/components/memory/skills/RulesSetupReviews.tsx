@@ -113,14 +113,11 @@ export function RulesSetupReviews({ review, embedded }: { readonly review: Rules
     setBusy(chosen.id);
     try {
       const result = await chosen.apply();
-      await dropAnswered(client, (item) => item.id === chosen.id);
-      if (result && typeof result === "object") {
-        const report = "delivery" in result ? result.delivery : result;
-        if (report && typeof report === "object" && "blocked" in report &&
-            Array.isArray(report.blocked) && report.blocked.length) {
-          setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
-        }
-      }
+      const report = result && typeof result === "object" ? "delivery" in result ? result.delivery : result : undefined;
+      const blocked = !!report && typeof report === "object" && "blocked" in report && Array.isArray(report.blocked) && report.blocked.length > 0;
+      // A partly blocked answer leaves its row: what is still blocked waits there.
+      if (blocked) setFeedback({ failed: false, message: t("rulesSetup.reviewRemaining") });
+      else await dropAnswered(client, (item) => item.id === chosen.id);
     } catch (error) {
       setFeedback({ failed: true, message: failure(error, "rulesSetup.changeFailed") });
     } finally {
@@ -274,15 +271,60 @@ export function AlsoDoesLines({ plan, className = "rules-setup-files" }: { reado
 export function planParts(t: TFunction, language: string | undefined, plan: PersonalRulePlan): string[] {
   const { single } = planShape(plan);
   if (plan.page_merge || plan.removes_heading || single) return [];
-  const shared = plan.changes.filter(({ layer }) => !layer || layer.kind === "shared")
-    .reduce((sum, change) => sum + sectionsChanged(change), 0);
-  const tools = [...new Set(plan.changes.flatMap(({ layer }) => layer?.kind === "tool" ? [targetDisplayName(layer.tool)] : []))];
-  const readWhenNeeded = plan.changes.filter(({ layer }) => layer?.kind === "read_when_needed").length;
+  const sharedChanges = plan.changes.filter(({ layer }) => !layer || layer.kind === "shared");
+  const toolChanges = plan.changes.filter(({ layer }) => layer?.kind === "tool");
+  const tools = [...new Set(toolChanges.flatMap(({ layer }) => layer?.kind === "tool" ? [targetDisplayName(layer.tool)] : []))];
+  const readWhenNeeded = plan.changes.filter(({ layer }) => layer?.kind === "read_when_needed");
+  // Each part says what it does to the rules: so many updated, added or removed.
+  const counted = (changes: typeof plan.changes) => changeWords(t, changes.reduce((sum, change) => addCounts(sum, ruleLineCounts(change.diff)), NO_COUNTS));
+  const shared = counted(sharedChanges);
+  const sections = sharedChanges.reduce((sum, change) => sum + sectionsChanged(change), 0);
+  const ownWords = counted(toolChanges);
+  const rwn = readWhenNeeded.reduce((sum, change) => {
+    const kind = readWhenNeededKind(change);
+    return addCounts(sum, { updated: kind === "edit" ? 1 : 0, added: kind === "add" ? 1 : 0, removed: kind === "remove" ? 1 : 0 });
+  }, NO_COUNTS);
   return [
-    ...(shared ? [t("rulesSetup.need.partShared", { count: shared })] : []),
-    ...(tools.length ? [t("rulesSetup.need.partTools", { tools: toolList(language, tools) })] : []),
-    ...(readWhenNeeded ? [t("rulesSetup.need.partReadWhenNeeded", { count: readWhenNeeded })] : []),
+    ...(shared ? [t("rulesSetup.need.partShared", { changes: shared })] : sections ? [t("rulesSetup.need.partSharedSections", { count: sections })] : []),
+    ...(tools.length ? [t("rulesSetup.need.partTools", { tools: toolList(language, tools), changes: ownWords || t("rulesSetup.need.partChanged") })] : []),
+    ...(readWhenNeeded.length ? [t("rulesSetup.need.partReadWhenNeeded", { changes: changeWords(t, rwn) })] : []),
   ];
+}
+
+interface RuleCounts { readonly updated: number; readonly added: number; readonly removed: number }
+const NO_COUNTS: RuleCounts = { updated: 0, added: 0, removed: 0 };
+const addCounts = (a: RuleCounts, b: RuleCounts): RuleCounts => ({ updated: a.updated + b.updated, added: a.added + b.added, removed: a.removed + b.removed });
+
+/** How many rules a diff updates, adds and removes. A rule is a list item; in
+ *  each changed place a removed rule and an added one pair up as an update. */
+export function ruleLineCounts(diff: string): RuleCounts {
+  const rule = /^\s*(?:[-*+]|\d+[.)])\s+\S/u;
+  let counts = NO_COUNTS;
+  let added = 0;
+  let removed = 0;
+  const flush = () => {
+    const updated = Math.min(added, removed);
+    counts = addCounts(counts, { updated, added: added - updated, removed: removed - updated });
+    added = 0;
+    removed = 0;
+  };
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("@@")) { flush(); continue; }
+    if (line.startsWith("+") && rule.test(line.slice(1))) added += 1;
+    else if (line.startsWith("-") && rule.test(line.slice(1))) removed += 1;
+  }
+  flush();
+  return counts;
+}
+
+/** "3 updated, 1 added, 2 removed", leaving out what is none; empty for none at all. */
+function changeWords(t: TFunction, counts: RuleCounts): string {
+  return [
+    ...(counts.updated ? [t("rulesSetup.need.countUpdated", { count: counts.updated })] : []),
+    ...(counts.added ? [t("rulesSetup.need.countAdded", { count: counts.added })] : []),
+    ...(counts.removed ? [t("rulesSetup.need.countRemoved", { count: counts.removed })] : []),
+  ].join(t("rulesSetup.need.countSep"));
 }
 
 /** How many `## ` sections of the rules one change touches; without the
@@ -508,6 +550,19 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (item.card.reason_code === "read_when_needed_edit") return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
   // Both outcomes in plain words: share it, or put the tool back (or keep it there).
   const { answers } = item;
+  // A deleted command, agent or skill: remove it everywhere, from this tool only, or put it back.
+  if (removesFile(item.card) && answers.includes("revert") && item.card.kind !== "scope") {
+    if (answers.includes("all_tools") && answers.includes("tool_only")) {
+      return [...(tool ? [t("rulesSetup.need.whyDeletedAll", { tool }), t("rulesSetup.need.whyDeletedAllShort", { tool })] : []), t("rulesSetup.need.whyDeletedAllShortest")];
+    }
+    if (answers.includes("all_tools")) return [...(tool ? [t("rulesSetup.need.whyDeletedShare", { tool })] : []), t("rulesSetup.need.whyDeletedShareShort")];
+    if (answers.includes("tool_only")) return [...(tool ? [t("rulesSetup.need.whyDeletedKeep", { tool })] : []), t("rulesSetup.need.whyDeletedKeepShort")];
+  }
+  // The line names the card's own buttons, in their order: Use in all tools,
+  // Keep in <tool> only, No (which undoes it).
+  if (answers.includes("all_tools") && answers.includes("revert") && answers.includes("tool_only") && item.card.kind !== "scope") {
+    return [...(tool ? [t("rulesSetup.need.whyAllKeepUndo", { tool }), t("rulesSetup.need.whyAllKeepUndoShort", { tool })] : []), t("rulesSetup.need.whyAllKeepUndoShortest")];
+  }
   if (answers.includes("all_tools") && answers.includes("revert") && item.card.kind !== "scope") {
     return [...(tool ? [t("rulesSetup.need.whyShareOrUndo", { tool })] : []), t("rulesSetup.need.whyShareOrUndoShort")];
   }
@@ -529,7 +584,16 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
   const kind = toolItemKind(file);
   const itemName = tool && label.startsWith(`${tool} · `) ? humanName(label.slice(tool.length + 3)) : "";
   if (!kind || !itemName || item.card.reason_code === "read_when_needed_edit" || item.card.reason_code === "rule_file_removed") return [title];
-  return [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
+  return removesFile(item.card)
+    ? [t(`rulesSetup.need.toolDeleted_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolDeletedItem", { tool, item: itemName })]
+    : [t(`rulesSetup.need.toolChanged_${kind}`, { tool, item: itemName }), t("rulesSetup.need.toolChangedItem", { tool, item: itemName })];
+}
+
+/** A tool's edit that deleted its file(s), as the daemon says: the file is
+ *  gone, not emptied or cut. The row says "deleted", not "changed". */
+export function removesFile(card: Pick<PullbackCard, "files" | "removed">): boolean {
+  const removed = card.removed ?? [];
+  return removed.length > 0 && card.files.every((file) => removed.includes(file));
 }
 
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
@@ -554,7 +618,8 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   // "Claude Code changed harness-retro": the skill, command or agent by its name.
   const prefix = `${names[0]} · `;
   const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
-  return itemName ? t("rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) }) : t("rulesSetup.toolChanged", { tool: names[0] });
+  if (!itemName) return t("rulesSetup.toolChanged", { tool: names[0] });
+  return t(removesFile(card) ? "rulesSetup.need.toolDeletedItem" : "rulesSetup.need.toolChangedItem", { tool: names[0], item: humanName(itemName) });
 }
 
 function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy }: {
@@ -580,27 +645,30 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   // Kept in its tool, this file would no longer hold the shared rules, so Wenlan
   // stops updating it; the card says so and offers the shared rules back (UX-SKILL-37).
   const leaving = !removed && !!card.leaves_shared?.includes(source);
+  // A command, agent or skill the tool deleted: its answers say remove or put back.
+  const deleted = !removed && card.kind !== "scope" && removesFile(card);
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
-  const all = edited ? t("rulesSetup.keepEdit") : t("rulesSetup.allTools");
-  const only = removed ? t("rulesSetup.keepRemoved") : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : removed ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
+  const all = edited ? t("rulesSetup.keepEdit") : deleted ? t("rulesSetup.removeEverywhere") : t("rulesSetup.allTools");
+  const only = removed ? t("rulesSetup.keepRemoved") : deleted ? t("rulesSetup.removeToolOnly", { tool })
+    : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
+  const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
   const done = (action: PullbackAction) => action !== "tool_only" || removed ? undefined
-    : t(leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
+    : t(deleted ? "rulesSetup.removedInTool" : leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
 
   return (
     <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? headingId} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
       {!labelledBy && <h2 id={headingId}>{removed ? t("rulesSetup.fileRemovedTitle", { file: fileLabel || tool }) : edited ? (rule ? t("rulesSetup.readWhenNeededEditedNamed", { when: rule.when }) : t("rulesSetup.readWhenNeededEdited")) : names.length === 1
-        ? t(scope ? "rulesSetup.ruleChanged" : "rulesSetup.toolChanged", { tool: names[0] })
+        ? t(scope ? "rulesSetup.ruleChanged" : deleted ? "rulesSetup.toolDeleted" : "rulesSetup.toolChanged", { tool: names[0] })
         : t("rulesSetup.reviewTitle")}</h2>}
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
-        <p className="rules-setup-reason">{rulesSetupMessage(t, card.reason_code)}</p>}
+        <p className="rules-setup-reason">{deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : card.files.length > 1 ? (
         <label className="rules-setup-source">
           {t("rulesSetup.chooseSource")}
@@ -617,7 +685,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
         {!removed && (!scope || leaving) && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !removed && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !deleted && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>
@@ -653,7 +721,8 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
   const label = (action: PullbackAction) => {
     if (action === "tool_only") return t("rulesSetup.toolOnly", { tool });
     if (action === "all_tools") return t("rulesSetup.allTools");
-    return t("rulesSetup.dismiss");
+    // A new version is skipped, the same word as on the Skills page (略過, never 忽略).
+    return t(item.kind === "skill_update" ? "rulesSetup.need.skip" : "rulesSetup.dismiss");
   };
   return (
     <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? heading} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>

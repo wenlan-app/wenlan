@@ -43,6 +43,7 @@ fn builtin_skill() -> HeldSkillSummary {
         }],
         version: format!("{:x}", hash.finalize())[..16].to_owned(),
         last_suggestion: None,
+        delivered: None,
     }
 }
 
@@ -104,6 +105,12 @@ impl WenlanMcpServer {
             }
             return match self.client.get::<HeldSkillsList>(HELD_SKILLS_PATH).await {
                 Ok(mut list) => {
+                    // Where each skill sits on disk is for the app's Skills
+                    // page; an AI tool reads the skills, not the folders.
+                    list.tools.clear();
+                    for skill in &mut list.skills {
+                        skill.delivered = None;
+                    }
                     if web
                         && !list
                             .skills

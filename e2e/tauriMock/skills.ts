@@ -72,7 +72,7 @@ export class SkillsFixture {
   private local = [...LOCAL];
 
   supports(command: string): boolean {
-    return command.startsWith("skills_") || command === "rules_setup_held_skills";
+    return command.startsWith("skills_") || command === "rules_setup_held_skills" || command === "rules_setup_read_held_skill";
   }
 
   invoke(command: string, args: Record<string, unknown> | undefined): unknown {
@@ -113,6 +113,13 @@ export class SkillsFixture {
       // The daemon's held list: the fixture keeps no adopted or saved skills,
       // and the page adds what was installed from skills_installed.
       case "rules_setup_held_skills": return { skills: [] };
+      // A held skill opened on the Skills page: its own text.
+      case "rules_setup_read_held_skill": {
+        const skill = this.installed.find((s) => s.name === args?.name);
+        if (!skill) throw new Error("That skill isn't in Wenlan.");
+        return { name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, file: "SKILL.md",
+          text: `---\nname: ${String(skill.name)}\n---\n\n# ${String(skill.name)}\n\nFollow the house style.\n`, files: [{ path: "SKILL.md", readable: true }] };
+      }
       case "skills_refresh": return [];
       case "skills_scan_local": return this.local;
       case "skills_import_local": {

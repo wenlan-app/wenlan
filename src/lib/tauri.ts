@@ -1233,6 +1233,8 @@ export interface PullbackCard {
   /** Files whose change edits a shared rule and the tool's own lines at once;
    *  their card offers no "Use in all tools". */
   changes_own_lines?: string[];
+  /** Files on this card that their tool deleted: gone, not emptied or cut. */
+  removed?: string[];
 }
 
 export interface PullbackDecision {
@@ -1403,7 +1405,9 @@ export interface AlsoStep {
 export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
   | { kind: "tool_edit"; card: PullbackCard }
   | { kind: "skill_proposal"; proposal: RulesSkillProposal }
-  | { kind: "skill_update"; update: AdoptedSkillUpdate }
+  /** `can_update`: Wenlan can download this version, so it can be taken
+   *  through its update plan; otherwise it can only be skipped. */
+  | { kind: "skill_update"; update: AdoptedSkillUpdate; can_update?: boolean }
   | { kind: "settings"; plan: RulesSettingsPlan }
   | { kind: "personal_plan"; plan: PersonalRulePlan }
 );
@@ -1460,6 +1464,13 @@ export interface HeldSkill {
   description: string | null;
   store: "personal" | "saved" | "registry";
   scope: HeldSkillScope;
+  /** The managed tools whose skills folder holds it on disk now; absent for
+   *  a Space's skill and without a setup. */
+  delivered?: string[];
+  /** Where the Skills page lists it: by `delivered` when the daemon says,
+   *  so a skill kept for every tool but sitting in two of them is listed as
+   *  in those two; otherwise by `scope`. Set by `listHeldSkills`. */
+  placed?: HeldSkillScope;
 }
 
 /** Every skill the person holds, merged by name (adopted setup, saved, installed).
@@ -1468,10 +1479,16 @@ export interface HeldSkill {
  *  is listed from the installed list too. */
 export async function listHeldSkills(): Promise<HeldSkill[]> {
   const [list, installed] = await Promise.all([
-    invoke<{ skills?: HeldSkill[] } | undefined>("rules_setup_held_skills"),
+    invoke<{ skills?: HeldSkill[]; tools?: string[] } | undefined>("rules_setup_held_skills"),
     invoke<InstalledSkill[] | undefined>("skills_installed"),
   ]);
-  const held = list?.skills ?? [];
+  const managed = new Set(list?.tools ?? []);
+  const held = (list?.skills ?? []).map((skill): HeldSkill => {
+    const delivered = skill.delivered ? [...new Set(skill.delivered)] : undefined;
+    if (!delivered || !managed.size || skill.scope.kind === "space") return skill;
+    const every = [...managed].every((tool) => delivered.includes(tool));
+    return { ...skill, placed: every ? { kind: "every" } : { kind: "tools", tools: delivered } };
+  });
   const names = new Set(held.map((skill) => skill.name));
   for (const skill of installed ?? []) {
     if (names.has(skill.name)) continue;
@@ -1493,6 +1510,38 @@ export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setu
 export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
 export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });
 export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
+
+/** What taking an adopted skill's new version does (UX-SKILL-41): the tools
+ *  whose copy changes, and each of the skill's files that changes. */
+export interface SkillUpdatePlan {
+  id: string;
+  /** Names exactly this plan; the yes carries it. */
+  token: string;
+  name: string;
+  /** The version in use now, when the source names one. */
+  from?: string;
+  to: string;
+  /** The tools whose copy changes, by display name. */
+  tools: string[];
+  files: { path: string; change: "added" | "changed" | "removed"; runs?: boolean; diff?: string }[];
+}
+export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
+/** Downloads the new version, so it is asked only when the person presses Update or See changes. */
+export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
+export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
+
+/** One held skill's text (its SKILL.md unless `file` names another). */
+export interface HeldSkillRead {
+  name: string;
+  description: string | null;
+  store: HeldSkill["store"];
+  scope: HeldSkillScope;
+  file: string;
+  text: string;
+  files: { path: string; readable: boolean }[];
+}
+export const readHeldSkill = (name: string, file?: string) =>
+  invoke<HeldSkillRead>("rules_setup_read_held_skill", { name, ...(file ? { file } : {}) });
 export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
 export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
 export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });

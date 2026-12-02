@@ -97,9 +97,9 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    // Rules says only who uses the rules; Muse Code, not managed yet, is no row there (Bring in is in "⋯").
-    const line = await screen.findByRole("button", { name: section === "rules" ? "Used by 2 tools" : "Used by 2 tools · up to date" });
-    if (section === "rules") expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
+    // The line says only who uses them; Muse Code, not managed yet, is no row there (Bring in is in "⋯").
+    const line = await screen.findByRole("button", { name: "Used by 2 tools" });
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(line).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText(/Last check/)).toBeNull();
     await userEvent.click(line);
@@ -139,22 +139,11 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section });
-    if (section === "rules") {
-      // Rules lists only what there is to answer: a tool with no card is no row and no pill.
-      expect(await screen.findByRole("button", { name: "Used by 2 tools" })).toBeInTheDocument();
-      expect(screen.queryByText("Needs review · Nothing to answer yet")).toBeNull();
-      expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
-      expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
-      return;
-    }
-    expect(await screen.findByText("Needs review · Nothing to answer yet")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 2 tools · 1 tool needs attention" })).toBeInTheDocument();
-    const row = screen.getByText("Needs review · Nothing to answer yet").closest("li")!;
-    expect(row).toHaveTextContent("Codex");
-    expect(row).toHaveAttribute("title", "2 rules");
-    expect(screen.queryByText(/tools are up to date/)).toBeNull();
+    // Each page lists only what there is to answer: a tool with no card is no row and no pill.
+    expect(await screen.findByRole("button", { name: "Used by 2 tools" })).toBeInTheDocument();
+    expect(screen.queryByText("Needs review · Nothing to answer yet")).toBeNull();
+    expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByText(/0 skills|0 commands|0 subagents|0 MCP/)).toBeNull();
-    expect(screen.queryByText("Cursor", { selector: "strong" })).toBeNull();
   });
 
   it.each(["rules", "skills"] as const)("shows managed tools and only real other connections on %s", async (section) => {
@@ -252,37 +241,23 @@ describe("personal rules setup in the section lists", () => {
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
 
-  it("UX-SKILL-21: shows a badge on the skill row and a quiet count with no update action", async () => {
+  it("UX-SKILL-21, UX-SKILL-42: a new version is one row of what needs you on Skills, never a badge on the skill's line", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return synced;
-      if (command === "rules_setup_skill_updates") return [
-        { name: "Release notes", status: { state: "available", revision: "2" } },
-        { name: "still-current", status: { state: "current" } },
-      ];
+      if (command === "rules_setup_review_list") return { items: [{ id: "u1", kind: "skill_update", answers: ["dismiss"],
+        update: { name: "Release notes", upstream: { kind: "npm", package: "release-notes", version: "1", directory: "" }, status: { state: "available", revision: "2" } } }], review_tools: {} };
       return undefined;
     });
     setup({ section: "skills" });
-    const row = await screen.findByRole("button", { name: "Open Release notes. New version available." });
-    expect(within(row).getByText("New version")).toBeInTheDocument();
-    expect(screen.getByText("1 skill has a new version")).toHaveAttribute("role", "status");
-    expect(screen.queryByText("still-current")).not.toBeInTheDocument();
-    expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Use new version" })).not.toBeInTheDocument();
+    const list = await screen.findByRole("region", { name: "To review" });
+    expect(await within(list).findByText("1 skill has a new version")).toBeInTheDocument();
+    expect(screen.getByText("1 needs you")).toBeInTheDocument();
+    const page = screen.getByRole("button", { name: "Open Release notes" });
+    expect(page).not.toHaveTextContent("New version");
+    // The old list of updates is not read: the review list carries them.
+    expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
 
-  it("UX-SKILL-21: keeps the update visible for a local skill with no library page", async () => {
-    active.mockResolvedValue([]);
-    vi.mocked(invoke).mockImplementation(async (command) => {
-      if (command === "rules_setup_status") return synced;
-      if (command === "rules_setup_skill_updates") return [{ name: "local-skill", status: { state: "available", revision: "2" } }];
-      return undefined;
-    });
-    setup({ section: "skills" });
-    const row = (await screen.findByText("local-skill")).closest("li")!;
-    expect(within(row).getByText("New version")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
-  });
   it("UX-SKILL-12: the Skills page lists every skill Wenlan holds and the ones the AI tools still keep alone", async () => {
     active.mockResolvedValue([]);
     vi.mocked(invoke).mockImplementation(async (command) => {
@@ -307,15 +282,20 @@ describe("personal rules setup in the section lists", () => {
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
-    expect(screen.getAllByText("Every AI tool")).toHaveLength(2);
+    // The groups add up to the page's count, which the sidebar shows too.
+    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 4" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Every AI tool · 3" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Only in one tool · 1" })).toBeInTheDocument();
+    expect(screen.getByText("Codex").closest("summary")).toHaveTextContent("Codex1 skill");
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
-    expect(screen.getByText("Only in Codex")).toBeInTheDocument();
-    // A held skill with a new version is listed once, with its badge.
-    expect(await screen.findAllByText("acpx")).toHaveLength(1);
-    // Only skills Wenlan does not hold yet are offered to take in.
-    expect(await screen.findByText("deploy-notes")).toBeInTheDocument();
-    expect(screen.getAllByText("pr-review")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Take all into Wenlan" })).toBeInTheDocument();
+    expect(screen.getAllByText("acpx")).toHaveLength(1);
+    // Only skills Wenlan does not hold yet are offered to take in, as one row of what needs you.
+    const list = screen.getByRole("region", { name: "To review" });
+    const takeIn = (await within(list).findByText("1 skill on this computer isn’t in Wenlan")).closest("li")!;
+    await userEvent.click(within(takeIn).getByRole("button", { name: "Take in" }));
+    expect(within(takeIn).getByText("deploy-notes")).toBeInTheDocument();
+    expect(within(takeIn).queryByText("pr-review")).toBeNull();
+    expect(within(takeIn).getByRole("button", { name: "Take it in" })).toBeInTheDocument();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
   });
 });
@@ -353,6 +333,13 @@ describe("section list page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Rules" })).toBeInTheDocument();
     expect((await screen.findAllByRole("button", { name: /^Open / })).map((row) => row.getAttribute("aria-label"))).toEqual(["Open Wenlan", "Open Git rules"]);
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
+  });
+
+  it("UX-SKILL-42: the Skills page says it is loading skills, not pages", async () => {
+    active.mockReturnValue(new Promise(() => {}));
+    setup({ section: "skills" });
+    expect(await screen.findByText("Loading skills…")).toBeInTheDocument();
+    expect(screen.queryByText("Loading pages…")).toBeNull();
   });
 
   it("UX-FIND-4: a section with nothing in it keeps its page and says so briefly", async () => {

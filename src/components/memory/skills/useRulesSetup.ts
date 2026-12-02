@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useState } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -106,8 +107,12 @@ export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData
 
 /** Takes answered items off the review list at once, so a row leaves as soon
  *  as its answer went through; the refetch that follows confirms it. A refetch
- *  already on its way with the old list is cancelled first. */
+ *  already on its way with the old list is cancelled first. With no list on
+ *  screen yet there is nothing to take off, and the first read is left
+ *  running: cancelling it would leave the list waiting on a read that never
+ *  comes back. */
 export async function dropAnswered(client: QueryClient, answered: (item: RulesReviewItem, list: RulesReviewList) => boolean) {
+  if (client.getQueryData(REVIEW) === undefined) return;
   await client.cancelQueries({ queryKey: REVIEW });
   client.setQueryData<RulesReviewList>(REVIEW, (list) => list && { ...list, items: list.items.filter((item) => !answered(item, list)) });
 }
@@ -121,6 +126,30 @@ export function useRulesSetupReview(enabled: boolean) {
     refetchInterval: enabled ? 15_000 : false,
     ...BUSY_RETRY,
   });
+}
+
+/** How long a first read may run before the page stops saying it is loading
+ *  and offers Try again: as long as the busy retries take. */
+export const FIRST_READ_CAP_MS = 120_000;
+
+/** Whether the review list's first read ran past {@link FIRST_READ_CAP_MS},
+ *  and Try again, which starts the wait over. A first read that stopped
+ *  without an answer (cancelled, never restarted) is started again, so the
+ *  list never shows an endless spinner. */
+export function useReviewReadCap(review: ReturnType<typeof useRulesSetupReview>): { over: boolean; retry: () => void } {
+  const [started, setStarted] = useState(0);
+  const [over, setOver] = useState(false);
+  const { isPending, fetchStatus, refetch } = review;
+  useEffect(() => {
+    if (isPending && fetchStatus === "idle") void refetch();
+  }, [isPending, fetchStatus, refetch]);
+  useEffect(() => {
+    setOver(false);
+    if (!isPending) return;
+    const timer = window.setTimeout(() => setOver(true), FIRST_READ_CAP_MS);
+    return () => window.clearTimeout(timer);
+  }, [isPending, started]);
+  return { over: isPending && over, retry: () => { setStarted((count) => count + 1); void refetch(); } };
 }
 
 export function useRulesSkillUpdates(enabled: boolean): ReadonlySet<string> | undefined {

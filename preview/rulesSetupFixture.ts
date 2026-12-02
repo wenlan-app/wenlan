@@ -9,6 +9,8 @@ export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
   { id: "owner", label: "Real-shape setup" },
   { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
+  { id: "ownerskills", label: "Real-shape setup · Skills page" },
+  { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -152,8 +154,10 @@ export function createRulesSetupFixture() {
   const resolved = new Set<string>();
   let adoptionChanged: boolean | undefined;
   const owner = createOwnerRulesFixture();
+  const ownerWait = createOwnerRulesFixture({ skillWait: true });
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
-    if (state === "owner" || state === "ownerclear") return owner(command, args, state === "ownerclear");
+    if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
+    if (state === "ownerwait") return ownerWait(command, args, false);
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
       : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));
