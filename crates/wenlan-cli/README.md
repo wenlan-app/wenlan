@@ -378,7 +378,7 @@ wenlan init [OPTIONS]
 
 ### `wenlan open`
 
-Open Wenlan's personal browser UI.
+Open Wenlan in your browser.
 
 ```text
 wenlan open [OPTIONS]

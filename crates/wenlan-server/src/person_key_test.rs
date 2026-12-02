@@ -235,6 +235,55 @@ async fn ux_skill_13_browser_pass_route_needs_the_person() {
     assert!(!answer.to_string().contains(right), "never the key itself");
 }
 
+/// GET /api/person/here answers whether the asking tab counts as the
+/// person: only with the marker and the key, a session token or the cookie,
+/// and never for an AI tool.
+#[tokio::test]
+async fn person_here_says_whether_the_tab_counts_as_the_person() {
+    let right = test_key();
+    let (cookie_name, cookie_value) = installed().unwrap().browser_cookie();
+    let cookie = format!("{cookie_name}={cookie_value}");
+    let cases: [(&[(&str, &str)], bool); 5] = [
+        (&[], false),
+        (&[(CALLER_HEADER, PERSON_CALLER_VALUE)], false),
+        (
+            &[
+                (CALLER_HEADER, PERSON_CALLER_VALUE),
+                (PERSON_KEY_HEADER, right),
+            ],
+            true,
+        ),
+        (
+            &[(CALLER_HEADER, PERSON_CALLER_VALUE), ("cookie", &cookie)],
+            true,
+        ),
+        (
+            &[
+                (CALLER_HEADER, PERSON_CALLER_VALUE),
+                (PERSON_KEY_HEADER, right),
+                ("x-agent-name", "claude-code"),
+            ],
+            false,
+        ),
+    ];
+    for (headers, expected) in cases {
+        let mut request = HttpRequest::builder().method("GET").uri("/api/person/here");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = crate::router::build_router(state())
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{headers:?}");
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let answer: PersonHereResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(answer.person, expected, "{headers:?}");
+    }
+}
+
 async fn send_with(
     path: &str,
     headers: &[(&str, &str)],

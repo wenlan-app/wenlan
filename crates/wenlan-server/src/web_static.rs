@@ -88,7 +88,7 @@ fn page_with_person_key(
     };
     let mut answer = response(StatusCode::OK, index.content_type, b"", "no-store");
     *answer.body_mut() = Body::from(page);
-    // The browser stays signed in at the plain address from now on.
+    // The browser stays connected at the plain address from now on.
     if let Ok(cookie) = HeaderValue::from_str(&key.set_browser_cookie()) {
         answer.headers_mut().append(header::SET_COOKIE, cookie);
     }
@@ -440,7 +440,7 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("frame-ancestors 'none'"));
-        // The browser also gets its sign-in cookie, never the key.
+        // The browser also gets the cookie that keeps it connected, never the key.
         assert_eq!(
             page.headers()[header::SET_COOKIE],
             key.set_browser_cookie().as_str()

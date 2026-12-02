@@ -24,11 +24,14 @@
 //! the daemon forgets the pass and puts a new browser session token in that
 //! one page. The gate believes the token like the key, but it lives only in
 //! this process's memory and dies when the daemon stops. The pass works
-//! once, for a minute. That same answer also gives the browser a sign-in
-//! cookie (HttpOnly, SameSite=Strict, derived from the key), so the plain
-//! address keeps working as the person afterwards, across restarts, until
-//! the key changes. The cookie counts only with the person marker, like the
-//! key, and cross-site requests never reach the gate (`security`).
+//! once, for a minute. That same answer also gives the browser a cookie
+//! that keeps it connected (HttpOnly, SameSite=Strict, derived from the
+//! key), so the plain address keeps working as the person afterwards,
+//! across restarts, until the key changes. The cookie counts only with the
+//! person marker, like the key, and cross-site requests never reach the gate
+//! (`security`). There are no accounts here: `GET /api/person/here` tells a
+//! tab opened some other way that it is not connected, so it can say to open
+//! it from Wenlan.
 //!
 //! The limits, said plainly: a program that runs under the same account and
 //! reads the key file on purpose can act as the person, and so can a
@@ -47,17 +50,17 @@ use axum::{
 };
 
 use crate::error::ServerError;
-use crate::route_registry::{post, TrackedRouter};
+use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 use crate::team_session::SessionStore;
-use wenlan_types::person_key::BrowserPassResponse;
+use wenlan_types::person_key::{BrowserPassResponse, PersonHereResponse};
 use wenlan_types::requests::{CALLER_HEADER, PERSON_KEY_HEADER};
 
 /// How long a browser pass works.
 const PASS_LIFETIME: Duration = Duration::from_secs(60);
 /// Passes waiting at once; asking for more drops the oldest.
 const MAX_PASSES: usize = 8;
-/// The start of the browser sign-in cookie's name.
+/// The start of the name of the cookie that keeps a browser connected.
 const BROWSER_COOKIE_PREFIX: &str = "wenlan-person-";
 
 /// The refusal for a pass asked by anyone but the person.
@@ -174,10 +177,10 @@ impl PersonKey {
             .is_some_and(|who| who == SESSION_OWNER)
     }
 
-    /// The cookie name and value that keep a browser signed in as the
+    /// The cookie name and value that keep a browser connected as the
     /// person across restarts: derived from the key, so only a page that
     /// redeemed a pass from this daemon gets it, nothing is stored, and a new
-    /// key ends every such sign-in. The name carries a prefix of the value,
+    /// key disconnects every such browser. The name carries a prefix of the value,
     /// so a daemon with another key on another port of this host (a tried
     /// PR, which makes its own key) keeps its own. Cookies ignore ports, so
     /// every local server this browser visits on the same host sees it; a
@@ -199,7 +202,8 @@ impl PersonKey {
         format!("{name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000")
     }
 
-    /// Whether the request carries this daemon's browser sign-in cookie.
+    /// Whether the request carries the cookie of a browser this daemon
+    /// connected (`wenlan open`).
     fn signed_in_browser(&self, headers: &HeaderMap) -> bool {
         let (name, value) = self.browser_cookie();
         crate::team_session::cookie_value(headers, &name)
@@ -254,11 +258,11 @@ pub(crate) fn sift(key: Option<&PersonKey>, headers: &mut HeaderMap) {
     let believed = !forwarded
         && match (key, &given) {
             // A tab opened before Wenlan restarted still sends its old,
-            // now-forgotten session token; its sign-in cookie still counts.
+            // now-forgotten session token; its connected cookie still counts.
             (Some(key), Some(given)) => {
                 key.believes(given.as_bytes()) || key.signed_in_browser(headers)
             }
-            // A browser that signed in once (`wenlan open`) sends its cookie.
+            // A browser `wenlan open` connected once sends its cookie.
             (Some(key), None) => key.signed_in_browser(headers),
             (None, _) => false,
         };
@@ -273,7 +277,18 @@ pub(crate) fn sift(key: Option<&PersonKey>, headers: &mut HeaderMap) {
 }
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
-    router.route("/api/person/browser-pass", post(handle_browser_pass))
+    router
+        .route("/api/person/browser-pass", post(handle_browser_pass))
+        .route("/api/person/here", get(handle_person_here))
+}
+
+/// GET /api/person/here — whether this request counts as the person: the
+/// web page asks it with the person marker and learns whether it was opened
+/// from Wenlan. Answers only a yes or no, never the key.
+pub async fn handle_person_here(headers: HeaderMap) -> Json<PersonHereResponse> {
+    Json(PersonHereResponse {
+        person: crate::memory_routes::caller_is_person(&headers),
+    })
 }
 
 /// POST /api/person/browser-pass — a one-time pass for `wenlan open`.

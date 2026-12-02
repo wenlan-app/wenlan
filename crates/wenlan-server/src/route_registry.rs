@@ -474,6 +474,8 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/skills/rules/{id}/remove",
     // A one-time browser pass for `wenlan open`: no user data, never the key.
     "/api/person/browser-pass",
+    // Whether the asking tab counts as the person: a yes or no only.
+    "/api/person/here",
     // Whether a path the person typed is a folder (the web build has no
     // folder dialog): booleans and the full path, person only. No user data.
     "/api/fs/folder-check",

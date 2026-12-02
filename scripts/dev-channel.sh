@@ -647,7 +647,7 @@ cmd_try() {
   mkdir -p "$(dirname "$data")"
   clone_dir "$DATA_ROOT" "$data" || die "could not copy the library for PR #$n"
   # The PR makes its own person key: with the real one it would accept the
-  # browser sign-in of your live Wenlan, and the PR's code would hold it.
+  # browser your live Wenlan connected, and the PR's code would hold it.
   rm -f "$data/person.key"
   # Shared Spaces name real folders (a Google Drive folder, say) and the
   # repo wiki names a real repository it commits to; the PR's code must
