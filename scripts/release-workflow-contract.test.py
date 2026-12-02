@@ -874,7 +874,8 @@ def fastembed_artifact_demand_violations(ci: str) -> list[str]:
         "(steps.test-plan.outputs.rust-ci-required == 'true' || "
         "((github.event_name == 'workflow_dispatch' || "
         f"startsWith(github.head_ref, '{branch_prefix}') || "
-        "steps.filter.outputs.release-preflight == 'true') && "
+        "(github.event_name != 'pull_request' && "
+        "steps.filter.outputs.release-preflight == 'true')) && "
         "contains(steps.release-preflight-targets.outputs.release-preflight-targets, "
         "'x86_64-pc-windows-msvc')))"
     )
@@ -892,6 +893,8 @@ def fastembed_artifact_demand_violations(ci: str) -> list[str]:
             # label, promoted, Rust, filter, event, head, Windows matrix, expected
             ("app-only main push", False, False, True, "push", "", True, True),
             ("ordinary app PR", False, False, True, "pull_request", "codex/app", False, False),
+            ("release-sensitive ordinary PR (preflight waits for the queue)", False, False, True, "pull_request", "codex/release", True, False),
+            ("release-sensitive merge queue", False, False, True, "merge_group", "", True, True),
             ("docs-only main (job disabled)", False, False, False, "push", "", True, False),
             ("Rust test partitions", False, True, False, "pull_request", "codex/core", False, True),
             ("manual Windows preflight", False, False, False, "workflow_dispatch", "", True, True),
