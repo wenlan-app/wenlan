@@ -421,8 +421,8 @@ fn ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason()
         // Linux homes tell case apart: `SKILLS` is no skill folder.
         Code::PointedFileMissing
     };
-    // macOS and Windows homes fold case: `.Hidden` is the `.hidden` folder
-    // on disk, so its row carries the folder's real name.
+    // macOS and Windows homes fold case: `.Hidden` and `.hidden` are one
+    // folder, so both lines share the one row, under the spelling seen first.
     let dot_folder = if cfg!(any(target_os = "macos", windows)) {
         ".agents/.hidden/notes.md"
     } else {
