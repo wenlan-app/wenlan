@@ -54,6 +54,10 @@ class MaintainerGate(unittest.TestCase):
 
     def test_ci_time_limit_waits(self):
         self.assertIn("CI time limit", check([".github/ci-time-budget.txt"])[0])
+        self.assertIn("CI time limit", check(["scripts/ci_native_lane.py"])[0])
+        path = ".github/workflows/ci.yml"
+        self.assertIn("CI time limit", check([path], {path: ["-          python3 scripts/ci_time_budget.py jobs"]})[0])
+        self.assertEqual(check([path], {path: ["+          python3 scripts/ci_time_budget.py jobs"]}), [])
 
     def test_reviewer_label_waits(self):
         self.assertIn("direction", check(["src/App.tsx"], labels=["needs-maintainer"])[0])

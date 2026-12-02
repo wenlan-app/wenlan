@@ -1,6 +1,6 @@
 name: CI time budget
 
-# Once a day, compare recent green PR and merge-queue runs with the limits in
+# Once a day, compare recent green PR, merge-queue and main runs with the limits in
 # .github/ci-time-budget.txt (AGENTS.md, "CI time budget"). Over a limit: this
 # run fails and one issue says which limit. It never blocks a PR or a release;
 # the PR-side lock is the `Verify CI time budget` step in ci.yml.
@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           title="CI is over its time budget"
           { cat "$RUNNER_TEMP/report.md"; printf '\n%s\n' "$RUN_URL"; } > "$RUNNER_TEMP/body.md"
-          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f per_page=100 \
             --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
           if [ -n "$number" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@"$RUNNER_TEMP/body.md" --jq .html_url

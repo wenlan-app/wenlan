@@ -74,6 +74,7 @@ class NativeLaneTests(unittest.TestCase):
             "crates/wenlan-core/build.rs",
             "crates/wenlan-core/native/shim.c",
             "crates/wenlan-cli/src/commands/service_windows.rs",
+            "crates/wenlan-cli/src/commands/service.rs",
         ]:
             self.assertTrue(native_only(path), path)
         for path in [

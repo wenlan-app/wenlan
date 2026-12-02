@@ -59,6 +59,13 @@ NATIVE_IRRELEVANT_FILES = frozenset(
 # Paths whose change can only be proved on a native runner. Everything else is
 # proved on Linux for a PR and on every native lane after merge.
 NATIVE_ONLY_DIRS = ("app/",)
+# The background-service code is different code on each system.
+NATIVE_ONLY_FILES = frozenset(
+    {
+        "crates/wenlan-cli/src/commands/service.rs",
+        "crates/wenlan-cli/src/commands/service_binding.rs",
+    }
+)
 NATIVE_ONLY_SUFFIXES = (
     ".ps1", ".nsi", ".wxs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm",
 )
@@ -70,6 +77,7 @@ def native_only(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
     return (
         path.startswith(NATIVE_ONLY_DIRS)
+        or path in NATIVE_ONLY_FILES
         or "windows" in path.lower()
         or name == "build.rs"
         or name.endswith(NATIVE_ONLY_SUFFIXES)

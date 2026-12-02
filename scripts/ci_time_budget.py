@@ -8,7 +8,7 @@
       without a limit, and the limit file waits for the maintainer's yes.
 
   ci_time_budget.py measure --runs FILE [--pulls FILE] [--summary FILE]
-      Compare recent green PR and merge-queue runs with the budget. FILE is
+      Compare recent green PR, merge-queue and main runs with the budget. FILE is
       JSON written by `fetch`. Exit 1 when a limit is passed.
 
   ci_time_budget.py fetch --repo OWNER/NAME --runs FILE --pulls FILE
@@ -30,7 +30,7 @@ from pathlib import Path
 
 BUDGET = Path(".github/ci-time-budget.txt")
 WORKFLOW = Path(".github/workflows/ci.yml")
-TOTALS = ("run", "merge", "reruns")
+TOTALS = ("run", "main", "merge", "reruns")
 MIN_SAMPLES = 5
 RUNS_WANTED = 30
 PULLS_WANTED = 30
@@ -78,7 +78,8 @@ def workflow_jobs(text: str) -> dict[str, re.Pattern[str]]:
         key = re.fullmatch(r"  ([A-Za-z0-9_-]+):\s*(#.*)?", line)
         if key:
             current = key.group(1)
-            jobs[current] = re.compile(re.escape(current))
+            # A matrix job without a name shows as `id (leg)`.
+            jobs[current] = re.compile(re.escape(current) + r"( \(.+\))?")
             continue
         name = re.fullmatch(r"    name:\s*(.+?)\s*", line)
         if name and current:
@@ -130,8 +131,14 @@ def measure(
             over.append(f"{name}: {measured:.0f} {unit}, limit {limit}")
 
     green = [run for run in runs if run.get("conclusion") == "success" and run.get("run_attempt") == 1]
-    add("total run", [_minutes(run["run_started_at"], run["updated_at"]) for run in green],
-        budget["total"]["run"], "min")
+
+    def whole(events: tuple[str, ...]) -> list[float]:
+        return [_minutes(run["run_started_at"], run["updated_at"])
+                for run in green if run.get("event") in events]
+
+    add("total run", whole(("pull_request", "merge_group")), budget["total"]["run"], "min")
+    # Checks moved off the PR path still run on the main push; keep them in view.
+    add("total main", whole(("push",)), budget["total"]["main"], "min")
     add("total merge", [pull["minutes"] for pull in pulls], budget["total"]["merge"], "min")
     queue = [run for run in runs if run.get("event") == "merge_group" and run.get("conclusion")]
     if len(queue) >= MIN_SAMPLES:
@@ -182,9 +189,15 @@ def _api(path: str) -> object:
 def fetch(repo: str) -> tuple[list[dict], list[dict]]:
     base = f"repos/{repo}"
     runs: list[dict] = []
-    for event in ("pull_request", "merge_group"):
-        page = _api(f"{base}/actions/workflows/ci.yml/runs?event={event}&status=completed&per_page=100")
-        kept = [run for run in page["workflow_runs"] if run["conclusion"] in ("success", "failure", "cancelled")]
+    for event, query in (("pull_request", ""), ("merge_group", ""), ("push", "&branch=main")):
+        found: list[dict] = []
+        for number in (1, 2):
+            page = _api(f"{base}/actions/workflows/ci.yml/runs"
+                        f"?event={event}{query}&status=completed&per_page=100&page={number}")
+            found += page["workflow_runs"]
+            if len(page["workflow_runs"]) < 100:
+                break
+        kept = [run for run in found if run["conclusion"] in ("success", "failure", "cancelled")]
         green = 0
         for run in kept:
             item = {key: run[key] for key in (
@@ -192,7 +205,12 @@ def fetch(repo: str) -> tuple[list[dict], list[dict]]:
                 "head_sha", "created_at")}
             if run["conclusion"] == "success" and green < RUNS_WANTED:
                 green += 1
-                jobs = _api(f"{base}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+                jobs = []
+                for number in (1, 2):
+                    page = _api(f"{base}/actions/runs/{run['id']}/jobs?per_page=100&page={number}")["jobs"]
+                    jobs += page
+                    if len(page) < 100:
+                        break
                 item["jobs"] = [{key: job.get(key) for key in (
                     "name", "conclusion", "started_at", "completed_at")} for job in jobs]
             runs.append(item)

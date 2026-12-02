@@ -93,8 +93,8 @@ jobs:
       # Hosted macOS runs at most five jobs at once and its arm64 pool is
       # often short. Ordinary PR pushes and the merge queue never run macOS:
       # the main push after merge runs every macOS job, and a break found
-      # there is fixed forward before the release. The queue runs Windows only
-      # when a file that woke its filters can change native behavior
+      # there is fixed forward before the release. PR pushes and the queue run
+      # Windows only when a file that woke its filters is native code
       # (scripts/ci_native_lane.py). `conclusion` requires every lane that is
       # allowed. Release-please, main push and manual runs keep both.
       macos-allowed: ${{ steps.macos-lane.outputs.allowed }}
@@ -1185,7 +1185,7 @@ jobs:
             include="${include//${macos}/}"
           fi
           if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then
-            # Frontend or ci.yml-only queue entries (see windows-allowed).
+            # PR pushes and queue entries without native code (see windows-allowed).
             include="${include//,${windows}/}"
             include="${include//${windows}/}"
           fi

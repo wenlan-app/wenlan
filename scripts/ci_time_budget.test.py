@@ -23,7 +23,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
 """
-TOTALS = "total run 20\ntotal merge 30\ntotal reruns 5\n"
+TOTALS = "total run 20\ntotal main 40\ntotal merge 30\ntotal reruns 5\n"
 LIMITS = TOTALS + "job build 5\njob test 10\njob lint 2\n"
 
 
@@ -83,6 +83,16 @@ class CiTimeBudget(unittest.TestCase):
     def test_too_many_failed_queue_runs_fail_the_budget(self):
         queue = [run(18, [], event="merge_group")] * 8 + [run(18, [], "merge_group", "cancelled")] * 2
         self.assertEqual(measured(queue)[1], ["total reruns: 20% of queue runs did not pass, limit 5%"])
+
+    def test_a_matrix_job_without_a_name_is_matched(self):
+        jobs = budget.workflow_jobs(WORKFLOW)
+        self.assertTrue(jobs["lint"].fullmatch("lint (ubuntu-24.04)"))
+        self.assertTrue(jobs["lint"].fullmatch("lint"))
+        self.assertFalse(jobs["lint"].fullmatch("lint-extra"))
+
+    def test_main_runs_are_measured_apart_from_pr_runs(self):
+        runs = [run(18, [("lint", 1)])] * 6 + [run(55, [("lint", 1)], event="push")] * 6
+        self.assertEqual(measured(runs)[1], ["total main: 55 min, limit 40"])
 
     def test_too_few_runs_is_not_a_verdict(self):
         rows, over = measured([run(50, [("lint", 9)])] * 2)
