@@ -178,7 +178,10 @@ impl PersonKey {
     /// person across restarts: derived from the key, so only a page that
     /// redeemed a pass from this daemon gets it, nothing is stored, and a new
     /// key ends every such sign-in. The name carries a prefix of the value,
-    /// so daemons on other ports of this host (a tried PR) keep their own.
+    /// so a daemon with another key on another port of this host (a tried
+    /// PR, which makes its own key) keeps its own. Cookies ignore ports, so
+    /// every local server this browser visits on the same host sees it; a
+    /// program that can read the key file gains nothing new from that.
     pub(crate) fn browser_cookie(&self) -> (String, String) {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();

@@ -19,6 +19,7 @@ make_fixture() {
   mkdir -p "$fb" "$root/home/.wenlan/bin" "$root/home/.wenlan/pages" \
     "$root/home/Library/Application Support/wenlan" "$root/home/Library/LaunchAgents" "$st"
   echo "real db" >"$root/home/Library/Application Support/wenlan/memory.db"
+  echo "real key" >"$root/home/Library/Application Support/wenlan/person.key"
   echo "real page" >"$root/home/.wenlan/pages/one.md"
   mkdir -p "$root/vault"
   printf '{"knowledge_path": "%s", "sources": [{"path": "%s"}], "watch_paths": ["%s"]}\n' \
@@ -340,6 +341,7 @@ check "PR daemon answers on its own port" '[ "$(cat "$root/state/7942" 2>/dev/nu
 check "PR daemon runs with a sandbox HOME" 'grep -q "^$pr/home|" "$root/state/server-env"'
 check "PR copy points at copied pages" 'grep -q "$pr/home/Library/Application Support/wenlan/pages" "$copy_cfg"'
 check "PR copy reads and watches no real folder" '! grep -q "$root/vault" "$copy_cfg"'
+check "PR copy does not get the real person key" '[ ! -e "$pr/home/Library/Application Support/wenlan/person.key" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
 check "real config still points at real pages" \
   'grep -q "\"$root/home/.wenlan/pages\"" "$root/home/Library/Application Support/wenlan/config.json"'
 check "real service untouched by try" '[ "$(served_by "$root")" = "$STABLE_EXE" ]'

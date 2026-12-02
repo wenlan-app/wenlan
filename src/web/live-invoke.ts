@@ -42,9 +42,11 @@ class HttpError extends Error {
 // person marker below only next to it, or next to a browser session token it
 // handed out. The page `wenlan open` opened carries such a token once in a
 // meta tag, never the key itself; it is kept for this tab only, taken out of
-// the page and the address, and ends when Wenlan stops. A page opened any
-// other way has none, and the person's own actions are refused there with
-// the daemon's plain sentence.
+// the page and the address, and ends when Wenlan stops. That same answer
+// gives the browser an HttpOnly sign-in cookie, so later pages at the same
+// address count as the person too, until the key changes. A browser that
+// never went through `wenlan open` has neither, and the person's own actions
+// are refused there with the daemon's plain sentence.
 export const PERSON_SESSION_META = "wenlan-person-session";
 export const PERSON_KEY_HEADER = "x-wenlan-person-key";
 const PERSON_KEY_STORE = "wenlan-person-key";
