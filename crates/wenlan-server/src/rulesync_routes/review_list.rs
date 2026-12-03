@@ -297,6 +297,19 @@ pub(super) async fn list(
         {
             queue = local_queue(&setup)?;
         }
+        // So is a plain edit of a skill (UX-SKILL-45).
+        if wenlan_core::rulesync_personal::enabled()
+            && queue.items.iter().any(|item| {
+                matches!(&item.content, RulesReviewContent::SkillProposal { proposal }
+                    if rulesync_registry::may_send_edit(proposal))
+            })
+            && super::skill_update::send_skill_edits(&setup).unwrap_or_else(|error| {
+                tracing::debug!(%error, "Skill edits stay questions");
+                false
+            })
+        {
+            queue = local_queue(&setup)?;
+        }
         let (skills, dismissed) = setup
             .load_if_present()?
             .filter(|manifest| manifest.adopted)
@@ -306,6 +319,10 @@ pub(super) async fn list(
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
+        queue
+            .sent
+            .extend(rulesync_registry::sent_edit_lines(&setup.data)?);
+        queue.sent.sort_by_key(|line| std::cmp::Reverse(line.at));
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;

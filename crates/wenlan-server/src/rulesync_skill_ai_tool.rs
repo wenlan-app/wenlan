@@ -213,7 +213,8 @@ fn askable(
     }
     let new_skill = current.is_none();
     // The delivery the person's own review would preview and accept.
-    let Ok(prepared) = prepare_skill_review(setup, store, id, None, check_name, render) else {
+    let Ok(prepared) = prepare_skill_review(setup, store, id, None, check_name, render, None)
+    else {
         return Ok(None);
     };
     let preview = &prepared.preview;
