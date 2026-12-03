@@ -5541,16 +5541,7 @@ impl Setup {
                         continue;
                     }
                 };
-                // A folder that already holds exactly what would be written is
-                // the copy: it is recorded as delivered, so a later edit there
-                // is an edit to this skill and not a new one.
-                let already_the_copy = !reviewing
-                    && baseline.is_none()
-                    && current
-                        .as_ref()
-                        .is_some_and(|actual| holds_exactly(actual, &delivery.files));
                 if baseline.is_none()
-                    && !already_the_copy
                     && !approved.is_some_and(|approved| {
                         current.as_ref().is_some_and(|actual| approved == actual)
                     })
@@ -5578,9 +5569,6 @@ impl Setup {
                     plan_registry_entries(root, manifest, blocked, result, package, reviewing);
                 match planned {
                     Ok((entries, wanted)) => {
-                        if already_the_copy {
-                            keep_as_original(root, manifest, &entries)?;
-                        }
                         writes.extend(entries);
                         expected.insert(
                             folder.to_owned(),
@@ -6912,11 +6900,6 @@ fn rendered_personal_skill(
     Ok(files)
 }
 
-/// Every entry of the folder is a file with the bytes that would be written.
-fn holds_exactly(folder: &ManagedSkill, files: &SkillFiles) -> bool {
-    folder.files.len() == files.len() && folder.files() == *files
-}
-
 /// Staging and rulesync write the front matter again and drop the blank lines
 /// after it.
 /// When that is the whole difference, the tool gets the source bytes, so a
@@ -7129,28 +7112,6 @@ const UNKNOWN_ORIGINS_NOTE: &str = "Rules you shared after Bring in stay in your
 
 fn unclaimed_original(manifest: &Manifest, path: &Path) -> bool {
     !manifest.delivered.contains_key(path) && manifest.backup.get(path) == Some(&Snapshot::Absent)
-}
-
-/// A folder that already held exactly the copy was the person's before Wenlan
-/// recorded it. Removing the skill, or Restore, gives each of its paths back
-/// as it stood, so the folder stays.
-fn keep_as_original(root: &FileRoot, manifest: &mut Manifest, entries: &[Pending]) -> Result<()> {
-    #[cfg(not(windows))]
-    let _ = root;
-    for op in entries {
-        if manifest.backup.contains_key(&op.path) {
-            continue;
-        }
-        #[cfg(windows)]
-        if matches!(op.seen, Snapshot::File { .. } | Snapshot::Directory { .. }) {
-            manifest.windows_backup_owners.insert(
-                op.path.clone(),
-                windows_backup_owner(root, &op.path, &op.seen)?,
-            );
-        }
-        manifest.backup.insert(op.path.clone(), op.seen.clone());
-    }
-    Ok(())
 }
 
 /// Journal pathname state before the first managed operation. Adoption
@@ -8632,60 +8593,6 @@ mod tests {
             b"No front matter.\n\nBody.\n",
             b"No front matter.\nBody.\n"
         ));
-    }
-
-    /// The folder a skill was taken in from is recorded as its tool's copy.
-    /// Removing the skill from Wenlan, or Restore, must not delete what the
-    /// person wrote there.
-    #[test]
-    fn ux_skill_42_the_folder_that_already_held_the_copy_is_given_back_as_it_stood() {
-        let f = Fixture::new();
-        f.adopt_from_plan();
-        let root = f.setup.home_files().unwrap();
-        let mut manifest = f.setup.load().unwrap().unwrap();
-        let path = PathBuf::from(".claude/skills/own/SKILL.md");
-        let file = f.setup.home.join(&path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, b"Body.\n").unwrap();
-        let mine = root.read(&path, false).unwrap();
-        let ops = [Pending {
-            path: path.clone(),
-            seen: mine.clone(),
-            desired: mine.clone(),
-            kind: Some(Kind::RegistrySkill { name: "own".into() }),
-            allow_link: false,
-        }];
-        // Without the mark, a held skill's path is given back as nothing.
-        let mut unmarked = f.setup.load().unwrap().unwrap();
-        record_originals(&root, &mut unmarked, &ops, false).unwrap();
-        assert_eq!(unmarked.backup[&path], Snapshot::Absent);
-
-        keep_as_original(&root, &mut manifest, &ops).unwrap();
-        record_originals(&root, &mut manifest, &ops, false).unwrap();
-        assert_eq!(manifest.backup[&path], mine);
-    }
-
-    #[test]
-    fn ux_skill_42_a_folder_that_holds_exactly_the_copy_counts_as_the_copy() {
-        let files = SkillFiles::from([
-            (PathBuf::from("SKILL.md"), b"Body.\n".to_vec()),
-            (PathBuf::from("notes.md"), b"Notes.\n".to_vec()),
-        ]);
-        let folder = |files: &SkillFiles| ManagedSkill {
-            tool: SavedSkillTool::ClaudeCode,
-            files: files
-                .iter()
-                .map(|(path, bytes)| (path.clone(), Snapshot::file(bytes.clone())))
-                .collect(),
-            directories: BTreeMap::new(),
-        };
-        assert!(holds_exactly(&folder(&files), &files));
-        let mut edited = files.clone();
-        edited.insert(PathBuf::from("SKILL.md"), b"Edited.\n".to_vec());
-        assert!(!holds_exactly(&folder(&edited), &files));
-        let mut extra = files.clone();
-        extra.insert(PathBuf::from("more.md"), b"More.\n".to_vec());
-        assert!(!holds_exactly(&folder(&extra), &files));
     }
 
     #[test]
@@ -11223,7 +11130,12 @@ mod tests {
                     },
                 )
                 .unwrap();
-                let expected = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
+                let rendered = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
+                let expected = if only_blank_lines_after_front_matter_differ(original, rendered) {
+                    original
+                } else {
+                    rendered
+                };
                 assert_eq!(
                     fs::read(f.setup.home.join(&installed)).unwrap(),
                     *expected,
@@ -14344,7 +14256,9 @@ mod tests {
             .adopt_using(&plan.token, fixture_rule_renderer, renderer)
             .unwrap();
         assert_eq!(f.text(".cursor/skills/rejected/SKILL.md"), rejected);
-        assert_ne!(f.text(".cursor/skills/valid/SKILL.md"), valid);
+        // Rendered, not byte-copied; the renderer changed only the blank line
+        // after the front matter, so the copy is the source.
+        assert_eq!(f.text(".cursor/skills/valid/SKILL.md"), valid);
     }
 
     #[cfg(unix)]
