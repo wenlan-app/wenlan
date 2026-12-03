@@ -12,15 +12,15 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use wenlan_core::skill_registry;
+use wenlan_core::{rulesync_personal_files::location_of, skill_registry};
 use wenlan_types::rulesync::{
     PullbackAction, PullbackDecision, RulesReviewContent, RulesReviewItem, RulesSetupCode as Code,
     SkillUpdateTaken, ToolChangeSentLine,
 };
 
 use super::{
-    inspect, personal_files, snapshot_has_credentials, BatchMode, Card, Draft, DraftScope,
-    Manifest, Pending, Pullback, Setup, Snapshot,
+    inspect, personal_files, snapshot_has_credentials, BatchMode, Card, Draft, Kind, Manifest,
+    Pending, Pullback, Setup, Snapshot,
 };
 use crate::rulesync_apply::ApplyOutcome;
 
@@ -124,8 +124,8 @@ fn runs_something_new(path: &Path, before: &Snapshot, after: &Snapshot) -> bool 
 
 /// What sending this card on would do, when it is a plain change: every
 /// tool that holds the file gets the new text, at least one does, nothing
-/// is created or removed, no tool is passed over or has its own version,
-/// and nothing new can run.
+/// is created or removed, no tool that held the same text is left behind
+/// or has its own version, and nothing new can run.
 fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> {
     if card.wire.reason_code != Some(Code::PersonalFileEdit) || !card.wire.removed.is_empty() {
         return None;
@@ -135,10 +135,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> 
         return None;
     }
     let draft = drafts.iter().find(|draft| draft.path == *path)?;
-    let DraftScope::PersonalFile(scope) = &draft.scope else {
-        return None;
-    };
-    let copies = plan.only_replaces(scope)?;
+    let copies = plan.only_replaces()?;
     let delivered = &manifest.delivered.get(path)?.delivered;
     if snapshot_has_credentials(&draft.current)
         || runs_something_new(path, delivered, &draft.current)
@@ -150,6 +147,23 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> 
     }
     let replaced = || copies.iter().filter(|op| op.seen != op.desired);
     replaced().next()?;
+    // A tool whose copy matched until this edit must get it too. One that
+    // is passed over because the new text does not suit it would be left
+    // behind without a word; a tool that never held this text is not.
+    let item =
+        |path: &Path| location_of(path).and_then(|spec| Some((spec.feature, spec.name_at(path)?)));
+    let this = item(path)?;
+    let left_behind = manifest.delivered.iter().any(|(peer, record)| {
+        peer != path
+            && matches!(record.kind, Kind::PersonalFile)
+            && item(peer).as_ref() == Some(&this)
+            && personal_files::file_bytes(&record.delivered)
+                == personal_files::file_bytes(delivered)
+            && !replaced().any(|op| op.path == *peer)
+    });
+    if left_behind {
+        return None;
+    }
     Some(Sent {
         id: format!("{ID}{}", card.wire.id),
         name: item_name(path),
@@ -206,18 +220,19 @@ impl Setup {
     /// without its send is never listed, a send without its record could
     /// not be undone.
     fn send(&self, card: &str, sent: Sent) -> Result<()> {
-        let id = sent.id.clone();
-        self.change_sent(|records| {
+        let (id, paths) = (
+            sent.id.clone(),
+            sent.copies
+                .iter()
+                .map(|(path, ..)| path.clone())
+                .collect::<BTreeSet<_>>(),
+        );
+        self.change_sent(|manifest| {
             let now = now();
-            // An older send of the same file is no longer what its tools hold.
-            records.retain(|old| {
-                now.saturating_sub(old.at) < LISTED_FOR
-                    && !old
-                        .copies
-                        .iter()
-                        .any(|(path, ..)| sent.copies.iter().any(|(new, ..)| new == path))
-            });
-            records.push(sent);
+            manifest
+                .sent_tool_changes
+                .retain(|old| now.saturating_sub(old.at) < LISTED_FOR);
+            manifest.sent_tool_changes.push(sent);
         })?;
         let reviewed = self.review_using(
             &PullbackDecision {
@@ -227,16 +242,42 @@ impl Setup {
             },
             |_, _| bail!("a command or subagent is written without a sync"),
         );
-        if reviewed.is_err() {
-            self.change_sent(|records| records.retain(|sent| sent.id != id))?;
-        }
+        let landed = reviewed.is_ok();
+        self.change_sent(|manifest| {
+            let holds = |record: &Sent| {
+                record.copies.iter().all(|(path, wrote, _)| {
+                    manifest
+                        .delivered
+                        .get(path)
+                        .is_some_and(|delivery| delivery.delivered == *wrote)
+                })
+            };
+            let keep = manifest
+                .sent_tool_changes
+                .iter()
+                .map(|record| {
+                    if record.id == id {
+                        // Another read may have sent it while this one failed.
+                        landed || holds(record)
+                    } else {
+                        // An older send of the same file is no longer what
+                        // its tools hold once this one landed.
+                        !landed || !record.copies.iter().any(|(path, ..)| paths.contains(path))
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut keep = keep.into_iter();
+            manifest
+                .sent_tool_changes
+                .retain(|_| keep.next().unwrap_or(true));
+        })?;
         reviewed.map(|_| ())
     }
 
-    fn change_sent(&self, change: impl FnOnce(&mut Vec<Sent>)) -> Result<()> {
+    fn change_sent(&self, change: impl FnOnce(&mut Manifest)) -> Result<()> {
         let _lock = self.lock()?;
         let mut manifest = self.load()?.context("Run wenlan rules adopt first")?;
-        change(&mut manifest.sent_tool_changes);
+        change(&mut manifest);
         self.save(&manifest)
     }
 
@@ -311,6 +352,8 @@ mod tests {
         let first = "---\ndescription: Check\n---\n\nReview the changes.\n";
         fs::create_dir_all(f.setup.home.join(".claude/commands")).unwrap();
         fs::create_dir_all(f.setup.home.join(".cursor/commands")).unwrap();
+        // Gemini CLI keeps commands in its own format and never gets this one.
+        fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
         f.write(CLAUDE, first);
         let plan = f
             .setup
@@ -326,6 +369,7 @@ mod tests {
         assert!(!f.setup.send_tool_changes().unwrap());
         assert!(!f.setup.home.join(CODEX).exists());
         let card = pullback_file(&f.sync_with(""), CLAUDE);
+        assert!(card.reason.contains("Skip Gemini CLI"), "{}", card.reason);
         review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
         assert_eq!(f.text(CODEX), second);
         assert!(lines(&f).is_empty());
@@ -334,7 +378,7 @@ mod tests {
         f.write(CLAUDE, &format!("{second}Now: !`date`\n"));
         assert!(!f.setup.send_tool_changes().unwrap());
         assert_eq!(f.text(CODEX), second);
-        // So is one a tool would be passed over for: Codex does not take `$`.
+        // So is one that would leave a tool behind: Codex does not take `$`.
         f.write(CLAUDE, &format!("{second}Focus on $ARGUMENTS.\n"));
         assert!(!f.setup.send_tool_changes().unwrap());
         assert_eq!(f.text(CODEX), second);

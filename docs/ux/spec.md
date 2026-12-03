@@ -3063,8 +3063,8 @@ and wait for evidence that people need them.
   until one of those copies changes again. An edit stays a question
   (UX-SKILL-42) when it is not plain: it deletes the file, no other tool
   holds the file, it would give the file to a tool that does not have it
-  or take it from one, a tool would be passed over because the new text
-  does not suit it, a tool has its own version or a pending edit, two
+  or take it from one, a tool that held the same text would be left behind
+  because the new text does not suit it, a tool has its own version or a pending edit, two
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill is still a question. Wenlan sends
