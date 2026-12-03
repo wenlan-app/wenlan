@@ -1371,8 +1371,8 @@ jobs:
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate == 'true'
     runs-on: ubuntu-24.04
-    # The release branch is pushed seconds after the main merge, so this proof
-    # starts while the base's own push CI is still running. Include concurrency
+    # The release branch can be synced seconds after a main merge, so this proof
+    # may start while the base's own push CI is still running. Include concurrency
     # waiting as well as execution: Oct 26-28 main p90 was 51 minutes, and the
     # old 40-minute budget failed a healthy main. Keep a finite 90-minute wait
     # plus teardown margin; pending is never accepted as successful evidence.
