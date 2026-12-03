@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   daemonErrorMessage, dismissRulesSkillUpdate, importLocalSkills, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
-  type LocalSkill, type RulesReviewItem, type SkillUpdatedLine, type SkillUpdatePlan,
+  type LocalSkill, type RulesReviewItem, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
@@ -325,16 +325,31 @@ export function TakeInRow({ rowKey, skills, open, onToggle, onNote }: {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-export function UpdatedLines({ lines }: { readonly lines: readonly SkillUpdatedLine[] }) {
+type DoneLine = { readonly id: string; readonly name: string; readonly texts: readonly string[]; readonly undo: string; readonly undone: string };
+
+/** What Wenlan did by itself (UX-SKILL-43, UX-SKILL-44): one line each, with Undo, never counted with what needs the person. */
+export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly SkillUpdatedLine[]; readonly sent?: readonly ToolChangeSentLine[] }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string>();
   const [note, setNote] = useState<ReviewNote>();
-  async function undo(line: SkillUpdatedLine) {
+  const rows: DoneLine[] = [
+    ...lines.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoUpdateNamed", { name: line.name }), undone: t("rulesSetup.need.undoneUpdate", { name: line.name }), texts: [
+      t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
+      t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
+      t("rulesSetup.need.updatedBySelfShortest", { name: line.name }),
+    ] })),
+    ...sent.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoSentNamed", { name: line.name }), undone: t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }), texts: [
+      t("rulesSetup.need.sentBySelf", { name: line.name, tool: line.tool, count: line.tools.length }),
+      t("rulesSetup.need.sentBySelfShort", { name: line.name, count: line.tools.length }),
+      t("rulesSetup.need.sentBySelfShortest", { name: line.name }),
+    ] })),
+  ];
+  async function undo(line: DoneLine) {
     setBusy(line.id);
     try {
       await undoRulesSkillUpdate(line.id);
-      setNote({ failed: false, message: t("rulesSetup.need.undoneUpdate", { name: line.name }) });
+      setNote({ failed: false, message: line.undone });
       await refreshRulesSetup(client, true);
     } catch (error) {
       setNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
@@ -342,19 +357,15 @@ export function UpdatedLines({ lines }: { readonly lines: readonly SkillUpdatedL
       setBusy(undefined);
     }
   }
-  if (!lines.length && !note) return null;
+  if (!rows.length && !note) return null;
   return (
     <div className="rules-updated">
-      {lines.length > 0 && <ul className="rules-updated-lines">
-        {lines.map((line) => (
+      {rows.length > 0 && <ul className="rules-updated-lines">
+        {rows.map((line) => (
           <li key={line.id} data-updated={line.name}>
-            <FitText as="span" className="rules-updated-text" texts={[
-              t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
-              t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
-              t("rulesSetup.need.updatedBySelfShortest", { name: line.name }),
-            ]} />
+            <FitText as="span" className="rules-updated-text" texts={line.texts} />
             <button type="button" className="rules-need-link" disabled={busy !== undefined}
-              aria-label={t("rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo(line)}>
+              aria-label={line.undo} onClick={() => void undo(line)}>
               {t("rulesSetup.need.undoUpdate")}</button>
           </li>
         ))}

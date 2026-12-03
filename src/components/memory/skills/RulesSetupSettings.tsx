@@ -186,7 +186,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
   const list = <>
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />
-    {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} />}
+    {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} sent={reviewData?.sent ?? []} />}
   </>;
   const skillLine = !!skillHold?.count && (
     <p className="rules-need-skills" role="status">

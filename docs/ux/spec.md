@@ -3052,6 +3052,25 @@ and wait for evidence that people need them.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_43_*`.
+- **UX-SKILL-44** `shipped` A plain edit of a command, subagent or skill
+  file made in one tool goes to the other tools that hold it, without a
+  question. The review list names it under what Wenlan did: "Your Claude
+  Code change to standup is now in 7 other tools", with Undo. Undo gives
+  the other tools the copy they had; the edit stays in the tool it was made
+  in, and nothing asks about it afterwards. Only the person undoes (one
+  press on the page; `wenlan rules review <id>` asks one question), and an
+  AI tool's read of the list does not show these lines. The line stays for
+  fourteen days, or until one of those copies changes again. An edit stays
+  a question (UX-SKILL-42) when it is not plain: it deletes the file, it
+  would give the file to a tool that does not have it or take it from one,
+  a tool has its own version or a pending edit, two tools changed it, it
+  holds text that looks like a key, a copy would land in a Git checkout,
+  or it adds or changes something that can run (as in UX-SKILL-43). An
+  edit of a file only one tool has is kept there without a question and
+  without a line. Wenlan sends an edit when the review list is read.
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Tests named `ux_skill_44_*`.
 
 ## From the terminal
 

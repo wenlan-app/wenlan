@@ -1,0 +1,385 @@
+//! A plain edit of a command, subagent or skill file made in one tool is sent
+//! to the other tools that hold it, without a question (UX-SKILL-44). The
+//! review list names it under what Wenlan did, with Undo: the other tools get
+//! their earlier copy back and the edit stays in the tool it was made in.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use wenlan_core::skill_registry;
+use wenlan_types::rulesync::{
+    PullbackAction, PullbackDecision, RulesReviewContent, RulesReviewItem, RulesSetupCode as Code,
+    SkillUpdateTaken, ToolChangeSentLine,
+};
+
+use super::{
+    inspect, personal_files, snapshot_has_credentials, BatchMode, Card, Draft, Manifest, Pending,
+    Pullback, Setup, Snapshot,
+};
+use crate::rulesync_apply::ApplyOutcome;
+
+/// A tool's edit Wenlan sent on by itself, with the copies it replaced.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct Sent<Content = Vec<u8>> {
+    pub id: String,
+    /// The command, subagent or skill, by its name.
+    pub name: String,
+    /// The tool the edit was made in.
+    pub tool: String,
+    /// The tools whose copy was replaced.
+    pub tools: Vec<String>,
+    /// Each replaced copy: its path, what Wenlan wrote and what was there.
+    pub copies: Vec<(PathBuf, Snapshot<Content>, Snapshot<Content>)>,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+const ID: &str = "sent:";
+/// How long a sent edit stays listed.
+const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+const NOT_UNDOABLE: &str = "This change can no longer be undone";
+const MOST_REFUSED: usize = 256;
+
+/// Cards Wenlan tried to send and could not; they stay questions.
+static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// An undo of one of these lines, by the id the review list gave it.
+pub(super) fn is_sent(id: &str) -> bool {
+    id.starts_with(ID)
+}
+
+/// A review item that might be sent without a question: one tool changed one
+/// command, subagent or skill file and did not delete it.
+pub(super) fn may_send(item: &RulesReviewItem) -> bool {
+    let RulesReviewContent::ToolEdit { card } = &item.content else {
+        return false;
+    };
+    card.reason_code == Some(Code::PersonalFileEdit)
+        && card.files.len() == 1
+        && card.removed.is_empty()
+        && !REFUSED
+            .lock()
+            .is_ok_and(|refused| refused.contains(&card.id))
+}
+
+/// The edits Wenlan sent on lately and can still undo, newest first.
+pub(super) fn sent_lines(manifest: &Manifest) -> Vec<ToolChangeSentLine> {
+    let now = now();
+    manifest
+        .sent_tool_changes
+        .iter()
+        .rev()
+        .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
+        // Every tool still holds the copy Wenlan wrote.
+        .filter(|sent| {
+            sent.copies.iter().all(|(path, wrote, _)| {
+                manifest
+                    .delivered
+                    .get(path)
+                    .is_some_and(|delivery| delivery.delivered == *wrote)
+            })
+        })
+        .map(|sent| ToolChangeSentLine {
+            id: sent.id.clone(),
+            name: sent.name.clone(),
+            tool: sent.tool.clone(),
+            tools: sent.tools.clone(),
+            at: sent.at,
+        })
+        .collect()
+}
+
+/// `harness-retro` for a skill's file, `standup` for a command or subagent.
+fn item_name(path: &Path) -> String {
+    let mut parts = path.iter().map(|part| part.to_string_lossy());
+    let skill = parts
+        .by_ref()
+        .skip_while(|part| part != "skills")
+        .nth(1)
+        .filter(|_| parts.next().is_some());
+    skill.map_or_else(
+        || {
+            path.file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
+        },
+        |name| name.into_owned(),
+    )
+}
+
+fn bytes(snapshot: &Snapshot) -> &[u8] {
+    personal_files::file_bytes(snapshot).unwrap_or_default()
+}
+
+/// Whether the copy `after` adds or changes something a tool or the computer
+/// would run, against the copy `before` at the same path.
+fn runs_something_new(path: &Path, before: &Snapshot, after: &Snapshot) -> bool {
+    let files = |snapshot| BTreeMap::from([(path.to_owned(), bytes(snapshot).to_vec())]);
+    after.file_mode().is_some_and(|mode| mode.can_run())
+        || skill_registry::is_runnable(&path.to_string_lossy(), bytes(after))
+        || super::skill_update::adds_a_command(&files(before), &files(after))
+}
+
+/// What sending this card on would do, when it is a plain change: every
+/// tool that holds the file gets the new text, nothing is created or
+/// removed, no tool has its own version, and nothing new can run.
+fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> {
+    if card.wire.reason_code != Some(Code::PersonalFileEdit) || !card.wire.removed.is_empty() {
+        return None;
+    }
+    let (path, plan) = card.share_plans.iter().next()?;
+    if card.share_plans.len() != 1 || card.paths.len() != 1 {
+        return None;
+    }
+    let copies = plan.only_replaces()?;
+    let draft = drafts.iter().find(|draft| draft.path == *path)?;
+    let delivered = &manifest.delivered.get(path)?.delivered;
+    if snapshot_has_credentials(&draft.current)
+        || runs_something_new(path, delivered, &draft.current)
+        || copies
+            .iter()
+            .any(|op| runs_something_new(&op.path, &op.seen, &op.desired))
+    {
+        return None;
+    }
+    let replaced = || copies.iter().filter(|op| op.seen != op.desired);
+    Some(Sent {
+        id: format!("{ID}{}", card.wire.id),
+        name: item_name(path),
+        tool: personal_files::tool_at(path).to_owned(),
+        tools: replaced()
+            .map(|op| personal_files::tool_at(&op.path).to_owned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        copies: replaced()
+            .map(|op| (op.path.clone(), op.desired.clone(), op.seen.clone()))
+            .collect(),
+        at: now(),
+    })
+}
+
+impl Setup {
+    /// Send every plain tool edit on. `true`: at least one card was answered.
+    pub(super) fn send_tool_changes(&self) -> Result<bool> {
+        let found = {
+            let _lock = self.lock_quick()?;
+            let Some(manifest) = self.load_if_present()?.filter(|manifest| manifest.adopted) else {
+                return Ok(false);
+            };
+            let root = self.home_files()?;
+            let Pullback { drafts, cards, .. } = inspect(&self.home, &self.data, &root, &manifest)?;
+            cards
+                .iter()
+                .map(|card| (card.wire.id.clone(), sendable(card, &drafts, &manifest)))
+                .collect::<Vec<_>>()
+        };
+        let mut answered = false;
+        for (card, sent) in found {
+            let taken = sent.context("not a plain change").and_then(|sent| {
+                self.review_using(
+                    &PullbackDecision {
+                        id: card.clone(),
+                        action: PullbackAction::AllTools,
+                        file: None,
+                    },
+                    |_, _| bail!("a command, subagent or skill file is written without a sync"),
+                )?;
+                if !sent.copies.is_empty() {
+                    let _lock = self.lock()?;
+                    let mut manifest = self.load()?.context("Run wenlan rules adopt first")?;
+                    manifest.sent_tool_changes.push(sent);
+                    self.save(&manifest)?;
+                }
+                Ok(())
+            });
+            match taken {
+                Ok(()) => answered = true,
+                Err(error) => {
+                    tracing::debug!(%error, "A tool's edit stays a question");
+                    if let Ok(mut refused) = REFUSED.lock() {
+                        if refused.len() >= MOST_REFUSED {
+                            refused.clear();
+                        }
+                        refused.insert(card);
+                    }
+                }
+            }
+        }
+        Ok(answered)
+    }
+
+    /// Give the other tools back the copy they had. The edit stays in the
+    /// tool it was made in.
+    pub(super) fn undo_sent_change(&self, id: &str) -> Result<SkillUpdateTaken> {
+        let _lock = self.lock()?;
+        let root = self.home_files()?;
+        let mut manifest = self.load()?.context("Run wenlan rules adopt first")?;
+        self.recover(&root, &mut manifest)?;
+        let at = manifest
+            .sent_tool_changes
+            .iter()
+            .position(|sent| sent.id == id)
+            .context(NOT_UNDOABLE)?;
+        let sent = manifest.sent_tool_changes[at].clone();
+        for (path, wrote, _) in &sent.copies {
+            ensure!(
+                root.read_personal_file(path, false)? == *wrote
+                    && manifest
+                        .delivered
+                        .get(path)
+                        .is_some_and(|delivery| delivery.delivered == *wrote),
+                "{} changed its copy since, so {NOT_UNDOABLE}",
+                personal_files::tool_at(path)
+            );
+        }
+        let back = sent
+            .copies
+            .iter()
+            .map(|(path, wrote, before)| {
+                personal_files::operation(path, wrote.clone(), before.clone())
+            })
+            .collect::<Vec<Pending>>();
+        for (path, status) in self.apply_batch(&root, &mut manifest, back, BatchMode::Review)? {
+            ensure!(
+                status == ApplyOutcome::Applied,
+                "{} changed while it was put back. Run wenlan rules status --sync",
+                path.display()
+            );
+        }
+        manifest.sent_tool_changes.remove(at);
+        self.save(&manifest)?;
+        Ok(SkillUpdateTaken {
+            name: sent.name,
+            to: sent.tool,
+            tools: sent.tools,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::rulesync_routes::tests::{
+        fixture_rule_renderer, fixture_skill_renderer, pullback_file, review_file, Fixture,
+    };
+
+    const CLAUDE: &str = ".claude/commands/check.md";
+    const CODEX: &str = ".codex/prompts/check.md";
+    const CURSOR: &str = ".cursor/commands/check.md";
+
+    fn lines(f: &Fixture) -> Vec<ToolChangeSentLine> {
+        sent_lines(&f.setup.load().unwrap().unwrap())
+    }
+
+    #[test]
+    fn ux_skill_44_a_plain_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
+        let f = Fixture::new();
+        let first = "---\ndescription: Check\n---\n\nReview the changes.\n";
+        fs::create_dir_all(f.setup.home.join(".claude/commands")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor/commands")).unwrap();
+        f.write(CLAUDE, first);
+        let plan = f
+            .setup
+            .preview_adoption_using(fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+        f.setup
+            .adopt_using(&plan.token, fixture_rule_renderer, fixture_skill_renderer)
+            .unwrap();
+
+        // Giving the command to tools that do not have it is still a question.
+        let second = first.replace("Review ", "Compare ");
+        f.write(CLAUDE, &second);
+        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.home.join(CODEX).exists());
+        let card = pullback_file(&f.sync_with(""), CLAUDE);
+        review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+        assert_eq!(f.text(CODEX), second);
+        assert!(lines(&f).is_empty());
+
+        // An edit that adds a command the tool runs is one too.
+        f.write(CLAUDE, &format!("{second}Now: !`date`\n"));
+        assert!(!f.setup.send_tool_changes().unwrap());
+        assert_eq!(f.text(CODEX), second);
+        // So is a deleted command.
+        fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
+        assert!(!f.setup.send_tool_changes().unwrap());
+        assert_eq!(f.text(CODEX), second);
+
+        // A plain edit goes to every tool that has the command.
+        let third = second.replace("Compare ", "Compare and list ");
+        f.write(CLAUDE, &third);
+        assert!(f.setup.send_tool_changes().unwrap());
+        assert_eq!(f.text(CODEX), third);
+        assert_eq!(f.text(CURSOR), third);
+        assert!(f.sync_with("").proposals.is_empty());
+        let listed = lines(&f);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(
+            (listed[0].name.as_str(), listed[0].tool.as_str()),
+            ("check", "Claude Code")
+        );
+        assert_eq!(listed[0].tools, ["Codex", "Cursor"]);
+        assert!(is_sent(&listed[0].id));
+
+        // A tool that changed its copy since keeps it: undo is refused.
+        f.write(CURSOR, "Mine now.\n");
+        let refused = f.setup.undo_sent_change(&listed[0].id).unwrap_err();
+        assert!(format!("{refused:#}").contains("Cursor changed its copy"));
+        assert_eq!(f.text(CODEX), third);
+        f.write(CURSOR, &third);
+
+        // Undo gives the other tools their copy back; the edit stays where
+        // it was made, and nothing asks about it afterwards.
+        let undone = f.setup.undo_sent_change(&listed[0].id).unwrap();
+        assert_eq!(undone.tools, ["Codex", "Cursor"]);
+        assert_eq!(f.text(CLAUDE), third);
+        assert_eq!(f.text(CODEX), second);
+        assert_eq!(f.text(CURSOR), second);
+        assert!(lines(&f).is_empty());
+        assert!(f.sync_with("").proposals.is_empty());
+        assert_eq!(f.text(CODEX), second);
+        assert!(f
+            .setup
+            .undo_sent_change(&listed[0].id)
+            .unwrap_err()
+            .to_string()
+            .contains(NOT_UNDOABLE));
+
+        // A tool with its own version is not written over.
+        let fourth = third.replace("list ", "sort ");
+        f.write(CLAUDE, &fourth);
+        assert!(!f.setup.send_tool_changes().unwrap());
+        assert_eq!(f.text(CODEX), second);
+    }
+
+    #[test]
+    fn ux_skill_44_a_line_names_the_skill_by_its_folder() {
+        assert_eq!(
+            item_name(Path::new(".claude/skills/retro/SKILL.md")),
+            "retro"
+        );
+        assert_eq!(
+            item_name(Path::new(".claude/skills/retro/docs/a.md")),
+            "retro"
+        );
+        assert_eq!(
+            item_name(Path::new(".claude/commands/standup.md")),
+            "standup"
+        );
+        assert_eq!(item_name(Path::new(".codex/agents/review.toml")), "review");
+    }
+}

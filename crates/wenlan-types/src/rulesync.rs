@@ -678,6 +678,25 @@ pub struct RulesReviewList {
     /// need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updated: Vec<SkillUpdatedLine>,
+    /// Edits made in one tool that Wenlan sent to the other tools by
+    /// itself. They need nothing from the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<ToolChangeSentLine>,
+}
+
+/// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolChangeSentLine {
+    /// Names this line for Undo.
+    pub id: String,
+    /// The command, subagent or skill.
+    pub name: String,
+    /// The tool the edit was made in.
+    pub tool: String,
+    /// The tools that got it.
+    pub tools: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 /// `<name> updated from <from> to <to> in <tools>`, with Undo.
