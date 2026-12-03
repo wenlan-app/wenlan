@@ -52,15 +52,11 @@ pub(crate) fn is_sent_edit(id: &str) -> bool {
     id.starts_with(ID)
 }
 
-/// A card that might be sent without a question: one tool changed files of
-/// a skill Wenlan delivers and did not add, delete or re-permission any.
+/// A card that might be answered without a question: one tool changed a
+/// skill Wenlan delivers.
 pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
     matches!(proposal.origin, SkillProposalOrigin::Tool { .. })
-        && proposal.changes.as_ref().is_some_and(|changes| {
-            changes.removed.is_empty()
-                && changes.oversized.is_empty()
-                && changes.permissions.is_empty()
-        })
+        && proposal.changes.is_some()
         && !REFUSED
             .lock()
             .is_ok_and(|refused| refused.contains(&proposal.id))
@@ -127,7 +123,11 @@ pub(crate) fn send_tool_edits(
     };
     let mut answered = false;
     for card in cards {
-        match send(setup, &card, &render) {
+        let taken = send(setup, &card, &render).or_else(|error| {
+            tracing::debug!(%error, "A tool's skill edit is not sent on");
+            keep_in_its_tool(setup, &card, &render)
+        });
+        match taken {
             Ok(()) => answered = true,
             Err(error) => {
                 tracing::debug!(%error, "A tool's skill edit stays a question");
@@ -240,10 +240,7 @@ fn send(
     let without: BTreeSet<SavedSkillTool> = connected
         .iter()
         .copied()
-        .filter(|&other| {
-            let mut planned = changes_for(&trial.preview.files, other, &name).peekable();
-            planned.peek().is_some() && planned.all(|file| file.before.is_none())
-        })
+        .filter(|&other| lacks_the_skill(&trial.preview.files, other, &name))
         .collect();
     ensure!(!without.contains(&tool), "the tool no longer has the skill");
     let holders: BTreeSet<SavedSkillTool> = connected.difference(&without).copied().collect();
@@ -303,6 +300,87 @@ fn send(
     accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     Ok(())
+}
+
+/// Answer `card` for its own tool when no other tool has the skill
+/// (UX-SKILL-46): the edit is already in the only tool that uses it, so
+/// there is nothing to ask and nothing to tell.
+fn keep_in_its_tool(
+    setup: &Setup,
+    card: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let draft = store
+        .state
+        .proposals
+        .get(card)
+        .context("this skill proposal is no longer current")?;
+    let Candidate::Tool {
+        snapshot,
+        changes: Some(_),
+        ..
+    } = &draft.source
+    else {
+        bail!("not an edit of a delivered skill");
+    };
+    let (name, tool) = (draft.name.clone(), snapshot.tool);
+    ensure!(
+        draft.web.is_none() && !store.state.review_holds.contains_key(&name),
+        "this skill is under review"
+    );
+    ensure!(
+        store.state.kept.get(&name).is_none_or(|skill| {
+            skill.shared.is_none() && skill.tools.keys().all(|other| *other == tool)
+        }),
+        "Wenlan gives this skill to other tools"
+    );
+    // Every other connected tool would get the whole skill as new files.
+    let enrolled = setup.enrolled_target_ids()?;
+    let trial = prepare_skill_review(
+        setup,
+        &mut SkillStore::open(&setup.data)?,
+        card,
+        Some(SavedSkillScope::Shared),
+        |_| Ok(()),
+        &render,
+        None,
+    )?;
+    let alone = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| enrolled.contains(target.id) && target.tool != tool)
+        .all(|target| lacks_the_skill(&trial.preview.files, target.tool, &name));
+    ensure!(alone, "another tool has this skill");
+    let prepared = prepare_skill_review(
+        setup,
+        &mut store,
+        card,
+        Some(SavedSkillScope::Tool { tool }),
+        |_| Ok(()),
+        &render,
+        None,
+    )?;
+    ensure!(
+        prepared.preview.blocked.is_empty()
+            && prepared.preview.cleared_overrides.is_empty()
+            && only_replaces_plain_files(&prepared.preview.files),
+        "the tool cannot keep the edit as it is"
+    );
+    let token = prepared.preview.token.clone();
+    accept_skill_review(setup, store, prepared, Some(&token))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    Ok(())
+}
+
+/// `tool` does not have the skill: a plan for all tools would give it the
+/// skill's `SKILL.md`, and every file with it, as new files.
+fn lacks_the_skill(files: &[SkillDeliveryChange], tool: SavedSkillTool, name: &str) -> bool {
+    let mut planned = changes_for(files, tool, name).peekable();
+    planned.peek().is_some()
+        && changes_for(files, tool, name)
+            .any(|file| file.path.ends_with(&format!("/{name}/SKILL.md")))
+        && planned.all(|file| file.before.is_none())
 }
 
 /// The planned changes under `tool`'s folder of the skill.

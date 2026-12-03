@@ -481,6 +481,59 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_46_an_edit_of_a_skill_only_one_tool_has_asks_nothing() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = ".claude/skills/solo/SKILL.md";
+        let first = "---\nname: solo\ndescription: Fixture\n---\nRead the notes.\n";
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        f.write(skill, first);
+        fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+
+        // Any edit: new text, a line the tool runs, a new file.
+        for (round, text) in [
+            first.replace("Read ", "Skim "),
+            format!("{first}Now: !`date`\n"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            f.write(skill, text);
+            if round == 1 {
+                f.write(".claude/skills/solo/notes.md", "More.\n");
+            }
+            f.sync_with("");
+            assert_eq!(pending().len(), 1);
+            assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+            assert!(pending().is_empty());
+            let synced = f.sync_with("");
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+            assert!(pending().is_empty());
+            assert_eq!(f.text(skill), *text);
+        }
+        // No other tool got the skill, and there is nothing to undo.
+        assert!(!f.setup.home.join(".codex/skills/solo").exists());
+        assert!(!f.setup.home.join(".cursor/skills/solo").exists());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+
+        // A skill added to a tool by hand is still a question.
+        fs::create_dir_all(f.setup.home.join(".claude/skills/fresh")).unwrap();
+        f.write(
+            ".claude/skills/fresh/SKILL.md",
+            "---\nname: fresh\ndescription: Fixture\n---\nNew.\n",
+        );
+        f.sync_with("");
+        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(pending().len(), 1);
+    }
+
+    #[test]
     fn ux_skill_44_a_plain_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
         let f = Fixture::new();
         let first = "---\ndescription: Check\n---\n\nReview the changes.\n";
