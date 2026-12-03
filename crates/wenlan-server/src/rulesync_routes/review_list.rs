@@ -300,7 +300,8 @@ pub(super) async fn list(
     let rows = updates_for_list(&home, &skills).await.map_err(conflict)?;
     if super::require_local_person(&headers).is_err() {
         for_an_ai_tool(&mut queue);
-    } else {
+    }
+    if super::require_local_person(&headers).is_ok() {
         let (merge, heading) = offers.unzip();
         match merge {
             Some(Ok(Some(plan))) if !queue.items.iter().any(|item| item.id == plan.id) => {

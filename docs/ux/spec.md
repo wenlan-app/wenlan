@@ -3040,9 +3040,8 @@ and wait for evidence that people need them.
   the list does not show these lines. The line stays for fourteen days, or until
   the skill changes version again or is removed. A version stays a question (UX-SKILL-41) when
   it adds or changes something that can run: a script or program (by its
-  name, its first bytes or its permission to run), a command the skill's
-  text has the tool run while reading it that the skill did not have word
-  for word, or hooks or tool permissions in a
+  name, its first bytes or its permission to run), a new or changed file whose text has the tool run a command while
+  reading it, or hooks or tool permissions in a
   changed skill header. It also stays a question when it could not be
   downloaded or written whole (a tool edited its copy, a file is in the way,
   a file holds a key, the person saved their own version). The Skills page
