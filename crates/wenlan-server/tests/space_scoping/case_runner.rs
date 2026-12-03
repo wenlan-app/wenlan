@@ -444,13 +444,13 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // answering a waiting personal-rule offer inside the AI tool (waiting and
     // answer) adds two more Global routes; answering an AI tool's saved
     // skill there (waiting and answer) adds two more; showing and taking an
-    // adopted skill's new version adds two more.
-    assert_eq!(rows.len(), 207);
+    // adopted skill's new version adds two more; undoing one Wenlan took adds one more.
+    assert_eq!(rows.len(), 208);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        84
+        85
     );
     assert_eq!(
         rows.iter()
