@@ -1218,6 +1218,26 @@ async fn run_inner(
                     )
                 });
             }
+            if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
+                let tools = tool_names(&line.tools);
+                if !confirm(&format!(
+                    "Give {tools} the earlier {} back? Your change stays in {}.",
+                    one_line(&line.name),
+                    one_line(&line.tool)
+                ))? {
+                    return Ok(());
+                }
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "{} now ha{} the earlier {} again. Your change stays in {}.\n",
+                        tool_names(&undone.tools),
+                        if undone.tools.len() == 1 { "s" } else { "ve" },
+                        one_line(&undone.name),
+                        one_line(&undone.to)
+                    )
+                });
+            }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
             return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
@@ -1378,6 +1398,37 @@ fn updated_line<'a>(
     let mut found = review.updated.iter().filter(|line| line.id.starts_with(id));
     let line = found.next()?;
     (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// The tool edit Wenlan sent on by itself that a person named, as
+/// [`updated_line`] finds an update.
+fn sent_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::ToolChangeSentLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.sent.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// `Codex`, `Codex and Cursor`, `Codex, Cursor and OpenCode`.
+fn tool_names(tools: &[String]) -> String {
+    match tools {
+        [] => "no tool".into(),
+        [only] => one_line(only),
+        [first @ .., last] => format!(
+            "{} and {}",
+            first
+                .iter()
+                .map(|tool| one_line(tool))
+                .collect::<Vec<_>>()
+                .join(", "),
+            one_line(last)
+        ),
+    }
 }
 
 /// What `wenlan rules review <id> [answer]` does with the item it found.
@@ -2614,9 +2665,32 @@ fn updated_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The edits made in one tool that Wenlan sent to the others: nothing to
+/// answer, each can be undone.
+fn sent_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.sent.is_empty() {
+        return out;
+    }
+    out.push_str("\nSent to your other tools\n");
+    for line in &review.sent {
+        writeln!(
+            out,
+            "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            one_line(&line.name),
+            one_line(&line.tool),
+            tool_names(&line.tools),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
 fn review_for_a_person(review: &RulesReviewList) -> String {
     let mut out = review_items_for_a_person(review);
     out.push_str(&updated_for_a_person(review));
+    out.push_str(&sent_for_a_person(review));
     out
 }
 
@@ -4160,6 +4234,30 @@ mod tests {
         assert_eq!(updated_line(&review, "update:a").unwrap().name, "acpx");
         assert!(updated_line(&review, "").is_none());
         assert!(updated_line(&review, "other").is_none());
+    }
+
+    /// UX-SKILL-44: an edit Wenlan sent to the other tools is a line with
+    /// its undo, and its ID finds it.
+    #[test]
+    fn ux_skill_44_an_edit_sent_to_the_other_tools_is_listed_with_its_undo() {
+        let review = RulesReviewList {
+            sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
+                id: "sent:abc".into(),
+                name: "standup".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nSent to your other tools\n  standup, changed in Claude Code, now also in Codex, Cursor and OpenCode.  Undo: wenlan rules review sent:abc\n"
+        );
+        assert_eq!(sent_line(&review, "sent:a").unwrap().name, "standup");
+        assert!(sent_line(&review, "").is_none());
+        assert!(updated_line(&review, "sent:a").is_none());
+        assert_eq!(tool_names(&["Codex".into()]), "Codex");
     }
 
     /// UX-SKILL-41: one question, and the files as a short list.

@@ -216,6 +216,22 @@ pub(super) struct SharePlan {
 }
 
 impl SharePlan {
+    /// The copies in other tools, when this plan only replaces files that
+    /// are already there: nothing created, removed, blocked or left out.
+    pub(super) fn only_replaces(&self) -> Option<&[Pending]> {
+        let (_, copies) = self.operations.split_last()?;
+        let plain = self.blocked.is_empty()
+            && self.missing.is_empty()
+            && self.worktree_writes.is_empty()
+            && self.operations.iter().all(|op| {
+                matches!(
+                    (&op.seen, &op.desired),
+                    (Snapshot::File { .. }, Snapshot::File { .. })
+                )
+            });
+        plain.then_some(copies)
+    }
+
     pub(super) fn describe(&self, draft: &Draft, worktrees: &DeliveryWorktrees) -> String {
         let DraftScope::PersonalFile(scope) = &draft.scope else {
             unreachable!("only personal files have a share plan");
@@ -384,7 +400,7 @@ fn tool_name(tool: &str) -> &str {
     personal_target(tool).map_or(tool, |target| target.tool.display_name())
 }
 
-fn tool_at(path: &Path) -> &str {
+pub(super) fn tool_at(path: &Path) -> &str {
     location_of(path).map_or("the source tool", |spec| tool_name(spec.tool))
 }
 
@@ -467,7 +483,7 @@ fn preview_path(path: &Path) -> String {
         .join("/")
 }
 
-fn operation(path: &Path, seen: Snapshot, desired: Snapshot) -> Pending {
+pub(super) fn operation(path: &Path, seen: Snapshot, desired: Snapshot) -> Pending {
     Pending {
         path: path.to_owned(),
         seen,

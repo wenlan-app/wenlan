@@ -1417,6 +1417,19 @@ export interface RulesReviewList {
   review_tools: Record<string, RulesSetupTool>;
   /** Skills Wenlan moved to their author's new version by itself: nothing to answer, each can be undone. */
   updated?: SkillUpdatedLine[];
+  /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
+  sent?: ToolChangeSentLine[];
+}
+export interface ToolChangeSentLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The command or subagent. */
+  name: string;
+  /** The tool the edit was made in, by display name. */
+  tool: string;
+  /** The tools that got it, by display name. */
+  tools: string[];
+  at: number;
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */

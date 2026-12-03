@@ -286,11 +286,23 @@ pub(super) async fn list(
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
         let mut queue = local_queue(&setup)?;
+        // A plain edit a tool made is sent on without a question
+        // (UX-SKILL-44); the list is read again without it.
+        if wenlan_core::rulesync_personal::enabled()
+            && queue.items.iter().any(super::tool_change::may_send)
+            && setup.send_tool_changes().unwrap_or_else(|error| {
+                tracing::debug!(%error, "Tool edits stay questions");
+                false
+            })
+        {
+            queue = local_queue(&setup)?;
+        }
         let (skills, dismissed) = setup
             .load_if_present()?
             .filter(|manifest| manifest.adopted)
             .map(|manifest| {
                 queue.updated = super::skill_update::updated_lines(&manifest);
+                queue.sent = super::tool_change::sent_lines(&manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -340,6 +352,7 @@ pub(super) async fn list(
 /// Undo is the person's: an AI tool is not shown what it cannot answer.
 pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.updated.clear();
+    queue.sent.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -417,6 +430,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items,
         review_tools: tools,
         updated: Vec::new(),
+        sent: Vec::new(),
     })
 }
 

@@ -481,7 +481,7 @@ fn asks_first(
 /// three backticks and `!`), or hooks and tool permissions in the skill's
 /// header. A changed or new file that has such a command, or a changed
 /// header that has hooks or permissions, is for the person to see.
-fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
+pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
     fn text(bytes: &[u8]) -> &str {
         std::str::from_utf8(bytes).unwrap_or_default()
     }
@@ -753,9 +753,13 @@ pub(super) async fn undo(
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<SkillUpdateTaken>, ServerError> {
     require_personal_rules_writer(&headers)?;
-    let taken =
-        on_disk(move || with_system(|setup, render| setup.undo_skill_update(&request.id, render)))
-            .await?;
+    let taken = on_disk(move || {
+        if super::tool_change::is_sent(&request.id) {
+            return Setup::system()?.undo_sent_change(&request.id);
+        }
+        with_system(|setup, render| setup.undo_skill_update(&request.id, render))
+    })
+    .await?;
     review_list::forget_update_check().await;
     Ok(Json(taken))
 }

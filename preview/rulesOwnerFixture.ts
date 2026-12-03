@@ -265,6 +265,8 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
   const resolved = new Set<string>();
   // A version Wenlan took by itself (UX-SKILL-43): a line with Undo, not an item.
   const updated = [{ id: "owner-updated-verify", name: "verify-agent-harness", from: "0.4.1", to: "0.5.0", tools: TOOLS.map(([, name]) => name), at: 1795266000 }];
+  // An edit made in one tool that Wenlan sent to the others (UX-SKILL-44): a line with Undo too.
+  const sent = [{ id: "sent:owner-review", name: "weekly-report", tool: "Codex", tools: TOOLS.filter(([id]) => id !== "codex").map(([, name]) => name), at: 1795266000 }];
   const undone = new Set<string>();
   const takenIn: InstalledSkill[] = [];
   const removedSkills = new Set<string>();
@@ -287,8 +289,13 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
           return { id, name, state: waiting ? "needs_review" : "up_to_date", counts, ...(gone ? { reason_code: "rule_file_removed" } : {}) };
         }),
       } satisfies RulesSetupStatus;
-      case "rules_setup_review_list": return { items, review_tools: reviewTools, updated: clear ? [] : updated.filter((line) => !undone.has(line.id)) } satisfies RulesReviewList;
+      case "rules_setup_review_list": return { items, review_tools: reviewTools, updated: clear ? [] : updated.filter((line) => !undone.has(line.id)), sent: clear ? [] : sent.filter((line) => !undone.has(line.id)) } satisfies RulesReviewList;
       case "rules_setup_undo_update": {
+        const back = sent.find((one) => one.id === String(args?.id) && !undone.has(one.id));
+        if (back) {
+          undone.add(back.id);
+          return { name: back.name, to: back.tool, tools: back.tools };
+        }
         const line = updated.find((one) => one.id === String(args?.id) && !undone.has(one.id));
         if (!line) throw new Error("This update can no longer be undone");
         undone.add(line.id);

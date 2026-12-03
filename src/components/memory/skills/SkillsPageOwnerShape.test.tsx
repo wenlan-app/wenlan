@@ -170,6 +170,22 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(await screen.findByText("Put verify-agent-harness back. This version is skipped.")).toBeInTheDocument();
   });
 
+  it("UX-SKILL-44: an edit Wenlan sent to the other tools is a line with Undo, and undoing it says the edit stays where it was made", async () => {
+    mount();
+    const list = await needList();
+    const sent = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-updated="weekly-report"]');
+      if (!found) throw new Error("no sent line");
+      return found;
+    });
+    expect(sent).toHaveTextContent("Your Codex change to weekly-report is now in 7 other tools");
+    expect(list.contains(sent)).toBe(false);
+    await userEvent.click(within(sent).getByRole("button", { name: "Undo sending weekly-report to the other tools" }));
+    await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
+    await waitFor(() => expect(document.querySelector('[data-updated="weekly-report"]')).toBeNull());
+    expect(await screen.findByText("The other tools have the earlier weekly-report again. Your change stays in Codex.")).toBeInTheDocument();
+  });
+
   it("UX-SKILL-42: Update first asks the plan's one question with what can run, and only the next press takes it with its token", async () => {
     mount();
     const row = await updates();

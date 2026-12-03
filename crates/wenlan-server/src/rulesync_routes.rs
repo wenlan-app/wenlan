@@ -75,6 +75,7 @@ mod share_rules;
 mod skill_ai_tool_tests;
 mod skill_update;
 mod storage;
+mod tool_change;
 pub(super) mod watch;
 pub(crate) mod web_suggestions;
 
@@ -1985,6 +1986,9 @@ struct Manifest<Content = Vec<u8>> {
     /// Skill updates Wenlan took by itself, newest last, kept for Undo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     flowed_skill_updates: Vec<skill_update::Flowed<Content>>,
+    /// Tool edits Wenlan sent to the other tools by itself, for Undo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sent_tool_changes: Vec<tool_change::Sent<Content>>,
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
@@ -2078,6 +2082,7 @@ impl Manifest {
             delivery_issues: BTreeMap::new(),
             dismissed_skill_updates: BTreeMap::new(),
             flowed_skill_updates: Vec::new(),
+            sent_tool_changes: Vec::new(),
             kept_share_rules: BTreeSet::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),

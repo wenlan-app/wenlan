@@ -663,6 +663,26 @@ fn map_contents<From, To>(
             },
         })
     };
+    let sent_tool_changes = manifest
+        .sent_tool_changes
+        .iter()
+        .map(|sent| {
+            Ok(super::tool_change::Sent {
+                id: sent.id.clone(),
+                name: sent.name.clone(),
+                tool: sent.tool.clone(),
+                tools: sent.tools.clone(),
+                copies: sent
+                    .copies
+                    .iter()
+                    .map(|(path, wrote, before)| {
+                        Ok((path.clone(), map_snapshot(wrote)?, map_snapshot(before)?))
+                    })
+                    .collect::<Result<_>>()?,
+                at: sent.at,
+            })
+        })
+        .collect::<Result<_>>()?;
     Ok(Manifest {
         master: PersonalMaster {
             read_when_needed: master.read_when_needed.clone(),
@@ -754,6 +774,7 @@ fn map_contents<From, To>(
         scope_review_heads: manifest.scope_review_heads.clone(),
         dismissed_skill_updates: manifest.dismissed_skill_updates.clone(),
         flowed_skill_updates,
+        sent_tool_changes,
         kept_share_rules: manifest.kept_share_rules.clone(),
         credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),
