@@ -376,6 +376,7 @@ mod tests {
         f.write(".claude/skills/example/notes.md", "More.\n");
         f.sync_with("");
         assert!(!send());
+        assert_eq!(pending().len(), 1);
         assert!(!f.setup.home.join(".codex/skills/example/notes.md").exists());
         fs::remove_file(f.setup.home.join(".claude/skills/example/notes.md")).unwrap();
 
@@ -491,6 +492,8 @@ mod tests {
         f.write(skill, first);
         fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
         f.adopt_from_plan();
+        let connected = f.setup.enrolled_target_ids().unwrap();
+        assert!(connected.contains("cursor") && connected.contains("codexcli"));
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
             skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()

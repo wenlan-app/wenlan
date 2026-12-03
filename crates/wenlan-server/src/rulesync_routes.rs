@@ -5209,6 +5209,19 @@ impl Setup {
             .then_some(first.files))
     }
 
+    /// Whether the skill of this name came from an author: one the person
+    /// installed, or one brought in from a tool that follows a source.
+    pub(crate) fn skill_from_an_author(&self, name: &str) -> Result<bool> {
+        Ok(rulesync_registry::installed_sources()?.contains_key(name)
+            || self.load()?.is_some_and(|manifest| {
+                manifest
+                    .master
+                    .skills
+                    .iter()
+                    .any(|skill| skill.name == name && skill.upstream.is_some())
+            }))
+    }
+
     pub(crate) fn plan_skill_review(
         &self,
         reviewed: &BTreeMap<SavedSkillTool, ApprovedSkills>,

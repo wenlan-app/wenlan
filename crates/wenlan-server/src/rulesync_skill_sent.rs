@@ -3,6 +3,8 @@
 //! hold the skill, without a question (UX-SKILL-45). The review list names it
 //! under what Wenlan did, with Undo: the other tools get the earlier skill
 //! back and the edit stays in the tool it was made in.
+//! An edit of a skill no other tool has is kept for its tool without a
+//! question or a line (UX-SKILL-46).
 
 use std::sync::Mutex;
 
@@ -335,6 +337,11 @@ fn keep_in_its_tool(
             skill.shared.is_none() && skill.tools.keys().all(|other| *other == tool)
         }),
         "Wenlan gives this skill to other tools"
+    );
+    // Keeping an author's skill as the tool's own stops its updates.
+    ensure!(
+        !setup.skill_from_an_author(&name)?,
+        "the skill came from an author"
     );
     // Every other connected tool would get the whole skill as new files.
     let enrolled = setup.enrolled_target_ids()?;

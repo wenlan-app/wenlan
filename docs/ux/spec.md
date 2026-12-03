@@ -3093,9 +3093,13 @@ and wait for evidence that people need them.
   has asks nothing and tells nothing: the edit is already in the only tool
   that uses the skill, and no other tool gets it. This holds for any edit,
   also one that adds or deletes a file or changes something that can run,
-  because nothing leaves the tool the person edited. A skill the person
-  adds to a tool by hand is still a question (UX-SKILL-42) until a skill
-  can be given to all tools from its own row.
+  because nothing leaves the tool the person edited. It is still a
+  question (UX-SKILL-42) when the skill came from an author (keeping the
+  edit stops that skill's updates), when Wenlan has the skill saved for all
+  tools, or when Wenlan cannot tell that another connected tool lacks it
+  (its folder is missing or has something else under that name). A skill
+  the person adds to a tool by hand is still a question until a skill can
+  be given to all tools from its own row.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.
