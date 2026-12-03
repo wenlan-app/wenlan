@@ -18,6 +18,7 @@ from ci_test_plan import (
     APP_JOB_FILES,
     APP_JOB_PREFIXES,
     PlanError,
+    _require_filterset_match,
     _run_macos_archive,
     affected_package_names,
     archive_command_for,
@@ -171,6 +172,10 @@ def plan_for(
         event_name=event_name,
         existing_paths=set(paths) if existing_paths is None else existing_paths,
     )
+
+
+GUARD = "package(wenlan-core) & test(/^drift_guard::/)"
+SECURITY = "package(wenlan-core) & test(/^lint::pages::fs::tests::security_cases::/)"
 
 
 class FlakyReportTests(unittest.TestCase):
@@ -591,10 +596,17 @@ class PackageClosureTests(unittest.TestCase):
     def test_server_source_runs_server_and_reverse_dependent_mcp_libs(self) -> None:
         plan = plan_for("crates/wenlan-server/src/routes.rs")
 
-        self.assertEqual(plan["workspace_lib"]["mode"], "packages")
+        # The closure stays server + MCP; wenlan-core joins only for the
+        # repository drift guard, never for its whole lib suite.
         self.assertEqual(
-            plan["workspace_lib"]["packages"],
-            ["wenlan-mcp", "wenlan-server"],
+            plan["workspace_lib"],
+            {
+                "mode": "filterset",
+                "packages": ["wenlan-core", "wenlan-mcp", "wenlan-server"],
+                "filterset": (
+                    f"package(wenlan-mcp) | package(wenlan-server) | {GUARD}"
+                ),
+            },
         )
         self.assertEqual(
             plan["cli_server_integration"],
@@ -644,6 +656,129 @@ class PackageClosureTests(unittest.TestCase):
             ["wenlan", "wenlan-core", "wenlan-mcp", "wenlan-server"],
         )
         self.assertNotIn("filterset", plan["workspace_lib"])
+
+
+class RepositoryGuardTests(unittest.TestCase):
+    """wenlan-core's drift guard reads routing text across the workspace.
+
+    Package closure cannot see that edge: a server-only change never selects
+    wenlan-core, so main went red when a server file gained `cfg!(unix)`
+    without being registered for the native lanes.
+    """
+
+    def test_server_only_change_selects_the_drift_guard(self) -> None:
+        plan = plan_for("crates/wenlan-server/src/rulesync_skill_sent.rs")
+
+        self.assertEqual(plan["mode"], "differential")
+        self.assertIn(GUARD, plan["workspace_lib"]["filterset"].split(" | "))
+        self.assertIn("wenlan-core", plan["workspace_lib"]["packages"])
+        # The guard does not widen core's integration suite or Clippy.
+        self.assertEqual(plan["core_integration"], {"mode": "skip"})
+        self.assertNotIn(
+            "wenlan-core", affected_package_names(plan, cargo_metadata())
+        )
+
+    def test_workflow_change_selects_the_drift_guard(self) -> None:
+        plan = plan_for(".github/workflows/ci-time-budget.yml")
+
+        self.assertEqual(
+            plan["workspace_lib"],
+            {"mode": "filterset", "packages": ["wenlan-core"], "filterset": GUARD},
+        )
+        self.assertEqual(affected_package_names(plan, cargo_metadata()), [])
+
+    def test_core_source_change_keeps_the_whole_core_lib_suite(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/lib.rs")
+
+        self.assertEqual(plan["workspace_lib"]["mode"], "packages")
+        self.assertIn("wenlan-core", plan["workspace_lib"]["packages"])
+
+    def test_guard_does_not_hide_a_drifted_isolated_owner(self) -> None:
+        # The guard always matches, so the other owners must be proven alone.
+        listed: list[str] = []
+
+        def nextest(command, **_kwargs):
+            selector = command[command.index("-E") + 1]
+            listed.append(selector)
+            status = "matches" if selector == GUARD else "mismatch"
+            listing = {
+                "rust-suites": {
+                    "wenlan-core::lib": {
+                        "testcases": {
+                            "case": {
+                                "ignored": False,
+                                "filter-match": {"status": status},
+                            }
+                        }
+                    }
+                }
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(listing))
+
+        command = [
+            "cargo", "nextest", "run", "-p", "wenlan-core", "--lib",
+            "-E", f"{GUARD} | {SECURITY}", "--no-tests=pass",
+        ]
+        with mock.patch("ci_test_plan.subprocess.run", side_effect=nextest):
+            with self.assertRaisesRegex(PlanError, "selected zero tests"):
+                _require_filterset_match(command)
+        self.assertEqual(listed, [SECURITY])
+
+    def test_macos_lanes_drop_the_linux_owned_guard(self) -> None:
+        # macos-archive-contract hands macOS the canonical plan.
+        plan = plan_for("crates/wenlan-server/tests/port_discovery.rs")
+        self.assertIn(GUARD, plan["workspace_lib"]["filterset"])
+
+        archives = macos_archive_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            include_m4=False,
+        )
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
+        )
+
+        for command in [*archives, *runs]:
+            self.assertNotIn("workspace-lib.tar.zst", " ".join(command))
+            self.assertNotIn(GUARD, command)
+
+    def test_macos_lanes_keep_other_owners_when_dropping_the_guard(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/lint/pages/security_test.rs")
+
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
+        )
+
+        selectors = [c[c.index("-E") + 1] for c in runs if "-E" in c]
+        self.assertEqual(selectors, [SECURITY])
+
+    def test_non_rust_non_workflow_change_does_not_select_the_guard(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt")
+
+        self.assertNotIn(GUARD, plan["workspace_lib"]["filterset"].split(" | "))
+
+    def test_platform_plan_never_runs_the_linux_owned_guard(self) -> None:
+        plan = build_platform_plan(
+            ["crates/wenlan-server/src/rulesync_skill_sent.rs"],
+            cargo_metadata(),
+            event_name="pull_request",
+            existing_paths={"crates/wenlan-server/src/rulesync_skill_sent.rs"},
+        )
+
+        self.assertEqual(
+            plan["workspace_lib"], {"mode": "packages", "packages": ["wenlan-server"]}
+        )
 
 
 class PlatformPlanTests(unittest.TestCase):
@@ -1167,10 +1302,7 @@ class NarrowOwnerTests(unittest.TestCase):
             {
                 "mode": "filterset",
                 "packages": ["wenlan-core"],
-                "filterset": (
-                    "package(wenlan-core) "
-                    "& test(/^lint::pages::fs::tests::security_cases::/)"
-                ),
+                "filterset": f"{GUARD} | {SECURITY}",
             },
         )
         self.assertEqual(plan["cli_server_integration"], {"mode": "skip"})
@@ -1180,7 +1312,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-core/tests/folder_ingest_e2e.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(plan["cli_server_integration"], {"mode": "skip"})
         self.assertEqual(
             plan["core_integration"],
@@ -1191,7 +1328,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-cli/tests/distribution.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(
             plan["cli_server_integration"],
             {
@@ -1205,7 +1347,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-mcp/tests/real_router.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(
             plan["contract_integration"],
             {
@@ -1460,7 +1607,8 @@ class SuiteOutputTests(unittest.TestCase):
             plan_for("crates/wenlan-cli/tests/distribution.rs")
         )
 
-        self.assertFalse(outputs["workspace-lib-required"])
+        # The repository drift guard is the only workspace-lib selection.
+        self.assertTrue(outputs["workspace-lib-required"])
         self.assertTrue(outputs["cli-server-integration-required"])
         self.assertFalse(outputs["core-integration-required"])
         self.assertFalse(outputs["contract-integration-required"])
@@ -1872,11 +2020,15 @@ class CommandGenerationTests(unittest.TestCase):
                     "--bin",
                     "wenlan-server",
                 ],
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
             ],
         )
         self.assertEqual(
             local_test_commands_for(target_plan, cargo_metadata()),
-            [["cargo", "test", "-p", "wenlan-mcp", "--test", "real_router"]],
+            [
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
+                ["cargo", "test", "-p", "wenlan-mcp", "--test", "real_router"],
+            ],
         )
 
     def test_local_push_runs_isolated_modules_by_exact_cargo_prefix(self) -> None:
@@ -1986,7 +2138,7 @@ class CommandGenerationTests(unittest.TestCase):
     def test_local_push_preserves_mixed_broad_and_isolated_owners(self) -> None:
         plan = plan_for(
             "crates/wenlan-mcp/src/tools.rs",
-            "crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt",
+            "crates/wenlan-core/src/lint/pages/security_test.rs",
         )
 
         self.assertEqual(plan["workspace_lib"]["mode"], "filterset")
@@ -1994,13 +2146,14 @@ class CommandGenerationTests(unittest.TestCase):
             local_test_commands_for(plan, cargo_metadata()),
             [
                 ["cargo", "test", "-p", "wenlan-mcp", "--lib"],
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
                 [
                     "cargo",
                     "test",
                     "-p",
                     "wenlan-core",
                     "--lib",
-                    "drift_guard::r4_test_support_test::",
+                    "lint::pages::fs::tests::security_cases::",
                 ],
             ],
         )
@@ -2119,10 +2272,14 @@ class CommandGenerationTests(unittest.TestCase):
                     "nextest",
                     "run",
                     "-p",
+                    "wenlan-core",
+                    "-p",
                     "wenlan-mcp",
                     "-p",
                     "wenlan-server",
                     "--lib",
+                    "-E",
+                    f"package(wenlan-mcp) | package(wenlan-server) | {GUARD}",
                     "--bin",
                     "wenlan-server",
                 ]
@@ -2278,6 +2435,8 @@ class CommandGenerationTests(unittest.TestCase):
                 "--archive-file",
                 "/tmp/workspace-lib.tar.zst",
                 "-p",
+                "wenlan-core",
+                "-p",
                 "wenlan-mcp",
                 "-p",
                 "wenlan-server",
@@ -2291,10 +2450,7 @@ class CommandGenerationTests(unittest.TestCase):
         plan = plan_for(
             "crates/wenlan-core/src/lint/pages/security_test.rs"
         )
-        filterset = (
-            "package(wenlan-core) "
-            "& test(/^lint::pages::fs::tests::security_cases::/)"
-        )
+        filterset = f"{GUARD} | {SECURITY}"
 
         archive = archive_command_for(
             plan,
@@ -2377,10 +2533,7 @@ class CommandGenerationTests(unittest.TestCase):
                     "wenlan-core",
                     "--lib",
                     "-E",
-                    (
-                        "package(wenlan-core) "
-                        "& test(/^lint::pages::fs::tests::security_cases::/)"
-                    ),
+                    f"{GUARD} | {SECURITY}",
                 ]
             ],
         )
