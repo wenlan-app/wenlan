@@ -3018,8 +3018,8 @@ and wait for evidence that people need them.
   and is counted in the header and in its group; its line ends with Use in
   all tools, and one press gives it to the other tools while the original
   stays. The page then says what the press did: "last30days is now in every
-  AI tool.", or which tools have it when a tool that already had its own
-  skill of that name was left as it is. While the tools are not managed by
+  AI tool.", or which tools have it when not every tool got it, or only
+  "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
   Wenlan yet, the line has no button.
   One too large for Wenlan says "last30days is too large for Wenlan, so it
   stays only in this tool." and is not offered again. Under the list, "Every AI

@@ -399,13 +399,13 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       if (command === "skills_import_local") taken = true;
       if (command === "rules_setup_held_skills" && taken) {
         const held = answer as { skills: object[] };
-        return { ...held, skills: [...held.skills, { name: "last30days", description: null, store: "registry", scope: { kind: "every" }, placed: { kind: "tools", tools: ["claudecode", "codexcli"] } }] };
+        return { ...held, skills: held.skills.map((skill) => (skill as { name: string }).name === "last30days" ? { ...skill, delivered: ["claudecode", "codexcli"] } : skill) };
       }
       return answer;
     });
     const row = await localLine("last30days");
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
-    expect(await screen.findByText("last30days is now in Claude Code and Codex. Your other tools were left as they are.")).toBeInTheDocument();
+    expect(await screen.findByText("last30days is now in Claude Code and Codex.")).toBeInTheDocument();
     cleanup();
     mount(async (command, args, clear) => {
       const answer = await owner(command, args, clear);
@@ -417,6 +417,18 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       return found;
     });
     expect(within(quiet).queryByRole("button")).toBeNull();
+  });
+
+  it("UX-SKILL-42: when Wenlan cannot see the tools' folders, the press says only that the skill is in Wenlan", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      return command === "rules_setup_held_skills" ? { ...(answer as object), tools: [] } : answer;
+    });
+    const row = await localLine("last30days");
+    await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
+    expect(await screen.findByText("last30days is in Wenlan now.")).toBeInTheDocument();
+    expect(screen.queryByText(/now in every AI tool/)).toBeNull();
   });
 
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {

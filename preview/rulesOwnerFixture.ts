@@ -307,7 +307,9 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       };
       case "rules_setup_skill_updates": return [];
       // A copy: the app adds the installed skills to the list it gets.
-      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS], tools: MANAGED };
+      // A skill taken in reaches every managed tool, as the daemon's list then says.
+      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS, ...takenIn.map((skill): HeldSkill => ({
+        name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, delivered: MANAGED }))], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
       case "skills_remove":
         removedSkills.add(String(args?.name));

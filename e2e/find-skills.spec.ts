@@ -74,9 +74,9 @@ for (const locale of ["zh-Hant", "en"] as const) {
     await expect(line).toBeVisible();
     await shot(page, `5-local-${locale}`);
     await line.getByRole("button", { name: zh ? "把 sql-style 用在所有工具" : "Use sql-style in all tools" }).click();
+    await expect(directory.locator('li[data-local][data-skill="sql-style"]')).toHaveCount(0);
     const call = controller.calls().find((c) => c.command === "skills_import_local");
     expect((call?.args as { names: string[] }).names).toEqual(["sql-style"]);
-    await expect(directory.locator('li[data-local][data-skill="sql-style"]')).toHaveCount(0);
     await directory.getByRole("button", { name: zh ? "打開 sql-style" : "Open sql-style" }).click();
     await expect(directory.getByRole("region", { name: "sql-style" })).toContainText(zh ? "從這台電腦收進來的。" : "Taken in from this computer.");
     await shot(page, `6-local-taken-in-${locale}`);

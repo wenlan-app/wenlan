@@ -94,7 +94,9 @@ export function SkillsList({ held, local = [], canUse = true, after }: {
     const skill = held.find((item) => item.name === name);
     if (!skill) return [];
     const names = toolNames(skill);
-    const text = placed(skill).kind === "every" ? t("rulesSetup.skillList.usedEvery", { name })
+    // Without the tools' folders read back, only "in Wenlan" is known.
+    const text = !skill.placed ? t("rulesSetup.skillList.usedHeld", { name })
+      : skill.placed.kind === "every" ? t("rulesSetup.skillList.usedEvery", { name })
       : names.length > 1 ? t("rulesSetup.skillList.usedSome", { name, tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.skillList.usedNone", { name });
     return [<p key={name} className="find-skills-muted skills-list-used" role="status">{text}</p>];
