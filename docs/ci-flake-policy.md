@@ -66,11 +66,12 @@ that fails leaves the queue, and the PRs behind it are rebuilt without it, so no
 PR needs a manual update and rerun after another one lands. Use stacked PR bases
 only for real code dependencies, and never rerun a stale SHA.
 
-Queue the release PR by itself, last, after release PR maintenance has synced
-it with `main` and its PR CI and observer receipt have passed on that final
-head. Its release receipt binds its exact head tree, so `detect-changes`
-fails any queue entry for it whose tree differs; GitHub then drops it from the
-queue before anything lands.
+Queue the release PR by itself, last, after a by-hand release PR maintenance
+run (`gh workflow run "Release PR Maintenance" --ref main`) has synced it with
+`main` and its PR CI and observer receipt have passed on that final head. Its
+release receipt binds its exact head tree, so `detect-changes` fails any queue
+entry for it whose tree differs; GitHub then drops it from the queue before
+anything lands.
 
 Every workflow that reports a check required on `main` must keep its
 `merge_group` trigger. A required check that never reports leaves the queue

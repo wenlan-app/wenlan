@@ -1075,7 +1075,9 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    if jobs != BTreeSet::from(["route-main", "maintain-release-pr", "create-validated-tag"]) {
+    // The Release PR is synced by release-pr-maintenance.yml (nightly and on
+    // demand), never from this successful-main route.
+    if jobs != BTreeSet::from(["route-main", "create-validated-tag"]) {
         violations.push("release-please hybrid route job inventory drifted".into());
     }
     let route = &parsed["jobs"]["route-main"];
@@ -1100,18 +1102,6 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
     .unwrap_or_default();
     if !revalidate.contains("scripts/release-promotion.py consume-main-receipt") {
         violations.push("release-please route does not consume the main promotion receipt".into());
-    }
-    let maintain = &parsed["jobs"]["maintain-release-pr"];
-    if maintain["if"].as_str() != Some("needs.route-main.outputs.state == 'ordinary'")
-        || job_step_using(
-            &parsed,
-            "maintain-release-pr",
-            "googleapis/release-please-action",
-        )
-        .and_then(|step| step["with"]["skip-github-release"].as_bool())
-            != Some(true)
-    {
-        violations.push("ordinary main is not restricted to PR-only release-please".into());
     }
     let create = &parsed["jobs"]["create-validated-tag"];
     let create_run = job_step(
@@ -2711,8 +2701,7 @@ fn ci_routing_contract_violations(
     }
     if !rust_paths.contains(".github/workflows/release-pr-maintenance.yml") {
         violations.push(
-            "release PR maintenance workflow cannot bootstrap its push-only contract through rust"
-                .into(),
+            "release PR maintenance workflow cannot bootstrap its contract through rust".into(),
         );
     }
     if !rust_paths.contains("release-please-config.json") {
@@ -6017,7 +6006,7 @@ fn release_promotion_contract_violations(
             jobs.keys()
                 .filter_map(serde_yaml::Value::as_str)
                 .collect::<BTreeSet<_>>()
-                != BTreeSet::from(["route-main", "maintain-release-pr", "create-validated-tag"])
+                != BTreeSet::from(["route-main", "create-validated-tag"])
         })
     {
         violations.push("release-please hybrid trigger or job inventory drifted".into());
@@ -6030,13 +6019,6 @@ fn release_promotion_contract_violations(
     if fast_maintenance["concurrency"]["group"].as_str() != Some("release-pr-maintenance-main")
         || fast_maintenance["concurrency"]["cancel-in-progress"].as_bool() != Some(false)
         || fast_maintenance["concurrency"]["queue"].as_str() != Some("max")
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["group"].as_str()
-            != Some("release-pr-maintenance-main")
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["cancel-in-progress"]
-            .as_bool()
-            != Some(false)
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["queue"].as_str()
-            != Some("max")
     {
         violations.push("release PR branch writers do not share the fixed maintenance lock".into());
     }
@@ -6046,11 +6028,11 @@ fn release_promotion_contract_violations(
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    let fast_branches = fast_maintenance["on"]["push"]["branches"]
+    let fast_crons = fast_maintenance["on"]["schedule"]
         .as_sequence()
         .into_iter()
         .flatten()
-        .filter_map(serde_yaml::Value::as_str)
+        .map(|entry| entry["cron"].as_str().unwrap_or_default())
         .collect::<Vec<_>>();
     let fast_jobs = fast_maintenance["jobs"]
         .as_mapping()
@@ -6058,11 +6040,16 @@ fn release_promotion_contract_violations(
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    if fast_trigger_names != BTreeSet::from(["push"])
-        || fast_branches != ["main"]
+    // Nightly plus on demand, not after every merge: the Release PR's heavy
+    // checks run once a day and before a release (docs/RELEASING.md).
+    if fast_trigger_names != BTreeSet::from(["schedule", "workflow_dispatch"])
+        || fast_crons != ["0 13 * * *"]
+        || !fast_maintenance["on"]["workflow_dispatch"].is_null()
         || fast_jobs != BTreeSet::from(["maintain-release-pr"])
     {
-        violations.push("fast release maintenance is not exact main-push PR-only routing".into());
+        violations.push(
+            "fast release maintenance is not exact nightly-plus-manual PR-only routing".into(),
+        );
     }
     let fast_job = &fast_maintenance["jobs"]["maintain-release-pr"];
     let fast_action = job_step_using(
@@ -6077,7 +6064,9 @@ fn release_promotion_contract_violations(
         );
     }
     if fast_job["if"].as_str()
-        != Some("github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        != Some(
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+        )
         || fast_job["timeout-minutes"].as_u64() != Some(5)
         || fast_maintenance["permissions"]["contents"].as_str() != Some("read")
         || fast_maintenance["permissions"]["pull-requests"].as_str() != Some("read")
@@ -6094,7 +6083,6 @@ fn release_promotion_contract_violations(
     }
     for forbidden in [
         "workflow_run:",
-        "workflow_dispatch:",
         "pull_request:",
         "create-validated-tag",
         "release-promotion.py",
@@ -6112,10 +6100,7 @@ fn release_promotion_contract_violations(
             ));
         }
     }
-    for (workflow, label, trusted_ref) in [
-        (&fast_maintenance, "fast", "${{ github.sha }}"),
-        (&release_please, "fallback", "${{ github.sha }}"),
-    ] {
+    for (workflow, label, trusted_ref) in [(&fast_maintenance, "fast", "${{ github.sha }}")] {
         let trusted_checkout = job_step(
             workflow,
             "maintain-release-pr",
@@ -6268,16 +6253,6 @@ fn release_promotion_contract_violations(
         violations.push(
             "validated tag is not exclusively bound to the observed successful main receipt".into(),
         );
-    }
-    if job_step_using(
-        &release_please,
-        "maintain-release-pr",
-        "googleapis/release-please-action",
-    )
-    .and_then(|step| step["with"]["skip-github-release"].as_bool())
-        != Some(true)
-    {
-        violations.push("ordinary main release-please is not PR-only".into());
     }
     let dispatch = &release["on"]["workflow_dispatch"]["inputs"];
     if dispatch["release_sha"]["required"].as_bool() != Some(true)
@@ -6866,6 +6841,11 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
         .replace(
             "ref: ${{ steps.release_pr.outputs.release_pr_head_sha }}",
             "ref: release-please--branches--main",
+        )
+        .replace("ref: ${{ github.sha }}", "ref: refs/heads/main")
+        .replace(
+            "  schedule:\n    - cron: '0 13 * * *'\n  workflow_dispatch:\n",
+            "  push:\n    branches: [main]\n",
         );
     let unsafe_release_please = release_please
         .replace(
@@ -6873,8 +6853,8 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
             "github.event.workflow_run.conclusion != 'success'",
         )
         .replace(
-            "      - name: Checkout trusted release PR synchronizer\n        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          # workflow_run's github.sha is the immutable default-branch commit\n          # that owns this privileged workflow. The observed CI head may be an\n          # older main commit that predates the synchronizer itself.\n          ref: ${{ github.sha }}",
-            "      - name: Checkout trusted release PR synchronizer\n        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          ref: ${{ github.event.workflow_run.head_sha }}",
+            "  create-validated-tag:\n",
+            "  maintain-release-pr:\n    if: false\n\n  create-validated-tag:\n",
         )
         .replace(
             "MAIN_SHA: ${{ github.event.workflow_run.head_sha }}",
@@ -6896,6 +6876,8 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
         "publishing or lifecycle mutation",
         "immutable resolved head",
         "stage the trusted synchronizer",
+        "nightly-plus-manual PR-only routing",
+        "hybrid trigger or job inventory drifted",
         "observed successful main receipt",
     ] {
         assert!(

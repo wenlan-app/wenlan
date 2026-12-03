@@ -143,9 +143,17 @@ def contract_violations(
     ]:
         if marker not in release_please:
             violations.append(f"release-please concurrency omits {marker!r}")
-    for job in ["route-main", "maintain-release-pr", "create-validated-tag"]:
+    for job in ["route-main", "create-validated-tag"]:
         if not job_body(release_please, job):
             violations.append(f"release-please omits hybrid route job {job!r}")
+    release_please_jobs = release_please.partition("\njobs:\n")[2]
+    if job_body(release_please, "maintain-release-pr") or len(
+        re.findall(r"^  [A-Za-z0-9_-]+:\n", release_please_jobs, re.MULTILINE)
+    ) != 2:
+        violations.append(
+            "release-please job inventory is not exactly route plus validated tag"
+            " (the Release PR syncs nightly and on demand, not after every merge)"
+        )
     route = job_body(release_please, "route-main")
     for marker in [
         "github.event.workflow_run.event == 'push'",
@@ -157,21 +165,8 @@ def contract_violations(
     ]:
         if marker not in route:
             violations.append(f"release-please main route omits {marker!r}")
-    maintain = job_body(release_please, "maintain-release-pr")
-    for marker in [
-        "needs.route-main.outputs.state == 'ordinary'",
-        "group: release-pr-maintenance-main",
-        "cancel-in-progress: false",
-        "queue: max",
-        "skip-github-release: true",
-        "contents: write",
-        "pull-requests: write",
-    ]:
-        if marker not in maintain:
-            violations.append(f"ordinary release-please path omits PR-only contract {marker!r}")
     for workflow, label, trusted_ref in [
         (fast_maintenance, "fast", "${{ github.sha }}"),
-        (release_please, "fallback", "${{ github.sha }}"),
     ]:
         maintenance_job = job_body(workflow, "maintain-release-pr")
         trusted_checkout = named_step_body(
@@ -254,8 +249,14 @@ def contract_violations(
             if line and not line.startswith("#")
         ]
     )
-    if trigger_lines != ["  push:", "    branches: [main]"]:
-        violations.append("fast release maintenance trigger is not exact main push")
+    if trigger_lines != [
+        "  schedule:",
+        "    - cron: '0 13 * * *'",
+        "  workflow_dispatch:",
+    ]:
+        violations.append(
+            "fast release maintenance trigger is not exact daily schedule plus manual run"
+        )
     fast_job = job_body(fast_maintenance, "maintain-release-pr")
     fast_jobs = fast_maintenance.partition("\njobs:\n")[2]
     if not fast_job or len(re.findall(r"^  [A-Za-z0-9_-]+:\n", fast_jobs, re.MULTILINE)) != 1:
@@ -264,7 +265,8 @@ def contract_violations(
         "group: release-pr-maintenance-main",
         "cancel-in-progress: false",
         "queue: max",
-        "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        " && github.ref == 'refs/heads/main'",
         "timeout-minutes: 5",
         "contents: read",
         "pull-requests: read",
@@ -282,7 +284,6 @@ def contract_violations(
             violations.append(f"fast release maintenance omits {marker!r}")
     for forbidden in [
         "workflow_run:",
-        "workflow_dispatch:",
         "pull_request:",
         "create-validated-tag",
         "release-promotion.py",
@@ -5262,9 +5263,9 @@ def main() -> None:
             "ci",
         ),
         (
-            "skip-github-release: true",
-            "skip-github-release: false",
-            "PR-only contract",
+            "  create-validated-tag:\n",
+            "  maintain-release-pr:\n    if: false\n\n  create-validated-tag:\n",
+            "release-please job inventory is not exactly route plus validated tag",
             "release_please",
         ),
         (
@@ -5280,9 +5281,27 @@ def main() -> None:
             "release_please_config",
         ),
         (
-            "  push:\n    branches: [main]",
-            "  workflow_dispatch:\n    branches: [main]",
-            "exact main push",
+            "  schedule:\n    - cron: '0 13 * * *'\n  workflow_dispatch:\n",
+            "  push:\n    branches: [main]\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "    - cron: '0 13 * * *'\n",
+            "    - cron: '*/5 * * * *'\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "  workflow_dispatch:\n",
+            "  workflow_dispatch:\n  push:\n    branches: [main]\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "&& github.ref == 'refs/heads/main'",
+            "&& github.ref != ''",
+            "fast release maintenance omits",
             "fast_maintenance",
         ),
         (
@@ -5361,21 +5380,6 @@ def main() -> None:
             "github.event.workflow_run.conclusion == 'success'",
             "github.event.workflow_run.conclusion != 'success'",
             "release-please main route omits",
-            "release_please",
-        ),
-        (
-            "      - name: Checkout trusted release PR synchronizer\n"
-            "        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
-            "        with:\n"
-            "          # workflow_run's github.sha is the immutable default-branch commit\n"
-            "          # that owns this privileged workflow. The observed CI head may be an\n"
-            "          # older main commit that predates the synchronizer itself.\n"
-            "          ref: ${{ github.sha }}",
-            "      - name: Checkout trusted release PR synchronizer\n"
-            "        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
-            "        with:\n"
-            "          ref: ${{ github.event.workflow_run.head_sha }}",
-            "fallback maintenance trusted checkout omits",
             "release_please",
         ),
         (
