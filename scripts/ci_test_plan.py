@@ -49,6 +49,24 @@ ISOLATED_UNIT_TESTS = {
     ),
 }
 
+# wenlan-core's drift guard reads workflow routing and source text across the
+# whole workspace (a `cfg!` in a server file, a path in ci.yml). Package
+# closure cannot see that edge: a server-only change never selects
+# wenlan-core, so the guard would first fail on an unrelated later PR. Every
+# canonical plan for a Rust source or workflow change therefore runs it. It is
+# a text guard, so it rides in the Linux workspace-lib archive already built.
+REPOSITORY_GUARD = ("wenlan-core", "drift_guard")
+REPOSITORY_GUARD_EXPRESSION = (
+    f"package({REPOSITORY_GUARD[0]}) & test(/^{REPOSITORY_GUARD[1]}::/)"
+)
+
+
+def _repository_guard_input(path: str) -> bool:
+    return path.startswith(".github/workflows/") or (
+        path.startswith("crates/") and path.endswith(".rs")
+    )
+
+
 SHARED_TEST_HELPERS = {
     "crates/wenlan-core/src/lint/test_support.rs",
     "crates/wenlan-core/src/lint/test_support_db.rs",
@@ -491,6 +509,22 @@ def _workspace_lib_plan(
     for package in broad_packages:
         isolated_filters.pop(package, None)
         isolated_tests.pop(package, None)
+    # A broader module prefix already runs every narrower owner beneath it.
+    for package, prefixes in isolated_filters.items():
+        covered = {
+            prefix
+            for prefix in prefixes
+            if any(prefix.startswith(f"{other}::") for other in prefixes)
+        }
+        prefixes -= covered
+        tests = isolated_tests.get(package)
+        if tests:
+            tests -= {
+                test for test in tests
+                if any(test.startswith(f"{prefix}::") for prefix in prefixes)
+            }
+            if not tests:
+                isolated_tests.pop(package)
     expressions = [f"package({package})" for package in sorted(broad_packages)]
     for package in sorted(isolated_filters):
         for prefix in sorted(isolated_filters[package]):
@@ -517,6 +551,7 @@ def _build_test_plan(
     *,
     event_name: str,
     existing_paths: set[str] | None = None,
+    repository_guard: bool = True,
 ) -> dict:
     """Return the suite portion of a deterministic test plan."""
 
@@ -672,6 +707,13 @@ def _build_test_plan(
 
         return _full_plan(f"unclassified crate input changed: {path}")
 
+    if repository_guard and any(_repository_guard_input(path) for path in paths):
+        guard_package, guard_prefix = REPOSITORY_GUARD
+        if guard_package not in packages:
+            raise PlanError(f"repository guard maps to unknown package {guard_package!r}")
+        isolated_filters[guard_package].add(guard_prefix)
+        reasons.append("Rust source or workflow change runs the repository drift guard")
+
     for package_name in cli_server_packages:
         cli_server_targets.pop(package_name, None)
     for package_name in contract_packages:
@@ -736,6 +778,7 @@ def build_plan(
     *,
     event_name: str,
     existing_paths: set[str] | None = None,
+    repository_guard: bool = True,
 ) -> dict:
     """Return a deterministic test and daily-gate plan or raise PlanError."""
 
@@ -745,6 +788,7 @@ def build_plan(
         cargo_metadata,
         event_name=event_name,
         existing_paths=existing_paths,
+        repository_guard=repository_guard,
     )
     paths = [_normalize_path(path) for path in raw_paths]
     if event_name not in DIFFERENTIAL_EVENTS:
@@ -816,11 +860,14 @@ def build_platform_plan(
     if existing_paths is not None:
         normalized_existing = {_normalize_path(path) for path in existing_paths}
         relevant_existing = set(relevant) & normalized_existing
+    # The repository drift guard is a Linux-owned contract (see
+    # PLATFORM_CONTRACT_ONLY_PATHS); native lanes never run it.
     plan = build_plan(
         relevant,
         cargo_metadata,
         event_name=event_name,
         existing_paths=relevant_existing,
+        repository_guard=False,
     )
 
     # Cross-platform MCP/type compile contracts have dedicated Linux and
@@ -940,6 +987,25 @@ def _validated_path_argument(raw_path: object, *, name: str) -> str:
     return raw_path
 
 
+def _repository_guard_only_packages(filterset: object) -> set[str]:
+    # The repository drift guard is a text check that rides in the
+    # workspace-lib archive. It must not widen compile-only lanes (Clippy)
+    # for a package that nothing else in the plan selected.
+    if not isinstance(filterset, str):
+        return set()
+    expressions = filterset.split(" | ")
+    if REPOSITORY_GUARD_EXPRESSION not in expressions:
+        return set()
+    guard_package = REPOSITORY_GUARD[0]
+    others = [
+        expression
+        for expression in expressions
+        if expression != REPOSITORY_GUARD_EXPRESSION
+        and expression.startswith(f"package({guard_package})")
+    ]
+    return set() if others else {guard_package}
+
+
 def affected_package_names(plan: object, cargo_metadata: object) -> list[str]:
     """Return the package closure that owns local/CI compilation checks."""
 
@@ -959,11 +1025,14 @@ def affected_package_names(plan: object, cargo_metadata: object) -> list[str]:
         if mode == "full":
             selected.update(packages if owners is None else owners)
         elif mode in {"packages", "filterset"}:
-            selected.update(
+            names = set(
                 _validated_package_names(
                     suite.get("packages"), packages, allowed=owners
                 )
             )
+            if mode == "filterset" and suite_name == "workspace_lib":
+                names -= _repository_guard_only_packages(suite.get("filterset"))
+            selected.update(names)
         elif mode == "targets":
             targets = suite.get("targets")
             if not isinstance(targets, dict) or not targets:
