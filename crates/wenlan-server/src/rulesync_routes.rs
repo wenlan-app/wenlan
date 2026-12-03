@@ -5066,8 +5066,13 @@ impl Setup {
             .filter(|target| manifest.master.enrolls_target(target.id))
             .map(|target| target.tool)
             .collect();
-        let skills = rulesync_registry::collect_tool_proposals(
-            &self.home, &self.data, &skills, &unmanaged, &enrolled,
+        let skills = rulesync_registry::collect_tool_proposals_beside(
+            &self.home,
+            &self.data,
+            &skills,
+            &unmanaged,
+            &enrolled,
+            &rulesync_registry::installed_sources()?,
         )?;
         let Pullback {
             drafts,

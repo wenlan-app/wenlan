@@ -1931,6 +1931,39 @@ pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Ve
     })
 }
 
+/// Whether a folder is over the limits `import_local_checked` enforces, read
+/// from file sizes alone (links are skipped there too). A folder that cannot
+/// be read is left for the take-in to refuse with its reason.
+fn too_large_to_take_in(dir: &Path) -> bool {
+    fn walk(dir: &Path, files: &mut usize, total: &mut u64) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                if walk(&entry.path(), files, total) {
+                    return true;
+                }
+                continue;
+            }
+            let size = entry.metadata().map_or(0, |meta| meta.len());
+            *files += 1;
+            *total += size;
+            if *files > MAX_FILES || *total > MAX_TOTAL_BYTES || size > MAX_FILE_BYTES {
+                return true;
+            }
+        }
+        false
+    }
+    walk(dir, &mut 0, &mut 0)
+}
+
 /// The AI tool a skills folder belongs to, by its rules target id.
 fn skill_folder_tool(folder: &Path) -> Option<String> {
     crate::rulesync_personal::PERSONAL_TARGETS
@@ -1973,6 +2006,7 @@ fn scan_local_where(
                 path: dir.display().to_string(),
                 name,
                 tool: skill_folder_tool(tool),
+                too_large: too_large_to_take_in(&dir),
             });
         }
     }

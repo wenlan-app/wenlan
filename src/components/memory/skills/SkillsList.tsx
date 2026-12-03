@@ -189,17 +189,19 @@ function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill;
     onSettled: () => void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
   });
   const refused = use.data?.failed.find(([name]) => name === skill.name);
-  const tooLarge = refused !== undefined && /(is too large to take in|is too long to show in full)/u.test(refused[1]);
+  // A skill too large never goes in, so the press is not offered for it.
+  const refusedForSize = refused !== undefined && /(is too large to take in|is too long to show in full)/u.test(refused[1]);
+  const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
     <li data-skill={skill.name} data-local>
       <div className="section-list-page skills-list-item skills-list-local" title={skill.description ?? undefined}>
         <span className="section-list-page-title">{skill.name}</span>
-        {/* A skill refused for size never goes in, so it is not offered again. */}
+        {skill.tooLarge && <span className="skills-list-where">{t("rulesSetup.skillList.tooLarge")}</span>}
         {canUse && !tooLarge && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
           aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
           {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       </div>
-      {refused && <p className="find-skills-note" role="alert">{t(tooLarge ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
+      {refused && <p className="find-skills-note" role="alert">{t(refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
     </li>
   );

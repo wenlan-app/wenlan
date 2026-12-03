@@ -3021,8 +3021,10 @@ and wait for evidence that people need them.
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
   Wenlan yet, the line has no button.
-  One too large for Wenlan says "last30days is too large for Wenlan, so it
-  stays only in this tool." and is not offered again. Under the list, "Every AI
+  One too large for Wenlan has no button; its line says "Too large for
+  Wenlan, so it stays here". One refused at the press says why
+  ("last30days is too large for Wenlan, so it stays only in this tool.") and
+  is not offered again. Under the list, "Every AI
   tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the
   name when the row is narrow, so the name is never cut) add up to the header. A skill is
   grouped by the tools whose folders hold it on disk, not by where it was

@@ -2048,12 +2048,25 @@ pub(crate) struct ToolProposals {
     pub credentials: BTreeMap<PathBuf, Option<String>>,
 }
 
+#[cfg(test)]
 pub(crate) fn collect_tool_proposals(
     home: &Path,
     data: &Path,
     managed: &BTreeMap<PathBuf, ManagedSkill>,
     unmanaged: &BTreeSet<PathBuf>,
     enrolled: &BTreeSet<SavedSkillTool>,
+) -> Result<ToolProposals> {
+    collect_tool_proposals_beside(home, data, managed, unmanaged, enrolled, &BTreeMap::new())
+}
+
+/// `held` is the skills Wenlan holds from an author or took in, by name.
+pub(crate) fn collect_tool_proposals_beside(
+    home: &Path,
+    data: &Path,
+    managed: &BTreeMap<PathBuf, ManagedSkill>,
+    unmanaged: &BTreeSet<PathBuf>,
+    enrolled: &BTreeSet<SavedSkillTool>,
+    held: &BTreeMap<String, SkillFiles>,
 ) -> Result<ToolProposals> {
     let home = SkillHome::open(home)?;
     let mut candidates = home.candidates(unmanaged);
@@ -2132,6 +2145,17 @@ pub(crate) fn collect_tool_proposals(
         };
         let files = current.files();
         if unchanged_tool_skill(&current, baseline, store.state.approved_local.get(&folder)) {
+            continue;
+        }
+        // The folder a skill was taken in from holds exactly what Wenlan
+        // holds: it is not a new skill, and delivery leaves it alone.
+        if baseline.is_none()
+            && folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| held.get(name))
+                == Some(&files)
+        {
             continue;
         }
         if store.state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
@@ -2409,6 +2433,36 @@ mod tests {
             .state
             .review(&home, pending, SkillReviewAction::Dismiss, None, |_| Ok(()))
             .is_ok());
+    }
+
+    #[test]
+    fn ux_skill_42_the_folder_a_skill_was_taken_in_from_is_not_a_new_skill() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (data, home) = make_test_dirs(&scratch);
+        let text = "---\nname: own\n---\n\nOriginal body.\n";
+        write(&home, ".claude/skills/own/SKILL.md", text);
+        let collect = |held: &BTreeMap<String, SkillFiles>| {
+            collect_tool_proposals_beside(
+                &home,
+                &data,
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                held,
+            )
+            .unwrap()
+            .blocked
+            .len()
+        };
+        let held = |bytes: &str| {
+            BTreeMap::from([(
+                "own".to_owned(),
+                SkillFiles::from([(PathBuf::from("SKILL.md"), bytes.as_bytes().to_vec())]),
+            )])
+        };
+        assert_eq!(collect(&held(text)), 0);
+        // A folder that differs from what Wenlan holds is still a question.
+        assert_eq!(collect(&held("Other text.\n")), 1);
     }
 
     #[test]

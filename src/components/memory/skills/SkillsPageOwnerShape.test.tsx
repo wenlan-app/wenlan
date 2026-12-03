@@ -431,6 +431,18 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(screen.queryByText(/now in every AI tool/)).toBeNull();
   });
 
+  it("UX-SKILL-12, UX-SKILL-42: a skill the scan says is too large has no button and says so on its line", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      return command === "skills_scan_local" ? (answer as { name: string }[]).map((skill) => skill.name === "last30days" ? { ...skill, tooLarge: true } : skill) : answer;
+    });
+    const row = await localLine("last30days");
+    expect(row).toHaveTextContent("Too large for Wenlan, so it stays here");
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(within(await localLine("remotion-best-practices")).getByRole("button")).toBeInTheDocument();
+  });
+
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {
     const owner = createOwnerRulesFixture();
     mount((command, args, clear) => command === "skills_import_local" ? { imported: [], failed: [
