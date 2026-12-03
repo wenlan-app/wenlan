@@ -369,10 +369,11 @@ fn keep_in_its_tool(
         None,
     )?;
     ensure!(
+        // Keeping the edit must not write the person's own file back.
         prepared.preview.blocked.is_empty()
             && prepared.preview.cleared_overrides.is_empty()
-            && only_replaces_plain_files(&prepared.preview.files),
-        "the tool cannot keep the edit as it is"
+            && prepared.preview.files.is_empty(),
+        "keeping the edit would rewrite the tool's files"
     );
     let token = prepared.preview.token.clone();
     accept_skill_review(setup, store, prepared, Some(&token))
