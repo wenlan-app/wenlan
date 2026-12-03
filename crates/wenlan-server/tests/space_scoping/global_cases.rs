@@ -336,6 +336,7 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/rules/setup/review/dismiss-update"),
         (Method::Post, "/api/rules/setup/review/update-plan"),
         (Method::Post, "/api/rules/setup/review/take-update"),
+        (Method::Post, "/api/rules/setup/review/undo-update"),
         (Method::Post, "/api/rules/setup/review/preview"),
         (Method::Post, "/api/rules/setup/settings/preview"),
         (Method::Post, "/api/team/library/terminal"),

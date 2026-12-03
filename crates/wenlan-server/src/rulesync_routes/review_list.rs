@@ -285,11 +285,14 @@ pub(super) async fn list(
     };
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
-        let queue = local_queue(&setup)?;
+        let mut queue = local_queue(&setup)?;
         let (skills, dismissed) = setup
             .load_if_present()?
             .filter(|manifest| manifest.adopted)
-            .map(|manifest| (manifest.master.skills, manifest.dismissed_skill_updates))
+            .map(|manifest| {
+                queue.updated = super::skill_update::updated_lines(&manifest.flowed_skill_updates);
+                (manifest.master.skills, manifest.dismissed_skill_updates)
+            })
             .unwrap_or_default();
         Ok((queue, setup.home, skills, dismissed))
     })
@@ -312,11 +315,19 @@ pub(super) async fn list(
             _ => (),
         }
     }
+    // A version Wenlan can take is taken without a question (UX-SKILL-43);
+    // it is listed as a question only once that did not happen.
+    let mut flowing = Vec::new();
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
-            queue.items.push(skill_update_item(id, update));
+            if can_update(&update) && !super::skill_update::asked(&id).await {
+                flowing.push((id, update));
+            } else {
+                queue.items.push(skill_update_item(id, update));
+            }
         }
     }
+    super::skill_update::flow(flowing);
     if !query.with_also {
         without_unshown_steps(&mut queue);
     }
@@ -397,7 +408,24 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
     Ok(RulesReviewList {
         items,
         review_tools: tools,
+        updated: Vec::new(),
     })
+}
+
+/// Wenlan takes a version it downloaded itself, from a GitHub repository or
+/// an npm package. A skill inside the person's own Git checkout is updated
+/// there, by them.
+fn can_update(update: &AdoptedSkillUpdate) -> bool {
+    matches!(
+        (&update.upstream, &update.status),
+        (
+            SkillUpstream::GitHub { checkout: None, .. } | SkillUpstream::Npm { .. },
+            SkillUpdateStatus::Available {
+                content: Some(_),
+                ..
+            }
+        )
+    )
 }
 
 fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem {
@@ -405,19 +433,7 @@ fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem 
         id,
         answers: vec![PullbackAction::Dismiss],
         content: RulesReviewContent::SkillUpdate {
-            // Wenlan takes a version it downloaded itself, from a GitHub
-            // repository or an npm package. A skill inside the person's own
-            // Git checkout is updated there, by them.
-            can_update: matches!(
-                (&update.upstream, &update.status),
-                (
-                    SkillUpstream::GitHub { checkout: None, .. } | SkillUpstream::Npm { .. },
-                    SkillUpdateStatus::Available {
-                        content: Some(_),
-                        ..
-                    }
-                )
-            ),
+            can_update: can_update(&update),
             update,
         },
     }

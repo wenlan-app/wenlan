@@ -9,6 +9,12 @@
 //! files written are the ones downloaded for it. Only the person does either
 //! (UX-SKILL-13); an AI tool has no route to them.
 //!
+//! A new version Wenlan can download whole is taken without asking, on the
+//! person's standing yes (UX-SKILL-43): `flow` takes it and keeps the files
+//! it replaced, and the person can undo it
+//! (`POST /api/rules/setup/review/undo-update`). A version that adds or
+//! changes a file that can run, or holds a key, stays a question.
+//!
 //! The update is refused, and nothing is written, when a tool's copy was
 //! edited since Wenlan last wrote it, when a file the new version adds is
 //! already there, when a saved skill of this name is in use, or when the
@@ -22,6 +28,7 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use axum::{http::HeaderMap, Json};
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use wenlan_core::{
     rulesync_personal::{describe_personal_file_change, fingerprint},
@@ -29,8 +36,9 @@ use wenlan_core::{
     skill_registry::{self, Endpoints, ReqwestFetch, SkillFile},
 };
 use wenlan_types::rulesync::{
-    DismissSkillUpdate, SkillUpdateChange, SkillUpdateFile, SkillUpdatePlan, SkillUpdateStatus,
-    SkillUpdateTaken, SkillUpstream, TakeSkillUpdate, SYNC_COMMAND,
+    AdoptedSkillUpdate, DismissSkillUpdate, SkillUpdateChange, SkillUpdateFile, SkillUpdatePlan,
+    SkillUpdateStatus, SkillUpdateTaken, SkillUpdatedLine, SkillUpstream, TakeSkillUpdate,
+    SYNC_COMMAND,
 };
 
 use super::{
@@ -68,6 +76,61 @@ struct Held {
 const HELD_FOR: Duration = Duration::from_secs(30 * 60);
 const MOST_HELD: usize = 8;
 static HELD: Mutex<BTreeMap<String, Held>> = Mutex::const_new(BTreeMap::new());
+
+/// A skill update Wenlan took by itself, with the files it replaced.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct Flowed<Content = Vec<u8>> {
+    /// The review item it would have been.
+    pub id: String,
+    /// The skill and source it came from, as a skipped update names them.
+    pub source: String,
+    pub name: String,
+    pub from: SkillUpstream,
+    pub to: SkillUpstream,
+    pub before: BTreeMap<PathBuf, Content>,
+    pub tools: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+/// How long an update Wenlan took stays listed.
+const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+const NOT_UNDOABLE: &str = "This update can no longer be undone";
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// The updates Wenlan took by itself lately, newest first.
+pub(super) fn updated_lines(flowed: &[Flowed]) -> Vec<SkillUpdatedLine> {
+    let now = now();
+    flowed
+        .iter()
+        .rev()
+        .filter(|flowed| now.saturating_sub(flowed.at) < LISTED_FOR)
+        .map(|flowed| SkillUpdatedLine {
+            id: flowed.id.clone(),
+            name: flowed.name.clone(),
+            from: version(&flowed.from),
+            to: version(&flowed.to).unwrap_or_else(|| "a new version".into()),
+            tools: flowed.tools.clone(),
+            at: flowed.at,
+        })
+        .collect()
+}
+
+/// Whose yes an update is taken on.
+pub(super) enum Yes<'a> {
+    /// The person's, to the plan this token names.
+    Shown(&'a str),
+    /// The person's standing yes to new versions from a skill's author.
+    Standing { source: String },
+    /// The person's undo of an update taken on their standing yes.
+    Undo { source: String },
+}
 
 /// One skill's move to its new version.
 #[derive(Clone)]
@@ -232,7 +295,8 @@ impl Setup {
             }
         }
         let files = changed_files(before, &change.files);
-        let to = version(&change.next).context("the new version has no name")?;
+        // Only an undo goes back to a version without a name.
+        let to = version(&change.next).unwrap_or_else(|| "its earlier version".into());
         Ok(Prepared {
             plan: SkillUpdatePlan {
                 id: change.id.clone(),
@@ -256,6 +320,50 @@ impl Setup {
         token: &str,
         render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<SkillUpdateTaken> {
+        self.take_update(change, Yes::Shown(token), render)?
+            .context(NOT_SHOWN)
+    }
+
+    /// Put back the version an update Wenlan took by itself replaced, and
+    /// leave that update out from now on.
+    pub(super) fn undo_skill_update(
+        &self,
+        id: &str,
+        render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<SkillUpdateTaken> {
+        let flowed = {
+            let _lock = self.lock_quick()?;
+            self.load()?
+                .into_iter()
+                .flat_map(|manifest| manifest.flowed_skill_updates)
+                .find(|flowed| flowed.id == id)
+                .context(NOT_UNDOABLE)?
+        };
+        let change = Change {
+            id: flowed.id,
+            name: flowed.name,
+            upstream: flowed.to,
+            next: flowed.from,
+            files: flowed.before,
+        };
+        self.take_update(
+            &change,
+            Yes::Undo {
+                source: flowed.source,
+            },
+            render,
+        )?
+        .context(NOT_UNDOABLE)
+    }
+
+    /// Take `change` on `yes`. `None`: a standing yes does not cover this
+    /// version, so it stays a question and nothing was written.
+    pub(super) fn take_update(
+        &self,
+        change: &Change,
+        yes: Yes,
+        render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<Option<SkillUpdateTaken>> {
         let _lock = self.lock()?;
         let root = self.home_files()?;
         let mut manifest = self.load()?.context("Run wenlan rules adopt first")?;
@@ -266,7 +374,12 @@ impl Setup {
             operations,
             indices,
         } = self.skill_update(&root, &manifest, change, render)?;
-        ensure!(plan.token == token, NOT_SHOWN);
+        match &yes {
+            Yes::Shown(token) => ensure!(plan.token == *token, NOT_SHOWN),
+            Yes::Standing { .. } if asks_first(&plan, change) => return Ok(None),
+            Yes::Standing { .. } | Yes::Undo { .. } => (),
+        }
+        let before = manifest.master.skills[indices[0]].files.clone();
         // Sync puts a tool's copy back on the saved copy for every file it
         // has a record of, so each stop leaves a state it repairs whole:
         // files are written and added while the saved copy is still the old
@@ -293,6 +406,29 @@ impl Setup {
             skill.files.clone_from(&change.files);
             skill.upstream = Some(change.next.clone());
         }
+        // An earlier update of this skill can no longer be undone: its
+        // version is not the one in use.
+        manifest
+            .flowed_skill_updates
+            .retain(|flowed| flowed.name != change.name);
+        match yes {
+            Yes::Shown(_) => (),
+            Yes::Standing { source } => manifest.flowed_skill_updates.push(Flowed {
+                id: change.id.clone(),
+                source,
+                name: change.name.clone(),
+                from: change.upstream.clone(),
+                to: change.next.clone(),
+                before,
+                tools: plan.tools.clone(),
+                at: now(),
+            }),
+            Yes::Undo { source } => {
+                manifest
+                    .dismissed_skill_updates
+                    .insert(source, change.id.clone());
+            }
+        }
         self.save(&manifest)?;
         ensure!(
             applied(
@@ -301,12 +437,23 @@ impl Setup {
             ),
             "The update was applied, but a file the new version drops could not be removed. Run `{SYNC_COMMAND}` to finish."
         );
-        Ok(SkillUpdateTaken {
+        Ok(Some(SkillUpdateTaken {
             name: plan.name,
             to: plan.to,
             tools: plan.tools,
-        })
+        }))
     }
+}
+
+/// A new version the person's standing yes does not cover: it adds or
+/// changes a file that can run on their computer, or holds a key.
+fn asks_first(plan: &SkillUpdatePlan, change: &Change) -> bool {
+    plan.files
+        .iter()
+        .any(|file| file.runs && file.change != SkillUpdateChange::Removed)
+        || change.files.values().any(|bytes| {
+            wenlan_core::rulesync_personal::credentials::contains_credential_bytes(bytes)
+        })
 }
 
 /// Each file that differs between the two versions, by its path in the skill.
@@ -473,6 +620,93 @@ pub(super) async fn take(
     Ok(Json(taken))
 }
 
+/// Offers a standing yes did not cover, or that could not be taken: they
+/// are questions for the person until the daemon restarts.
+static ASKED: Mutex<BTreeSet<String>> = Mutex::const_new(BTreeSet::new());
+static FLOWING: Mutex<()> = Mutex::const_new(());
+const MOST_ASKED: usize = 256;
+
+pub(super) async fn asked(id: &str) -> bool {
+    ASKED.lock().await.contains(id)
+}
+
+/// Take each offered version by itself, in the background. One that is not
+/// taken is a question on the next read of the review list.
+pub(super) fn flow(offers: Vec<(String, AdoptedSkillUpdate)>) {
+    if offers.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let Ok(_one) = FLOWING.try_lock() else {
+            return;
+        };
+        let mut took = false;
+        for (id, offer) in offers {
+            match flow_one(id.clone(), offer).await {
+                Ok(Some(taken)) => {
+                    took = true;
+                    tracing::info!(skill = %taken.name, to = %taken.to, "Took a skill's new version");
+                }
+                outcome => {
+                    if let Err(error) = outcome {
+                        tracing::info!(?error, "A skill's new version waits for the person");
+                    }
+                    let mut asked = ASKED.lock().await;
+                    if asked.len() >= MOST_ASKED {
+                        asked.clear();
+                    }
+                    asked.insert(id);
+                }
+            }
+        }
+        if took {
+            review_list::forget_update_check().await;
+        }
+    });
+}
+
+async fn flow_one(
+    id: String,
+    offer: AdoptedSkillUpdate,
+) -> Result<Option<SkillUpdateTaken>, ServerError> {
+    let (name, upstream) = (offer.name.clone(), offer.upstream.clone());
+    let skill = on_disk(move || {
+        let setup = Setup::system()?;
+        setup
+            .load_if_present()?
+            .into_iter()
+            .flat_map(|manifest| manifest.master.skills)
+            .find(|skill| skill.name == name && skill.upstream.as_ref() == Some(&upstream))
+            .context(NO_LONGER_OFFERED)
+    })
+    .await?;
+    let refused = |error: String| ServerError::Conflict(error);
+    let http = ReqwestFetch::new().map_err(refused)?;
+    let (files, next) = skill_registry::adopted_update_files(&http, &Endpoints::default(), &skill)
+        .await
+        .map_err(|error| refused(error.to_string()))?;
+    let source =
+        fingerprint(&(&offer.name, &offer.upstream)).map_err(|error| refused(error.to_string()))?;
+    let change = downloaded(id, offer.name, offer.upstream, next, files)
+        .map_err(|error| refused(error.to_string()))?;
+    on_disk(move || {
+        with_system(|setup, render| setup.take_update(&change, Yes::Standing { source }, render))
+    })
+    .await
+}
+
+pub(super) async fn undo(
+    headers: HeaderMap,
+    Json(request): Json<DismissSkillUpdate>,
+) -> Result<Json<SkillUpdateTaken>, ServerError> {
+    require_personal_rules_writer(&headers)?;
+    let taken =
+        on_disk(move || with_system(|setup, render| setup.undo_skill_update(&request.id, render)))
+            .await?;
+    review_list::forget_update_check().await;
+    Ok(Json(taken))
+}
+
 // The fixture is what `npx skills add` leaves, which links folders.
 #[cfg(all(test, unix))]
 mod tests {
@@ -569,6 +803,99 @@ mod tests {
             Ok(_) => panic!("refused"),
             Err(error) => format!("{error:#}"),
         }
+    }
+
+    /// UX-SKILL-43: a new version is taken without a question, the person
+    /// can undo it, and an undone version does not come back. A version that
+    /// changes a file that can run stays a question.
+    #[test]
+    fn ux_skill_43_a_new_version_is_taken_by_itself_and_can_be_undone() {
+        let f = installed();
+        let change = change(&f);
+        let standing = || Yes::Standing {
+            source: "source".into(),
+        };
+        let skill_md = f.setup.home.join(".agents/skills/notes/SKILL.md");
+        let folder = f.setup.home.join(".agents/skills/notes");
+
+        // A changed script is not covered: nothing is written.
+        let mut runs = change.clone();
+        runs.files.insert(
+            PathBuf::from("scripts/run.sh"),
+            b"#!/bin/sh\necho more\n".to_vec(),
+        );
+        assert!(f
+            .setup
+            .take_update(&runs, standing(), fixture_skill_renderer)
+            .unwrap()
+            .is_none());
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), SKILL);
+        assert!(f
+            .setup
+            .load()
+            .unwrap()
+            .unwrap()
+            .flowed_skill_updates
+            .is_empty());
+
+        let taken = f
+            .setup
+            .take_update(&change, standing(), fixture_skill_renderer)
+            .unwrap()
+            .expect("taken without a question");
+        assert_eq!(taken.tools, ["Claude Code", "Codex"]);
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), NEWER);
+        let manifest = f.setup.load().unwrap().unwrap();
+        let lines = updated_lines(&manifest.flowed_skill_updates);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(
+            (
+                lines[0].id.as_str(),
+                lines[0].name.as_str(),
+                lines[0].to.as_str()
+            ),
+            ("update:1", "notes", "89abcde")
+        );
+        assert_eq!(lines[0].tools, taken.tools);
+
+        // Undo puts every file back and leaves that version out.
+        let undone = f
+            .setup
+            .undo_skill_update("update:1", fixture_skill_renderer)
+            .unwrap();
+        assert_eq!(undone.tools, taken.tools);
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), SKILL);
+        assert_eq!(
+            fs::read_to_string(folder.join("docs/old.md")).unwrap(),
+            "Old guide.\n"
+        );
+        assert!(!folder.join("docs/new/guide.md").exists());
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.flowed_skill_updates.is_empty());
+        assert_eq!(
+            manifest
+                .dismissed_skill_updates
+                .get("source")
+                .map(String::as_str),
+            Some("update:1")
+        );
+        let skill = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "notes")
+            .unwrap();
+        assert_eq!(skill.upstream.as_ref(), Some(&change.upstream));
+        assert_eq!(
+            refusal(
+                f.setup
+                    .undo_skill_update("update:1", fixture_skill_renderer)
+            ),
+            NOT_UNDOABLE
+        );
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+        assert!(report.written.is_empty(), "{report:?}");
     }
 
     /// UX-SKILL-41: the plan names the tools and the files, the yes to it

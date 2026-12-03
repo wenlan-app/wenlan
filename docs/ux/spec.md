@@ -2959,10 +2959,11 @@ and wait for evidence that people need them.
   nothing written, when a tool edited its copy, a file is where the new
   version adds one, the person saved their own version of the skill, or the
   plan was not shown or has changed. Skip leaves that version out until the
-  skill's own files change again. Only the person updates, from their own
-  terminal (`wenlan rules review <id>`, which lists the files and asks the
-  one question) or a screen built on the same plan; an AI tool cannot
-  (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself,
+  skill's own files change again. This question is for the versions Wenlan
+  does not take by itself (UX-SKILL-43). Only the person answers it, from
+  their own terminal (`wenlan rules review <id>`, which lists the files and
+  asks the one question) or a screen built on the same plan; an AI tool
+  cannot (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself,
   from a public GitHub repository or from the skill's npm package on the npm
   registry (the archive is read after its checksum matched; the package on
   the computer is not touched and nothing is installed or run). A new
@@ -3027,6 +3028,23 @@ and wait for evidence that people need them.
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
   Tests named `UX-SKILL-42: …`.
+- **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
+  without a question. When Wenlan can download the version itself
+  (UX-SKILL-41), it writes it to every tool that has the skill and the review
+  list names it under what Wenlan did, not under what needs the person:
+  "acpx from 0.22.0 to 0.23.0 in 8 tools", with Undo. Undo puts back every
+  file that version replaced, in every tool, and leaves that version out
+  like Skip; only the person undoes (`wenlan rules review <id>`, one
+  question). The line stays for fourteen days, and Undo is offered until the
+  skill changes version again. A version stays a question (UX-SKILL-41) when
+  it adds or changes a file that can run on the computer, when a file holds
+  a key, or when it could not be written whole (a tool edited its copy, a
+  file is in the way, the person saved their own version). Wenlan takes a
+  version when the review list is read, so a new one is in use within the
+  hour of the first look that finds it.
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Tests named `ux_skill_43_*`.
 
 ## From the terminal
 

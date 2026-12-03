@@ -384,10 +384,11 @@ fn manifest_counts_match_the_spec() {
     // skill's new version (UX-SKILL-41) bring it to 455. GET
     // `/api/fs/folder-check` (whether a typed path is a folder; person only,
     // no page text) brings it to 456, and `/api/person/here`
-    // (whether a tab counts as the person) to 457.
+    // (whether a tab counts as the person) to 457. Undo of a skill update
+    // Wenlan took by itself (UX-SKILL-43) brings it to 458.
     assert_eq!(
         HTTP_READERS.len(),
-        457,
+        458,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -403,7 +404,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        469, // +1: whether a tab counts as the person; +1: the person's folder check; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken
+        470, // +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -411,7 +412,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        452, // +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken
+        453, // +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken
         "main builder entries"
     );
     assert_eq!(
@@ -623,7 +624,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        447 // +1 whether a tab counts as the person (a yes or no); +1 the person's folder check. The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 one tool using the shared rules again; +2 AI-tool waiting offers and answer; +2 AI-tool waiting skills and answer; +2 a skill's new version shown and taken.
+        448 // +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1 whether a tab counts as the person (a yes or no); +1 the person's folder check. The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 one tool using the shared rules again; +2 AI-tool waiting offers and answer; +2 AI-tool waiting skills and answer; +2 a skill's new version shown and taken.
     );
 }
 

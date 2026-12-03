@@ -1201,6 +1201,23 @@ async fn run_inner(
             let Some(id) = id else {
                 return show(format, quiet, &review, review_for_a_person);
             };
+            if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
+                if !confirm(&format!(
+                    "Undo the update of {} to {}?",
+                    one_line(&line.name),
+                    one_line(&line.to)
+                ))? {
+                    return Ok(());
+                }
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "Put {} back to {}. This new version is skipped.\n",
+                        one_line(&undone.name),
+                        one_line(&undone.to)
+                    )
+                });
+            }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
             return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
@@ -1347,6 +1364,20 @@ fn review_item(mut items: Vec<RulesReviewItem>, id: &str) -> Result<RulesReviewI
                 .join(", ")
         ),
     }
+}
+
+/// The update Wenlan took by itself that a person named by its ID or the
+/// start of it, when nothing waiting for review is meant.
+fn updated_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::SkillUpdatedLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.updated.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
 }
 
 /// What `wenlan rules review <id> [answer]` does with the item it found.
@@ -2554,7 +2585,42 @@ fn upstream_label(upstream: &SkillUpstream) -> String {
     }
 }
 
+/// The updates Wenlan took by itself: nothing to answer, each can be undone.
+fn updated_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.updated.is_empty() {
+        return out;
+    }
+    out.push_str("\nUpdated by itself\n");
+    for line in &review.updated {
+        let tools = match line.tools.len() {
+            1 => "1 tool".to_owned(),
+            count => format!("{count} tools"),
+        };
+        let from = line
+            .from
+            .as_deref()
+            .map(|from| format!(" from {}", one_line(from)))
+            .unwrap_or_default();
+        writeln!(
+            out,
+            "  {}{from} to {} in {tools}.  Undo: {TO_REVIEW_COMMAND} {}",
+            one_line(&line.name),
+            one_line(&line.to),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
 fn review_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = review_items_for_a_person(review);
+    out.push_str(&updated_for_a_person(review));
+    out
+}
+
+fn review_items_for_a_person(review: &RulesReviewList) -> String {
     if review.items.is_empty() {
         return "Nothing to review.\n".into();
     }
@@ -3171,6 +3237,7 @@ mod tests {
         let listed = review_for_a_person(&RulesReviewList {
             items: vec![item],
             review_tools: BTreeMap::new(),
+            ..RulesReviewList::default()
         });
         assert!(listed.contains("keep-removed | put-back"), "{listed}");
     }
@@ -3242,6 +3309,7 @@ mod tests {
         let listed = review_for_a_person(&RulesReviewList {
             items: vec![item],
             review_tools: BTreeMap::new(),
+            ..RulesReviewList::default()
         });
         assert!(
             listed.contains("keep-own-version | all-tools | put-back"),
@@ -3434,6 +3502,7 @@ mod tests {
                 content: RulesReviewContent::PersonalPlan { plan },
             }],
             review_tools: BTreeMap::new(),
+            ..RulesReviewList::default()
         });
         assert!(listed.contains("heading Wenlan added"), "{listed}");
         assert!(
@@ -4067,6 +4136,30 @@ mod tests {
                 .to_string(),
             format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
         );
+    }
+
+    /// UX-SKILL-43: an update Wenlan took is a line with its undo, not an
+    /// item to review, and its ID finds it.
+    #[test]
+    fn ux_skill_43_an_update_taken_by_itself_is_listed_with_its_undo() {
+        let review = RulesReviewList {
+            updated: vec![wenlan_types::rulesync::SkillUpdatedLine {
+                id: "update:abc".into(),
+                name: "acpx".into(),
+                from: Some("0.14.0".into()),
+                to: "0.15.0".into(),
+                tools: vec!["Claude Code".into(), "Codex".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nUpdated by itself\n  acpx from 0.14.0 to 0.15.0 in 2 tools.  Undo: wenlan rules review update:abc\n"
+        );
+        assert_eq!(updated_line(&review, "update:a").unwrap().name, "acpx");
+        assert!(updated_line(&review, "").is_none());
+        assert!(updated_line(&review, "other").is_none());
     }
 
     /// UX-SKILL-41: one question, and the files as a short list.
