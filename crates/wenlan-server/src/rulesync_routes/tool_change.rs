@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! A plain edit of a command, subagent or skill file made in one tool is sent
 //! to the other tools that hold it, without a question (UX-SKILL-44). The
 //! review list names it under what Wenlan did, with Undo: the other tools get
