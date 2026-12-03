@@ -217,10 +217,12 @@ pub(super) struct SharePlan {
 
 impl SharePlan {
     /// The copies in other tools, when this plan only replaces files that
-    /// are already there: nothing created, removed, skipped or left out.
-    pub(super) fn only_replaces(&self) -> Option<&[Pending]> {
+    /// are already there: nothing created, removed, skipped or left out,
+    /// and no tool passed over because the new text does not suit it.
+    pub(super) fn only_replaces(&self, scope: &Scope) -> Option<&[Pending]> {
         let (_, copies) = self.operations.split_last()?;
-        let plain = self.blocked.is_empty()
+        let plain = scope.skipped.is_empty()
+            && self.blocked.is_empty()
             && self.missing.is_empty()
             && self.worktree_writes.is_empty()
             && self.operations.iter().all(|op| {

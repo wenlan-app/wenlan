@@ -689,7 +689,7 @@ pub struct RulesReviewList {
 pub struct ToolChangeSentLine {
     /// Names this line for Undo.
     pub id: String,
-    /// The command, subagent or skill.
+    /// The command or subagent.
     pub name: String,
     /// The tool the edit was made in.
     pub tool: String,

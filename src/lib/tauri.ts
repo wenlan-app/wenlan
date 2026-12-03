@@ -1423,7 +1423,7 @@ export interface RulesReviewList {
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
   id: string;
-  /** The command, subagent or skill. */
+  /** The command or subagent. */
   name: string;
   /** The tool the edit was made in, by display name. */
   tool: string;

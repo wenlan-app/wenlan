@@ -290,7 +290,10 @@ pub(super) async fn list(
         // (UX-SKILL-44); the list is read again without it.
         if wenlan_core::rulesync_personal::enabled()
             && queue.items.iter().any(super::tool_change::may_send)
-            && setup.send_tool_changes()?
+            && setup.send_tool_changes().unwrap_or_else(|error| {
+                tracing::debug!(%error, "Tool edits stay questions");
+                false
+            })
         {
             queue = local_queue(&setup)?;
         }
