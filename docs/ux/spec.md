@@ -3082,13 +3082,29 @@ and wait for evidence that people need them.
   has saved for all tools. A connected tool that does not have the skill
   is left without it and is not asked about it. An edit stays a question
   (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
-  has its own version of it, no other tool has the skill, the edit adds or
+  has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
   edit when the review list is read.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_45_*`.
+- **UX-SKILL-46** `shipped` An edit of a skill that only one connected tool
+  has asks nothing and tells nothing: the edit is already in the only tool
+  that uses the skill, and no other tool gets it. This holds for any edit,
+  also one that adds or deletes a file or changes something that can run,
+  because nothing leaves the tool the person edited. It is still a
+  question (UX-SKILL-42) when the skill came from an author (keeping the
+  edit stops that skill's updates), when Wenlan has the skill saved for all
+  tools, when Wenlan cannot tell that another connected tool lacks it
+  (its folder is missing or has something else under that name), or when
+  keeping the edit would make Wenlan write the skill's files again in its
+  own layout. A skill
+  the person adds to a tool by hand is still a question until a skill can
+  be given to all tools from its own row.
+  Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
+  badge), 2026-12-02.
+  Tests named `ux_skill_46_*`.
 
 ## From the terminal
 
