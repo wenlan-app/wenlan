@@ -63,7 +63,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
 for (const locale of ["zh-Hant", "en"] as const) {
   test(`UX-SKILL-42 a skill only this computer's AI tool has is listed on the Skills page and one press gives it to every tool (${locale})`, async ({ page }) => {
     const errors = collectBrowserErrors(page);
-    const controller = await installTauriMock(page, { locale, rawActions: [] });
+    // The button waits for the setup status, so the mock answers it.
+    const controller = await installTauriMock(page, { locale, rawActions: [], rulesSetup: "synced" });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
     const directory = await openSection(page, "skills");
