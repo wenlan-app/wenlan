@@ -5072,7 +5072,9 @@ impl Setup {
             &skills,
             &unmanaged,
             &enrolled,
-            &rulesync_registry::installed_sources()?,
+            // A stored skill that fails its checks is reported by delivery;
+            // here it only means no folder is recognised as already taken in.
+            &rulesync_registry::installed_sources().unwrap_or_default(),
         )?;
         let Pullback {
             drafts,
