@@ -6978,6 +6978,8 @@ export interface LocalSkill {
   name: string;
   path: string;
   description: string | null;
+  /** The AI tool whose folder holds it, by its rules target id, when known. */
+  tool?: string | null;
 }
 
 export interface LocalSkillImport {

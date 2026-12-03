@@ -35,7 +35,7 @@ const calls = (command: string) => mock.mock.calls.filter(([name]) => name === c
 
 async function needList() {
   const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
-  await waitFor(() => expect(list.querySelector('[data-row="take-in"]')).not.toBeNull());
+  await waitFor(() => expect(list.querySelector('[data-row="updates"]')).not.toBeNull());
   return list;
 }
 
@@ -64,22 +64,23 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount();
     const list = await needList();
     expect(titles(list)).toEqual([
-      "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
+      "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions",
     ]);
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 37" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeInTheDocument();
+    // Two skills only Claude Code has are counted and listed, and ask nothing.
+    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
     // Nothing from Rules: no plan, no Spaces, no deleted rules file, no tool rows.
     expect(list).not.toHaveTextContent(/proposes new rules|Spaces|rules file|Needs review/);
     expect(screen.queryByText(/changes are waiting for you/)).toBeNull();
     // Grouped by where each skill is on disk: orca-cli and orchestration are
     // kept for every tool but reached only two tools and one.
     const every = screen.getByRole("heading", { name: "Every AI tool · 29" });
-    const one = screen.getByRole("heading", { name: "Only in one tool · 6" });
+    const one = screen.getByRole("heading", { name: "Only in one tool · 8" });
     const some = screen.getByRole("heading", { name: "In some tools · 2" });
-    expect(29 + 6 + 2).toBe(37);
+    expect(29 + 8 + 2).toBe(39);
     expect(every.nextElementSibling).not.toHaveTextContent(/orca-cli|orchestration/);
     const groups = [...one.parentElement!.querySelectorAll<HTMLDetailsElement>("details")];
-    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(["Claude Code3 skills", "Codex2 skills", "Gemini CLI1 skill"]);
+    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(["Claude Code5 skills", "Codex2 skills", "Gemini CLI1 skill"]);
     expect(groups.every((group) => !group.open)).toBe(true);
     expect(groups[1]).toHaveTextContent("orchestration");
     // A skill in two tools is never filed under one of them: its line names both.
@@ -367,44 +368,51 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
 });
 
 describe("UX-SKILL-42: skills on this computer and a skill opened in place", () => {
-  it("UX-SKILL-42: Take in opens the names Wenlan doesn't hold and takes them all in with one press", async () => {
+  const localLine = async (name: string) => {
+    await needList();
+    return await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`li[data-local][data-skill="${name}"]`);
+      if (!found) throw new Error(`no line ${name}`);
+      return found;
+    });
+  };
+
+  it("UX-SKILL-42: a skill only one tool has is listed under that tool, asks nothing, and one press gives it to every tool", async () => {
     mount();
-    const row = rowOf(await needList(), "take-in");
-    expect(row).toHaveTextContent("Your AI tools have them. The originals stay as they are.");
-    await userEvent.click(within(row).getByRole("button", { name: "Take in" }));
-    expect([...row.querySelectorAll(".rules-need-rules li")].map((item) => item.textContent)).toEqual(["last30days", "remotion-best-practices"]);
-    await userEvent.click(within(row).getByRole("button", { name: "Take all 2 in" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days", "remotion-best-practices"] }));
-    expect(await screen.findByText("Took in 2 skills.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39"));
-    expect(screen.queryByText("2 skills on this computer aren’t in Wenlan")).toBeNull();
+    const row = await localLine("last30days");
+    expect(row.closest("details")?.querySelector("summary")).toHaveTextContent("Claude Code");
+    expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
+    await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
   });
 
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {
     const owner = createOwnerRulesFixture();
     mount((command, args, clear) => command === "skills_import_local" ? { imported: [], failed: [
-      ["last30days", "SKILL.md is too long to show in full (65536 characters at most), so Wenlan refuses this skill"],
-      ["remotion-best-practices", "something else went wrong"],
+      (args as { names: string[] }).names[0] === "last30days"
+        ? ["last30days", "SKILL.md is too long to show in full (65536 characters at most), so Wenlan refuses this skill"]
+        : ["remotion-best-practices", "something else went wrong"],
     ] } : owner(command, args, clear));
-    const row = rowOf(await needList(), "take-in");
-    await userEvent.click(within(row).getByRole("button", { name: "Take in" }));
-    await userEvent.click(within(row).getByRole("button", { name: "Take all 2 in" }));
-    expect(await within(row).findByText("last30days is too large to take in, so it stays only in your AI tool.")).toBeInTheDocument();
-    expect(within(row).getByText("Couldn't take in remotion-best-practices.")).toBeInTheDocument();
-    expect(row).not.toHaveTextContent("65536");
-    expect(within(row).getByRole("button", { name: "Take it in" })).toBeInTheDocument();
+    const large = await localLine("last30days");
+    await userEvent.click(within(large).getByRole("button", { name: "Use last30days in all tools" }));
+    expect(await within(large).findByText("last30days is too large for Wenlan, so it stays only in this tool.")).toBeInTheDocument();
+    expect(large).not.toHaveTextContent("65536");
+    expect(within(large).queryByRole("button")).toBeNull();
+    const other = await localLine("remotion-best-practices");
+    await userEvent.click(within(other).getByRole("button", { name: "Use remotion-best-practices in all tools" }));
+    expect(await within(other).findByText("Couldn’t add remotion-best-practices to your other tools.")).toBeInTheDocument();
+    expect(within(other).getByRole("button", { name: "Use remotion-best-practices in all tools" })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-13, UX-SKILL-42: a refused take-in says why in plain words", async () => {
+  it("UX-SKILL-13, UX-SKILL-42: a refused press says why in plain words", async () => {
     const owner = createOwnerRulesFixture();
     mount((command, args, clear) => {
       if (command === "skills_import_local") throw new Error("skills_need_the_person: only the person can install, take in or remove a skill. Ask them");
       return owner(command, args, clear);
     });
-    const row = rowOf(await needList(), "take-in");
-    await userEvent.click(within(row).getByRole("button", { name: "Take in" }));
-    await userEvent.click(within(row).getByRole("button", { name: "Take all 2 in" }));
-    expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn't take them in: Only you, at this computer, can install, take in or remove skills.");
+    const row = await localLine("last30days");
+    await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
+    expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn’t add it: Only you, at this computer, can install, take in or remove skills.");
   });
 
   it("UX-SKILL-42: pressing a skill opens it in place with what it does, where it came from and its text", async () => {

@@ -2137,6 +2137,7 @@ mod tests {
                 name: "my-review".into(),
                 path: "/home/me/.claude/skills/my-review".into(),
                 description: Some("How I review.".into()),
+                tool: None,
             }],
         };
         assert_eq!(

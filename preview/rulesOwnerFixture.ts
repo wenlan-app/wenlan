@@ -200,8 +200,8 @@ const OWNER_INSTALLED: InstalledSkill[] = [
 ];
 /** Skill folders in the tools that Wenlan does not hold yet. */
 const OWNER_LOCAL: LocalSkill[] = [
-  { name: "last30days", path: "~/.claude/skills/last30days", description: "Summarizes what changed in the last 30 days." },
-  { name: "remotion-best-practices", path: "~/.claude/skills/remotion-best-practices", description: "Best practices for Remotion videos." },
+  { name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Summarizes what changed in the last 30 days." },
+  { name: "remotion-best-practices", path: "~/.claude/skills/remotion-best-practices", tool: "claudecode", description: "Best practices for Remotion videos." },
 ];
 
 /** Three adopted skills have new versions: orca-cli and orchestration can be

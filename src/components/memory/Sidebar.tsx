@@ -11,8 +11,8 @@ import { storeRuleCount, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, type RegisteredSource } from "../../lib/tauri";
-import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
+import { listHeldSkills, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
+import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
@@ -123,10 +123,15 @@ export default function Sidebar({
   // Skills the person took in or installed live in the skill store, not pages.
   // A held skill that also has a Skills page counts once.
   const exampleWiki = useExampleWikiActive();
-  const heldSkills = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
+  const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
+  const heldSkills = held.data ?? [];
+  // A skill only an AI tool has is listed on the Skills page too, so it counts.
+  const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
   if (counts.skills !== undefined && !exampleWiki) {
     const pageTitles = new Set(sections.bySection.skills.filter((page) => page.status === "active").map((page) => page.title));
     counts.skills += heldSkills.filter((skill) => !pageTitles.has(skill.name)).length;
+    const heldNames = new Set(heldSkills.map((skill) => skill.name));
+    if (held.isSuccess) counts.skills += localSkills.filter((skill) => !heldNames.has(skill.name)).length;
   }
   const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)
     .map((recent) => ({ ...recent, title: howIWorkPageTitle(recent.page, t) }));

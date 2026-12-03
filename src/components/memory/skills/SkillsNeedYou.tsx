@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The Skills page's rows of what waits for the person (UX-SKILL-42): the new
-// versions of adopted skills as one row with one line per skill, and the
-// skills the AI tools have that Wenlan does not hold yet as one Take in row.
+// versions of adopted skills as one row with one line per skill.
 import { useId, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  daemonErrorMessage, dismissRulesSkillUpdate, importLocalSkills, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
-  type LocalSkill, type RulesReviewItem, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
+  daemonErrorMessage, dismissRulesSkillUpdate, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
+  type RulesReviewItem, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
-import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { ReviewToggle, Row } from "./NeedRow";
 import type { ReviewNote } from "./RulesSetupReviews";
 import { RulesSetupDiff } from "./RulesSetupDiff";
@@ -277,49 +275,6 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
       {file.diff && <RulesSetupDiff diff={file.diff} exact />}
     </section>)}
   </div>;
-}
-
-/** The skills on this computer that Wenlan doesn't hold yet, as one row:
- *  Take in opens their names, and one press takes them all in. The
- *  originals stay where they are. */
-export function TakeInRow({ rowKey, skills, open, onToggle, onNote }: {
-  readonly rowKey: string; readonly skills: readonly LocalSkill[]; readonly open: boolean;
-  readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
-}) {
-  const { t } = useTranslation();
-  const titleId = useId();
-  const client = useQueryClient();
-  const [refused, setRefused] = useState<{ name: string; tooLarge: boolean }[]>([]);
-  const take = useMutation({
-    mutationFn: (names: string[]) => importLocalSkills(names),
-    onSuccess: (outcome) => {
-      const failed = outcome.failed.map(([name, reason]) => ({ name, tooLarge: /(is too large to take in|is too long to show in full)/u.test(reason) }));
-      setRefused(failed);
-      if (outcome.imported.length) onNote({ failed: false, message: t("findSkills.localImported", { count: outcome.imported.length }) });
-      void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
-      void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
-      void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
-    },
-  });
-  // A skill refused for size never goes in, so it is not offered again.
-  const tooLarge = new Set(refused.filter((failure) => failure.tooLarge).map((failure) => failure.name));
-  const takeable = skills.filter((skill) => !tooLarge.has(skill.name));
-  return (
-    <Row rowKey={rowKey} titleId={titleId} open={open}
-      title={[t("rulesSetup.need.takeInTitle", { count: skills.length }), t("rulesSetup.need.takeInTitleShort", { count: skills.length })]}
-      extra={<FitText className="rules-need-sub rules-need-why" texts={[t("rulesSetup.need.whyTakeIn"), t("rulesSetup.need.whyTakeInShort")]} />}
-      actions={<ReviewToggle open={open} onToggle={onToggle} text={t("rulesSetup.need.takeIn")} />}>
-      <ul className="rules-need-rules" aria-labelledby={titleId}>
-        {skills.map((skill) => <li key={skill.name} title={skill.description ?? undefined}>{skill.name}</li>)}
-      </ul>
-      {takeable.length > 0 && <div className="rules-setup-actions">
-        <Button type="button" size="sm" variant="primary" disabled={take.isPending} onClick={() => take.mutate(takeable.map((skill) => skill.name))}>
-          {take.isPending ? t("findSkills.localImporting") : t("rulesSetup.need.takeThemIn", { count: takeable.length })}</Button>
-      </div>}
-      {refused.map(({ name, tooLarge: large }) => <p key={name} className="rules-setup-note">{t(large ? "findSkills.localTooLarge" : "findSkills.localFailed", { name })}</p>)}
-      {take.isError && <p className="rules-setup-note" role="alert">{t("findSkills.localImportFailed", { message: refusalText(take.error, t) })}</p>}
-    </Row>
-  );
 }
 
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line

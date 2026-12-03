@@ -1964,6 +1964,7 @@ fn scan_local_where(
                 description: front_matter_field(&skill_md, "description"),
                 path: dir.display().to_string(),
                 name,
+                tool: None,
             });
         }
     }

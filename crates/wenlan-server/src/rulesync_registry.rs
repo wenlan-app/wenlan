@@ -51,7 +51,18 @@ pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
         .iter()
         .flat_map(|target| target.skill_roots().map(|root| home.join(root)))
         .collect();
-    registry::scan_local_in_home(root, &dirs, home)
+    let mut found = registry::scan_local_in_home(root, &dirs, home);
+    for skill in &mut found {
+        skill.tool = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .find(|target| {
+                target
+                    .skill_roots()
+                    .any(|root| Path::new(&skill.path).starts_with(home.join(root)))
+            })
+            .map(|target| target.id.to_owned());
+    }
+    found
 }
 
 pub(crate) fn invoke_delivery() -> Result<RulesSyncReport> {
@@ -69,6 +80,20 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("SKILL.md"), markdown).unwrap();
         path
+    }
+
+    #[test]
+    fn ux_skill_42_a_scanned_skill_names_the_tool_whose_folder_holds_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (root, home) = (scratch.path().join("wenlan"), scratch.path().join("home"));
+        skill(
+            &home,
+            ".claude/skills/solo",
+            "---\nname: solo\n---\nText.\n",
+        );
+        let found = scan_sources(&root, &home);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].tool.as_deref(), Some("claudecode"));
     }
 
     #[test]
