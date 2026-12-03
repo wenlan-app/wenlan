@@ -477,29 +477,39 @@ fn asks_first(
 }
 
 /// Skill text that makes an AI tool run something by itself: a command the
-/// tool runs while it reads the skill (`` !`…` ``), or hooks and tool
-/// permissions in the skill's header. More of the first, or a changed header
-/// that has the second, is for the person to see.
+/// tool runs while it reads the skill (`` !`…` `` or a block opened with
+/// three backticks and `!`), or hooks and tool permissions in the skill's
+/// header. A command line the skill did not have word for word, or a
+/// changed header that has hooks or permissions, is for the person to see.
 fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
-    let text = |files: &SkillFiles, path: &PathBuf| {
-        files
-            .get(path)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let header = |text: &str| {
-        text.strip_prefix("---")
+    fn text(bytes: &[u8]) -> &str {
+        std::str::from_utf8(bytes).unwrap_or_default()
+    }
+    fn header(text: &str) -> &str {
+        text.trim_start_matches('\u{feff}')
+            .trim_start()
+            .strip_prefix("---")
             .and_then(|rest| rest.split_once("\n---"))
-            .map(|(header, _)| header.to_owned())
-            .unwrap_or_default()
-    };
-    after.keys().any(|path| {
-        let (old, new) = (text(before, path), text(after, path));
-        if new.matches("!`").count() > old.matches("!`").count() {
+            .map_or("", |(header, _)| header)
+    }
+    let runs = |line: &&str| line.contains("!`") || line.trim_start().starts_with("```!");
+    let had: BTreeSet<&str> = before
+        .values()
+        .flat_map(|bytes| text(bytes).lines())
+        .filter(runs)
+        .map(str::trim)
+        .collect();
+    after.iter().any(|(path, bytes)| {
+        let new = text(bytes);
+        if new
+            .lines()
+            .filter(runs)
+            .any(|line| !had.contains(line.trim()))
+        {
             return true;
         }
-        let (old, new) = (header(&old), header(&new));
+        let old = header(before.get(path).map_or("", |bytes| text(bytes)));
+        let new = header(new);
         old != new
             && new.lines().any(|line| {
                 let key = line.split(':').next().unwrap_or_default().trim();
@@ -902,6 +912,10 @@ mod tests {
                 with("SKILL.md", format!("{NEWER}Now: !`date`\n").as_bytes()),
             ),
             ("hooks in the header", with("SKILL.md", hooks.as_bytes())),
+            (
+                "a block the tool runs",
+                with("docs/new/guide.md", b"New guide.\n```!\ndate\n```\n"),
+            ),
         ] {
             assert!(
                 f.setup
@@ -970,6 +984,13 @@ mod tests {
             ("update:1", "notes", "89abcde")
         );
         assert_eq!(lines[0].tools, taken.tools);
+        // An AI tool's read of the list does not carry what only the person undoes.
+        let mut read = wenlan_types::rulesync::RulesReviewList {
+            updated: lines.clone(),
+            ..Default::default()
+        };
+        review_list::for_an_ai_tool(&mut read);
+        assert!(read.updated.is_empty());
 
         // A tool that edited its copy since keeps it: undo is refused.
         fs::write(&skill_md, "Mine now.\n").unwrap();

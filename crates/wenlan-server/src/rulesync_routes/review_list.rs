@@ -298,7 +298,9 @@ pub(super) async fn list(
     })
     .await?;
     let rows = updates_for_list(&home, &skills).await.map_err(conflict)?;
-    if super::require_local_person(&headers).is_ok() {
+    if super::require_local_person(&headers).is_err() {
+        for_an_ai_tool(&mut queue);
+    } else {
         let (merge, heading) = offers.unzip();
         match merge {
             Some(Ok(Some(plan))) if !queue.items.iter().any(|item| item.id == plan.id) => {
@@ -332,6 +334,11 @@ pub(super) async fn list(
         without_unshown_steps(&mut queue);
     }
     Ok(Json(queue))
+}
+
+/// Undo is the person's: an AI tool is not shown what it cannot answer.
+pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
+    queue.updated.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {

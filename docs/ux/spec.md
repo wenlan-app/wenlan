@@ -3032,14 +3032,17 @@ and wait for evidence that people need them.
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
   list names it under what Wenlan did, not under what needs the person:
-  "acpx from 0.22.0 to 0.23.0 in 8 tools", with Undo. Undo puts back every
+  "Wenlan updated acpx to 0.23.0 in 8 tools", with Undo (the terminal also
+  names the version it replaced, when the source names one). Undo puts back every
   file that version replaced, in every tool, and leaves that version out
-  like Skip; only the person undoes (`wenlan rules review <id>`, one
-  question). The line stays for fourteen days, or until
+  like Skip; only the person undoes (one press on the page;
+  `wenlan rules review <id>` asks one question), and an AI tool's read of
+  the list does not show these lines. The line stays for fourteen days, or until
   the skill changes version again or is removed. A version stays a question (UX-SKILL-41) when
   it adds or changes something that can run: a script or program (by its
   name, its first bytes or its permission to run), a command the skill's
-  text has the tool run while reading it, or hooks or tool permissions in a
+  text has the tool run while reading it that the skill did not have word
+  for word, or hooks or tool permissions in a
   changed skill header. It also stays a question when it could not be
   downloaded or written whole (a tool edited its copy, a file is in the way,
   a file holds a key, the person saved their own version). The Skills page

@@ -494,7 +494,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 84, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 85, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

@@ -161,7 +161,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
       if (!found) throw new Error("no updated line");
       return found;
     });
-    expect(taken).toHaveTextContent("verify-agent-harness updated to 0.5.0 in 8 tools");
+    expect(taken).toHaveTextContent("Wenlan updated verify-agent-harness to 0.5.0 in 8 tools");
     expect(list.contains(taken)).toBe(false);
     expect(titles(list).join(" ")).not.toContain("verify-agent-harness");
     await userEvent.click(within(taken).getByRole("button", { name: "Undo the update of verify-agent-harness" }));
