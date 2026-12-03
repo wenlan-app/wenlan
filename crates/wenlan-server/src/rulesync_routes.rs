@@ -5093,8 +5093,15 @@ impl Setup {
             .filter(|target| manifest.master.enrolls_target(target.id))
             .map(|target| target.tool)
             .collect();
-        let skills = rulesync_registry::collect_tool_proposals(
-            &self.home, &self.data, &skills, &unmanaged, &enrolled,
+        let skills = rulesync_registry::collect_tool_proposals_beside(
+            &self.home,
+            &self.data,
+            &skills,
+            &unmanaged,
+            &enrolled,
+            // A stored skill that fails its checks is reported by delivery;
+            // here it only means no folder is recognised as already taken in.
+            &rulesync_registry::installed_sources().unwrap_or_default(),
         )?;
         let Pullback {
             drafts,

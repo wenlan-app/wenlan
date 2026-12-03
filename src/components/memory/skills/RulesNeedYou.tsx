@@ -6,7 +6,7 @@ import type { TFunction } from "i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import {
   acceptSpaceRules, applyRulesReview, declineSpaceRules, listSpaceRulesSuggestions, reviewRulesSkill, skillsFromLibraryEnabled,
-  type LocalSkill, type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList, type RulesSkillReviewResult, type SkillLine,
+  type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList, type RulesSkillReviewResult, type SkillLine,
   type SpaceRulesSuggestion,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
@@ -19,7 +19,7 @@ import {
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff } from "./RulesSetupDiff";
-import { TakeInRow, UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
+import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
 import { useRulesOverview } from "./RulesStoreList";
 import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -49,8 +49,7 @@ export type NeedRow =
   | { readonly key: string; readonly kind: "spaces"; readonly spaces: readonly SpaceRulesSuggestion[] }
   | { readonly key: string; readonly kind: "spacesRead"; readonly read: SpacesRead }
   | { readonly key: string; readonly kind: "tool"; readonly tool: NeedToolRow }
-  | { readonly key: string; readonly kind: "updates"; readonly items: readonly SkillUpdateItem[] }
-  | { readonly key: string; readonly kind: "takeIn"; readonly skills: readonly LocalSkill[] };
+  | { readonly key: string; readonly kind: "updates"; readonly items: readonly SkillUpdateItem[] };
 
 /** Whether a waiting item is answered on the Skills page, not on Rules: a
  *  new skill, a skill's new version, or a tool's edit of a skill, command or
@@ -65,9 +64,8 @@ export function isSkillItem(item: RulesReviewItem): boolean {
 }
 
 /** The Skills page's rows, in order: each new skill, each tool's edit of a
- *  skill, the new versions as one row, then the skills on this computer that
- *  Wenlan doesn't hold yet as one row (UX-SKILL-42). */
-export function skillNeedRows(review: RulesReviewList | undefined, takeIn: readonly LocalSkill[]): NeedRow[] {
+ *  skill, then the new versions as one row (UX-SKILL-42). */
+export function skillNeedRows(review: RulesReviewList | undefined): NeedRow[] {
   const items = review?.items.filter(isSkillItem) ?? [];
   const rows: NeedRow[] = [];
   for (const item of items) {
@@ -76,7 +74,6 @@ export function skillNeedRows(review: RulesReviewList | undefined, takeIn: reado
   }
   const updates = items.filter((item): item is SkillUpdateItem => item.kind === "skill_update");
   if (updates.length) rows.push({ key: "updates", kind: "updates", items: updates });
-  if (takeIn.length) rows.push({ key: "take-in", kind: "takeIn", skills: takeIn });
   return rows;
 }
 
@@ -264,7 +261,6 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage, s
           const onToggle = () => toggle(row.key);
           if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
           if (row.kind === "updates") return <UpdatesRow key={row.key} rowKey={row.key} items={row.items} open={isOpen} onToggle={onToggle} onNote={onNote} />;
-          if (row.kind === "takeIn") return <TakeInRow key={row.key} rowKey={row.key} skills={row.skills} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onOpenPage={onOpenPage} onNote={onNote} />;
           if (row.kind === "spacesRead") return <SpacesReadRow key={row.key} rowKey={row.key} read={row.read} />;
           if (row.kind === "tool") return <ToolRow key={row.key} rowKey={row.key} tool={row.tool} />;

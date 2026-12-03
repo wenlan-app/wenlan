@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
-  type LocalSkill, type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
+  type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
@@ -19,7 +19,6 @@ import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useReviewReadCap, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
 
-const NO_SKILLS: readonly LocalSkill[] = [];
 import "./rulesSetup.css";
 
 interface RulesSetupSettingsProps {
@@ -28,19 +27,17 @@ interface RulesSetupSettingsProps {
   readonly menuSlot?: HTMLElement | null;
   /** Rules page: opens a page a Space's suggested rule came from. */
   readonly onOpenPageId?: (pageId: string) => void;
-  /** Skills page: the skills on this computer that Wenlan doesn't hold yet. */
-  readonly takeIn?: readonly LocalSkill[];
   /** Rules page: opens Skills, where a skill answer that holds back a rules change waits. */
   readonly onOpenSkills?: () => void;
 }
 
-export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, takeIn, onOpenSkills }: RulesSetupSettingsProps = {}) {
+export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills }: RulesSetupSettingsProps = {}) {
   const status = useRulesSetup();
   return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
-    takeIn={takeIn} onOpenSkills={onOpenSkills} /> : null;
+    onOpenSkills={onOpenSkills} /> : null;
 }
 
-function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, takeIn = NO_SKILLS, onOpenSkills }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
+function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, onOpenSkills }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   // Rules and Skills each hold one list of what waits for the person, with
@@ -147,7 +144,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
   // and the Spaces and held tools still show; a busy Spaces read marks only
   // its own row.
   const listKnown = reviewData !== undefined || reviewHealth === "failed";
-  const rows = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData, takeIn);
+  const rows = !listKnown ? [] : rulesPage ? needRows(reviewData, spaces, toolRows, spacesRead) : skillNeedRows(reviewData);
   const pill = statusStale ? 0 : answerableRows(rows);
   // A rules change held back by a skill answer says so once, and opens Skills.
   const skillHold = rulesPage ? skillAnswersHoldingRules(reviewData) : undefined;

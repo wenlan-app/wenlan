@@ -19,7 +19,7 @@ pub(crate) use saved_skills::{
     review_only_tool_proposal,
 };
 pub(crate) use saved_skills::{
-    authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals,
+    authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals_beside,
     discard_web_skill, has_pending_skill_reviews, kept_skill_sources, pending_skill_reviews,
     propose_web_skill, register, remove_saved_source, retained_new_skill_folders,
     saved_skill_deliveries, skill_proposal_ids, ApprovedSkills, ManagedSkill, SavedSkillDeliveries,
@@ -69,6 +69,52 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("SKILL.md"), markdown).unwrap();
         path
+    }
+
+    #[test]
+    fn ux_skill_42_a_scanned_skill_over_the_take_in_limits_says_so() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (root, home) = (scratch.path().join("wenlan"), scratch.path().join("home"));
+        let small = skill(
+            &home,
+            ".claude/skills/small",
+            "---\nname: small\n---\nText.\n",
+        );
+        let many = skill(
+            &home,
+            ".claude/skills/many",
+            "---\nname: many\n---\nText.\n",
+        );
+        fs::create_dir(many.join("data")).unwrap();
+        for index in 0..100 {
+            fs::write(many.join(format!("data/{index}.txt")), "x").unwrap();
+        }
+        let found = scan_sources(&root, &home);
+        let large = |name: &str| {
+            found
+                .iter()
+                .find(|skill| skill.name == name)
+                .unwrap()
+                .too_large
+        };
+        assert!(large("many") && !large("small"));
+        // The scan and the take-in agree.
+        assert!(registry::import_local_fully_shown(&root, &many, 1).is_err());
+        assert!(registry::import_local_fully_shown(&root, &small, 1).is_ok());
+    }
+
+    #[test]
+    fn ux_skill_42_a_scanned_skill_names_the_tool_whose_folder_holds_it() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (root, home) = (scratch.path().join("wenlan"), scratch.path().join("home"));
+        skill(
+            &home,
+            ".claude/skills/solo",
+            "---\nname: solo\n---\nText.\n",
+        );
+        let found = scan_sources(&root, &home);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].tool.as_deref(), Some("claudecode"));
     }
 
     #[test]

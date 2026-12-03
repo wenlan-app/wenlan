@@ -200,8 +200,8 @@ const OWNER_INSTALLED: InstalledSkill[] = [
 ];
 /** Skill folders in the tools that Wenlan does not hold yet. */
 const OWNER_LOCAL: LocalSkill[] = [
-  { name: "last30days", path: "~/.claude/skills/last30days", description: "Summarizes what changed in the last 30 days." },
-  { name: "remotion-best-practices", path: "~/.claude/skills/remotion-best-practices", description: "Best practices for Remotion videos." },
+  { name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Summarizes what changed in the last 30 days." },
+  { name: "remotion-best-practices", path: "~/.claude/skills/remotion-best-practices", tool: "claudecode", description: "Best practices for Remotion videos." },
 ];
 
 /** Three adopted skills have new versions: orca-cli and orchestration can be
@@ -307,7 +307,9 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       };
       case "rules_setup_skill_updates": return [];
       // A copy: the app adds the installed skills to the list it gets.
-      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS], tools: MANAGED };
+      // A skill taken in reaches every managed tool, as the daemon's list then says.
+      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS, ...takenIn.map((skill): HeldSkill => ({
+        name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, delivered: MANAGED }))], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
       case "skills_remove":
         removedSkills.add(String(args?.name));

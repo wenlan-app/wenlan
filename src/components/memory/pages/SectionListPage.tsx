@@ -13,7 +13,7 @@ import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
-import { RulesNeedYou, SpaceRulesWaiting, skillNeedRows } from "../skills/RulesNeedYou";
+import { SpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, RulesStoreList, useRulesOverview } from "../skills/RulesStoreList";
@@ -299,14 +299,14 @@ export function SectionListPage({
   // never show on Rules or Docs.
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
-  // The skills the AI tools have that Wenlan doesn't hold yet: one Take in row.
+  // The skills the AI tools have that Wenlan doesn't hold yet: listed under their tool.
   const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
     // `heldNames` follows `heldSkills.data`.
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
   // One list: a held skill with a page is listed once, as a skill; a skill
   // page with no held skill keeps its page row (the sidebar counts both so).
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && heldNames.has(page.title))) : pageRows;
-  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + shownPageRows.length : null;
+  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length + shownPageRows.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   const title = folderName ?? (skillCount ? t("sections.titleCount", { title: sectionTitle, count: skillCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
@@ -378,11 +378,7 @@ export function SectionListPage({
       </header>
 
       {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
-        takeIn={localLeft} onOpenSkills={onOpenSkills} />}
-      {/* Without a rules setup, the skills on this computer are still one row to take in. */}
-      {/* It stays mounted after the last one is taken in, so its note can say so. */}
-      {section === "skills" && !rulesSetup && !rulesRead.loading
-        && <RulesNeedYou rows={skillNeedRows(undefined, localLeft)} review={undefined} focusTool={null} onFocused={noop} onOpenPage={onOpenPageId} />}
+        onOpenSkills={onOpenSkills} />}
       {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
       {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
@@ -414,7 +410,7 @@ export function SectionListPage({
         <>
           {showStore && <RulesStoreList />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length > 0 && <SkillsList held={heldRows} />}
+          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>
@@ -532,4 +528,3 @@ function ruleSpace(page: Page): string {
   return isHowIWorkPage(page) ? howIWorkSpaceName(page) : "";
 }
 
-const noop = () => undefined;

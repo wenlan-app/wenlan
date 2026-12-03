@@ -276,26 +276,23 @@ describe("personal rules setup in the section lists", () => {
       if (command === "skills_scan_local") return [
         { name: "pr-review", path: "/h/.claude/skills/pr-review", description: null },
         { name: "warned-skill", path: "/h/.claude/skills/warned-skill", description: null },
-        { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null },
+        { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null, tool: "codexcli" },
       ];
       return undefined;
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
     // The groups add up to the page's count, which the sidebar shows too.
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 4" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 5" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Every AI tool · 3" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Only in one tool · 1" })).toBeInTheDocument();
-    expect(screen.getByText("Codex").closest("summary")).toHaveTextContent("Codex1 skill");
+    expect(await screen.findByRole("heading", { name: "Only in one tool · 2" })).toBeInTheDocument();
+    expect(screen.getByText("Codex").closest("summary")).toHaveTextContent("Codex2 skills");
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
     expect(screen.getAllByText("acpx")).toHaveLength(1);
-    // Only skills Wenlan does not hold yet are offered to take in, as one row of what needs you.
-    const list = screen.getByRole("region", { name: "To review" });
-    const takeIn = (await within(list).findByText("1 skill on this computer isn’t in Wenlan")).closest("li")!;
-    await userEvent.click(within(takeIn).getByRole("button", { name: "Take in" }));
-    expect(within(takeIn).getByText("deploy-notes")).toBeInTheDocument();
-    expect(within(takeIn).queryByText("pr-review")).toBeNull();
-    expect(within(takeIn).getByRole("button", { name: "Take it in" })).toBeInTheDocument();
+    // A skill only a tool has is listed under that tool, never as something that needs you.
+    expect(screen.getByRole("button", { name: "Use deploy-notes in all tools" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use pr-review in all tools" })).toBeNull();
+    expect(screen.queryByText(/isn’t in Wenlan/)).toBeNull();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
   });
 });

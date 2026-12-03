@@ -6978,6 +6978,10 @@ export interface LocalSkill {
   name: string;
   path: string;
   description: string | null;
+  /** The AI tool whose folder holds it, by its rules target id, when known. */
+  tool?: string | null;
+  /** It has more files or bytes than Wenlan takes in, so it stays in its tool. */
+  tooLarge?: boolean;
 }
 
 export interface LocalSkillImport {

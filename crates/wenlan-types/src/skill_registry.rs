@@ -100,6 +100,12 @@ pub struct LocalSkill {
     /// The folder it was found in.
     pub path: String,
     pub description: Option<String>,
+    /// The AI tool whose folder holds it, by its rules target id, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// It has more files or bytes than Wenlan takes in, so it stays in its tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
 }
 
 // ── Answers ─────────────────────────────────────────────────────────────

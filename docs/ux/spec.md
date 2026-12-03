@@ -1664,9 +1664,9 @@ and wait for evidence that people need them.
   (`wenlan skills scan`). From every door, search never lists a skill that
   failed a safety check, and lists one with warnings only when asked.
   In the app, the Skills page itself lists the skills Wenlan holds, and the
-  skills the AI tools already have that Wenlan does not hold yet are one row
-  of what needs the person there (UX-SKILL-42), with one press to take them
-  all in; Find skills is only the search. The sidebar count includes the held
+  skills the AI tools already have that Wenlan does not hold yet are listed
+  there under their tool (UX-SKILL-42), each with Use in all tools; they ask
+  nothing of the person. Find skills is only the search. The sidebar count includes the held
   skills, so the page never reads 0 while the person has skills. A skill that
   cannot be taken in because a file is too large says so in a plain line.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
@@ -2988,8 +2988,10 @@ and wait for evidence that people need them.
   file is gone, never for a cut of its first lines; a deleted one reads
   "Remove it from all tools, from Claude Code only, or put it back." and its
   card says "Claude Code deleted this file. Your other tools still have it."
-  with Remove from all tools, Remove from Claude Code only and Put it back), "3 skills have new versions" and "2 skills on this computer
-  aren’t in Wenlan". While the page loads it says "Loading skills…"; a first
+  with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
+  that Wenlan does not hold yet is never in that list and never counted in
+  the pill (the person's approved direction, 2026-12-02: a new skill in one
+  tool stays there and asks nothing). While the page loads it says "Loading skills…"; a first
   read of the list that runs past two minutes, or stops without an answer,
   gives way to "Wenlan is still busy" with Try again, never an endless
   "Loading…". The new-versions row opens one line per skill
@@ -3011,8 +3013,18 @@ and wait for evidence that people need them.
   plans shown, one at a time ("Updating 1 of 2…"); if some fail it says
   "Updated 1 of 2 skills." and keeps their lines, and the note goes once
   those lines are answered or the list changes. An answered line goes at
-  once, and the row goes with its last line. The take-in row opens the names and takes
-  them all in with one press; the originals stay. Under the list, "Every AI
+  once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet sits
+  under "Only in one tool" in that tool's line, after the ones Wenlan holds,
+  and is counted in the header and in its group; its line ends with Use in
+  all tools, and one press gives it to the other tools while the original
+  stays. The page then says what the press did: "last30days is now in every
+  AI tool.", or which tools have it when not every tool got it, or only
+  "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
+  Wenlan yet, the line has no button.
+  One too large for Wenlan has no button; its line says "Too large for
+  Wenlan, so it stays here". One refused at the press says why
+  ("last30days is too large for Wenlan, so it stays only in this tool.") and
+  is not offered again. Under the list, "Every AI
   tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the
   name when the row is narrow, so the name is never cut) add up to the header. A skill is
   grouped by the tools whose folders hold it on disk, not by where it was
