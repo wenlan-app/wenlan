@@ -6892,9 +6892,29 @@ fn rendered_personal_skill(
         let file = files
             .get_mut(relative)
             .with_context(|| format!("rulesync added {}", relative.display()))?;
+        if relative == entry && only_blank_lines_after_front_matter_differ(file, bytes) {
+            continue;
+        }
         file.clone_from(bytes);
     }
     Ok(files)
+}
+
+/// Staging and rulesync write the front matter again and drop the blank lines
+/// after it.
+/// When that is the whole difference, the tool gets the source bytes, so a
+/// copy is the same file as the original.
+fn only_blank_lines_after_front_matter_differ(source: &[u8], rendered: &[u8]) -> bool {
+    fn parts(text: &[u8]) -> Option<(&[u8], &[u8])> {
+        let close = text
+            .starts_with(b"---\n")
+            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
+            + 5;
+        let body = &text[close..];
+        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
+        Some((&text[..close], &body[blank..]))
+    }
+    source != rendered && parts(source).is_some_and(|source| Some(source) == parts(rendered))
 }
 
 pub(crate) fn write_skill_files(
@@ -8550,6 +8570,30 @@ fn append_skipped_tools(report: &mut RulesSyncReport, skipped: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shape a walk on a real setup found: rulesync returned the skill
+    /// without the blank line after the front matter, so no copy matched the
+    /// original.
+    #[test]
+    fn ux_skill_42_a_copy_keeps_the_blank_line_after_the_front_matter() {
+        let source = "---\nname: walk-note\ndescription: Write a two-line note about what a test walk checked.\n---\n\nWrite two short lines: what was checked, and the result.\n";
+        let rendered = source.replace("---\n\nWrite", "---\nWrite");
+        let entry = PathBuf::from("SKILL.md");
+        let folder = Path::new("skills/walk-note");
+        let files = SkillFiles::from([(entry.clone(), source.as_bytes().to_vec())]);
+        let render = |markup: &str| {
+            let output = SkillFiles::from([(folder.join(&entry), markup.as_bytes().to_vec())]);
+            rendered_personal_skill(folder, &files, &output).unwrap()[&entry].clone()
+        };
+        assert_eq!(render(&rendered), source.as_bytes());
+        // Any other difference is the renderer's to make.
+        let changed = rendered.replace("two short lines", "three short lines");
+        assert_eq!(render(&changed), changed.as_bytes());
+        assert!(!only_blank_lines_after_front_matter_differ(
+            b"No front matter.\n\nBody.\n",
+            b"No front matter.\nBody.\n"
+        ));
+    }
 
     #[test]
     fn legacy_delivery_checks_shared_text_after_codex_header() {
@@ -11086,7 +11130,12 @@ mod tests {
                     },
                 )
                 .unwrap();
-                let expected = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
+                let rendered = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
+                let expected = if only_blank_lines_after_front_matter_differ(original, rendered) {
+                    original
+                } else {
+                    rendered
+                };
                 assert_eq!(
                     fs::read(f.setup.home.join(&installed)).unwrap(),
                     *expected,
@@ -14207,7 +14256,9 @@ mod tests {
             .adopt_using(&plan.token, fixture_rule_renderer, renderer)
             .unwrap();
         assert_eq!(f.text(".cursor/skills/rejected/SKILL.md"), rejected);
-        assert_ne!(f.text(".cursor/skills/valid/SKILL.md"), valid);
+        // Rendered, not byte-copied; the renderer changed only the blank line
+        // after the front matter, so the copy is the source.
+        assert_eq!(f.text(".cursor/skills/valid/SKILL.md"), valid);
     }
 
     #[cfg(unix)]
