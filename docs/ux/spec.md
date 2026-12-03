@@ -3108,10 +3108,10 @@ and wait for evidence that people need them.
   because nothing leaves the tool the person edited. It is still a
   question (UX-SKILL-42) when the skill came from an author (keeping the
   edit stops that skill's updates), when Wenlan has the skill saved for all
-  tools, when Wenlan cannot tell that another connected tool lacks it
-  (its folder is missing or has something else under that name), or when
-  keeping the edit would make Wenlan write the skill's files again in its
-  own layout. A skill
+  tools, or when Wenlan cannot tell that another connected tool lacks it
+  (its folder is missing or has something else under that name). Wenlan
+  writes nothing when it keeps such an edit: the files stay byte for byte
+  as the person wrote them. A skill
   the person adds to a tool by hand is still a question until a skill can
   be given to all tools from its own row.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no

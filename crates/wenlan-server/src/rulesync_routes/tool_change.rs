@@ -520,12 +520,43 @@ mod tests {
             assert!(pending().is_empty());
             assert_eq!(f.text(skill), *text);
         }
+        // Where Wenlan would lay the text out differently, the file still
+        // stays byte for byte as the person wrote it.
+        let third = first.replace("Read ", "Scan ");
+        f.write(skill, &third);
+        f.sync_with("");
+        let relaid = |renderer: &str, packages: &crate::rulesync_routes::SkillPackages| {
+            fixture_skill_renderer(renderer, packages).map(|mut files| {
+                files.values_mut().for_each(|bytes| bytes.push(b'\n'));
+                files
+            })
+        };
+        assert!(skills::send_tool_edits(&f.setup, relaid).unwrap());
+        assert_eq!(f.text(skill), third);
+        assert!(f.sync_with("").blocked.is_empty());
+        assert!(pending().is_empty());
+        assert_eq!(f.text(skill), third);
+
         // No other tool got the skill, and there is nothing to undo.
         assert!(!f.setup.home.join(".codex/skills/solo").exists());
         assert!(!f.setup.home.join(".cursor/skills/solo").exists());
         assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+        // Restore still works after a kept edit.
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+    }
 
-        // A skill added to a tool by hand is still a question.
+    #[test]
+    fn ux_skill_46_a_skill_added_by_hand_is_still_a_question() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills")).unwrap();
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
         fs::create_dir_all(f.setup.home.join(".claude/skills/fresh")).unwrap();
         f.write(
             ".claude/skills/fresh/SKILL.md",

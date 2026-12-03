@@ -2196,6 +2196,33 @@ pub(crate) struct SkillReviewDelivery {
 }
 
 impl SkillReviewDelivery {
+    /// Turn the reviewed plan into one that writes nothing: every file is
+    /// recorded as it is on disk. False when the plan moves, removes or
+    /// creates something, which cannot be settled that way.
+    pub(crate) fn leave_files_as_found(&mut self) -> bool {
+        let Some(reviewed) = &mut self.delivery else {
+            return true;
+        };
+        let plan = &mut reviewed.plan;
+        let moves_or_removes = !plan.moves.is_empty()
+            || plan
+                .move_out
+                .iter()
+                .chain(&plan.removals)
+                .any(|op| op.seen != op.desired);
+        let creates = plan
+            .writes
+            .iter()
+            .any(|op| op.seen == Snapshot::Absent && op.desired != Snapshot::Absent);
+        if moves_or_removes || creates {
+            return false;
+        }
+        for op in &mut plan.writes {
+            op.desired = op.seen.clone();
+        }
+        true
+    }
+
     pub(crate) fn digest(&self) -> Result<String> {
         fingerprint(&self.delivery.as_ref().map(|delivery| {
             (
