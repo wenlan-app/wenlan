@@ -369,15 +369,13 @@ fn keep_in_its_tool(
         None,
     )?;
     ensure!(
-        // Keeping the edit must not write the person's own file back.
-        prepared.preview.blocked.is_empty()
-            && prepared.preview.cleared_overrides.is_empty()
-            && prepared.preview.files.is_empty(),
-        "keeping the edit would rewrite the tool's files"
+        prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
+        "the tool cannot keep the edit as it is"
     );
-    let token = prepared.preview.token.clone();
-    accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    // The person's files stay exactly as they wrote them: the edit is
+    // recorded as the tool's own version and nothing is written, also where
+    // Wenlan would lay the skill's text out differently.
+    store.save()?;
     Ok(())
 }
 
