@@ -541,8 +541,22 @@ mod tests {
         assert!(!f.setup.home.join(".codex/skills/solo").exists());
         assert!(!f.setup.home.join(".cursor/skills/solo").exists());
         assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+        // Restore still works after a kept edit.
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+    }
 
-        // A skill added to a tool by hand is still a question.
+    #[test]
+    fn ux_skill_46_a_skill_added_by_hand_is_still_a_question() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills")).unwrap();
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
         fs::create_dir_all(f.setup.home.join(".claude/skills/fresh")).unwrap();
         f.write(
             ".claude/skills/fresh/SKILL.md",

@@ -372,10 +372,18 @@ fn keep_in_its_tool(
         prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
         "the tool cannot keep the edit as it is"
     );
-    // The person's files stay exactly as they wrote them: the edit is
-    // recorded as the tool's own version and nothing is written, also where
-    // Wenlan would lay the skill's text out differently.
-    store.save()?;
+    // The person's files stay exactly as they wrote them, also where Wenlan
+    // would lay the skill's text out differently: the edit becomes the
+    // tool's own version and the delivery records the files as found, so a
+    // later restore still knows them.
+    let mut prepared = prepared;
+    ensure!(
+        prepared.delivery.leave_files_as_found(),
+        "the tool cannot keep the edit as it is"
+    );
+    let token = prepared.preview.token.clone();
+    accept_skill_review(setup, store, prepared, Some(&token))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     Ok(())
 }
 
