@@ -509,22 +509,6 @@ def _workspace_lib_plan(
     for package in broad_packages:
         isolated_filters.pop(package, None)
         isolated_tests.pop(package, None)
-    # A broader module prefix already runs every narrower owner beneath it.
-    for package, prefixes in isolated_filters.items():
-        covered = {
-            prefix
-            for prefix in prefixes
-            if any(prefix.startswith(f"{other}::") for other in prefixes)
-        }
-        prefixes -= covered
-        tests = isolated_tests.get(package)
-        if tests:
-            tests -= {
-                test for test in tests
-                if any(test.startswith(f"{prefix}::") for prefix in prefixes)
-            }
-            if not tests:
-                isolated_tests.pop(package)
     expressions = [f"package({package})" for package in sorted(broad_packages)]
     for package in sorted(isolated_filters):
         for prefix in sorted(isolated_filters[package]):
@@ -987,6 +971,40 @@ def _validated_path_argument(raw_path: object, *, name: str) -> str:
     return raw_path
 
 
+def _without_repository_guard(plan: object) -> object:
+    # The guard is a Linux-owned contract. macOS lanes that reuse the
+    # canonical plan (workspace-platform, macos-archive-contract) drop it, so
+    # a server integration-test change does not compile wenlan-core's lib
+    # tests on the macOS runner.
+    if not isinstance(plan, dict):
+        return plan
+    workspace = plan.get("workspace_lib")
+    if not isinstance(workspace, dict) or workspace.get("mode") != "filterset":
+        return plan
+    filterset = workspace.get("filterset")
+    if not isinstance(filterset, str):
+        return plan
+    expressions = filterset.split(" | ")
+    if REPOSITORY_GUARD_EXPRESSION not in expressions:
+        return plan
+    remaining = [e for e in expressions if e != REPOSITORY_GUARD_EXPRESSION]
+    stripped = dict(plan)
+    if not remaining:
+        stripped["workspace_lib"] = {"mode": "skip"}
+        return stripped
+    owners = {
+        package
+        for package in workspace.get("packages", [])
+        if any(e.startswith(f"package({package})") for e in remaining)
+    }
+    stripped["workspace_lib"] = {
+        "mode": "filterset",
+        "packages": sorted(owners),
+        "filterset": " | ".join(remaining),
+    }
+    return stripped
+
+
 def _repository_guard_only_packages(filterset: object) -> set[str]:
     # The repository drift guard is a text check that rides in the
     # workspace-lib archive. It must not widen compile-only lanes (Clippy)
@@ -1272,6 +1290,7 @@ def macos_archive_commands_for(
 ) -> list[list[str]]:
     """Build the exact no-feature macOS inventory into reusable archives."""
 
+    plan = _without_repository_guard(plan)
     packages, _directories = _workspace(cargo_metadata)
     directory = Path(
         _validated_path_argument(archive_dir, name="archive-dir")
@@ -1338,6 +1357,7 @@ def macos_archive_run_commands_for(
 ) -> list[list[str]]:
     """Run each archived macOS suite once across the shared partition set."""
 
+    plan = _without_repository_guard(plan)
     packages, _directories = _workspace(cargo_metadata)
     match = re.fullmatch(r"slice:([1-9][0-9]*)/([1-9][0-9]*)", partition)
     if match is None or int(match.group(1)) > int(match.group(2)):
@@ -1858,6 +1878,19 @@ def _report_flaky(flaky: list[str]) -> None:
 
 
 def _require_filterset_match(command: list[str]) -> None:
+    # The repository guard always matches, so it would hide an isolated owner
+    # whose module path drifted. Prove the other owners select tests alone.
+    if "-E" in command:
+        index = command.index("-E")
+        if index + 1 >= len(command):
+            raise PlanError("nextest filterset has no value")
+        expressions = command[index + 1].split(" | ")
+        others = [e for e in expressions if e != REPOSITORY_GUARD_EXPRESSION]
+        if others and len(others) != len(expressions):
+            _require_nextest_match(
+                [*command[: index + 1], " | ".join(others), *command[index + 2 :]],
+                label="workspace-lib filterset without the repository guard",
+            )
     _require_nextest_match(command, label="workspace-lib filterset")
 
 

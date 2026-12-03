@@ -18,6 +18,7 @@ from ci_test_plan import (
     APP_JOB_FILES,
     APP_JOB_PREFIXES,
     PlanError,
+    _require_filterset_match,
     _run_macos_archive,
     affected_package_names,
     archive_command_for,
@@ -692,16 +693,75 @@ class RepositoryGuardTests(unittest.TestCase):
         self.assertEqual(plan["workspace_lib"]["mode"], "packages")
         self.assertIn("wenlan-core", plan["workspace_lib"]["packages"])
 
-    def test_broader_guard_prefix_absorbs_nested_drift_guard_owners(self) -> None:
-        plan = plan_for(
-            "crates/wenlan-mcp/src/tools.rs",
-            "crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt",
-            "scripts/m5-reader-sweep.py",
+    def test_guard_does_not_hide_a_drifted_isolated_owner(self) -> None:
+        # The guard always matches, so the other owners must be proven alone.
+        listed: list[str] = []
+
+        def nextest(command, **_kwargs):
+            selector = command[command.index("-E") + 1]
+            listed.append(selector)
+            status = "matches" if selector == GUARD else "mismatch"
+            listing = {
+                "rust-suites": {
+                    "wenlan-core::lib": {
+                        "testcases": {
+                            "case": {
+                                "ignored": False,
+                                "filter-match": {"status": status},
+                            }
+                        }
+                    }
+                }
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(listing))
+
+        command = [
+            "cargo", "nextest", "run", "-p", "wenlan-core", "--lib",
+            "-E", f"{GUARD} | {SECURITY}", "--no-tests=pass",
+        ]
+        with mock.patch("ci_test_plan.subprocess.run", side_effect=nextest):
+            with self.assertRaisesRegex(PlanError, "selected zero tests"):
+                _require_filterset_match(command)
+        self.assertEqual(listed, [SECURITY])
+
+    def test_macos_lanes_drop_the_linux_owned_guard(self) -> None:
+        # macos-archive-contract hands macOS the canonical plan.
+        plan = plan_for("crates/wenlan-server/tests/port_discovery.rs")
+        self.assertIn(GUARD, plan["workspace_lib"]["filterset"])
+
+        archives = macos_archive_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            include_m4=False,
+        )
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
         )
 
-        self.assertEqual(
-            plan["workspace_lib"]["filterset"], f"package(wenlan-mcp) | {GUARD}"
+        for command in [*archives, *runs]:
+            self.assertNotIn("workspace-lib.tar.zst", " ".join(command))
+            self.assertNotIn(GUARD, command)
+
+    def test_macos_lanes_keep_other_owners_when_dropping_the_guard(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/lint/pages/security_test.rs")
+
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
         )
+
+        selectors = [c[c.index("-E") + 1] for c in runs if "-E" in c]
+        self.assertEqual(selectors, [SECURITY])
 
     def test_non_rust_non_workflow_change_does_not_select_the_guard(self) -> None:
         plan = plan_for("crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt")
