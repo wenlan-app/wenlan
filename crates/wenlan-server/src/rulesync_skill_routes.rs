@@ -25,10 +25,10 @@ use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryFile,
-    SkillDeliveryPreview, SkillPermissionChange, SkillProposal, SkillProposalChanges,
-    SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction, SkillReviewRequest,
-    PENDING_SKILLS_COMMAND,
+    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
+    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
+    SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
+    SkillReviewRequest, PENDING_SKILLS_COMMAND,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -1273,6 +1273,7 @@ impl SkillState<Vec<u8>> {
     fn clear_delivery_state(&mut self) {
         self.review_holds.clear();
         self.approved_local.clear();
+        self.sent.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {

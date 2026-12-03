@@ -120,6 +120,7 @@ pub(crate) fn send_tool_edits(
             .iter()
             .filter(|(_, draft)| matches!(draft.source, Candidate::Tool { .. }))
             .map(|(id, _)| id.clone())
+            .filter(|id| !REFUSED.lock().is_ok_and(|refused| refused.contains(id)))
             .collect()
     };
     let mut answered = false;
@@ -198,6 +199,14 @@ fn send(
     let (before, before_modes) = match store.state.kept.get(&name) {
         Some(skill) => {
             ensure!(skill.tools.is_empty(), "a tool has its own version");
+            let enrolled = setup.enrolled_target_ids()?;
+            ensure!(
+                rulesync_personal::PERSONAL_TARGETS
+                    .iter()
+                    .filter(|target| enrolled.contains(target.id))
+                    .all(|target| skill.shared_reviewed.contains(&target.tool)),
+                "a connected tool has not been given this skill"
+            );
             (
                 skill.shared.clone().context("no shared version")?,
                 skill.shared_modes.clone(),
@@ -220,17 +229,18 @@ fn send(
     )?;
     let preview = &prepared.preview;
     ensure!(
-        preview.blocked.is_empty() && preview.cleared_overrides.is_empty(),
+        preview.blocked.is_empty()
+            && preview.cleared_overrides.is_empty()
+            && prepared
+                .proposal
+                .changes
+                .as_ref()
+                .is_some_and(|changes| changes.oversized.is_empty()),
         "a tool cannot take the edit as it is"
     );
     ensure!(
-        preview.files.iter().all(|file| {
-            let plain = |entry: &Option<SkillDeliveryFile>| {
-                entry.as_ref().is_some_and(|entry| !entry.directory)
-            };
-            file.renamed_from.is_none() && plain(&file.before) && plain(&file.after)
-        }),
-        "a tool would get a file it did not have"
+        only_replaces_plain_files(&preview.files),
+        "a tool would get a file it did not have, or one it can run"
     );
     let tools: Vec<SavedSkillTool> = rulesync_personal::PERSONAL_TARGETS
         .iter()
@@ -269,6 +279,22 @@ fn send(
     Ok(())
 }
 
+/// Every planned change puts new text in a file the tool already has and
+/// cannot run.
+fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
+    let plain = |entry: &Option<SkillDeliveryFile>| {
+        entry.as_ref().is_some_and(|entry| {
+            let runs = cfg!(unix)
+                && u32::from_str_radix(&entry.permissions, 8)
+                    .map_or(true, |mode| mode & 0o111 != 0);
+            !entry.directory && !runs
+        })
+    };
+    files
+        .iter()
+        .all(|file| file.renamed_from.is_none() && plain(&file.before) && plain(&file.after))
+}
+
 /// Give the other tools the earlier skill back. The edit stays in the tool
 /// it was made in, as that tool's own version.
 pub(crate) fn undo_sent_edit(
@@ -299,8 +325,11 @@ pub(crate) fn undo_sent_edit(
     store
         .state
         .keep(&sent.name, own, sent.after, sent.after_modes);
+    // Only the tools the edit went to: a tool connected since is not given
+    // the skill by an undo.
     let sources = rulesync_personal::PERSONAL_TARGETS
         .iter()
+        .filter(|target| target.tool == sent.tool || sent.tools.contains(&target.tool))
         .map(|target| {
             (
                 target.tool,
@@ -319,6 +348,11 @@ pub(crate) fn undo_sent_edit(
         "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
         delivery.report.blocked.join("; ")
     );
+    ensure!(
+        only_replaces_plain_files(&delivery.changes()),
+        "A tool no longer has the skill, so {NOT_UNDOABLE}"
+    );
+    // A failure from here leaves the line listed; Undo again finishes it.
     store
         .state
         .mark_reviewed(&sent.name, SavedSkillScope::Shared, delivery.tools.clone());
