@@ -29,6 +29,8 @@ Windows release preflight treats cache availability as an optimization: a measur
 
 The ignored tests that call the real pinned rulesync binary run in the `rulesync real renderer` job whenever a `rulesync_*` source file in `wenlan-core` or `wenlan-server`, or `scripts/rulesync-real-renderer-tests.sh`, changes. The script downloads the pinned Linux release asset, checks its SHA-256 against `rulesync_renderer.rs`, and fails unless every listed test ran and passed; `drift_guard` keeps that list equal to the ignored tests that read `WENLAN_TEST_RULESYNC_BINARY`. The macOS Seatbelt variants and the copied-real-home and manual Codex checks stay local.
 
+Every L4 plan for a Rust source under `crates/` or a workflow file also runs `wenlan-core`'s `drift_guard::` tests on Linux, inside the workspace-lib archive. The guard reads text across the workspace (a `cfg!` in a server file must appear in the native path lists in `ci.yml`), so selecting packages by dependency alone missed it: a server-only change never builds `wenlan-core`'s tests, and #1492 left main red until an unrelated PR ran the guard. It adds `wenlan-core`'s lib test binary to the archive but does not widen Clippy, `wenlan-core`'s integration tests, or the native lanes.
+
 A required CI check failed intermittently? Follow [`ci-flake-policy.md`](ci-flake-policy.md) before rerunning, quarantining, rerouting, or reverting.
 
 ### What does NOT run in CI and why
