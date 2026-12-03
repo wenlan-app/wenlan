@@ -651,7 +651,7 @@ pub(crate) struct ManagedSkill<Content = Vec<u8>> {
 }
 
 impl ManagedSkill<Vec<u8>> {
-    fn files(&self) -> SkillFiles {
+    pub(crate) fn files(&self) -> SkillFiles {
         self.files
             .iter()
             .filter_map(|(path, snapshot)| match snapshot {

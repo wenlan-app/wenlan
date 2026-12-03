@@ -5541,7 +5541,14 @@ impl Setup {
                         continue;
                     }
                 };
+                // A folder that already holds exactly what would be written is
+                // the copy: it is recorded as delivered, so a later edit there
+                // is an edit to this skill and not a new one.
+                let already_the_copy = current
+                    .as_ref()
+                    .is_some_and(|actual| holds_exactly(actual, &delivery.files));
                 if baseline.is_none()
+                    && !already_the_copy
                     && !approved.is_some_and(|approved| {
                         current.as_ref().is_some_and(|actual| approved == actual)
                     })
@@ -6892,9 +6899,33 @@ fn rendered_personal_skill(
         let file = files
             .get_mut(relative)
             .with_context(|| format!("rulesync added {}", relative.display()))?;
+        if relative == entry && only_blank_lines_after_front_matter_differ(file, bytes) {
+            continue;
+        }
         file.clone_from(bytes);
     }
     Ok(files)
+}
+
+/// Every entry of the folder is a file with the bytes that would be written.
+fn holds_exactly(folder: &ManagedSkill, files: &SkillFiles) -> bool {
+    folder.files.len() == files.len() && folder.files() == *files
+}
+
+/// rulesync writes the front matter again and drops the blank lines after it.
+/// When that is the whole difference, the tool gets the source bytes, so a
+/// copy is the same file as the original.
+fn only_blank_lines_after_front_matter_differ(source: &[u8], rendered: &[u8]) -> bool {
+    fn parts(text: &[u8]) -> Option<(&[u8], &[u8])> {
+        let close = text
+            .starts_with(b"---\n")
+            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
+            + 5;
+        let body = &text[close..];
+        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
+        Some((&text[..close], &body[blank..]))
+    }
+    source != rendered && parts(source).is_some_and(|source| Some(source) == parts(rendered))
 }
 
 pub(crate) fn write_skill_files(
@@ -8550,6 +8581,53 @@ fn append_skipped_tools(report: &mut RulesSyncReport, skipped: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shape a walk on a real setup found: rulesync returned the skill
+    /// without the blank line after the front matter, so no copy matched the
+    /// original.
+    #[test]
+    fn ux_skill_42_a_copy_keeps_the_blank_line_after_the_front_matter() {
+        let source = "---\nname: walk-note\ndescription: Write a two-line note about what a test walk checked.\n---\n\nWrite two short lines: what was checked, and the result.\n";
+        let rendered = source.replace("---\n\nWrite", "---\nWrite");
+        let entry = PathBuf::from("SKILL.md");
+        let folder = Path::new("skills/walk-note");
+        let files = SkillFiles::from([(entry.clone(), source.as_bytes().to_vec())]);
+        let render = |markup: &str| {
+            let output = SkillFiles::from([(folder.join(&entry), markup.as_bytes().to_vec())]);
+            rendered_personal_skill(folder, &files, &output).unwrap()[&entry].clone()
+        };
+        assert_eq!(render(&rendered), source.as_bytes());
+        // Any other difference is the renderer's to make.
+        let changed = rendered.replace("two short lines", "three short lines");
+        assert_eq!(render(&changed), changed.as_bytes());
+        assert!(!only_blank_lines_after_front_matter_differ(
+            b"No front matter.\n\nBody.\n",
+            b"No front matter.\nBody.\n"
+        ));
+    }
+
+    #[test]
+    fn ux_skill_42_a_folder_that_holds_exactly_the_copy_counts_as_the_copy() {
+        let files = SkillFiles::from([
+            (PathBuf::from("SKILL.md"), b"Body.\n".to_vec()),
+            (PathBuf::from("notes.md"), b"Notes.\n".to_vec()),
+        ]);
+        let folder = |files: &SkillFiles| ManagedSkill {
+            tool: SavedSkillTool::ClaudeCode,
+            files: files
+                .iter()
+                .map(|(path, bytes)| (path.clone(), Snapshot::file(bytes.clone())))
+                .collect(),
+            directories: BTreeMap::new(),
+        };
+        assert!(holds_exactly(&folder(&files), &files));
+        let mut edited = files.clone();
+        edited.insert(PathBuf::from("SKILL.md"), b"Edited.\n".to_vec());
+        assert!(!holds_exactly(&folder(&edited), &files));
+        let mut extra = files.clone();
+        extra.insert(PathBuf::from("more.md"), b"More.\n".to_vec());
+        assert!(!holds_exactly(&folder(&extra), &files));
+    }
 
     #[test]
     fn legacy_delivery_checks_shared_text_after_codex_header() {
