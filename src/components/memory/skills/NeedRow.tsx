@@ -64,12 +64,10 @@ function useWraps(enabled: boolean) {
   return { ref, on };
 }
 
-export function ReviewToggle({ open, onToggle, label, text }: {
+export function ReviewToggle({ open, onToggle, label }: {
   readonly open: boolean; readonly onToggle: () => void; readonly label?: string;
-  /** The closed button's word, when it is not Review ("Take in"). */
-  readonly text?: string;
 }) {
   const { t } = useTranslation();
   return <Button type="button" size="sm" variant={open ? "secondary" : "primary"} aria-expanded={open} aria-label={label}
-    onClick={onToggle}>{open ? t("rulesSetup.banner.hide") : text ?? t("rulesSetup.banner.review")}</Button>;
+    onClick={onToggle}>{open ? t("rulesSetup.banner.hide") : t("rulesSetup.banner.review")}</Button>;
 }

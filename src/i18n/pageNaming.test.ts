@@ -51,8 +51,6 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "sourceAccess.reflections": "the person's remarks on a source",
     "sourceAccess.reflectionLabel": "the person's remarks on a source",
     "sourceAccess.addReflection": "the person's remarks on a source",
-    "findSkills.localHint_one": "the person's own remarks added to a skill",
-    "findSkills.localHint_other": "the person's own remarks added to a skill",
     "aboutWenlan.releaseNotes": "release notes",
   },
   wiki: {

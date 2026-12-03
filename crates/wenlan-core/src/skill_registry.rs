@@ -1931,6 +1931,14 @@ pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Ve
     })
 }
 
+/// The AI tool a skills folder belongs to, by its rules target id.
+fn skill_folder_tool(folder: &Path) -> Option<String> {
+    crate::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .find(|target| target.skill_roots().any(|root| folder.ends_with(root)))
+        .map(|target| target.id.to_owned())
+}
+
 fn scan_local_where(
     root: &Path,
     tool_dirs: &[PathBuf],
@@ -1964,7 +1972,7 @@ fn scan_local_where(
                 description: front_matter_field(&skill_md, "description"),
                 path: dir.display().to_string(),
                 name,
-                tool: None,
+                tool: skill_folder_tool(tool),
             });
         }
     }

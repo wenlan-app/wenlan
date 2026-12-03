@@ -3016,7 +3016,11 @@ and wait for evidence that people need them.
   once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet sits
   under "Only in one tool" in that tool's line, after the ones Wenlan holds,
   and is counted in the header and in its group; its line ends with Use in
-  all tools, and one press gives it to every tool while the original stays.
+  all tools, and one press gives it to the other tools while the original
+  stays. The page then says what the press did: "last30days is now in every
+  AI tool.", or which tools have it when a tool that already had its own
+  skill of that name was left as it is. While the tools are not managed by
+  Wenlan yet, the line has no button.
   One too large for Wenlan says "last30days is too large for Wenlan, so it
   stays only in this tool." and is not offered again. Under the list, "Every AI
   tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the

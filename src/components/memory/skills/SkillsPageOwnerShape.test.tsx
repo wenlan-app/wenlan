@@ -4,7 +4,7 @@
 // from npm can only be skipped), a new skill (ship), a tool's edit of
 // harness-retro, and two skills on the computer Wenlan doesn't hold yet.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -384,6 +384,39 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
+    // It says what the press did, and the skill moves to where it now is.
+    expect(await screen.findByText("last30days is now in every AI tool.")).toBeInTheDocument();
+    expect(document.querySelector('li[data-local][data-skill="last30days"]')).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
+    expect(screen.getByRole("heading", { name: "Every AI tool · 30" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-42: the press says which tools got the skill when not every tool did, and is not offered while Wenlan can't deliver", async () => {
+    const owner = createOwnerRulesFixture();
+    let taken = false;
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command === "skills_import_local") taken = true;
+      if (command === "rules_setup_held_skills" && taken) {
+        const held = answer as { skills: object[] };
+        return { ...held, skills: [...held.skills, { name: "last30days", description: null, store: "registry", scope: { kind: "every" }, placed: { kind: "tools", tools: ["claudecode", "codexcli"] } }] };
+      }
+      return answer;
+    });
+    const row = await localLine("last30days");
+    await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
+    expect(await screen.findByText("last30days is now in Claude Code and Codex. Your other tools were left as they are.")).toBeInTheDocument();
+    cleanup();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      return command === "rules_setup_status" ? { ...(answer as object), adopted: false } : answer;
+    });
+    const quiet = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('li[data-local][data-skill="remotion-best-practices"]');
+      if (!found) throw new Error("no line");
+      return found;
+    });
+    expect(within(quiet).queryByRole("button")).toBeNull();
   });
 
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {

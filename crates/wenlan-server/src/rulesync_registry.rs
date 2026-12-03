@@ -51,18 +51,7 @@ pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
         .iter()
         .flat_map(|target| target.skill_roots().map(|root| home.join(root)))
         .collect();
-    let mut found = registry::scan_local_in_home(root, &dirs, home);
-    for skill in &mut found {
-        skill.tool = rulesync_personal::PERSONAL_TARGETS
-            .iter()
-            .find(|target| {
-                target
-                    .skill_roots()
-                    .any(|root| Path::new(&skill.path).starts_with(home.join(root)))
-            })
-            .map(|target| target.id.to_owned());
-    }
-    found
+    registry::scan_local_in_home(root, &dirs, home)
 }
 
 pub(crate) fn invoke_delivery() -> Result<RulesSyncReport> {

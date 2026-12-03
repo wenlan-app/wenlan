@@ -89,5 +89,6 @@
   .skills-list-where { margin-left: 0; font-size: 13px; text-align: left; }
 }
 /* A skill only a tool has: its name, and "Use in all tools" at the line's end. */
-.skills-list-local { cursor: default; }
+.skills-list-local, .skills-list-local:hover { cursor: default; background: none; }
+.skills-list-used { margin: 0 0 4px; }
 .skills-list-use { flex: none; margin-left: auto; }

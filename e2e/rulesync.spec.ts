@@ -83,9 +83,9 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   const skills = await openSkills(page);
   const skillRows = skills.getByRole("region", { name: "To review" }).locator(".rules-need-row");
   await expect(skillRows.locator(".rules-need-title")).toHaveText([
-    "Cursor changed the command Release", "New skill: Summarize", "1 skill has a new version", "3 skills on this computer aren’t in Wenlan",
+    "Cursor changed the command Release", "New skill: Summarize", "1 skill has a new version",
   ]);
-  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("4 need you");
+  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("3 need you");
   await expect(skills).not.toContainText(/changes are waiting/);
   // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
   const release = skillRows.filter({ hasText: "Cursor changed the command Release" });
@@ -94,8 +94,8 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   const dialog = page.getByRole("alertdialog");
   await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
-  await expect(skillRows).toHaveCount(3);
-  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("3 need you");
+  await expect(skillRows).toHaveCount(2);
+  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("2 need you");
   expect(errors.pageErrors).toEqual([]);
 });
 
@@ -138,13 +138,13 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await openSetup(page, "ownerskills");
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
-  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 37");
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([
-    "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions", "2 skills on this computer aren’t in Wenlan",
+    "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions",
   ]);
-  await expect(setup.getByRole("button", { name: "Used by 8 tools · 5 need you" })).toBeVisible();
+  await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
   const ship = rows.filter({ hasText: "New skill: Ship" });
   await expect(ship).toContainText("Replaces Cursor’s own version of Ship");
   await expect(ship.getByRole("button", { name: "Leave it out" })).toBeEnabled();
@@ -159,9 +159,13 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(updates).toContainText("2 skills have new versions");
   await expect(updates.locator('[data-update="acpx"]').getByRole("button")).toHaveText(["Skip"]);
 
-  const takeIn = list.locator('[data-row="take-in"]');
-  await takeIn.getByRole("button", { name: "Take in" }).click();
-  await takeIn.getByRole("button", { name: "Take all 2 in" }).click();
+  // The two skills only Claude Code has are listed under it; one press each gives them to every tool.
+  await expect(directory.getByRole("heading", { name: "Only in one tool · 8" })).toBeVisible();
+  await directory.locator(".skills-list summary", { hasText: "Claude Code" }).click();
+  for (const name of ["last30days", "remotion-best-practices"]) {
+    await directory.getByRole("button", { name: `Use ${name} in all tools` }).click();
+    await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
+  }
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
   await expect(directory.getByRole("heading", { name: "Every AI tool · 31" })).toBeVisible();
   await expect(directory.getByRole("heading", { name: "Only in one tool · 6" })).toBeVisible();
@@ -177,7 +181,7 @@ test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skil
   const line = setup.locator(".rules-need-skills");
   await expect(line).toContainText("Waiting on 1 skill answer");
   await line.getByRole("button", { name: "Open Skills" }).click();
-  await expect(page.getByTestId("section-list").getByRole("heading", { level: 1 })).toHaveText("Skills · 37");
+  await expect(page.getByTestId("section-list").getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
 });
 
 test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {

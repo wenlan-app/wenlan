@@ -61,24 +61,22 @@ for (const locale of ["zh-Hant", "en"] as const) {
 }
 
 for (const locale of ["zh-Hant", "en"] as const) {
-  test(`UX-SKILL-42 take skills already on this computer into Wenlan from the Skills page (${locale})`, async ({ page }) => {
+  test(`UX-SKILL-42 a skill only this computer's AI tool has is listed on the Skills page and one press gives it to every tool (${locale})`, async ({ page }) => {
     const errors = collectBrowserErrors(page);
     const controller = await installTauriMock(page, { locale, rawActions: [] });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
     const directory = await openSection(page, "skills");
     const zh = locale === "zh-Hant";
-    // One row of what needs you on the Skills page, never a pane in Find skills.
-    const row = directory.locator('[data-row="take-in"]');
-    await expect(row).toContainText(zh ? "這台電腦上有 3 個技能還不在 Wenlan 裡" : "3 skills on this computer aren’t in Wenlan");
-    await row.getByRole("button", { name: zh ? "收進來" : "Take in" }).click();
-    await expect(row.getByText("code-review")).toBeVisible();
-    await shot(page, `5-local-${locale}`);
-    await row.getByRole("button", { name: zh ? "全部 3 個收進來" : "Take all 3 in" }).click();
-    await expect(directory.getByText(zh ? "已收進 3 個技能。" : "Took in 3 skills.")).toBeVisible();
-    const call = controller.calls().find((c) => c.command === "skills_import_local");
-    expect((call?.args as { names: string[] }).names).toEqual(["code-review", "release-notes", "sql-style"]);
+    // Listed with the skills, never a row of what needs you.
     await expect(directory.locator('[data-row="take-in"]')).toHaveCount(0);
+    const line = directory.locator('li[data-local][data-skill="sql-style"]');
+    await expect(line).toBeVisible();
+    await shot(page, `5-local-${locale}`);
+    await line.getByRole("button", { name: zh ? "把 sql-style 用在所有工具" : "Use sql-style in all tools" }).click();
+    const call = controller.calls().find((c) => c.command === "skills_import_local");
+    expect((call?.args as { names: string[] }).names).toEqual(["sql-style"]);
+    await expect(directory.locator('li[data-local][data-skill="sql-style"]')).toHaveCount(0);
     await directory.getByRole("button", { name: zh ? "打開 sql-style" : "Open sql-style" }).click();
     await expect(directory.getByRole("region", { name: "sql-style" })).toContainText(zh ? "從這台電腦收進來的。" : "Taken in from this computer.");
     await shot(page, `6-local-taken-in-${locale}`);

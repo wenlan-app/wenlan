@@ -410,7 +410,7 @@ export function SectionListPage({
         <>
           {showStore && <RulesStoreList />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} />}
+          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} canUse={!rulesSetup || rulesSetup.adopted} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

@@ -35,7 +35,8 @@ const toolNames = (skill: HeldSkill) => {
 
 /** The held skills in their groups, each sorted by name: a skill in one tool
  *  is in that tool's line, one in several (not all) is under "In some
- *  tools", and one in no tool's folder says so. */
+ *  tools", and one in no tool's folder says so. A skill a tool has that
+ *  Wenlan doesn't hold (`local`) follows the held ones in its tool's line. */
 export function skillGroups(held: readonly HeldSkill[], local: readonly LocalSkill[] = []) {
   const every: HeldSkill[] = [];
   const some: HeldSkill[] = [];
@@ -71,10 +72,12 @@ export function skillGroups(held: readonly HeldSkill[], local: readonly LocalSki
   };
 }
 
-export function SkillsList({ held, local = [], after }: {
+export function SkillsList({ held, local = [], canUse = true, after }: {
   readonly held: readonly HeldSkill[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
   readonly local?: readonly LocalSkill[];
+  /** Whether Wenlan can give such a skill to the other tools right now. */
+  readonly canUse?: boolean;
   /** The skill pages Wenlan holds as pages, listed under the held skills. */
   readonly after?: ReactNode;
 }) {
@@ -82,9 +85,20 @@ export function SkillsList({ held, local = [], after }: {
   const id = useId();
   const [open, setOpen] = useState<string | null>(null);
   const { every, some, none, tools, spaces, localElsewhere } = skillGroups(held, local);
+  // What each press of Use in all tools did, said once the skill is held.
+  const [used, setUsed] = useState<readonly string[]>([]);
   const localItems = (skills: readonly LocalSkill[]) => skills.length > 0 && <ul className="section-list-pages skills-list-items">
-    {skills.map((skill) => <LocalSkillItem key={skill.name} skill={skill} />)}
+    {skills.map((skill) => <LocalSkillItem key={skill.name} skill={skill} canUse={canUse} onUsed={() => setUsed((names) => [...names, skill.name])} />)}
   </ul>;
+  const usedNotes = used.flatMap((name) => {
+    const skill = held.find((item) => item.name === name);
+    if (!skill) return [];
+    const names = toolNames(skill);
+    const text = placed(skill).kind === "every" ? t("rulesSetup.skillList.usedEvery", { name })
+      : names.length > 1 ? t("rulesSetup.skillList.usedSome", { name, tools: toolList(i18n.resolvedLanguage, names) })
+        : t("rulesSetup.skillList.usedNone", { name });
+    return [<p key={name} className="find-skills-muted skills-list-used" role="status">{text}</p>];
+  });
   const toggle = (name: string) => setOpen((current) => current === name ? null : name);
   const items = (skills: readonly HeldSkill[], withTools = false) => <ul className="section-list-pages skills-list-items">
     {skills.map((skill) => <SkillItem key={skill.name} skill={skill} open={open === skill.name} onToggle={() => toggle(skill.name)}
@@ -94,6 +108,7 @@ export function SkillsList({ held, local = [], after }: {
   const oneSpace = spaces.reduce((sum, group) => sum + group.skills.length, 0);
   return (
     <section className="skills-list" aria-label={t("sidebar.skills")}>
+      {usedNotes}
       {every.length > 0 && <>
         <h2 className="section-list-label" id={`${id}-every`}>{t("rulesSetup.skillList.everyTool", { count: every.length })}</h2>
         {items(every)}
@@ -157,17 +172,19 @@ function SkillItem({ skill, open, onToggle, where }: {
 
 /** A skill one AI tool has that Wenlan doesn't hold yet: it stays where it
  *  is, and one press gives it to every tool. */
-function LocalSkillItem({ skill }: { readonly skill: LocalSkill }) {
+function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill; readonly canUse: boolean; readonly onUsed: () => void }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const use = useMutation({
     mutationFn: () => importLocalSkills([skill.name]),
     onSuccess: (outcome) => {
       if (!outcome.imported.length) return;
-      void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY });
+      onUsed();
       void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
       void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
+    // Also after a refusal: the folder may be gone since the scan.
+    onSettled: () => void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
   });
   const refused = use.data?.failed.find(([name]) => name === skill.name);
   const tooLarge = refused !== undefined && /(is too large to take in|is too long to show in full)/u.test(refused[1]);
@@ -176,7 +193,7 @@ function LocalSkillItem({ skill }: { readonly skill: LocalSkill }) {
       <div className="section-list-page skills-list-item skills-list-local" title={skill.description ?? undefined}>
         <span className="section-list-page-title">{skill.name}</span>
         {/* A skill refused for size never goes in, so it is not offered again. */}
-        {!tooLarge && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
+        {canUse && !tooLarge && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
           aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
           {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       </div>
