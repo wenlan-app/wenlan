@@ -1415,6 +1415,18 @@ export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
 export interface RulesReviewList {
   items: RulesReviewItem[];
   review_tools: Record<string, RulesSetupTool>;
+  /** Skills Wenlan moved to their author's new version by itself: nothing to answer, each can be undone. */
+  updated?: SkillUpdatedLine[];
+}
+export interface SkillUpdatedLine {
+  /** Names this update for Undo. */
+  id: string;
+  name: string;
+  from?: string;
+  to: string;
+  /** The tools whose copy changed, by display name. */
+  tools: string[];
+  at: number;
 }
 
 export interface RulesSkillReviewRequest {
@@ -1529,6 +1541,8 @@ export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
 /** Downloads the new version, so it is asked only when the person presses Update or See changes. */
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
+/** Puts back the version an update Wenlan took by itself replaced, and leaves that update out. */
+export const undoRulesSkillUpdate = (id: string) => invoke<SkillUpdateTaken>("rules_setup_undo_update", { id });
 
 /** One held skill's text (its SKILL.md unless `file` names another). */
 export interface HeldSkillRead {

@@ -40,6 +40,11 @@ impl FileMode {
         cfg!(unix) && self.0 & !source.0 & 0o044 != 0
     }
 
+    /// Whether the computer would run a file of this mode.
+    pub(crate) fn can_run(self) -> bool {
+        cfg!(unix) && self.0 & 0o111 != 0
+    }
+
     pub(crate) fn description(self) -> String {
         if cfg!(unix) {
             format!("{:04o}", self.0)

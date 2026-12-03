@@ -120,6 +120,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             "/api/rules/setup/review/take-update",
             post(skill_update::take),
         )
+        .route(
+            "/api/rules/setup/review/undo-update",
+            post(skill_update::undo),
+        )
         .route("/api/rules/setup/review/preview", post(review_preview))
         .route("/api/rules/personal/show", post(personal_rules::show))
         .route("/api/rules/personal/propose", post(personal_rules::propose))
@@ -1978,6 +1982,9 @@ struct Manifest<Content = Vec<u8>> {
     delivery_issues: BTreeMap<PathBuf, RuleDeliveryIssue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     dismissed_skill_updates: BTreeMap<String, String>,
+    /// Skill updates Wenlan took by itself, newest last, kept for Undo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    flowed_skill_updates: Vec<skill_update::Flowed<Content>>,
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
@@ -2070,6 +2077,7 @@ impl Manifest {
             scope_review_heads: BTreeMap::new(),
             delivery_issues: BTreeMap::new(),
             dismissed_skill_updates: BTreeMap::new(),
+            flowed_skill_updates: Vec::new(),
             kept_share_rules: BTreeSet::new(),
             credentials: CredentialLocations::default(),
             keys: key_shares::KeyState::default(),

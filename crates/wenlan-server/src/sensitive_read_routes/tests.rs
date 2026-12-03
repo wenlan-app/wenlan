@@ -136,6 +136,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/rules/setup/review/dismiss-update"),
         (Method::Post, "/api/rules/setup/review/update-plan"),
         (Method::Post, "/api/rules/setup/review/take-update"),
+        (Method::Post, "/api/rules/setup/review/undo-update"),
         (Method::Post, "/api/rules/setup/review"),
         (Method::Post, "/api/rules/setup/review/preview"),
         (Method::Post, "/api/team/library/terminal"),

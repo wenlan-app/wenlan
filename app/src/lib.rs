@@ -1752,6 +1752,7 @@ pub fn run() {
             search::rules_setup_dismiss_update,
             search::rules_setup_update_plan,
             search::rules_setup_take_update,
+            search::rules_setup_undo_update,
             search::rules_setup_read_held_skill,
             search::rules_setup_review_preview,
             search::rules_setup_review,

@@ -674,6 +674,25 @@ pub struct RulesToolCounts {
 pub struct RulesReviewList {
     pub items: Vec<RulesReviewItem>,
     pub review_tools: BTreeMap<String, RulesSetupTool>,
+    /// Skills Wenlan moved to their author's new version by itself. They
+    /// need nothing from the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updated: Vec<SkillUpdatedLine>,
+}
+
+/// `<name> updated from <from> to <to> in <tools>`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUpdatedLine {
+    /// Names this update for Undo.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub to: String,
+    /// The tools whose copy changed, by display name.
+    pub tools: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

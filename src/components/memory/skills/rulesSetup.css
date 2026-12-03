@@ -390,6 +390,11 @@
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 /* Rules: a change held back by a skill answer, and the way to it. */
+/* What Wenlan did by itself: quiet lines under the rows that need the person. */
+.rules-updated { display: grid; gap: 4px; margin: 8px 0 0; }
+.rules-updated-lines { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rules-updated-lines li { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-updated-text { min-width: 0; flex: 0 1 auto; }
 .rules-need-skills { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
 /* Update all's own question, under the lines it covers. */
 .rules-need-update-all { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mem-border); }

@@ -1189,6 +1189,19 @@ impl WenlanClient {
         .await
     }
 
+    pub(crate) async fn undo_rules_skill_update(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdateTaken> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/undo-update",
+            &wenlan_types::rulesync::DismissSkillUpdate { id: id.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn dismiss_rules_skill_update(&self, id: &str) -> Result<()> {
         self.post_json_as_person(
             "/api/rules/setup/review/dismiss-update",

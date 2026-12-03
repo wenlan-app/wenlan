@@ -931,6 +931,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/setup/review/dismiss-update` | main | no | not_applicable | `none` | — | dismisses a local release notice without changing a page |
 | `POST` | `/api/rules/setup/review/update-plan` | main | no | not_applicable | `none` | — | shows what a skill's new version changes in the tool folders |
 | `POST` | `/api/rules/setup/review/take-update` | main | no | not_applicable | `none` | — | writes an adopted skill's new version to the tool folders |
+| `POST` | `/api/rules/setup/review/undo-update` | main | no | not_applicable | `none` | — | puts back the version a skill update replaced in the tool folders |
 | `POST` | `/api/rules/setup/review` | main | no | not_applicable | `none` | — | local tool setup review receipt with local file diffs |
 | `POST` | `/api/rules/setup/review/preview` | main | no | not_applicable | `none` | — | local tool setup review preview with local file diffs and destination permissions |
 | `POST` | `/api/rules/setup/settings/apply` | main | no | not_applicable | `none` | — | local settings write receipt |

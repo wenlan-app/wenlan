@@ -629,6 +629,26 @@ fn map_contents<From, To>(
             })
         })
         .collect::<Result<_>>()?;
+    let flowed_skill_updates = manifest
+        .flowed_skill_updates
+        .iter()
+        .map(|flowed| {
+            Ok(super::skill_update::Flowed {
+                id: flowed.id.clone(),
+                source: flowed.source.clone(),
+                name: flowed.name.clone(),
+                from: flowed.from.clone(),
+                to: flowed.to.clone(),
+                before: flowed
+                    .before
+                    .iter()
+                    .map(|(path, bytes)| Ok((path.clone(), map(bytes)?)))
+                    .collect::<Result<_>>()?,
+                tools: flowed.tools.clone(),
+                at: flowed.at,
+            })
+        })
+        .collect::<Result<_>>()?;
     let mut map_snapshot = |snapshot: &Snapshot<From>| {
         Ok::<_, anyhow::Error>(match snapshot {
             Snapshot::Absent => Snapshot::Absent,
@@ -733,6 +753,7 @@ fn map_contents<From, To>(
         shared_rule_proposals: manifest.shared_rule_proposals.clone(),
         scope_review_heads: manifest.scope_review_heads.clone(),
         dismissed_skill_updates: manifest.dismissed_skill_updates.clone(),
+        flowed_skill_updates,
         kept_share_rules: manifest.kept_share_rules.clone(),
         credentials: manifest.credentials.clone(),
         delivery_issues: manifest.delivery_issues.clone(),

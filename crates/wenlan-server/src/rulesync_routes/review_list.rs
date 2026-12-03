@@ -285,16 +285,22 @@ pub(super) async fn list(
     };
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
-        let queue = local_queue(&setup)?;
+        let mut queue = local_queue(&setup)?;
         let (skills, dismissed) = setup
             .load_if_present()?
             .filter(|manifest| manifest.adopted)
-            .map(|manifest| (manifest.master.skills, manifest.dismissed_skill_updates))
+            .map(|manifest| {
+                queue.updated = super::skill_update::updated_lines(&manifest);
+                (manifest.master.skills, manifest.dismissed_skill_updates)
+            })
             .unwrap_or_default();
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;
     let rows = updates_for_list(&home, &skills).await.map_err(conflict)?;
+    if super::require_local_person(&headers).is_err() {
+        for_an_ai_tool(&mut queue);
+    }
     if super::require_local_person(&headers).is_ok() {
         let (merge, heading) = offers.unzip();
         match merge {
@@ -312,15 +318,28 @@ pub(super) async fn list(
             _ => (),
         }
     }
+    // A version Wenlan can take is taken without a question (UX-SKILL-43);
+    // it is listed as a question only once that did not happen.
+    let mut flowing = Vec::new();
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
-            queue.items.push(skill_update_item(id, update));
+            if can_update(&update) && !super::skill_update::asked(&id).await {
+                flowing.push((id, update));
+            } else {
+                queue.items.push(skill_update_item(id, update));
+            }
         }
     }
+    super::skill_update::flow(flowing);
     if !query.with_also {
         without_unshown_steps(&mut queue);
     }
     Ok(Json(queue))
+}
+
+/// Undo is the person's: an AI tool is not shown what it cannot answer.
+pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
+    queue.updated.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -397,7 +416,24 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
     Ok(RulesReviewList {
         items,
         review_tools: tools,
+        updated: Vec::new(),
     })
+}
+
+/// Wenlan takes a version it downloaded itself, from a GitHub repository or
+/// an npm package. A skill inside the person's own Git checkout is updated
+/// there, by them.
+fn can_update(update: &AdoptedSkillUpdate) -> bool {
+    matches!(
+        (&update.upstream, &update.status),
+        (
+            SkillUpstream::GitHub { checkout: None, .. } | SkillUpstream::Npm { .. },
+            SkillUpdateStatus::Available {
+                content: Some(_),
+                ..
+            }
+        )
+    )
 }
 
 fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem {
@@ -405,19 +441,7 @@ fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem 
         id,
         answers: vec![PullbackAction::Dismiss],
         content: RulesReviewContent::SkillUpdate {
-            // Wenlan takes a version it downloaded itself, from a GitHub
-            // repository or an npm package. A skill inside the person's own
-            // Git checkout is updated there, by them.
-            can_update: matches!(
-                (&update.upstream, &update.status),
-                (
-                    SkillUpstream::GitHub { checkout: None, .. } | SkillUpstream::Npm { .. },
-                    SkillUpdateStatus::Available {
-                        content: Some(_),
-                        ..
-                    }
-                )
-            ),
+            can_update: can_update(&update),
             update,
         },
     }
@@ -478,18 +502,28 @@ fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
     }
 }
 
+#[cfg(test)]
+pub(super) fn offer_id(update: &AdoptedSkillUpdate) -> Result<String> {
+    Ok(update_offer(update)?.context("an offered update")?.1)
+}
+
+/// One adopted skill from one source, as a skipped or undone update names it.
+pub(super) fn offer_source(name: &str, upstream: &SkillUpstream) -> Result<String> {
+    fingerprint(&(name, upstream))
+}
+
 fn update_offer(update: &AdoptedSkillUpdate) -> Result<Option<(String, String)>> {
     let SkillUpdateStatus::Available { revision, content } = &update.status else {
         return Ok(None);
     };
-    let source = fingerprint(&(&update.name, &update.upstream))?;
+    let source = offer_source(&update.name, &update.upstream)?;
     // The same new files are the same offer, whatever commit they are read at.
     let version = content.as_ref().unwrap_or(revision);
     let id = format!("update:{}", fingerprint(&(&source, version))?);
     Ok(Some((source, id)))
 }
 
-fn visible_updates(
+pub(super) fn visible_updates(
     rows: Vec<AdoptedSkillUpdate>,
     dismissed: &BTreeMap<String, String>,
 ) -> Result<Vec<AdoptedSkillUpdate>> {
