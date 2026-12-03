@@ -47,6 +47,11 @@ const MAX_AGENT_PROPOSALS: usize = 40;
 
 #[path = "rulesync_skill_ai_tool.rs"]
 pub(crate) mod ai_tool;
+#[path = "rulesync_skill_sent.rs"]
+mod sent;
+pub(crate) use sent::{
+    is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
+};
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -926,6 +931,9 @@ struct SkillState<Content = Vec<u8>> {
     ignored: BTreeMap<PathBuf, String>,
     approved_local: BTreeMap<PathBuf, ManagedSkill<Content>>,
     review_holds: BTreeMap<String, ReviewHold>,
+    /// Tool edits Wenlan sent on by itself, kept for Undo.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    sent: Vec<sent::SentEdit<Content>>,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -936,6 +944,7 @@ impl<Content> Default for SkillState<Content> {
             ignored: BTreeMap::new(),
             approved_local: BTreeMap::new(),
             review_holds: BTreeMap::new(),
+            sent: Vec::new(),
         }
     }
 }
@@ -1296,7 +1305,7 @@ impl SkillState<Vec<u8>> {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 struct SkillBlobHash(String);
 
@@ -1401,12 +1410,30 @@ fn map_skill_state<From, To>(
         .into_iter()
         .map(|(path, skill)| Ok((path, map_managed_skill(skill, map)?)))
         .collect::<Result<_>>()?;
+    let sent = state
+        .sent
+        .into_iter()
+        .map(|sent| {
+            Ok(sent::SentEdit {
+                id: sent.id,
+                name: sent.name,
+                tool: sent.tool,
+                tools: sent.tools,
+                before: map_skill_files(sent.before, map)?,
+                before_modes: sent.before_modes,
+                after: map_skill_files(sent.after, map)?,
+                after_modes: sent.after_modes,
+                at: sent.at,
+            })
+        })
+        .collect::<Result<_>>()?;
     Ok(SkillState {
         proposals,
         kept,
         ignored: state.ignored,
         approved_local,
         review_holds: state.review_holds,
+        sent,
     })
 }
 

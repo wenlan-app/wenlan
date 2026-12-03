@@ -347,6 +347,110 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_45_a_plain_skill_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let send = || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+
+        // An edit that adds a command the tool runs is still a question.
+        f.write(&skill(".claude"), &format!("{first}Now: !`date`\n"));
+        f.sync_with("");
+        assert!(!send());
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(pending().len(), 1);
+        // So is one that adds a file.
+        f.write(&skill(".claude"), first);
+        f.write(".claude/skills/example/notes.md", "More.\n");
+        f.sync_with("");
+        assert!(!send());
+        assert!(!f.setup.home.join(".codex/skills/example/notes.md").exists());
+        fs::remove_file(f.setup.home.join(".claude/skills/example/notes.md")).unwrap();
+
+        // A plain edit goes to every tool that has the skill.
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        f.sync_with("");
+        assert!(skills::may_send_edit(&pending()[0]));
+        assert!(send());
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(f.text(&skill(".cursor")), second);
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(pending().is_empty());
+        let listed = lines();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(
+            (listed[0].name.as_str(), listed[0].tool.as_str()),
+            ("example", "Claude Code")
+        );
+        assert_eq!(listed[0].tools, ["Codex", "Cursor"]);
+        assert!(skills::is_sent_edit(&listed[0].id));
+
+        // A tool that changed its copy since keeps it: undo is refused.
+        f.write(&skill(".cursor"), "Mine now.\n");
+        let undo = || skills::undo_sent_edit(&f.setup, &listed[0].id, fixture_skill_renderer);
+        let refused = undo().unwrap_err();
+        assert!(format!("{refused:#}").contains(NOT_UNDOABLE), "{refused:#}");
+        assert_eq!(f.text(&skill(".codex")), second);
+        f.write(&skill(".cursor"), &second);
+
+        // Undo gives the other tools the earlier skill back; the edit stays
+        // where it was made, and nothing asks about it afterwards.
+        let undone = undo().unwrap();
+        assert_eq!(undone.tools, ["Codex", "Cursor"]);
+        assert_eq!(f.text(&skill(".claude")), second);
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(f.text(&skill(".cursor")), first);
+        assert!(lines().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(pending().is_empty());
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert!(undo().unwrap_err().to_string().contains(NOT_UNDOABLE));
+
+        // The tool now has its own version: its next edit is a question.
+        f.write(&skill(".claude"), &second.replace("Compare ", "Sort "));
+        f.sync_with("");
+        assert!(!send());
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(pending().len(), 1);
+    }
+
+    #[test]
+    fn ux_skill_45_an_edit_never_gives_the_skill_to_a_tool_without_it() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nLook at the changes.\n";
+        for tool in [".claude", ".codex"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
+        f.adopt_from_plan();
+        f.write(&skill(".claude"), &first.replace("Look ", "Stare "));
+        f.sync_with("");
+        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert!(!f.setup.home.join(skill(".cursor")).exists());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+    }
+
+    #[test]
     fn ux_skill_44_a_plain_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
         let f = Fixture::new();
         let first = "---\ndescription: Check\n---\n\nReview the changes.\n";

@@ -454,6 +454,14 @@ impl Setup {
     }
 }
 
+/// Send every plain skill edit a tool made on to the other tools.
+pub(super) fn send_skill_edits(setup: &Setup) -> Result<bool> {
+    let session = RenderSession::new(&setup.binary);
+    rulesync_registry::send_tool_edits(setup, |target, skills| {
+        setup.render_skills(&session, target, skills)
+    })
+}
+
 /// A new version the person's standing yes does not cover: it adds or
 /// changes something that can run on their computer. (A version with a file
 /// that holds a key is refused before this, whoever says yes.)
@@ -754,6 +762,13 @@ pub(super) async fn undo(
 ) -> Result<Json<SkillUpdateTaken>, ServerError> {
     require_personal_rules_writer(&headers)?;
     let taken = on_disk(move || {
+        if rulesync_registry::is_sent_edit(&request.id) {
+            let setup = Setup::system()?;
+            let session = RenderSession::new(&setup.binary);
+            return rulesync_registry::undo_sent_edit(&setup, &request.id, |target, skills| {
+                setup.render_skills(&session, target, skills)
+            });
+        }
         if super::tool_change::is_sent(&request.id) {
             return Setup::system()?.undo_sent_change(&request.id);
         }

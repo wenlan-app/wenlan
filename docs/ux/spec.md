@@ -3067,11 +3067,26 @@ and wait for evidence that people need them.
   because the new text does not suit it, a tool has its own version or a pending edit, two
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
-  UX-SKILL-43). A tool's edit of a skill is still a question. Wenlan sends
+  UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
   an edit when the review list is read.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_44_*`.
+- **UX-SKILL-45** `shipped` A plain edit of a skill made in one tool goes
+  to the other tools that hold the skill, without a question, and is listed
+  and undone as in UX-SKILL-44. Undo gives the other tools the earlier
+  skill; the edit stays in the tool it was made in as that tool's own
+  version, so that tool's later edits of the skill are questions. The skill
+  is one of the person's own that its tools hold the same way: one they
+  brought in from their tools with the same files in each, or one Wenlan
+  has saved for all tools. An edit stays a question (UX-SKILL-42) when it
+  is not plain: the skill came from an author, a tool has its own version
+  of it, a connected tool does not have the skill, the edit adds or deletes
+  a file or changes a file's permissions, a tool cannot take the edit, or
+  it changes something that can run (as in UX-SKILL-43).
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Tests named `ux_skill_45_*`.
 
 ## From the terminal
 

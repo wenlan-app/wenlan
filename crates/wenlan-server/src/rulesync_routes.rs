@@ -5189,6 +5189,26 @@ impl Setup {
         self.apply_registry(root, manifest, result, plan)
     }
 
+    /// The files of the skill of this name the person brought in from their
+    /// tools, when every tool that has it holds the same files. None for a
+    /// skill from an author, or one whose copies differ.
+    pub(crate) fn adopted_skill_source(&self, name: &str) -> Result<Option<SkillFiles>> {
+        let Some(manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
+            return Ok(None);
+        };
+        let mut copies = manifest
+            .master
+            .skills
+            .into_iter()
+            .filter(|skill| skill.name == name);
+        let Some(first) = copies.next().filter(|skill| skill.upstream.is_none()) else {
+            return Ok(None);
+        };
+        Ok(copies
+            .all(|skill| skill.upstream.is_none() && skill.files == first.files)
+            .then_some(first.files))
+    }
+
     pub(crate) fn plan_skill_review(
         &self,
         reviewed: &BTreeMap<SavedSkillTool, ApprovedSkills>,
@@ -6655,6 +6675,12 @@ fn skill_path(skills: &[AdoptedSkill], path: &Path) -> Option<SkillPath> {
 }
 
 pub(crate) type SkillPackages = BTreeMap<String, SkillFiles>;
+
+/// Whether the skill text `after` adds or changes something an AI tool runs
+/// by itself, against `before`.
+pub(crate) fn skill_text_adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
+    skill_update::adds_a_command(before, after)
+}
 
 struct SkillDelivery {
     files: SkillFiles,

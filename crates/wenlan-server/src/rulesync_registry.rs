@@ -25,6 +25,9 @@ pub(crate) use saved_skills::{
     saved_skill_deliveries, skill_proposal_ids, ApprovedSkills, ManagedSkill, SavedSkillDeliveries,
     SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
 };
+pub(crate) use saved_skills::{
+    is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
+};
 
 // The registry swaps source directories in place. A snapshot taken during
 // the swap could mistake an in-progress update for a removal. Release this

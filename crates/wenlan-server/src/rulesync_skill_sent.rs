@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A plain edit of a skill made in one tool is sent to the other tools that
+//! hold the skill, without a question (UX-SKILL-45). The review list names it
+//! under what Wenlan did, with Undo: the other tools get the earlier skill
+//! back and the edit stays in the tool it was made in.
+
+use std::sync::Mutex;
+
+use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
+
+use super::*;
+
+/// A tool's skill edit Wenlan sent on by itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct SentEdit<Content = Vec<u8>> {
+    pub id: String,
+    pub name: String,
+    /// The tool the edit was made in.
+    pub tool: SavedSkillTool,
+    /// The tools whose copy was replaced.
+    pub tools: Vec<SavedSkillTool>,
+    /// The skill every tool used before the edit.
+    pub before: BTreeMap<PathBuf, Content>,
+    pub before_modes: SkillModes,
+    /// The skill with the edit.
+    pub after: BTreeMap<PathBuf, Content>,
+    pub after_modes: SkillModes,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+const ID: &str = "sent:skill:";
+/// How long a sent edit stays listed.
+const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+const NOT_UNDOABLE: &str = "This change can no longer be undone";
+const MOST_REFUSED: usize = 256;
+
+/// Cards Wenlan tried to send and could not; they stay questions.
+static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// An undo of one of these lines, by the id the review list gave it.
+pub(crate) fn is_sent_edit(id: &str) -> bool {
+    id.starts_with(ID)
+}
+
+/// A card that might be sent without a question: one tool changed files of
+/// a skill Wenlan delivers and did not add, delete or re-permission any.
+pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
+    matches!(proposal.origin, SkillProposalOrigin::Tool { .. })
+        && proposal.changes.as_ref().is_some_and(|changes| {
+            changes.removed.is_empty()
+                && changes.oversized.is_empty()
+                && changes.permissions.is_empty()
+        })
+        && !REFUSED
+            .lock()
+            .is_ok_and(|refused| refused.contains(&proposal.id))
+}
+
+/// The skill edits Wenlan sent on lately and can still undo, newest first.
+/// Reads the saved state only, without any skill's files.
+pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
+    if !data.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let root = FileRoot::open(data)?.with_private_directories();
+    let Snapshot::File { bytes, .. } = root.read(Path::new(SKILL_STATE), false)? else {
+        return Ok(Vec::new());
+    };
+    let state = decode_skill_state(&bytes)?.state;
+    let now = now();
+    Ok(state
+        .sent
+        .iter()
+        .rev()
+        .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
+        .filter(|sent| still_holds(&state, sent))
+        .map(|sent| ToolChangeSentLine {
+            id: sent.id.clone(),
+            name: sent.name.clone(),
+            tool: sent.tool.display_name().to_owned(),
+            tools: names(&sent.tools),
+            at: sent.at,
+        })
+        .collect())
+}
+
+fn names(tools: &[SavedSkillTool]) -> Vec<String> {
+    tools
+        .iter()
+        .map(|tool| tool.display_name().to_owned())
+        .collect()
+}
+
+/// Every tool still uses the skill as it was sent.
+fn still_holds<Content: PartialEq>(state: &SkillState<Content>, sent: &SentEdit<Content>) -> bool {
+    !state.review_holds.contains_key(&sent.name)
+        && state.kept.get(&sent.name).is_some_and(|skill| {
+            skill.tools.is_empty() && skill.shared.as_ref() == Some(&sent.after)
+        })
+}
+
+/// Send every plain skill edit on. `true`: at least one card was answered.
+pub(crate) fn send_tool_edits(
+    setup: &Setup,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<bool> {
+    let cards: Vec<String> = {
+        let _lock = setup.lock_quick()?;
+        let state = SkillStore::open(&setup.data)?.state;
+        state
+            .proposals
+            .iter()
+            .filter(|(_, draft)| matches!(draft.source, Candidate::Tool { .. }))
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    let mut answered = false;
+    for card in cards {
+        match send(setup, &card, &render) {
+            Ok(()) => answered = true,
+            Err(error) => {
+                tracing::debug!(%error, "A tool's skill edit stays a question");
+                if let Ok(mut refused) = REFUSED.lock() {
+                    if refused.len() >= MOST_REFUSED {
+                        refused.clear();
+                    }
+                    refused.insert(card);
+                }
+            }
+        }
+    }
+    Ok(answered)
+}
+
+/// Answer `card` for all tools when it is a plain change: the skill is one
+/// Wenlan already gives every tool the same way, only files it has are
+/// changed, nothing new can run, every tool that holds the skill gets the
+/// new text and no tool gets a skill it did not have.
+fn send(
+    setup: &Setup,
+    card: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let draft = store
+        .state
+        .proposals
+        .get(card)
+        .context("this skill proposal is no longer current")?;
+    let Candidate::Tool {
+        snapshot,
+        changes: Some(changes),
+        ..
+    } = &draft.source
+    else {
+        bail!("not an edit of a delivered skill");
+    };
+    let name = draft.name.clone();
+    ensure!(
+        draft.web.is_none() && !store.state.review_holds.contains_key(&name),
+        "this skill is under review"
+    );
+    ensure!(
+        changes.removed_paths.is_empty()
+            && changes.previous_modes.is_empty()
+            && changes
+                .changed_paths
+                .iter()
+                .all(|path| changes.previous.contains_key(path)),
+        "the edit adds, deletes or re-permissions a file"
+    );
+    let tool = snapshot.tool;
+    let after = snapshot.files();
+    let after_modes = snapshot.modes();
+    let mut earlier = after.clone();
+    earlier.extend(changes.previous.clone());
+    let runs = changes.changed_paths.iter().any(|path| {
+        matches!(snapshot.files.get(path), Some(Snapshot::File { mode, .. }) if mode.can_run())
+            || after
+                .get(path)
+                .is_some_and(|bytes| skill_registry::is_runnable(&path.to_string_lossy(), bytes))
+    });
+    ensure!(
+        !runs && !crate::rulesync_routes::skill_text_adds_a_command(&earlier, &after),
+        "the edit changes something that can run"
+    );
+    // The skill as every tool was given it: Wenlan's saved copy, or else the
+    // one copy brought in from the tools.
+    let (before, before_modes) = match store.state.kept.get(&name) {
+        Some(skill) => {
+            ensure!(skill.tools.is_empty(), "a tool has its own version");
+            (
+                skill.shared.clone().context("no shared version")?,
+                skill.shared_modes.clone(),
+            )
+        }
+        None => (
+            setup
+                .adopted_skill_source(&name)?
+                .context("not one skill of your own that every tool shares")?,
+            after_modes.clone(),
+        ),
+    };
+    let prepared = prepare_skill_review(
+        setup,
+        &mut store,
+        card,
+        Some(SavedSkillScope::Shared),
+        |_| Ok(()),
+        render,
+    )?;
+    let preview = &prepared.preview;
+    ensure!(
+        preview.blocked.is_empty() && preview.cleared_overrides.is_empty(),
+        "a tool cannot take the edit as it is"
+    );
+    ensure!(
+        preview.files.iter().all(|file| {
+            let plain = |entry: &Option<SkillDeliveryFile>| {
+                entry.as_ref().is_some_and(|entry| !entry.directory)
+            };
+            file.renamed_from.is_none() && plain(&file.before) && plain(&file.after)
+        }),
+        "a tool would get a file it did not have"
+    );
+    let tools: Vec<SavedSkillTool> = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| target.tool != tool && prepared.delivery.tools.contains(&target.tool))
+        .filter(|target| {
+            target.skill_roots().any(|root| {
+                let folder = format!("{root}/{name}/");
+                preview
+                    .files
+                    .iter()
+                    .any(|file| file.path.starts_with(&folder))
+            })
+        })
+        .map(|target| target.tool)
+        .collect();
+    ensure!(!tools.is_empty(), "no other tool holds this skill");
+    let at = now();
+    store
+        .state
+        .sent
+        .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
+    store.state.sent.push(SentEdit {
+        id: format!("{ID}{card}"),
+        name,
+        tool,
+        tools,
+        before,
+        before_modes,
+        after,
+        after_modes,
+        at,
+    });
+    let token = prepared.preview.token.clone();
+    accept_skill_review(setup, store, prepared, Some(&token))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    Ok(())
+}
+
+/// Give the other tools the earlier skill back. The edit stays in the tool
+/// it was made in, as that tool's own version.
+pub(crate) fn undo_sent_edit(
+    setup: &Setup,
+    id: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<SkillUpdateTaken> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let at = store
+        .state
+        .sent
+        .iter()
+        .position(|sent| sent.id == id)
+        .context(NOT_UNDOABLE)?;
+    let sent = store.state.sent.remove(at);
+    ensure!(
+        still_holds(&store.state, &sent),
+        "The skill changed since, so {NOT_UNDOABLE}"
+    );
+    let own = SavedSkillScope::Tool { tool: sent.tool };
+    store.state.keep(
+        &sent.name,
+        SavedSkillScope::Shared,
+        sent.before,
+        sent.before_modes,
+    );
+    store
+        .state
+        .keep(&sent.name, own, sent.after, sent.after_modes);
+    let sources = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .map(|target| {
+            (
+                target.tool,
+                store.state.sources_matching(target.tool, Some(&sent.name)),
+            )
+        })
+        .collect();
+    let delivery = setup.plan_skill_review(
+        &sources,
+        &store.state.approved_local,
+        &BTreeSet::new(),
+        render,
+    )?;
+    ensure!(
+        delivery.report.blocked.is_empty(),
+        "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
+        delivery.report.blocked.join("; ")
+    );
+    store
+        .state
+        .mark_reviewed(&sent.name, SavedSkillScope::Shared, delivery.tools.clone());
+    store
+        .state
+        .mark_reviewed(&sent.name, own, delivery.tools.clone());
+    setup.apply_skill_review(delivery)?;
+    store.save()?;
+    Ok(SkillUpdateTaken {
+        name: sent.name,
+        to: sent.tool.display_name().to_owned(),
+        tools: names(&sent.tools),
+    })
+}
