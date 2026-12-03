@@ -3079,11 +3079,12 @@ and wait for evidence that people need them.
   version, so that tool's later edits of the skill are questions. The skill
   is one of the person's own that its tools hold the same way: one they
   brought in from their tools with the same files in each, or one Wenlan
-  has saved for all tools. An edit stays a question (UX-SKILL-42) when it
-  is not plain: the skill came from an author, a tool has its own version
-  of it, a connected tool does not have the skill, the edit adds or deletes
-  a file or changes a file's permissions, a tool cannot take the edit, or
-  it changes something that can run (as in UX-SKILL-43). Wenlan sends an
+  has saved for all tools. A connected tool that does not have the skill
+  is left without it and is not asked about it. An edit stays a question
+  (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
+  has its own version of it, no other tool has the skill, the edit adds or
+  deletes a file or changes a file's permissions, a tool cannot take the
+  edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
   edit when the review list is read.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.

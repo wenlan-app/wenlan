@@ -416,6 +416,7 @@ fn review_locked(
         request.scope,
         check_name,
         render,
+        None,
     )
     .map_err(conflict)?;
     if request.action == SkillReviewAction::Preview {
@@ -441,6 +442,8 @@ fn prepare_skill_review(
     scope: Option<SavedSkillScope>,
     check_name: impl FnOnce(&str) -> Result<()>,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    // The tools a shared skill is delivered to now; all of them when None.
+    recipients: Option<&BTreeSet<SavedSkillTool>>,
 ) -> Result<PreparedSkillReview> {
     let draft = store
         .state
@@ -480,7 +483,7 @@ fn prepare_skill_review(
     let sources = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .filter(|target| match scope {
-            SavedSkillScope::Shared => true,
+            SavedSkillScope::Shared => recipients.is_none_or(|tools| tools.contains(&target.tool)),
             SavedSkillScope::Tool { tool } => tool == target.tool,
         })
         .map(|target| {
@@ -1422,6 +1425,7 @@ fn map_skill_state<From, To>(
                 tools: sent.tools,
                 before: map_skill_files(sent.before, map)?,
                 before_modes: sent.before_modes,
+                reviewed: sent.reviewed,
                 after: map_skill_files(sent.after, map)?,
                 after_modes: sent.after_modes,
                 at: sent.at,
@@ -1675,7 +1679,7 @@ pub(crate) fn accept_only_tool_proposal(
         .context("missing tool proposal")?
         .0
         .clone();
-    let prepared = prepare_skill_review(setup, &mut store, &id, scope, |_| Ok(()), render)?;
+    let prepared = prepare_skill_review(setup, &mut store, &id, scope, |_| Ok(()), render, None)?;
     let token = prepared.preview.token.clone();
     let proposal = prepared.proposal.clone();
     accept_skill_review(setup, store, prepared, Some(&token))
@@ -1699,7 +1703,7 @@ pub(crate) fn review_only_tool_proposal(
         .map_err(conflict)?;
     let id = id.clone();
     let scope = (!matches!(draft.source, Candidate::Delivery)).then_some(SavedSkillScope::Shared);
-    let prepared = prepare_skill_review(setup, &mut store, &id, scope, |_| Ok(()), render)
+    let prepared = prepare_skill_review(setup, &mut store, &id, scope, |_| Ok(()), render, None)
         .map_err(conflict)?;
     if token.is_some() {
         accept_skill_review(setup, store, prepared, token)
@@ -2324,6 +2328,7 @@ mod tests {
             None,
             |_| Ok(()),
             |_, _| panic!("there are no adopted tool paths"),
+            None,
         )
         .unwrap();
         assert!(preview.preview.files.is_empty());

@@ -442,12 +442,42 @@ mod tests {
         }
         fs::create_dir_all(f.setup.home.join(".cursor/skills")).unwrap();
         f.adopt_from_plan();
-        f.write(&skill(".claude"), &first.replace("Look ", "Stare "));
+        let quiet = || {
+            let synced = f.sync_with("");
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+                .unwrap()
+                .is_empty());
+            assert!(!f.setup.home.join(skill(".cursor")).exists());
+        };
+
+        // The edit goes to the tool that has the skill. Cursor does not get
+        // the skill and is not asked about it.
+        let second = first.replace("Look ", "Stare ");
+        f.write(&skill(".claude"), &second);
         f.sync_with("");
-        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
-        assert_eq!(f.text(&skill(".codex")), first);
-        assert!(!f.setup.home.join(skill(".cursor")).exists());
-        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(f.text(&skill(".codex")), second);
+        quiet();
+        let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
+        assert_eq!(listed[0].tools, ["Codex"]);
+
+        // So does the next edit of the same skill.
+        let third = second.replace("Stare ", "Glance ");
+        f.write(&skill(".claude"), &third);
+        f.sync_with("");
+        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(f.text(&skill(".codex")), third);
+        quiet();
+        let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+
+        // Undo gives Codex the text before that edit, and Cursor nothing.
+        skills::undo_sent_edit(&f.setup, &listed[0].id, fixture_skill_renderer).unwrap();
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(f.text(&skill(".claude")), third);
+        quiet();
     }
 
     #[test]

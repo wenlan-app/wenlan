@@ -23,6 +23,8 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// The skill every tool used before the edit.
     pub before: BTreeMap<PathBuf, Content>,
     pub before_modes: SkillModes,
+    /// The tools that had been asked about this skill when the edit was sent.
+    pub reviewed: BTreeSet<SavedSkillTool>,
     /// The skill with the edit.
     pub after: BTreeMap<PathBuf, Content>,
     pub after_modes: SkillModes,
@@ -219,13 +221,40 @@ fn send(
             after_modes.clone(),
         ),
     };
+    // Tools that do not have the skill are left without it.
+    let enrolled = setup.enrolled_target_ids()?;
+    let connected: BTreeSet<SavedSkillTool> = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| enrolled.contains(target.id))
+        .map(|target| target.tool)
+        .collect();
+    let trial = prepare_skill_review(
+        setup,
+        &mut SkillStore::open(&setup.data)?,
+        card,
+        Some(SavedSkillScope::Shared),
+        |_| Ok(()),
+        &render,
+        None,
+    )?;
+    let without: BTreeSet<SavedSkillTool> = connected
+        .iter()
+        .copied()
+        .filter(|&other| {
+            let mut planned = changes_for(&trial.preview.files, other, &name).peekable();
+            planned.peek().is_some() && planned.all(|file| file.before.is_none())
+        })
+        .collect();
+    ensure!(!without.contains(&tool), "the tool no longer has the skill");
+    let holders: BTreeSet<SavedSkillTool> = connected.difference(&without).copied().collect();
     let prepared = prepare_skill_review(
         setup,
         &mut store,
         card,
         Some(SavedSkillScope::Shared),
         |_| Ok(()),
-        render,
+        &render,
+        Some(&holders),
     )?;
     let preview = &prepared.preview;
     ensure!(
@@ -242,21 +271,17 @@ fn send(
         only_replaces_plain_files(&preview.files),
         "a tool would get a file it did not have, or one it can run"
     );
-    let tools: Vec<SavedSkillTool> = rulesync_personal::PERSONAL_TARGETS
+    let tools: Vec<SavedSkillTool> = holders
         .iter()
-        .filter(|target| target.tool != tool && prepared.delivery.tools.contains(&target.tool))
-        .filter(|target| {
-            target.skill_roots().any(|root| {
-                let folder = format!("{root}/{name}/");
-                preview
-                    .files
-                    .iter()
-                    .any(|file| file.path.starts_with(&folder))
-            })
-        })
-        .map(|target| target.tool)
+        .copied()
+        .filter(|&other| other != tool)
+        .filter(|&other| changes_for(&preview.files, other, &name).next().is_some())
         .collect();
     ensure!(!tools.is_empty(), "no other tool holds this skill");
+    // The tools without the skill are not asked about it either.
+    if let Some(skill) = store.state.kept.get_mut(&name) {
+        skill.shared_reviewed = connected.clone();
+    }
     let at = now();
     store
         .state
@@ -269,6 +294,7 @@ fn send(
         tools,
         before,
         before_modes,
+        reviewed: connected,
         after,
         after_modes,
         at,
@@ -277,6 +303,21 @@ fn send(
     accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
     Ok(())
+}
+
+/// The planned changes under `tool`'s folder of the skill.
+fn changes_for<'a>(
+    files: &'a [SkillDeliveryChange],
+    tool: SavedSkillTool,
+    name: &'a str,
+) -> impl Iterator<Item = &'a SkillDeliveryChange> {
+    files.iter().filter(move |file| {
+        rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| target.tool == tool)
+            .flat_map(|target| target.skill_roots())
+            .any(|root| file.path.starts_with(&format!("{root}/{name}/")))
+    })
 }
 
 /// Every planned change puts new text in a file the tool already has and
@@ -356,6 +397,10 @@ pub(crate) fn undo_sent_edit(
     store
         .state
         .mark_reviewed(&sent.name, SavedSkillScope::Shared, delivery.tools.clone());
+    // The tools that were not asked about the skill before are not now.
+    if let Some(skill) = store.state.kept.get_mut(&sent.name) {
+        skill.shared_reviewed = sent.reviewed;
+    }
     store
         .state
         .mark_reviewed(&sent.name, own, delivery.tools.clone());
