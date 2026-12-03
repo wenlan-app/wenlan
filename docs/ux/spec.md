@@ -3035,11 +3035,16 @@ and wait for evidence that people need them.
   "acpx from 0.22.0 to 0.23.0 in 8 tools", with Undo. Undo puts back every
   file that version replaced, in every tool, and leaves that version out
   like Skip; only the person undoes (`wenlan rules review <id>`, one
-  question). The line stays for fourteen days, and Undo is offered until the
-  skill changes version again. A version stays a question (UX-SKILL-41) when
-  it adds or changes a file that can run on the computer, when a file holds
-  a key, or when it could not be written whole (a tool edited its copy, a
-  file is in the way, the person saved their own version). Wenlan takes a
+  question). The line stays for fourteen days, or until
+  the skill changes version again or is removed. A version stays a question (UX-SKILL-41) when
+  it adds or changes something that can run: a script or program (by its
+  name, its first bytes or its permission to run), a command the skill's
+  text has the tool run while reading it, or hooks or tool permissions in a
+  changed skill header. It also stays a question when it could not be
+  downloaded or written whole (a tool edited its copy, a file is in the way,
+  a file holds a key, the person saved their own version). The Skills page
+  shows the line with Undo under its rows that need the person, and never
+  counts it among them. Wenlan takes a
   version when the review list is read, so a new one is in use within the
   hour of the first look that finds it.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),

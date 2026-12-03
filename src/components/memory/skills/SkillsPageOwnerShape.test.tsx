@@ -153,6 +153,23 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(calls("rules_setup_update_plan")).toHaveLength(0);
   });
 
+  it("UX-SKILL-43: a version Wenlan took by itself is a line with Undo under the rows, and is not counted with them", async () => {
+    mount();
+    const list = await needList();
+    const taken = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-updated="verify-agent-harness"]');
+      if (!found) throw new Error("no updated line");
+      return found;
+    });
+    expect(taken).toHaveTextContent("verify-agent-harness updated to 0.5.0 in 8 tools");
+    expect(list.contains(taken)).toBe(false);
+    expect(titles(list).join(" ")).not.toContain("verify-agent-harness");
+    await userEvent.click(within(taken).getByRole("button", { name: "Undo the update of verify-agent-harness" }));
+    await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "owner-updated-verify" }]]));
+    await waitFor(() => expect(document.querySelector('[data-updated="verify-agent-harness"]')).toBeNull());
+    expect(await screen.findByText("Put verify-agent-harness back. This version is skipped.")).toBeInTheDocument();
+  });
+
   it("UX-SKILL-42: Update first asks the plan's one question with what can run, and only the next press takes it with its token", async () => {
     mount();
     const row = await updates();

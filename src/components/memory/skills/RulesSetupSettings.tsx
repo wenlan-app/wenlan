@@ -9,6 +9,7 @@ import {
 } from "../../../lib/tauri";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
+import { UpdatedLines } from "./SkillsNeedYou";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
@@ -182,8 +183,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, t
     else setFocusTool(toolId ?? null);
   };
   const focused = useCallback(() => setFocusTool(null), []);
-  const list = <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
-    onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />;
+  const list = <>
+    <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
+      onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />
+    {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} />}
+  </>;
   const skillLine = !!skillHold?.count && (
     <p className="rules-need-skills" role="status">
       <span>{t("rulesSetup.need.waitingSkills", { count: skillHold.count })}</span>

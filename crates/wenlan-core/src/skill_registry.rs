@@ -1054,6 +1054,17 @@ pub fn is_runnable(path: &str, bytes: &[u8]) -> bool {
         || bytes.starts_with(b"#!")
         || bytes.starts_with(b"\x7fELF")
         || bytes.starts_with(b"MZ")
+        // Mach-O, thin and universal, in either byte order.
+        || [
+            [0xfe, 0xed, 0xfa, 0xce],
+            [0xfe, 0xed, 0xfa, 0xcf],
+            [0xce, 0xfa, 0xed, 0xfe],
+            [0xcf, 0xfa, 0xed, 0xfe],
+            [0xca, 0xfe, 0xba, 0xbe],
+            [0xbe, 0xba, 0xfe, 0xca],
+        ]
+        .iter()
+        .any(|magic| bytes.starts_with(magic))
 }
 
 fn optional_dir(dir: std::io::Result<Dir>) -> std::io::Result<Option<Dir>> {

@@ -4544,6 +4544,19 @@ pub async fn rules_setup_take_update(
         .await
 }
 
+/// The person's undo of a skill update Wenlan took by itself.
+#[tauri::command]
+pub async fn rules_setup_undo_update(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::rulesync::SkillUpdateTaken, String> {
+    let request = wenlan_types::rulesync::DismissSkillUpdate { id };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/rules/setup/review/undo-update", &request)
+        .await
+}
+
 /// One held skill's text, for the Skills page's detail of that skill.
 #[tauri::command]
 pub async fn rules_setup_read_held_skill(

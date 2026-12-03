@@ -104,13 +104,20 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// The updates Wenlan took by itself lately, newest first.
-pub(super) fn updated_lines(flowed: &[Flowed]) -> Vec<SkillUpdatedLine> {
+/// The updates Wenlan took by itself lately and can still undo, newest first.
+pub(super) fn updated_lines(manifest: &Manifest) -> Vec<SkillUpdatedLine> {
     let now = now();
-    flowed
+    manifest
+        .flowed_skill_updates
         .iter()
         .rev()
         .filter(|flowed| now.saturating_sub(flowed.at) < LISTED_FOR)
+        // The skill is still on the version the update brought.
+        .filter(|flowed| {
+            manifest.master.skills.iter().any(|skill| {
+                skill.name == flowed.name && skill.upstream.as_ref() == Some(&flowed.to)
+            })
+        })
         .map(|flowed| SkillUpdatedLine {
             id: flowed.id.clone(),
             name: flowed.name.clone(),
@@ -374,12 +381,14 @@ impl Setup {
             operations,
             indices,
         } = self.skill_update(&root, &manifest, change, render)?;
+        let before = manifest.master.skills[indices[0]].files.clone();
         match &yes {
             Yes::Shown(token) => ensure!(plan.token == *token, NOT_SHOWN),
-            Yes::Standing { .. } if asks_first(&plan, change) => return Ok(None),
+            Yes::Standing { .. } if asks_first(&plan, &before, change, &operations) => {
+                return Ok(None)
+            }
             Yes::Standing { .. } | Yes::Undo { .. } => (),
         }
-        let before = manifest.master.skills[indices[0]].files.clone();
         // Sync puts a tool's copy back on the saved copy for every file it
         // has a record of, so each stop leaves a state it repairs whole:
         // files are written and added while the saved copy is still the old
@@ -410,7 +419,7 @@ impl Setup {
         // version is not the one in use.
         manifest
             .flowed_skill_updates
-            .retain(|flowed| flowed.name != change.name);
+            .retain(|flowed| !(flowed.name == change.name && flowed.to == change.upstream));
         match yes {
             Yes::Shown(_) => (),
             Yes::Standing { source } => manifest.flowed_skill_updates.push(Flowed {
@@ -446,14 +455,57 @@ impl Setup {
 }
 
 /// A new version the person's standing yes does not cover: it adds or
-/// changes a file that can run on their computer, or holds a key.
-fn asks_first(plan: &SkillUpdatePlan, change: &Change) -> bool {
+/// changes something that can run on their computer. (A version with a file
+/// that holds a key is refused before this, whoever says yes.)
+fn asks_first(
+    plan: &SkillUpdatePlan,
+    before: &SkillFiles,
+    change: &Change,
+    operations: &[Pending],
+) -> bool {
+    let can_run =
+        |snapshot: &Snapshot| matches!(snapshot, Snapshot::File { mode, .. } if mode.can_run());
     plan.files
         .iter()
         .any(|file| file.runs && file.change != SkillUpdateChange::Removed)
-        || change.files.values().any(|bytes| {
-            wenlan_core::rulesync_personal::credentials::contains_credential_bytes(bytes)
+        // A file the computer would run whatever its name or first bytes.
+        || operations.iter().any(|operation| {
+            operation.desired != Snapshot::Absent
+                && (can_run(&operation.seen) || can_run(&operation.desired))
         })
+        || adds_a_command(before, &change.files)
+}
+
+/// Skill text that makes an AI tool run something by itself: a command the
+/// tool runs while it reads the skill (`` !`…` ``), or hooks and tool
+/// permissions in the skill's header. More of the first, or a changed header
+/// that has the second, is for the person to see.
+fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
+    let text = |files: &SkillFiles, path: &PathBuf| {
+        files
+            .get(path)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let header = |text: &str| {
+        text.strip_prefix("---")
+            .and_then(|rest| rest.split_once("\n---"))
+            .map(|(header, _)| header.to_owned())
+            .unwrap_or_default()
+    };
+    after.keys().any(|path| {
+        let (old, new) = (text(before, path), text(after, path));
+        if new.matches("!`").count() > old.matches("!`").count() {
+            return true;
+        }
+        let (old, new) = (header(&old), header(&new));
+        old != new
+            && new.lines().any(|line| {
+                let key = line.split(':').next().unwrap_or_default().trim();
+                matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
+            })
+    })
 }
 
 /// Each file that differs between the two versions, by its path in the skill.
@@ -685,8 +737,8 @@ async fn flow_one(
     let (files, next) = skill_registry::adopted_update_files(&http, &Endpoints::default(), &skill)
         .await
         .map_err(|error| refused(error.to_string()))?;
-    let source =
-        fingerprint(&(&offer.name, &offer.upstream)).map_err(|error| refused(error.to_string()))?;
+    let source = review_list::offer_source(&offer.name, &offer.upstream)
+        .map_err(|error| refused(error.to_string()))?;
     let change = downloaded(id, offer.name, offer.upstream, next, files)
         .map_err(|error| refused(error.to_string()))?;
     on_disk(move || {
@@ -812,23 +864,84 @@ mod tests {
     fn ux_skill_43_a_new_version_is_taken_by_itself_and_can_be_undone() {
         let f = installed();
         let change = change(&f);
+        let source = review_list::offer_source(&change.name, &change.upstream).unwrap();
         let standing = || Yes::Standing {
-            source: "source".into(),
+            source: source.clone(),
         };
         let skill_md = f.setup.home.join(".agents/skills/notes/SKILL.md");
         let folder = f.setup.home.join(".agents/skills/notes");
 
-        // A changed script is not covered: nothing is written.
-        let mut runs = change.clone();
-        runs.files.insert(
-            PathBuf::from("scripts/run.sh"),
-            b"#!/bin/sh\necho more\n".to_vec(),
+        // Not covered, and nothing is written: a changed script, a new
+        // script, a program, a key, a command the tool would run while
+        // reading the skill, and hooks in the skill's header.
+        let with = |path: &str, bytes: &[u8]| {
+            let mut change = change.clone();
+            change.files.insert(PathBuf::from(path), bytes.to_vec());
+            change
+        };
+        let key = format!(
+            "token = \"ghp_{}\"\n",
+            "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
         );
-        assert!(f
-            .setup
-            .take_update(&runs, standing(), fixture_skill_renderer)
-            .unwrap()
-            .is_none());
+        let hooks = NEWER.replace(
+            "description: Take notes\n",
+            "description: Take notes\nhooks:\n  Stop: []\n",
+        );
+        for (asks, change) in [
+            (
+                "a changed script",
+                with("scripts/run.sh", b"#!/bin/sh\necho more\n"),
+            ),
+            ("a new script", with("scripts/more.py", b"print('more')\n")),
+            (
+                "a new program",
+                with("bin/helper", &[0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]),
+            ),
+            (
+                "a command in the text",
+                with("SKILL.md", format!("{NEWER}Now: !`date`\n").as_bytes()),
+            ),
+            ("hooks in the header", with("SKILL.md", hooks.as_bytes())),
+        ] {
+            assert!(
+                f.setup
+                    .take_update(&change, standing(), fixture_skill_renderer)
+                    .unwrap()
+                    .is_none(),
+                "{asks} is for the person"
+            );
+        }
+        // So is a file the computer would run whatever its name or bytes.
+        let shown = plan(&f, &change).unwrap();
+        let replaces = |seen: Snapshot| Pending {
+            path: PathBuf::from("notes/bin/helper"),
+            seen,
+            desired: Snapshot::file(b"plain bytes".to_vec()),
+            kind: Some(Kind::Skill),
+            allow_link: false,
+        };
+        let none = SkillFiles::new();
+        assert!(!asks_first(
+            &shown,
+            &none,
+            &change,
+            &[replaces(Snapshot::file(b"old".to_vec()))]
+        ));
+        if cfg!(unix) {
+            assert!(asks_first(
+                &shown,
+                &none,
+                &change,
+                &[replaces(Snapshot::file_with_mode(b"old".to_vec(), 0o755))]
+            ));
+        }
+        // A file that holds a key is never written, on any yes.
+        assert!(refusal(f.setup.take_update(
+            &with("docs/setup.md", key.as_bytes()),
+            standing(),
+            fixture_skill_renderer
+        ))
+        .contains("looks like a key"));
         assert_eq!(fs::read_to_string(&skill_md).unwrap(), SKILL);
         assert!(f
             .setup
@@ -846,7 +959,7 @@ mod tests {
         assert_eq!(taken.tools, ["Claude Code", "Codex"]);
         assert_eq!(fs::read_to_string(&skill_md).unwrap(), NEWER);
         let manifest = f.setup.load().unwrap().unwrap();
-        let lines = updated_lines(&manifest.flowed_skill_updates);
+        let lines = updated_lines(&manifest);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(
             (
@@ -857,6 +970,16 @@ mod tests {
             ("update:1", "notes", "89abcde")
         );
         assert_eq!(lines[0].tools, taken.tools);
+
+        // A tool that edited its copy since keeps it: undo is refused.
+        fs::write(&skill_md, "Mine now.\n").unwrap();
+        assert!(refusal(
+            f.setup
+                .undo_skill_update("update:1", fixture_skill_renderer)
+        )
+        .contains(TOOL_EDITED));
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "Mine now.\n");
+        fs::write(&skill_md, NEWER).unwrap();
 
         // Undo puts every file back and leaves that version out.
         let undone = f
@@ -875,10 +998,25 @@ mod tests {
         assert_eq!(
             manifest
                 .dismissed_skill_updates
-                .get("source")
+                .get(&source)
                 .map(String::as_str),
             Some("update:1")
         );
+        // The list leaves an offer out by the same name for the source: an
+        // undone version does not come back or get taken again.
+        let offered = AdoptedSkillUpdate {
+            name: change.name.clone(),
+            upstream: change.upstream.clone(),
+            status: SkillUpdateStatus::Available {
+                revision: "89abcdef".into(),
+                content: Some("files".into()),
+            },
+        };
+        let id = review_list::offer_id(&offered).unwrap();
+        let undone_offer = BTreeMap::from([(source.clone(), id)]);
+        assert!(review_list::visible_updates(vec![offered], &undone_offer)
+            .unwrap()
+            .is_empty());
         let skill = manifest
             .master
             .skills

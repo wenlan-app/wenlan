@@ -7,8 +7,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  daemonErrorMessage, dismissRulesSkillUpdate, importLocalSkills, planRulesSkillUpdate, takeRulesSkillUpdate,
-  type LocalSkill, type RulesReviewItem, type SkillUpdatePlan,
+  daemonErrorMessage, dismissRulesSkillUpdate, importLocalSkills, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
+  type LocalSkill, type RulesReviewItem, type SkillUpdatedLine, type SkillUpdatePlan,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
@@ -319,5 +319,47 @@ export function TakeInRow({ rowKey, skills, open, onToggle, onNote }: {
       {refused.map(({ name, tooLarge: large }) => <p key={name} className="rules-setup-note">{t(large ? "findSkills.localTooLarge" : "findSkills.localFailed", { name })}</p>)}
       {take.isError && <p className="rules-setup-note" role="alert">{t("findSkills.localImportFailed", { message: refusalText(take.error, t) })}</p>}
     </Row>
+  );
+}
+
+/** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
+ *  each with Undo. They need nothing from the person, so they sit under the
+ *  rows that do and are never counted with them. */
+export function UpdatedLines({ lines }: { readonly lines: readonly SkillUpdatedLine[] }) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState<string>();
+  const [note, setNote] = useState<ReviewNote>();
+  async function undo(line: SkillUpdatedLine) {
+    setBusy(line.id);
+    try {
+      await undoRulesSkillUpdate(line.id);
+      setNote({ failed: false, message: t("rulesSetup.need.undoneUpdate", { name: line.name }) });
+      await refreshRulesSetup(client, true);
+    } catch (error) {
+      setNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  if (!lines.length && !note) return null;
+  return (
+    <div className="rules-updated">
+      {lines.length > 0 && <ul className="rules-updated-lines">
+        {lines.map((line) => (
+          <li key={line.id} data-updated={line.name}>
+            <FitText as="span" className="rules-updated-text" texts={[
+              t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
+              t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
+              t("rulesSetup.need.updatedBySelfShortest", { name: line.name }),
+            ]} />
+            <button type="button" className="rules-need-link" disabled={busy !== undefined}
+              aria-label={t("rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo(line)}>
+              {t("rulesSetup.need.undoUpdate")}</button>
+          </li>
+        ))}
+      </ul>}
+      {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
+    </div>
   );
 }

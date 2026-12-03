@@ -290,7 +290,7 @@ pub(super) async fn list(
             .load_if_present()?
             .filter(|manifest| manifest.adopted)
             .map(|manifest| {
-                queue.updated = super::skill_update::updated_lines(&manifest.flowed_skill_updates);
+                queue.updated = super::skill_update::updated_lines(&manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -494,18 +494,28 @@ fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
     }
 }
 
+#[cfg(test)]
+pub(super) fn offer_id(update: &AdoptedSkillUpdate) -> Result<String> {
+    Ok(update_offer(update)?.context("an offered update")?.1)
+}
+
+/// One adopted skill from one source, as a skipped or undone update names it.
+pub(super) fn offer_source(name: &str, upstream: &SkillUpstream) -> Result<String> {
+    fingerprint(&(name, upstream))
+}
+
 fn update_offer(update: &AdoptedSkillUpdate) -> Result<Option<(String, String)>> {
     let SkillUpdateStatus::Available { revision, content } = &update.status else {
         return Ok(None);
     };
-    let source = fingerprint(&(&update.name, &update.upstream))?;
+    let source = offer_source(&update.name, &update.upstream)?;
     // The same new files are the same offer, whatever commit they are read at.
     let version = content.as_ref().unwrap_or(revision);
     let id = format!("update:{}", fingerprint(&(&source, version))?);
     Ok(Some((source, id)))
 }
 
-fn visible_updates(
+pub(super) fn visible_updates(
     rows: Vec<AdoptedSkillUpdate>,
     dismissed: &BTreeMap<String, String>,
 ) -> Result<Vec<AdoptedSkillUpdate>> {
