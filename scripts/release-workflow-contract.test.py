@@ -5305,6 +5305,12 @@ def main() -> None:
             "fast_maintenance",
         ),
         (
+            "          ref: ${{ github.sha }}\n",
+            "          ref: refs/heads/main\n",
+            "fast maintenance trusted checkout omits",
+            "fast_maintenance",
+        ),
+        (
             "skip-github-release: true",
             "skip-github-release: false",
             "fast release maintenance omits",
