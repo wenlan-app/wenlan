@@ -5964,6 +5964,13 @@ fn release_promotion_contract_violations(
     let release: serde_yaml::Value =
         serde_yaml::from_str(release_workflow).expect("parse release.yml");
     let mut violations = Vec::new();
+    if release_please_workflow.contains("googleapis/release-please-action") {
+        violations.push(
+            "release-please.yml runs release-please-action; Release PR sync belongs only in \
+             release-pr-maintenance.yml"
+                .into(),
+        );
+    }
     if release_please_config["packages"]["."]["always-update"].as_bool() != Some(true) {
         violations.push("release-please package always-update is not exact true".into());
     }
@@ -6100,7 +6107,10 @@ fn release_promotion_contract_violations(
             ));
         }
     }
-    for (workflow, label, trusted_ref) in [(&fast_maintenance, "fast", "${{ github.sha }}")] {
+    {
+        let workflow = &fast_maintenance;
+        let label = "fast";
+        let trusted_ref = "${{ github.sha }}";
         let trusted_checkout = job_step(
             workflow,
             "maintain-release-pr",
@@ -6670,6 +6680,31 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
             "{label} always-update mutation must fail closed: {config_violations:?}"
         );
     }
+    let anchor = "      - name: Verify observed main CI identity\n";
+    assert!(
+        release_please.contains(anchor),
+        "release-please.yml lost its route anchor"
+    );
+    let mutated_release_please = release_please.replacen(
+        anchor,
+        &format!("      - uses: googleapis/release-please-action@v5\n{anchor}"),
+        1,
+    );
+    let action_violations = release_promotion_contract_violations(
+        &ci,
+        &mutated_release_please,
+        &release_please_config,
+        &fast_maintenance,
+        &release,
+        &promotion,
+        &sync_release_pr,
+    );
+    assert!(
+        action_violations
+            .iter()
+            .any(|item| item.contains("release-please.yml runs release-please-action")),
+        "a release-please-action step in release-please.yml must fail closed: {action_violations:?}"
+    );
     for (label, old, new) in [
         ("zero", "if not payload:", "if False:"),
         ("multiple", "if len(payload) != 1:", "if False:"),

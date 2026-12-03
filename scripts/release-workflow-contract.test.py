@@ -154,6 +154,11 @@ def contract_violations(
             "release-please job inventory is not exactly route plus validated tag"
             " (the Release PR syncs nightly and on demand, not after every merge)"
         )
+    if "googleapis/release-please-action" in release_please:
+        violations.append(
+            "release-please.yml runs release-please-action"
+            " (Release PR sync belongs only in release-pr-maintenance.yml)"
+        )
     route = job_body(release_please, "route-main")
     for marker in [
         "github.event.workflow_run.event == 'push'",
@@ -5266,6 +5271,13 @@ def main() -> None:
             "  create-validated-tag:\n",
             "  maintain-release-pr:\n    if: false\n\n  create-validated-tag:\n",
             "release-please job inventory is not exactly route plus validated tag",
+            "release_please",
+        ),
+        (
+            "      - name: Verify observed main CI identity\n",
+            "      - uses: googleapis/release-please-action@0dfd8538845b8e92600d271a895a5372865d4062 # v5\n"
+            "      - name: Verify observed main CI identity\n",
+            "release-please.yml runs release-please-action",
             "release_please",
         ),
         (

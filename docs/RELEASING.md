@@ -29,7 +29,7 @@ Config files:
 `main` merges through GitHub's merge queue (see [Multiple merge-ready PRs](ci-flake-policy.md#multiple-merge-ready-prs)). The Release PR goes through it too, but by itself and last:
 
 1. Land every other PR meant for this release first, and let the queue empty.
-2. Sync the Release PR with the current `main` head by hand: `gh workflow run "Release PR Maintenance" --ref main`. Then wait for its PR CI and the **Release Candidate Observer** to pass on that final head.
+2. Sync the Release PR with the current `main` head by hand: `gh workflow run "Release PR Maintenance" --ref main`. Then wait for its PR CI and the **Release Candidate Observer** to pass on that final head. The same manual run also opens the Release PR when none exists yet: after a release, the next Release PR appears only at the next nightly or manual run, and a nightly run that lands before `finalize-release` has moved the labels may not open it.
 3. With nothing else queued, add it with `gh pr merge <number> --match-head-commit <head-sha>` or **Merge when ready**.
 
 The Release PR's receipt binds its exact head tree. If another PR lands first or is queued ahead of it, its queue entry has a different tree, and `detect-changes` drops it from the queue before anything reaches `main`. Run the sync again and repeat step 2. The same applies if the nightly run (13:00 UTC) moves the Release PR head while a release is in progress. GitHub can delay or skip scheduled runs, so never rely on the nightly sync before a release: step 2's manual run is the one that counts.
