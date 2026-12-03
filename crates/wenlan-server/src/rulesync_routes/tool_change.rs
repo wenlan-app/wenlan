@@ -481,6 +481,67 @@ mod tests {
         quiet();
     }
 
+    /// The journey a walk on a real setup failed: give a skill only one tool
+    /// has to every tool, then edit the original.
+    #[test]
+    fn ux_skill_42_an_edit_to_the_original_after_use_in_all_tools_reaches_the_others() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let original = ".claude/skills/walk-note-probe/SKILL.md";
+        let copy = ".agents/skills/walk-note-probe/SKILL.md";
+        let text = "---\nname: walk-note-probe\ndescription: Write a note.\n---\n\nWrite two short lines.\n";
+        fs::create_dir_all(f.setup.home.join(original).parent().unwrap()).unwrap();
+        f.write(original, text);
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+
+        // A name no tool has is refused, and nothing is written.
+        f.sync_with("");
+        let none =
+            skills::share_tool_skills(&f.setup, vec!["absent".into()], fixture_skill_renderer);
+        assert!(
+            none.imported.is_empty() && none.failed.len() == 1,
+            "{none:?}"
+        );
+
+        let shared = skills::share_tool_skills(
+            &f.setup,
+            vec!["walk-note-probe".into()],
+            fixture_skill_renderer,
+        );
+        assert_eq!(shared.imported, ["walk-note-probe"], "{shared:?}");
+        assert_eq!(f.text(copy), text);
+        assert_eq!(f.text(original), text);
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && synced.proposals.is_empty(),
+            "{synced:?}"
+        );
+        assert!(pending().is_empty());
+
+        // The original is that tool's copy now: an edit there is an edit of
+        // this skill and goes to the other tools, not a new skill.
+        let edited = text.replace("two", "three");
+        f.write(original, &edited);
+        f.sync_with("");
+        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(f.text(copy), edited);
+        assert_eq!(skills::sent_edit_lines(&f.setup.data).unwrap().len(), 1);
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+
+        // Restore takes the copies away and leaves the folder the skill came
+        // from, with what the person last wrote there.
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(f.text(original), edited);
+        assert!(!f.setup.home.join(copy).exists());
+    }
+
     #[test]
     fn ux_skill_46_an_edit_of_a_skill_only_one_tool_has_asks_nothing() {
         use crate::rulesync_registry as skills;

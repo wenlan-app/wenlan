@@ -20,6 +20,7 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { targetDisplayName } from "./RulesToolsHeader";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
+import { refreshRulesSetup } from "./useRulesSetup";
 import "./findSkills.css";
 
 const byName = (a: HeldSkill, b: HeldSkill) => a.name.localeCompare(b.name);
@@ -182,15 +183,16 @@ function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill;
     onSuccess: (outcome) => {
       if (!outcome.imported.length) return;
       onUsed();
+      // The skill's "New skill" question, if one was waiting, is answered by the press.
+      void refreshRulesSetup(client);
       void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
-      void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY });
     },
     // Also after a refusal: the folder may be gone since the scan.
     onSettled: () => void client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
   });
   const refused = use.data?.failed.find(([name]) => name === skill.name);
   // A skill too large never goes in, so the press is not offered for it.
-  const refusedForSize = refused !== undefined && /(is too large to take in|is too long to show in full)/u.test(refused[1]);
+  const refusedForSize = refused !== undefined && /(is too large to take in|is too long to show in full|exceeds the size limit|has too many files)/u.test(refused[1]);
   const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
     <li data-skill={skill.name} data-local>

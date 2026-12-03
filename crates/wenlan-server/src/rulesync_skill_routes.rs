@@ -428,6 +428,65 @@ fn review_locked(
     accept_skill_review(setup, store, approved, request.token.as_deref())
 }
 
+/// Give each named skill that only one tool has to every tool: the answer
+/// "Use in all tools" on that skill's line gives, one press each. The skill
+/// then lives with the person's other shared skills, so a later edit in any
+/// tool reaches the rest, and removing it leaves the folder it came from.
+pub(crate) fn share_tool_skills(
+    setup: &Setup,
+    names: Vec<String>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> wenlan_types::skill_registry::SkillImportResult {
+    let mut result = wenlan_types::skill_registry::SkillImportResult {
+        imported: Vec::new(),
+        failed: Vec::new(),
+    };
+    for name in names {
+        match share_tool_skill(setup, &name, &render) {
+            Ok(()) => result.imported.push(name),
+            Err(error) => result.failed.push((name, format!("{error:#}"))),
+        }
+    }
+    result
+}
+
+fn share_tool_skill(
+    setup: &Setup,
+    name: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let mut found = store.state.proposals.iter().filter(|(_, draft)| {
+        draft.name == name
+            && draft.web.is_none()
+            && matches!(draft.source, Candidate::Tool { changes: None, .. })
+    });
+    let id = found
+        .next()
+        .map(|(id, _)| id.clone())
+        .context("no tool has a new skill of this name")?;
+    // Two tools with their own skill of one name is a choice for the person.
+    ensure!(
+        found.next().is_none(),
+        "more than one tool has a skill of this name. Run `wenlan rules review` to choose"
+    );
+    drop(found);
+    let prepared = prepare_skill_review(
+        setup,
+        &mut store,
+        &id,
+        Some(SavedSkillScope::Shared),
+        refuse_installed_name,
+        render,
+        None,
+    )?;
+    let token = prepared.preview.token.clone();
+    accept_skill_review(setup, store, prepared, Some(&token))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    Ok(())
+}
+
 struct PreparedSkillReview {
     proposal: SkillProposal,
     scope: SavedSkillScope,
@@ -1634,10 +1693,9 @@ pub(crate) fn retained_new_skill_folders<'a>(
             }
             state.kept.get(*name).is_some_and(|variants| {
                 if variants.shared.is_some() {
-                    // A native package can be approved for sharing while it
-                    // still has only its originating tool as a recipient.
-                    variants.shared_reviewed.len() == 1
-                        && state.approved_local.contains_key(*folder)
+                    // The folder the person wrote the skill in and shared it
+                    // from, however many tools it reached since.
+                    state.approved_local.contains_key(*folder)
                 } else {
                     variants.tools.len() == 1
                         && rulesync_personal::PERSONAL_TARGETS.iter().any(|target| {

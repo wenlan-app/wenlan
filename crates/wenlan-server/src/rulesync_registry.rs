@@ -22,8 +22,8 @@ pub(crate) use saved_skills::{
     authored_rows, check_skill_format, clear_delivery_state, collect_tool_proposals_beside,
     discard_web_skill, has_pending_skill_reviews, kept_skill_sources, pending_skill_reviews,
     propose_web_skill, register, remove_saved_source, retained_new_skill_folders,
-    saved_skill_deliveries, skill_proposal_ids, ApprovedSkills, ManagedSkill, SavedSkillDeliveries,
-    SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
+    saved_skill_deliveries, share_tool_skills, skill_proposal_ids, ApprovedSkills, ManagedSkill,
+    SavedSkillDeliveries, SkillHome, SkillModes, WebSkillBase, WebSkillCheck,
 };
 pub(crate) use saved_skills::{
     is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
@@ -56,6 +56,14 @@ pub(crate) fn scan_sources(root: &Path, home: &Path) -> Vec<LocalSkill> {
 
 pub(crate) fn invoke_delivery() -> Result<RulesSyncReport> {
     crate::rulesync_routes::sync_registry_now()
+}
+
+/// "Use in all tools" for skills only one tool has. `None` when the tool
+/// setup has not been brought in, so there is nothing to share them through.
+pub(crate) fn use_in_all_tools(
+    names: Vec<String>,
+) -> Result<Option<wenlan_types::skill_registry::SkillImportResult>> {
+    crate::rulesync_routes::share_tool_skills_now(names)
 }
 
 #[cfg(test)]
