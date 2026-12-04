@@ -341,7 +341,9 @@ export default function Main({
   );
   const viewRef = useRef(view);
   // Home has no job here, so it has no row or tab button (UX-HOME-8).
-  const noHome = useHomeRetired() === true;
+  // Not yet known counts as no home, so a big library's first start never
+  // shows a Home row that is about to go; the team side answers at once.
+  const noHome = useHomeRetired() !== false;
   const activityNeedsYou = useActivityNeedsYou(noHome);
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
@@ -910,7 +912,10 @@ export default function Main({
     onSelectPage: (pageId) => navigateToRef.current({ kind: "page", pageId }),
   }), []);
   const navigateSettingsHome = () => {
-    if (noHome) navigateTo({ kind: "pages" });
+    if (noHome) {
+      setWikiInventoryMode("folders");
+      navigateTo({ kind: "pages" });
+    }
     else navigateHome();
     if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
   };

@@ -67,6 +67,8 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
   results: [],
 })));
 
+// These walk the Home row of a library that keeps its home (UX-HOME-8).
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => false }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
