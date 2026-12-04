@@ -184,7 +184,7 @@ export function useGettingStartedState(): GettingStartedState {
   });
   const dismissed = useSyncExternalStore(dismissedFlag.subscribe, dismissedFlag.read, () => false);
   const setDismissed = useCallback((value: boolean) => dismissedFlag.write(value), []);
-  const flags = { dismissed, setDismissed, failed: agentsQuery.isError || milestonesQuery.isError };
+  const flags = { dismissed, setDismissed, failed: checking && (agentsQuery.isError || milestonesQuery.isError) };
 
   const loaded = ready && agentsQuery.isSuccess && milestonesQuery.isSuccess;
   // The example wiki is not the user's: no checklist over it, though its
