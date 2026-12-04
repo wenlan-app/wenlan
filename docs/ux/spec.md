@@ -3017,7 +3017,10 @@ and wait for evidence that people need them.
   under "Only in one tool" in that tool's line, after the ones Wenlan holds,
   and is counted in the header and in its group; its line ends with Use in
   all tools, and one press gives it to the other tools while the original
-  stays. The page then says what the press did: "last30days is now in every
+  stays. From then on an edit made in the original's folder reaches the
+  other tools the same way as an edit of any shared skill (UX-SKILL-45), not
+  as a new skill, and removing the skill or Restore leaves that folder as
+  the person wrote it. The page then says what the press did: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
   Wenlan yet, the line has no button.

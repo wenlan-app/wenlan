@@ -1573,6 +1573,23 @@ pub(crate) fn seed_recorded_key_temp_for_shared_edits_get_test() -> Result<PathB
     Ok(path)
 }
 
+/// Sync first so each named skill's folder is on the review list as it stands
+/// now, then share it, then deliver.
+pub(crate) fn share_tool_skills_now(
+    names: Vec<String>,
+) -> Result<Option<(wenlan_types::skill_registry::SkillImportResult, Vec<String>)>> {
+    let setup = Setup::system()?;
+    if !setup.data.join("personal.json").is_file() {
+        return Ok(None);
+    }
+    sync_registry_now()?;
+    let session = RenderSession::new(&setup.binary);
+    let result = rulesync_registry::share_tool_skills(&setup, names, |renderer, skills| {
+        setup.render_skills(&session, renderer, skills)
+    });
+    Ok(Some(result))
+}
+
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
     let setup = Setup::system()?;
     let mut result = report("Adopt the tool setup before delivering installed skills");
@@ -5590,9 +5607,19 @@ impl Setup {
                 }
             }
         }
+        let released = rulesync_registry::released_skill_folders(&self.data)?;
         let mut removals = registry_removals(
             root, manifest, &expected, &active, blocked, result, reviewing,
         )?;
+        // The folder the person wrote a removed skill in stays as it is.
+        for op in &mut removals {
+            if op.kind.is_none()
+                && op.desired == Snapshot::Absent
+                && path_blocked(&released, &op.path)
+            {
+                op.desired = op.seen.clone();
+            }
+        }
         if reviewing {
             writes = with_missing_parents(root, writes, None)?;
             check_delivery_paths(
