@@ -64,7 +64,7 @@ import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage } from "./pages/SectionListPage";
-import { pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
+import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
 import { openPageMapOnVisit } from "./page/usePageInspectorSession";
@@ -1482,7 +1482,12 @@ export default function Main({
 
   // Archived pages are a short detour beside the reading column, opened
   // from Home; nothing else lists pages outside the main area.
-  const wikiDirectoryTarget = isWikiWorkspaceView && wikiInventoryMode === "archived" ? workspaceDirectoryHost : null;
+  // Docs keeps its folder tree beside the page, as in Obsidian: shown on the
+  // Docs list and on a Docs page, never on Home, Rules or Skills (UX-FIND-4).
+  const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
+    || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
+    || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
+  const wikiDirectoryTarget = isWikiWorkspaceView && (wikiInventoryMode === "archived" || docsTreeShown) ? workspaceDirectoryHost : null;
   const wikiDirectory = (
     <WikiDirectory
       key={exampleWiki ? "example" : "own"}
@@ -1686,7 +1691,7 @@ export default function Main({
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
               // Home holds what is in motion; the directory of every page
               // belongs to the Wiki.
-              directoryHidden
+              directoryHidden={!docsTreeShown}
               tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
               onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
               secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
@@ -1840,7 +1845,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden
+              directoryHidden={!docsTreeShown}
               currentPageId={view.draftId ?? null}
               currentFolderPath={view.folderPath}
               filter={pageInventoryFilter}
@@ -1897,7 +1902,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden
+              directoryHidden={!docsTreeShown}
               currentPageId={view.pageId}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}

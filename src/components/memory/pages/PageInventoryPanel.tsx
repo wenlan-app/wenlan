@@ -23,6 +23,26 @@ import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import "./pageInventory.css";
 import { howIWorkPageTitle } from "../skills/howIWorkModel";
+import { isBlockingRefreshReason } from "../page/NoteReviewNotice";
+
+/** A page whose last update failed carries an amber dot in the tree
+ *  (UX-FIND-4). A page that rests on other pages is not failing. */
+export function pageFailed(page: Page): boolean {
+  return page.status !== "draft" && isBlockingRefreshReason(page.refresh_blocked_reason);
+}
+
+/** The folders that hold a failed page anywhere under them; a closed one
+ *  carries the amber dot too. */
+export function foldersWithFailedPages(pages: readonly Page[]): Set<string> {
+  const failed = new Set<string>();
+  for (const page of pages) {
+    const path = pageFolderPath(page);
+    if (!path || !pageFailed(page)) continue;
+    const parts = path.split("/");
+    for (let index = 1; index <= parts.length; index += 1) failed.add(parts.slice(0, index).join("/"));
+  }
+  return failed;
+}
 
 /** Which folders the tree shows on one side of a split library. With no
  *  team every folder shows. A folder with pages under it shows when one of
@@ -107,6 +127,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const member = teamAccess.member;
   const allPages = useMemo(() => collectPageInventory(active.data ?? [], drafts.data ?? []), [active.data, drafts.data]);
   const pages = useMemo(() => allPages.filter(page => scope.inScope(page.space)), [allPages, scope]);
+  const failedFolders = useMemo(() => foldersWithFailedPages(pages), [pages]);
   // A folder holding only the other side's pages stays out of sight; on a
   // team's side, so does any folder with none of its pages.
   const folderShown = useMemo(() => scopedFolders(allPages, pages, scope.teams.length > 0, Boolean(scope.team)), [allPages, pages, scope.teams.length, scope.team]);
@@ -137,6 +158,16 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
       return next;
     });
   }, [selectedPath]);
+  // Bring the open page into view once its folders have opened, so a page
+  // opened from a link or another view is visible in a long tree.
+  useEffect(() => {
+    if (!fileTree || !currentPageId) return;
+    const frame = requestAnimationFrame(() => {
+      const row = scrollRef.current?.querySelector<HTMLElement>(`[data-page-id="${CSS.escape(currentPageId)}"]`);
+      row?.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fileTree, currentPageId, pages.length]);
   const hasFilter = !fileTree && !!filter.trim();
   // A member makes folders only where the owner keeps each Space in a
   // folder of its own (the server then lists their Spaces as top folders),
@@ -289,8 +320,11 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const renderPage = (page: Page) => {
     const draft = page.status === "draft";
     const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
-    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{sharedMark(page)}</button></li>;
+    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
   };
+  // A small amber dot after the title of a page whose last update failed.
+  const failedLabel = t("pages.inventory.markFailed");
+  const failedDot = <span className="notes-page-mark" role="img" aria-label={failedLabel} title={failedLabel}/>;
   // A small people mark on a page shared with people, alone or with its Space.
   // On a team's side every page is the team's: no mark says so on each.
   const sharedMark = (page: Page) => {
@@ -311,7 +345,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     return <li key={folder.path} data-folder-path={folder.path}>
       <div className="notes-inventory-collection-row" data-active={folderActive ? "true" : undefined} style={{ marginLeft: depth * 14 }}>
         {canExpand ? <button type="button" className="notes-inventory-disclosure" aria-label={t(open ? "pages.inventory.collapse" : "pages.inventory.expand", { name: folder.name })} aria-expanded={open} aria-controls={listId} onClick={() => toggleFolder(folder.path)}><CaretRight aria-hidden="true" size={12}/></button> : <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>}
-        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span></button>
+        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && failedFolders.has(folder.path) && failedDot}</button>
         {fileTree && (!member || memberSpaces.includes(folder.path.split("/")[0])) && <button type="button" className="notes-inventory-folder-action" aria-label={t("pages.folders.newFolderIn", { name: folder.name })} title={t("pages.folders.newFolderIn", { name: folder.name })} disabled={!canCreate || createPending || creating} onClick={event => openCreateFolderFormAt(folder.path, event.currentTarget)}><FolderPlus aria-hidden="true" size={14}/></button>}
       </div>
       {fileTree && creating && folderFormParentPath === folder.path && folderCreateForm}

@@ -144,7 +144,9 @@ test("a new user's home keeps one column and fits 1280x800 while getting started
   await expect(page.locator(".wiki-reading-start")).not.toHaveAttribute("data-onboarding");
   await expect(page.locator(".wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
   await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.locator(".wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
+  // Docs, unlike Home, keeps its folder tree beside the list.
+  await expect(page.locator(".wiki-workspace")).not.toHaveAttribute("data-directory-hidden", "true");
+  await expect(page.locator(".wiki-workspace .wiki-workspace-directory")).toBeVisible();
   await expect(page.getByTestId("section-list")).toBeVisible();
 });
 

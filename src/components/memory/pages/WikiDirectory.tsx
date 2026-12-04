@@ -135,7 +135,7 @@ export function WikiDirectory({
             <span>{t("pages.archive.back")}</span>
           </button>
         )}
-        {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("pages.folders.title")}</h2>}
+        {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("sidebar.notes")}</h2>}
         {/* The sidebar is narrow: its header keeps only what you act on. */}
         {!inSidebar && inventoryMode === "folders" && noteCount !== null && (
           <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: noteCount })}>

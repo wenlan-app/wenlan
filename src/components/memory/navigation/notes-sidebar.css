@@ -469,3 +469,4 @@
 .notes-pinned-page-unpin:hover { color: var(--mem-text); }
 .notes-pinned-page:hover .notes-primary-link { padding-right: 36px; }
 .notes-pinned-page .notes-primary-link { flex: 1 1 auto; min-width: 0; }
+.notes-page-mark { background: var(--mem-accent-amber); border-radius: 50%; flex: none; height: 6px; margin-left: 6px; width: 6px; }
