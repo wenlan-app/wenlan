@@ -910,7 +910,8 @@ export default function Main({
     onSelectPage: (pageId) => navigateToRef.current({ kind: "page", pageId }),
   }), []);
   const navigateSettingsHome = () => {
-    navigateHome();
+    if (noHome) navigateTo({ kind: "pages" });
+    else navigateHome();
     if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
   };
   // A section's row always opens that section's list (UX-FIND-4).
@@ -1111,8 +1112,14 @@ export default function Main({
     if (viewRef.current.kind !== "home") return;
     const first = !openedWhereLeftOffRef.current;
     openedWhereLeftOffRef.current = true;
-    const last = first ? readRecentPageHistory({ pages }).entries[0] : undefined;
+    // Before a big library has listed, the last start's answer sends us here
+    // with no pages yet: take the history as written, not as filtered by none.
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
+    // The tab is named at once, not "New page" until the page has loaded.
+    if (last?.title) {
+      updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));
+    }
   };
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
@@ -1618,6 +1625,7 @@ export default function Main({
             presentation={responsiveSidebar.presentation}
             onRequestClose={responsiveSidebar.close}
             onNavigateHome={navigateSettingsHome}
+            noHome={noHome}
             navigationDisabled={pageSavePending}
             onSelect={(section) => {
               navigateTo({ kind: "settings", section });

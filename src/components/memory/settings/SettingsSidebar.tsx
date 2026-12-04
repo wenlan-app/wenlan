@@ -182,6 +182,8 @@ interface SettingsSidebarProps {
   presentation?: "desktop" | "overlay";
   onRequestClose?: () => void;
   onNavigateHome?: () => void;
+  /** No home on this side (UX-HOME-8): going back lands on Docs. */
+  noHome?: boolean;
   navigationDisabled?: boolean;
 }
 
@@ -194,6 +196,7 @@ export default function SettingsSidebar({
   presentation = "desktop",
   onRequestClose,
   onNavigateHome,
+  noHome = false,
   navigationDisabled = false,
 }: SettingsSidebarProps) {
   const web = isWebBuild();
@@ -238,6 +241,7 @@ export default function SettingsSidebar({
     }
   };
 
+  const backLabel = noHome ? "settings.backToDocs" : "settings.home";
   return (
     <>
       {overlay && open && (
@@ -281,15 +285,15 @@ export default function SettingsSidebar({
       >
         <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
           <button
-            aria-label={t("settings.home")}
+            aria-label={t(backLabel)}
             className={`notes-search-entry${compact ? " notes-search-entry--compact" : ""}`}
             disabled={navigationDisabled || !onNavigateHome}
             onClick={onNavigateHome}
-            title={compact ? t("settings.home") : undefined}
+            title={compact ? t(backLabel) : undefined}
             type="button"
           >
             <ArrowLeft aria-hidden="true" size={22} weight="regular" />
-            {!compact && <span className="notes-search-entry-label">{t("settings.home")}</span>}
+            {!compact && <span className="notes-search-entry-label">{t(backLabel)}</span>}
           </button>
         </div>
 

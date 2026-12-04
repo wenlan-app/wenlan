@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CaretLeft } from "@phosphor-icons/react";
+import { Archive, CaretLeft } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -500,7 +500,8 @@ export function SectionListPage({
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
           {/* No count beside it, as before on home (UX-HOME-2). */}
           {hasArchived && (
-            <button className="wiki-archive-entry" type="button" onClick={onBrowseArchived}>
+            <button className="wiki-archive-entry wiki-archive-entry--docs" type="button" onClick={onBrowseArchived}>
+              <Archive size={16} aria-hidden />
               {t("pages.archive.title")}
             </button>
           )}

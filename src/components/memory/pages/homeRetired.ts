@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect } from "react";
 import { useExperiment } from "../../../lib/experiments";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useDaemonStartupPhase } from "../../../lib/daemonStartup";
@@ -34,7 +35,30 @@ export function homeRetired(inputs: HomeRetiredInputs): boolean {
     && !inputs.thingsOn && !inputs.homeLook;
 }
 
-/** `undefined` until every input has loaded, so nothing jumps on the way. */
+const LAST_ANSWER_KEY = "wenlan-home-retired";
+
+function lastAnswer(): boolean | undefined {
+  try {
+    const raw = window.localStorage.getItem(LAST_ANSWER_KEY);
+    return raw === "1" ? true : raw === "0" ? false : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberAnswer(answer: boolean): void {
+  try {
+    window.localStorage.setItem(LAST_ANSWER_KEY, answer ? "1" : "0");
+  } catch {
+    // Without storage the next start waits for the library, as the first did.
+  }
+}
+
+/**
+ * `undefined` until every input has loaded, so nothing jumps on the way.
+ * Until then the last start's answer stands in, so a library that had no home
+ * yesterday does not show it for the seconds a big library takes to list.
+ */
 export function useHomeRetired(): boolean | undefined {
   const scope = useScope();
   // A team member's browser holds only the team's Spaces: its home says who
@@ -44,13 +68,20 @@ export function useHomeRetired(): boolean | undefined {
   const { pages, ready, empty } = useLibraryInventory();
   const checklist = useGettingStartedState();
   const [things] = useExperiment("things");
-  const daemonReady = useDaemonStartupPhase() === "ready";
+  const phase = useDaemonStartupPhase();
+  const daemonReady = phase === "ready";
   const gettingStartedOpen = !team && !isWebBuild() && checklist.visible && !checklist.dismissed;
   const homeLook = useHomeLook({
     supported: !isWebBuild() && !team && !example && !gettingStartedOpen && daemonReady,
     pages,
   });
-  if (team || example) return false;
-  if (!daemonReady || !ready || !checklist.loaded || !homeLook.settled) return undefined;
-  return homeRetired({ team, example, empty, newLibrary: checklist.newLibrary, gettingStartedOpen, thingsOn: things, homeLook: homeLook.hasLook });
+  // A service that could not start keeps home: it says what went wrong there.
+  const decided = team || example || phase === "failed" ? false
+    : !daemonReady || !ready || !checklist.loaded || !homeLook.settled ? undefined
+    : homeRetired({ team, example, empty, newLibrary: checklist.newLibrary, gettingStartedOpen, thingsOn: things, homeLook: homeLook.hasLook });
+  // The team side and the example wiki are not the Private library's answer.
+  const ownAnswer = !team && !example && phase !== "failed" ? decided : undefined;
+  useEffect(() => { if (ownAnswer !== undefined) rememberAnswer(ownAnswer); }, [ownAnswer]);
+  if (decided !== undefined) return decided;
+  return lastAnswer() === true ? true : undefined;
 }

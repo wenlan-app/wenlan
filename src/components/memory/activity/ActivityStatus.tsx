@@ -76,6 +76,8 @@ export default function ActivityStatus({
     ? t("activityStatus.sourcesBroken", { count: broken.length })
     : undefined;
   const attention = brokenLabel !== undefined;
+  // Something waits on Activity (UX-HOME-8): the row goes straight there.
+  const opensView = needsYou && !attention;
   const label = brokenLabel ?? (needsYou ? t("activityStatus.needsYou") : undefined) ?? (stateWord === undefined
     ? t("main.activity")
     : t("activityStatus.buttonLabel", { state: stateWord }));
@@ -117,10 +119,16 @@ export default function ActivityStatus({
         aria-current={current ? "page" : undefined}
         aria-label={label}
         title={label}
-        aria-haspopup="dialog"
-        aria-expanded={expanded}
+        aria-haspopup={opensView ? undefined : "dialog"}
+        aria-expanded={opensView ? undefined : expanded}
         aria-controls={expanded ? summaryId : undefined}
         onClick={(event) => {
+          // What waits for the person is on the Activity view, not the summary card.
+          if (opensView) {
+            setExpanded(false);
+            onOpenActivity();
+            return;
+          }
           // Safari does not focus buttons on pointer activation. Keep Escape local.
           event.currentTarget.focus();
           setExpanded((open) => !open);

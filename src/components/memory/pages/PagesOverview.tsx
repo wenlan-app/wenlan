@@ -200,6 +200,8 @@ export function PagesOverview({
   const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
   const listsTeamPages = shownJoinedTeamPages(joinedLibrary.data, joinedSide).length > 0;
   const listsPages = lookShown || listsTeamPages || (newPages !== null && recentPages(pages).length > 0);
+  // Leaving, or not yet known: nothing, never a home that is about to go.
+  if (onNoHome && !adding && retired !== false) return null;
 
   return (
     <section

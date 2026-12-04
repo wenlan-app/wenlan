@@ -256,6 +256,17 @@ export default function Sidebar({
               )}
             </ServiceStatus>
           )}
+          {/* With no home (UX-HOME-8) what home held is on Activity, so the
+              browser gets its row too; it has no service to speak for it. */}
+          {sidebarVisible && web && !onNavigateHome && onNavigateActivity && (
+            <ActivityStatus
+              compact={compact}
+              current={activityCurrent}
+              needsYou={activityNeedsYou}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
+          )}
           <ReviewEnvironmentBadge compact />
           {web && onNavigateSettings && (
             <button

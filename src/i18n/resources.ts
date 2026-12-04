@@ -2178,6 +2178,7 @@ const en = {
     privacyLabel: "Privacy",
     privacyPolicyLabel: "Privacy policy",
     home: "Back to home",
+    backToDocs: "Back to Docs",
     manageHint: "Manage agents, sources, and preferences.",
     groups: {
       general: {
@@ -6240,6 +6241,7 @@ const zhHans = {
     privacyLabel: "隐私",
     privacyPolicyLabel: "隐私声明",
     home: "回到首页",
+    backToDocs: "回到文档",
     manageHint: "管理代理、来源和偏好设置。",
     groups: {
       general: {
@@ -10269,6 +10271,7 @@ const zhHant = {
     privacyLabel: "隱私",
     privacyPolicyLabel: "隱私聲明",
     home: "回到首頁",
+    backToDocs: "回到文件",
     manageHint: "管理代理、來源和偏好設定。",
     groups: {
       general: {

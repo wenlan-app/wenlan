@@ -4314,3 +4314,5 @@ html[data-theme-bg="window"] body::after {
   outline-offset: 2px;
   border-radius: var(--mem-r-8);
 }
+/* Home's night lines pull the next block up; on Activity they sit in the flow. */
+.mem-activity-asks .home-night { margin-bottom: 0; }
