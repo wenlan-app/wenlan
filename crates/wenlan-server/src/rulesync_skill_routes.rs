@@ -1039,6 +1039,10 @@ impl SkillState<Vec<u8>> {
 
     fn keep(&mut self, name: &str, scope: SavedSkillScope, files: SkillFiles, modes: SkillModes) {
         let now = chrono::Utc::now().timestamp();
+        // A skill of this name is Wenlan's again: what it writes from here
+        // on is a copy, also in a folder an earlier removal left alone.
+        self.released
+            .retain(|folder| folder.file_name().is_none_or(|leaf| leaf != name));
         let variants = self
             .kept
             .entry(name.to_owned())
@@ -1709,6 +1713,11 @@ pub(crate) fn retained_new_skill_folders<'a>(
     Ok(std::iter::once(first)
         .chain(folders)
         .filter(|(folder, name)| {
+            // A removed skill's own folder, when Restore comes before the
+            // removal was carried out.
+            if state.released.contains(*folder) {
+                return true;
+            }
             if let Some(hold) = state.review_holds.get(*name) {
                 if let Some(Draft {
                     source: Candidate::Tool { folder: source, .. },

@@ -554,31 +554,38 @@ mod tests {
     fn ux_skill_42_removing_a_skill_given_to_all_tools_leaves_the_folder_it_came_from() {
         use crate::rulesync_registry as skills;
 
-        let f = Fixture::new();
-        f.adopt_from_plan();
-        let original = ".claude/skills/walk-note-probe/SKILL.md";
-        let copy = ".agents/skills/walk-note-probe/SKILL.md";
-        let text = "---\nname: walk-note-probe\ndescription: Write a note.\n---\n\nWrite two short lines.\n";
-        fs::create_dir_all(f.setup.home.join(original).parent().unwrap()).unwrap();
-        f.write(original, text);
-        f.sync_with("");
-        let (shared, _) = skills::share_tool_skills(
-            &f.setup,
-            vec!["walk-note-probe".into()],
-            fixture_skill_renderer,
-        );
-        assert_eq!(shared.imported, ["walk-note-probe"], "{shared:?}");
-        assert_eq!(f.text(copy), text);
+        // Restore may come before the removal was carried out.
+        for restore_first in [false, true] {
+            let f = Fixture::new();
+            f.adopt_from_plan();
+            let original = ".claude/skills/walk-note-probe/SKILL.md";
+            let copy = ".agents/skills/walk-note-probe/SKILL.md";
+            let text = "---\nname: walk-note-probe\ndescription: Write a note.\n---\n\nWrite two short lines.\n";
+            fs::create_dir_all(f.setup.home.join(original).parent().unwrap()).unwrap();
+            f.write(original, text);
+            f.sync_with("");
+            let (shared, _) = skills::share_tool_skills(
+                &f.setup,
+                vec!["walk-note-probe".into()],
+                fixture_skill_renderer,
+            );
+            assert_eq!(shared.imported, ["walk-note-probe"], "{shared:?}");
+            assert_eq!(f.text(copy), text);
 
-        assert!(skills::remove_saved_source_in(&f.setup, "walk-note-probe").unwrap());
-        let synced = f.sync_with("");
-        assert!(synced.blocked.is_empty(), "{synced:?}");
-        assert_eq!(f.text(original), text);
-        assert!(!f.setup.home.join(copy).exists());
-        // The folder is the person's again and is not offered as a new skill.
-        let synced = f.sync_with("");
-        assert!(synced.proposals.is_empty(), "{synced:?}");
-        assert_eq!(f.text(original), text);
+            assert!(skills::remove_saved_source_in(&f.setup, "walk-note-probe").unwrap());
+            if restore_first {
+                let restored = f.setup.restore().unwrap();
+                assert!(restored.blocked.is_empty(), "{restored:?}");
+            } else {
+                let synced = f.sync_with("");
+                assert!(synced.blocked.is_empty(), "{synced:?}");
+                // The folder is the person's again, not offered as a new skill.
+                let synced = f.sync_with("");
+                assert!(synced.proposals.is_empty(), "{synced:?}");
+            }
+            assert_eq!(f.text(original), text, "restore first: {restore_first}");
+            assert!(!f.setup.home.join(copy).exists());
+        }
     }
 
     #[test]
