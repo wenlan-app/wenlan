@@ -12,13 +12,13 @@ pub use review::run_review;
 
 // ── App-specific modules (Tauri, sensors, UI) ──
 pub mod activity;
-mod dock_quit;
 mod agent_skills_bundle;
 pub mod api;
 mod ask_tool;
 pub mod config;
 mod daemon_start;
 mod desktop_codex;
+mod dock_quit;
 pub mod error;
 pub mod events;
 pub mod global_shortcuts;
