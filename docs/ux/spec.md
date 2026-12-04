@@ -3122,8 +3122,10 @@ and wait for evidence that people need them.
   tool, is listed under it with Use in all tools (UX-SKILL-42), is not in
   `wenlan rules review` or the sync's notices, and does not hold up other
   deliveries. `wenlan skills import <name>` gives it to all tools from the
-  terminal. It is a question only when Wenlan already holds a skill of
-  that name with other files.
+  terminal. One Wenlan cannot take in (too large, a name it cannot use)
+  stays as quietly. It is a question only when Wenlan already holds a
+  skill of that name with other files, or another tool brought one in
+  under that name; a folder that holds a key is still reported.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.

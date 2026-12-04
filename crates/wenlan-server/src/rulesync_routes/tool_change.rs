@@ -700,6 +700,32 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_46_a_new_folder_named_like_a_skill_another_tool_has_still_asks() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills/review")).unwrap();
+        f.write(
+            ".cursor/skills/review/SKILL.md",
+            "---\nname: review\ndescription: Fixture\n---\nCursor's.\n",
+        );
+        f.adopt_from_plan();
+        f.sync_with("");
+        // Only Cursor has it; Wenlan gave it to no other tool.
+        assert!(!f.setup.home.join(".claude/skills/review").exists());
+        fs::create_dir_all(f.setup.home.join(".claude/skills/review")).unwrap();
+        f.write(
+            ".claude/skills/review/SKILL.md",
+            "---\nname: review\ndescription: Fixture\n---\nClaude's.\n",
+        );
+        let synced = f.sync_with("");
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        let pending = skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap();
+        assert_eq!(pending.len(), 1, "{synced:?}");
+        assert!(!synced.blocked.is_empty(), "{synced:?}");
+    }
+
+    #[test]
     fn ux_skill_44_a_plain_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
         let f = Fixture::new();
         let first = "---\ndescription: Check\n---\n\nReview the changes.\n";

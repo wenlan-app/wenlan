@@ -44,6 +44,9 @@ const SKILL_STATE: &str = "skills.json";
 const SKILL_BLOBS: &str = "skills-blobs";
 const SKILL_STATE_FORMAT: u32 = 2;
 const MAX_AGENT_PROPOSALS: usize = 40;
+/// How many new one-tool skills are drafted for "Use in all tools". Past
+/// this, one is taken in the older way.
+const MAX_QUIET_DRAFTS: usize = 200;
 
 #[path = "rulesync_skill_ai_tool.rs"]
 pub(crate) mod ai_tool;
@@ -467,8 +470,12 @@ fn share_tool_skill(
 ) -> Result<bool> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
-    let mut found = store.state.proposals.iter().filter(|(_, draft)| {
+    // Only a new skill under a name Wenlan holds nothing for: any other
+    // draft is a question with its own card.
+    let quiet = &store.state.quiet;
+    let mut found = store.state.proposals.iter().filter(|(id, draft)| {
         draft.name == name
+            && quiet.contains(*id)
             && draft.web.is_none()
             && matches!(draft.source, Candidate::Tool { changes: None, .. })
     });
@@ -1109,7 +1116,7 @@ impl SkillState<Vec<u8>> {
                 .iter()
                 .filter(|&&tool| variants.needs_delivery_review(tool))
             {
-                if self.proposals.len() >= MAX_AGENT_PROPOSALS * 2 {
+                if self.waiting() >= MAX_AGENT_PROPOSALS * 2 {
                     return Ok(());
                 }
                 let draft = Draft {
@@ -1152,6 +1159,14 @@ impl SkillState<Vec<u8>> {
 
     /// A card as the person sees it. A web app's card also shows what it
     /// changes against the saved skill and which tools accepting it reaches.
+    /// How many proposals wait for an answer: quiet drafts ask nothing.
+    fn waiting(&self) -> usize {
+        self.proposals
+            .keys()
+            .filter(|id| !self.quiet.contains(*id))
+            .count()
+    }
+
     fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
         let (Some(_), Candidate::Agent { files, .. }) = (draft.web, &draft.source) else {
@@ -2173,7 +2188,14 @@ pub(crate) fn collect_tool_proposals(
     unmanaged: &BTreeSet<PathBuf>,
     enrolled: &BTreeSet<SavedSkillTool>,
 ) -> Result<ToolProposals> {
-    collect_tool_proposals_beside(home, data, managed, unmanaged, enrolled, &BTreeMap::new())
+    collect_tool_proposals_beside(
+        home,
+        data,
+        managed,
+        unmanaged,
+        enrolled,
+        Some(&BTreeMap::new()),
+    )
 }
 
 /// `held` is the skills Wenlan holds from an author or took in, by name.
@@ -2183,8 +2205,13 @@ pub(crate) fn collect_tool_proposals_beside(
     managed: &BTreeMap<PathBuf, ManagedSkill>,
     unmanaged: &BTreeSet<PathBuf>,
     enrolled: &BTreeSet<SavedSkillTool>,
-    held: &BTreeMap<String, SkillFiles>,
+    held: Option<&BTreeMap<String, SkillFiles>>,
 ) -> Result<ToolProposals> {
+    // What the registry holds, by name. `None` when it could not be read:
+    // then no folder counts as taken in already, and none stays quiet.
+    let registry_read = held.is_some();
+    let nothing = BTreeMap::new();
+    let held = held.unwrap_or(&nothing);
     let home = SkillHome::open(home)?;
     let mut candidates = home.candidates(unmanaged);
     candidates.extend(
@@ -2318,19 +2345,32 @@ pub(crate) fn collect_tool_proposals_beside(
             .map(|_| ()),
             None => skills::preview(name, &files).map(|_| ()),
         };
+        // A new skill under a name Wenlan holds nothing for, in any tool,
+        // stays in its tool and asks nothing (UX-SKILL-46).
+        let quiet = baseline.is_none()
+            && changes.is_none()
+            && registry_read
+            && !held.contains_key(name)
+            && !store.state.kept.contains_key(name)
+            && !managed
+                .keys()
+                .any(|other| other.file_name().is_some_and(|leaf| leaf == name));
         if let Err(error) = validation {
-            blocked.insert(folder, (Code::SkillProposalFailed, format!("Cannot propose this skill ({error:#}). Fix the files and run `wenlan rules status --sync`.")));
+            // One Wenlan cannot take in stays where it is just the same.
+            if !quiet {
+                blocked.insert(folder, (Code::SkillProposalFailed, format!("Cannot propose this skill ({error:#}). Fix the files and run `wenlan rules status --sync`.")));
+            }
             continue;
         }
-        if store.state.proposals.len() >= MAX_AGENT_PROPOSALS * 2 {
-            blocked.insert(folder, (Code::SkillQueueFull, format!("The skill review queue is full. Review some entries with `{PENDING_SKILLS_COMMAND}`, then sync again.")));
-            continue;
-        }
-        // A new skill under a name Wenlan holds nothing for stays in its
-        // tool and asks nothing (UX-SKILL-46).
-        let quiet =
-            changes.is_none() && !held.contains_key(name) && !store.state.kept.contains_key(name);
-        if !quiet {
+        if quiet {
+            if store.state.quiet.len() >= MAX_QUIET_DRAFTS {
+                continue;
+            }
+        } else {
+            if store.state.waiting() >= MAX_AGENT_PROPOSALS * 2 {
+                blocked.insert(folder, (Code::SkillQueueFull, format!("The skill review queue is full. Review some entries with `{PENDING_SKILLS_COMMAND}`, then sync again.")));
+                continue;
+            }
             blocked.insert(
                 folder.clone(),
                 (
@@ -2574,7 +2614,7 @@ mod tests {
         let (data, home) = make_test_dirs(&scratch);
         let text = "---\nname: own\n---\n\nOriginal body.\n";
         write(&home, ".claude/skills/own/SKILL.md", text);
-        let collect = |held: &BTreeMap<String, SkillFiles>| {
+        let collect = |held: Option<&BTreeMap<String, SkillFiles>>| {
             collect_tool_proposals_beside(
                 &home,
                 &data,
@@ -2593,9 +2633,11 @@ mod tests {
                 SkillFiles::from([(PathBuf::from("SKILL.md"), bytes.as_bytes().to_vec())]),
             )])
         };
-        assert_eq!(collect(&held(text)), 0);
+        assert_eq!(collect(Some(&held(text))), 0);
         // A folder that differs from what Wenlan holds is still a question.
-        assert_eq!(collect(&held("Other text.\n")), 1);
+        assert_eq!(collect(Some(&held("Other text.\n"))), 1);
+        // So is any new folder while what Wenlan holds cannot be read.
+        assert_eq!(collect(None), 1);
     }
 
     #[test]
@@ -2614,7 +2656,7 @@ mod tests {
         .unwrap();
         // It stays in its tool and asks nothing; the draft is kept so the
         // person can give it to the other tools.
-        assert!(pending.blocked.is_empty() && !folder.as_os_str().is_empty());
+        assert!(pending.blocked.is_empty(), "{:?}", pending.blocked);
         assert!(pending_skill_reviews(&data, &BTreeSet::new())
             .unwrap()
             .is_empty());

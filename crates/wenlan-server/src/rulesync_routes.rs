@@ -5141,8 +5141,9 @@ impl Setup {
             &unmanaged,
             &enrolled,
             // A stored skill that fails its checks is reported by delivery;
-            // here it only means no folder is recognised as already taken in.
-            &rulesync_registry::installed_sources().unwrap_or_default(),
+            // here it means no folder is recognised as already taken in,
+            // and a new one asks.
+            rulesync_registry::installed_sources().ok().as_ref(),
         )?;
         let Pullback {
             drafts,
