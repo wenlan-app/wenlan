@@ -73,7 +73,7 @@ describe("WikiWorkspace", () => {
   it("shows the folder tree with no browse-mode menu (UX-FIND-4)", () => {
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Folders" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pages" })).toBeInTheDocument();
     expect(screen.getByTestId("wiki-directory")).toBeInTheDocument();
   });
 
@@ -141,7 +141,7 @@ describe("WikiWorkspace", () => {
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
     const count = screen.getByTitle("145 pages");
     expect(count).toHaveTextContent("145");
-    expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Folders" }));
+    expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Pages" }));
     expect(screen.getByText("145 pages")).toHaveClass("sr-only");
   });
 

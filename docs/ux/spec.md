@@ -946,7 +946,7 @@ and wait for evidence that people need them.
   With the left side shrunk to icons the same rows stay and Recent is left
   out. There is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
-  Docs list and on a Docs page, and never on Home, Rules or Skills. In the tree, a page that changed in the past seven days carries a small indigo dot and a page whose last update failed an amber one; a closed folder carries the strongest dot under it, amber first. Recent pages are also on Home. Archived pages stay out of the
+  Docs list and on a Docs page, and never on Home, Rules or Skills. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   lists, as in Obsidian; search finds them, and an archived page opens read
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
