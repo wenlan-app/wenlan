@@ -454,6 +454,23 @@ impl Setup {
     }
 }
 
+impl Setup {
+    /// Send every plain edit a tool made to a command, subagent or skill on
+    /// to the other tools. Whether anything was sent; a refusal leaves the
+    /// edit a question.
+    pub(super) fn send_plain_edits(&self) -> bool {
+        let commands = self.send_tool_changes().unwrap_or_else(|error| {
+            tracing::debug!(%error, "Tool edits stay questions");
+            false
+        });
+        let skills = send_skill_edits(self).unwrap_or_else(|error| {
+            tracing::debug!(%error, "Skill edits stay questions");
+            false
+        });
+        commands || skills
+    }
+}
+
 /// Send every plain skill edit a tool made on to the other tools.
 pub(super) fn send_skill_edits(setup: &Setup) -> Result<bool> {
     let session = RenderSession::new(&setup.binary);

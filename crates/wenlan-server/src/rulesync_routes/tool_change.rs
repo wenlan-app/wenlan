@@ -579,9 +579,13 @@ mod tests {
             } else {
                 let synced = f.sync_with("");
                 assert!(synced.blocked.is_empty(), "{synced:?}");
-                // The folder is the person's again, not offered as a new skill.
+                // The folder is the person's again: not offered as a new
+                // skill, and later syncs say nothing about it.
                 let synced = f.sync_with("");
-                assert!(synced.proposals.is_empty(), "{synced:?}");
+                assert!(
+                    synced.proposals.is_empty() && synced.blocked.is_empty(),
+                    "{synced:?}"
+                );
             }
             assert_eq!(f.text(original), text, "restore first: {restore_first}");
             assert!(!f.setup.home.join(copy).exists());

@@ -846,14 +846,18 @@ async fn execute(
             }
             Operation::Restore(options) => setup.restore_with_options(options),
             Operation::Sync => {
-                let report = setup.sync_for_caller(
-                    &generated,
-                    if ai_caller {
-                        SyncCaller::Agent
-                    } else {
-                        SyncCaller::Person
-                    },
-                )?;
+                let caller = if ai_caller {
+                    SyncCaller::Agent
+                } else {
+                    SyncCaller::Person
+                };
+                let mut report = setup.sync_for_caller(&generated, caller)?;
+                // A plain edit a tool made is sent on without a question
+                // (UX-SKILL-44, UX-SKILL-45), also when no page reads the
+                // review list: the sync then reports what is left.
+                if !report.blocked.is_empty() && setup.send_plain_edits() {
+                    report = setup.sync_for_caller(&generated, caller)?;
+                }
                 if empty_page_rules {
                     setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
                 }
