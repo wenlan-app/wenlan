@@ -115,6 +115,28 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_42_a_skill_that_holds_a_key_is_never_taken_in() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (root, home) = (scratch.path().join("wenlan"), scratch.path().join("home"));
+        let keyed = skill(
+            &home,
+            ".claude/skills/keyed",
+            "---\nname: keyed\n---\nText.\n",
+        );
+        fs::write(
+            keyed.join("config.env"),
+            "SERVICE_TOKEN=Z8sm1sFz7dJ5dKwS9E4nyP2g_87\n",
+        )
+        .unwrap();
+        let refused = registry::import_local_fully_shown(&root, &keyed, 1).unwrap_err();
+        assert!(
+            refused.to_string().contains("looks like a key"),
+            "{refused}"
+        );
+        assert!(registry::personal_sources(&root).unwrap().is_empty());
+    }
+
+    #[test]
     fn ux_skill_42_a_scanned_skill_names_the_tool_whose_folder_holds_it() {
         let scratch = tempfile::tempdir().unwrap();
         let (root, home) = (scratch.path().join("wenlan"), scratch.path().join("home"));

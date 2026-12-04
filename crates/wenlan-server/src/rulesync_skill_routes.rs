@@ -1157,8 +1157,6 @@ impl SkillState<Vec<u8>> {
         Ok(proposal)
     }
 
-    /// A card as the person sees it. A web app's card also shows what it
-    /// changes against the saved skill and which tools accepting it reaches.
     /// How many proposals wait for an answer: quiet drafts ask nothing.
     fn waiting(&self) -> usize {
         self.proposals
@@ -1167,6 +1165,8 @@ impl SkillState<Vec<u8>> {
             .count()
     }
 
+    /// A card as the person sees it. A web app's card also shows what it
+    /// changes against the saved skill and which tools accepting it reaches.
     fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
         let (Some(_), Candidate::Agent { files, .. }) = (draft.web, &draft.source) else {
