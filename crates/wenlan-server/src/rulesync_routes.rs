@@ -856,7 +856,12 @@ async fn execute(
                 // (UX-SKILL-44, UX-SKILL-45), also when no page reads the
                 // review list: the sync then reports what is left.
                 if !report.blocked.is_empty() && setup.send_plain_edits() {
-                    report = setup.sync_for_caller(&generated, caller)?;
+                    // The first pass already happened: a second that fails
+                    // leaves its report standing, and one that works keeps
+                    // what the first wrote and said.
+                    if let Ok(after) = setup.sync_for_caller(&generated, caller) {
+                        report = after_sending(report, after);
+                    }
                 }
                 if empty_page_rules {
                     setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
@@ -874,6 +879,21 @@ async fn execute(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     result.map(Json).map_err(personal_rules::server_error)
+}
+
+/// The report of a sync that sent plain edits on and synced once more: the
+/// second pass's state, with what the first wrote and said.
+fn after_sending(first: RulesSyncReport, mut after: RulesSyncReport) -> RulesSyncReport {
+    let mut written = first.written;
+    written.retain(|path| !after.written.contains(path));
+    written.append(&mut after.written);
+    after.written = written;
+    if first.message.contains(&after.message) {
+        after.message = first.message;
+    } else if !after.message.contains(&first.message) {
+        after.message = format!("{}\n{}", first.message, after.message);
+    }
+    after
 }
 
 /// What a sync's last step says when it fails after the tool files were
@@ -9331,6 +9351,24 @@ mod tests {
     pub(super) fn fixture_rule_renderer(target: &str, source: &str) -> Result<SkillFiles> {
         let path = personal_target(target).unwrap().rules.destination;
         Ok(BTreeMap::from([(path.into(), source.as_bytes().to_vec())]))
+    }
+
+    #[test]
+    fn ux_skill_45_a_sync_that_sends_an_edit_keeps_what_its_first_pass_wrote_and_said() {
+        let mut first = report("Undid an interrupted change.\nChecked the local tool setup");
+        first.written = vec!["a".into(), "b".into()];
+        first.blocked = vec!["x: needs approval".into()];
+        let mut second = report("Checked the local tool setup");
+        second.written = vec!["b".into(), "c".into()];
+        let merged = after_sending(first, second);
+        assert_eq!(merged.written, ["a", "b", "c"]);
+        assert!(merged.blocked.is_empty());
+        assert_eq!(
+            merged.message,
+            "Undid an interrupted change.\nChecked the local tool setup"
+        );
+        let same = after_sending(report("Checked"), report("Checked"));
+        assert_eq!(same.message, "Checked");
     }
 
     pub(super) fn fixture_skill_renderer(
