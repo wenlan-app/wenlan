@@ -18,6 +18,7 @@ mod ask_tool;
 pub mod config;
 mod daemon_start;
 mod desktop_codex;
+mod dock_quit;
 pub mod error;
 pub mod events;
 pub mod global_shortcuts;
@@ -890,6 +891,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             native_edit_history::install(&handle)?;
 
+            // Dock Quit and Cmd+Q close the windows; the menu bar icon and
+            // the background service stay. The tray panel's Quit exits.
+            #[cfg(target_os = "macos")]
+            dock_quit::install(&handle);
+
             build_main_window(&handle)?;
 
             // Tell the Claude Code and Codex plugins where this app's
@@ -946,6 +952,14 @@ pub fn run() {
                             api.prevent_close();
                             let _ = win.hide();
                             set_main_window_dock_visibility(&app_for_close, false);
+                        }
+
+                        // A Dock or Cmd+Q quit drops the Dock icon
+                        // (`dock_quit`). Any path that brings the main window
+                        // back, including the frontend's own `show()`, gets
+                        // it back here.
+                        if let WindowEvent::Focused(true) = event {
+                            set_main_window_dock_visibility(&app_for_close, true);
                         }
 
                         #[cfg(target_os = "macos")]
