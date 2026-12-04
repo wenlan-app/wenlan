@@ -23,6 +23,28 @@ import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import "./pageInventory.css";
 import { howIWorkPageTitle } from "../skills/howIWorkModel";
+import { isBlockingRefreshReason } from "../page/NoteReviewNotice";
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The one mark a page carries in the tree: its last update failed, or it
+ *  changed in the past seven days. A failed update wins (UX-FIND-4). */
+export function pageMark(page: Page, now: number = Date.now()): "failed" | "changed" | null {
+  if (page.status !== "draft" && isBlockingRefreshReason(page.refresh_blocked_reason)) return "failed";
+  const latest = Math.max(Date.parse(page.last_modified ?? "") || 0, Date.parse(page.last_compiled ?? "") || 0);
+  return latest > 0 && now - latest >= 0 && now - latest < WEEK_MS ? "changed" : null;
+}
+
+/** The strongest mark among pages: failed, then changed, then none. */
+export function strongestMark(pages: readonly Page[], now: number = Date.now()): "failed" | "changed" | null {
+  let mark: "failed" | "changed" | null = null;
+  for (const page of pages) {
+    const next = pageMark(page, now);
+    if (next === "failed") return "failed";
+    if (next) mark = next;
+  }
+  return mark;
+}
 
 /** Which folders the tree shows on one side of a split library. With no
  *  team every folder shows. A folder with pages under it shows when one of
@@ -289,7 +311,13 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const renderPage = (page: Page) => {
     const draft = page.status === "draft";
     const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
-    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{sharedMark(page)}</button></li>;
+    return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{markDot(pageMark(page))}{sharedMark(page)}</button></li>;
+  };
+  // A small dot after a title: amber when its last update failed, indigo when it changed this week.
+  const markDot = (mark: "failed" | "changed" | null) => {
+    if (!mark) return null;
+    const label = t(mark === "failed" ? "pages.inventory.markFailed" : "pages.inventory.markChanged");
+    return <span className="notes-page-mark" data-mark={mark} role="img" aria-label={label} title={label}/>;
   };
   // A small people mark on a page shared with people, alone or with its Space.
   // On a team's side every page is the team's: no mark says so on each.
@@ -311,7 +339,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     return <li key={folder.path} data-folder-path={folder.path}>
       <div className="notes-inventory-collection-row" data-active={folderActive ? "true" : undefined} style={{ marginLeft: depth * 14 }}>
         {canExpand ? <button type="button" className="notes-inventory-disclosure" aria-label={t(open ? "pages.inventory.collapse" : "pages.inventory.expand", { name: folder.name })} aria-expanded={open} aria-controls={listId} onClick={() => toggleFolder(folder.path)}><CaretRight aria-hidden="true" size={12}/></button> : <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>}
-        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span></button>
+        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && markDot(strongestMark(pages.filter(page => { const path = pageFolderPath(page); return path === folder.path || Boolean(path?.startsWith(`${folder.path}/`)); })))}</button>
         {fileTree && (!member || memberSpaces.includes(folder.path.split("/")[0])) && <button type="button" className="notes-inventory-folder-action" aria-label={t("pages.folders.newFolderIn", { name: folder.name })} title={t("pages.folders.newFolderIn", { name: folder.name })} disabled={!canCreate || createPending || creating} onClick={event => openCreateFolderFormAt(folder.path, event.currentTarget)}><FolderPlus aria-hidden="true" size={14}/></button>}
       </div>
       {fileTree && creating && folderFormParentPath === folder.path && folderCreateForm}

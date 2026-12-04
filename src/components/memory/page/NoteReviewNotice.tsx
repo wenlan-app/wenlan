@@ -107,7 +107,7 @@ export interface NoteReviewNoticeProps {
  * says "blocked because it has a basis" for a plain source change. That is the
  * normal state of such a note, not a problem to flag.
  */
-function isBlockingRefreshReason(reason: string | null | undefined): boolean {
+export function isBlockingRefreshReason(reason: string | null | undefined): boolean {
   return Boolean(reason) && reason !== "has_basis";
 }
 

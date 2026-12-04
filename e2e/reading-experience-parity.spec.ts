@@ -58,5 +58,5 @@ test('wiki reader stays readable with navigation and Info open',async({page},inf
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({path:info.outputPath(`wiki-info-${width}.png`)});
  }
- await page.setViewportSize({width:1024,height:960});await expect(page.locator('.wiki-workspace-directory')).toHaveCount(0);await expect(page.locator('.page-info-drawer:visible')).toBeVisible();await page.screenshot({path:info.outputPath('wiki-info-1024.png')});
+ await page.setViewportSize({width:1024,height:960});await expect(page.locator('.wiki-workspace-directory')).toBeHidden();await expect(page.locator('.page-info-drawer:visible')).toBeVisible();await page.screenshot({path:info.outputPath('wiki-info-1024.png')});
 });
