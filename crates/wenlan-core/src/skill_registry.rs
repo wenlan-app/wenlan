@@ -2062,6 +2062,15 @@ fn import_local_checked(
             dir.display()
         )));
     }
+    // A key never goes into Wenlan's store or on to another tool.
+    if files
+        .iter()
+        .any(|file| crate::rulesync_personal::credentials::contains_credential_bytes(&file.bytes))
+    {
+        return Err(RegistryError::Refused(format!(
+            "{name} holds text that looks like a key, so it stays where it is"
+        )));
+    }
     if let Some(reason) = refuse(&files) {
         return Err(RegistryError::Refused(reason));
     }

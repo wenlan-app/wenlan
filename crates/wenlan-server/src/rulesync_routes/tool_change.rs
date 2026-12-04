@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_46_a_skill_added_by_hand_is_still_a_question() {
+    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing() {
         use crate::rulesync_registry as skills;
 
         let f = Fixture::new();
@@ -673,9 +673,56 @@ mod tests {
             ".claude/skills/fresh/SKILL.md",
             "---\nname: fresh\ndescription: Fixture\n---\nNew.\n",
         );
-        f.sync_with("");
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && synced.proposals.is_empty(),
+            "{synced:?}"
+        );
         assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
-        assert_eq!(pending().len(), 1);
+        assert!(pending().is_empty());
+        assert!(!skills::has_pending_skill_reviews(&f.setup.data).unwrap());
+        assert!(!f.setup.home.join(".agents/skills/fresh").exists());
+        // An edit of it is as quiet.
+        f.write(
+            ".claude/skills/fresh/SKILL.md",
+            "---\nname: fresh\ndescription: Fixture\n---\nNewer.\n",
+        );
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && pending().is_empty(),
+            "{synced:?}"
+        );
+        // "Use in all tools" still gives it to the others.
+        let (shared, _) =
+            skills::share_tool_skills(&f.setup, vec!["fresh".into()], fixture_skill_renderer);
+        assert_eq!(shared.imported, ["fresh"], "{shared:?}");
+        assert!(f.setup.home.join(".agents/skills/fresh/SKILL.md").exists());
+    }
+
+    #[test]
+    fn ux_skill_46_a_new_folder_named_like_a_skill_another_tool_has_still_asks() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills/review")).unwrap();
+        f.write(
+            ".cursor/skills/review/SKILL.md",
+            "---\nname: review\ndescription: Fixture\n---\nCursor's.\n",
+        );
+        f.adopt_from_plan();
+        f.sync_with("");
+        // Only Cursor has it; Wenlan gave it to no other tool.
+        assert!(!f.setup.home.join(".claude/skills/review").exists());
+        fs::create_dir_all(f.setup.home.join(".claude/skills/review")).unwrap();
+        f.write(
+            ".claude/skills/review/SKILL.md",
+            "---\nname: review\ndescription: Fixture\n---\nClaude's.\n",
+        );
+        let synced = f.sync_with("");
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        let pending = skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap();
+        assert_eq!(pending.len(), 1, "{synced:?}");
+        assert!(!synced.blocked.is_empty(), "{synced:?}");
     }
 
     #[test]

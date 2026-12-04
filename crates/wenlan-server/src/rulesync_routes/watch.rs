@@ -473,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_watch_delivery_stops_for_a_skill_proposal() {
+    fn rulesync_watch_leaves_a_new_one_tool_skill_alone_and_asks_nothing() {
         let f = Fixture::new();
         f.adopt_from_plan();
         accept_rule(&f);
@@ -483,15 +483,19 @@ mod tests {
             skill,
             "---\nname: fresh\ndescription: Review a new skill\n---\nSkill body.\n",
         );
-        let before = files(&f.setup.home);
+        let before = f.text(skill);
         round(&mut RulesWatch::default(), &f).unwrap();
-        assert_eq!(files(&f.setup.home), before);
+        // The skill is left as written, and it does not hold up the rule
+        // that was waiting to be delivered.
+        assert_eq!(f.text(skill), before);
+        assert!(f.text(CLAUDE).contains("Accepted in Wenlan."));
+        assert!(!f.setup.home.join(".agents/skills/fresh").exists());
         let proposals = super::super::rulesync_registry::pending_skill_reviews(
             &f.setup.data,
             &Default::default(),
         )
         .unwrap();
-        assert!(proposals.iter().any(|proposal| proposal.name == "fresh"));
+        assert!(proposals.is_empty(), "{proposals:?}");
     }
 
     /// A page save whose delivery was skipped (the rules were busy, or the
