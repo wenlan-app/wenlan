@@ -2969,7 +2969,14 @@ fn report_for_a_person(
     show_kept_in_place: bool,
     shown_notes: &[String],
 ) -> String {
-    let mut out = format!("{}\n", printable(&report.message));
+    // The status under this report prints its notes; a line both hold is said once.
+    let message = report
+        .message
+        .lines()
+        .filter(|line| !shown_notes.iter().any(|note| note == line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = format!("{}\n", printable(&message));
     for path in &report.written {
         out.push_str(&format!("Wrote {}\n", file_label(path)));
     }
@@ -4420,6 +4427,25 @@ mod tests {
         let target = review_target(&card, None, &tools);
         assert_eq!(target.tool.matches("Claude Code").count(), 1, "{target:?}");
         assert!(target.tool.contains("Codex"), "{target:?}");
+    }
+
+    #[test]
+    fn rules_status_sync_says_a_key_line_once() {
+        let note = ".agents/skills/last30days: 22 files hold text that looks like a key, so Wenlan leaves them where they are.";
+        let report = RulesSyncReport {
+            written: Vec::new(),
+            blocked: Vec::new(),
+            blocked_codes: Vec::new(),
+            notice_codes: Vec::new(),
+            proposals: Vec::new(),
+            message: format!("Checked the local tool setup\n{note}"),
+            kept_in_place: Vec::new(),
+        };
+        assert_eq!(
+            report_for_a_person(&report, false, &[note.into()]),
+            "Checked the local tool setup\n"
+        );
+        assert!(report_for_a_person(&report, false, &[]).contains(note));
     }
 
     #[test]
