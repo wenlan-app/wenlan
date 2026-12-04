@@ -64,7 +64,7 @@ import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage } from "./pages/SectionListPage";
-import { pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
+import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
 import { openPageMapOnVisit } from "./page/usePageInspectorSession";
@@ -1486,7 +1486,7 @@ export default function Main({
   // Docs list and on a Docs page, never on Home, Rules or Skills (UX-FIND-4).
   const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
     || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
-    || view.kind === "page-draft";
+    || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
   const wikiDirectoryTarget = isWikiWorkspaceView && (wikiInventoryMode === "archived" || docsTreeShown) ? workspaceDirectoryHost : null;
   const wikiDirectory = (
     <WikiDirectory

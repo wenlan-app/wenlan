@@ -35,15 +35,21 @@ export function pageMark(page: Page, now: number = Date.now()): "failed" | "chan
   return latest > 0 && now - latest >= 0 && now - latest < WEEK_MS ? "changed" : null;
 }
 
-/** The strongest mark among pages: failed, then changed, then none. */
-export function strongestMark(pages: readonly Page[], now: number = Date.now()): "failed" | "changed" | null {
-  let mark: "failed" | "changed" | null = null;
+/** The mark each folder carries when closed: the strongest among the pages
+ *  anywhere under it, failed before changed. */
+export function folderMarks(pages: readonly Page[], now: number = Date.now()): Map<string, "failed" | "changed"> {
+  const marks = new Map<string, "failed" | "changed">();
   for (const page of pages) {
-    const next = pageMark(page, now);
-    if (next === "failed") return "failed";
-    if (next) mark = next;
+    const mark = pageMark(page, now);
+    const path = pageFolderPath(page);
+    if (!mark || !path) continue;
+    const parts = path.split("/");
+    for (let index = 1; index <= parts.length; index += 1) {
+      const ancestor = parts.slice(0, index).join("/");
+      if (marks.get(ancestor) !== "failed") marks.set(ancestor, mark);
+    }
   }
-  return mark;
+  return marks;
 }
 
 /** Which folders the tree shows on one side of a split library. With no
@@ -129,6 +135,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const member = teamAccess.member;
   const allPages = useMemo(() => collectPageInventory(active.data ?? [], drafts.data ?? []), [active.data, drafts.data]);
   const pages = useMemo(() => allPages.filter(page => scope.inScope(page.space)), [allPages, scope]);
+  const marksByFolder = useMemo(() => folderMarks(pages), [pages]);
   // A folder holding only the other side's pages stays out of sight; on a
   // team's side, so does any folder with none of its pages.
   const folderShown = useMemo(() => scopedFolders(allPages, pages, scope.teams.length > 0, Boolean(scope.team)), [allPages, pages, scope.teams.length, scope.team]);
@@ -339,7 +346,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     return <li key={folder.path} data-folder-path={folder.path}>
       <div className="notes-inventory-collection-row" data-active={folderActive ? "true" : undefined} style={{ marginLeft: depth * 14 }}>
         {canExpand ? <button type="button" className="notes-inventory-disclosure" aria-label={t(open ? "pages.inventory.collapse" : "pages.inventory.expand", { name: folder.name })} aria-expanded={open} aria-controls={listId} onClick={() => toggleFolder(folder.path)}><CaretRight aria-hidden="true" size={12}/></button> : <span className="notes-inventory-disclosure-spacer" aria-hidden="true"/>}
-        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && markDot(strongestMark(pages.filter(page => { const path = pageFolderPath(page); return path === folder.path || Boolean(path?.startsWith(`${folder.path}/`)); })))}</button>
+        <button type="button" className="notes-inventory-scope" data-active={folderActive ? "true" : undefined} aria-current={!fileTree && selectedPath === folder.path ? "page" : undefined} onClick={() => selectFolder(folder.path)} disabled={!fileTree && !onBrowse}><Folder aria-hidden="true" size={16}/><span>{folder.name}</span>{!open && markDot(marksByFolder.get(folder.path) ?? null)}</button>
         {fileTree && (!member || memberSpaces.includes(folder.path.split("/")[0])) && <button type="button" className="notes-inventory-folder-action" aria-label={t("pages.folders.newFolderIn", { name: folder.name })} title={t("pages.folders.newFolderIn", { name: folder.name })} disabled={!canCreate || createPending || creating} onClick={event => openCreateFolderFormAt(folder.path, event.currentTarget)}><FolderPlus aria-hidden="true" size={14}/></button>}
       </div>
       {fileTree && creating && folderFormParentPath === folder.path && folderCreateForm}
