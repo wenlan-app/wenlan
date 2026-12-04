@@ -190,7 +190,11 @@ fn hide_windows(app: &tauri::AppHandle) {
             let _ = crate::quick_capture::hide_quietly(&window);
         }
     }
-    crate::set_main_window_dock_visibility(app, false);
+    // Unlike the red close button, which keeps the Dock icon on purpose
+    // (`activation_policy_for_main_window_visible`), a quit should leave no
+    // Dock icon behind. Showing the main window again (`reveal_main_window`,
+    // `RunEvent::Reopen`) restores the regular policy.
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 #[cfg(test)]
