@@ -3083,7 +3083,8 @@ and wait for evidence that people need them.
   tools changed it, it holds text that looks like a key, a copy would land
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
-  an edit when the review list is read.
+  an edit when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so the terminal alone is enough.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_44_*`.
@@ -3100,7 +3101,7 @@ and wait for evidence that people need them.
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read.
+  edit when the review list is read or a sync is run.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_45_*`.
@@ -3114,7 +3115,9 @@ and wait for evidence that people need them.
   tools, or when Wenlan cannot tell that another connected tool lacks it
   (its folder is missing or has something else under that name). Wenlan
   writes nothing when it keeps such an edit: the files stay byte for byte
-  as the person wrote them. A skill
+  as the person wrote them. A skill the person
+  left in its tool (dismissed, or removed from Wenlan) says nothing on
+  later syncs. A skill
   the person adds to a tool by hand is still a question until a skill can
   be given to all tools from its own row.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no

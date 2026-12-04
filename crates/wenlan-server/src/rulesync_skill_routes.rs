@@ -2264,6 +2264,11 @@ pub(crate) fn collect_tool_proposals_beside(
             continue;
         }
         if store.state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
+            // A skill only this tool has, that the person chose to leave
+            // there (or removed from Wenlan), stays there and says nothing.
+            if baseline.is_none() {
+                continue;
+            }
             blocked.insert(
                 folder,
                 (
