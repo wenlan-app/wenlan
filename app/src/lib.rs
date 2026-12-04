@@ -12,6 +12,7 @@ pub use review::run_review;
 
 // ── App-specific modules (Tauri, sensors, UI) ──
 pub mod activity;
+mod dock_quit;
 mod agent_skills_bundle;
 pub mod api;
 mod ask_tool;
@@ -889,6 +890,11 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             native_edit_history::install(&handle)?;
+
+            // Dock Quit and Cmd+Q close the windows; the menu bar icon and
+            // the background service stay. The tray panel's Quit exits.
+            #[cfg(target_os = "macos")]
+            dock_quit::install(&handle);
 
             build_main_window(&handle)?;
 
