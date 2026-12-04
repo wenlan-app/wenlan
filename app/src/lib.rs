@@ -954,6 +954,14 @@ pub fn run() {
                             set_main_window_dock_visibility(&app_for_close, false);
                         }
 
+                        // A Dock or Cmd+Q quit drops the Dock icon
+                        // (`dock_quit`). Any path that brings the main window
+                        // back, including the frontend's own `show()`, gets
+                        // it back here.
+                        if let WindowEvent::Focused(true) = event {
+                            set_main_window_dock_visibility(&app_for_close, true);
+                        }
+
                         #[cfg(target_os = "macos")]
                         if matches!(
                             event,
