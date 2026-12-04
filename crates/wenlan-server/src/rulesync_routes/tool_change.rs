@@ -501,14 +501,14 @@ mod tests {
 
         // A name no tool has is refused, and nothing is written.
         f.sync_with("");
-        let none =
+        let (none, elsewhere) =
             skills::share_tool_skills(&f.setup, vec!["absent".into()], fixture_skill_renderer);
         assert!(
-            none.imported.is_empty() && none.failed.len() == 1,
+            none.imported.is_empty() && none.failed.is_empty() && elsewhere == ["absent"],
             "{none:?}"
         );
 
-        let shared = skills::share_tool_skills(
+        let (shared, _) = skills::share_tool_skills(
             &f.setup,
             vec!["walk-note-probe".into()],
             fixture_skill_renderer,
@@ -534,12 +534,51 @@ mod tests {
         let synced = f.sync_with("");
         assert!(synced.blocked.is_empty(), "{synced:?}");
 
-        // Restore takes the copies away and leaves the folder the skill came
-        // from, with what the person last wrote there.
+        // An edit made in a copy goes back to the original the same way.
+        let again = edited.replace("three", "four");
+        f.write(copy, &again);
+        f.sync_with("");
+        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert_eq!(f.text(original), again);
+        let edited = again;
+
+        // Restore takes the copies away, also one the person edited, and
+        // leaves the folder the skill came from, with what was last written.
         let restored = f.setup.restore().unwrap();
         assert!(restored.blocked.is_empty(), "{restored:?}");
         assert_eq!(f.text(original), edited);
         assert!(!f.setup.home.join(copy).exists());
+    }
+
+    #[test]
+    fn ux_skill_42_removing_a_skill_given_to_all_tools_leaves_the_folder_it_came_from() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let original = ".claude/skills/walk-note-probe/SKILL.md";
+        let copy = ".agents/skills/walk-note-probe/SKILL.md";
+        let text = "---\nname: walk-note-probe\ndescription: Write a note.\n---\n\nWrite two short lines.\n";
+        fs::create_dir_all(f.setup.home.join(original).parent().unwrap()).unwrap();
+        f.write(original, text);
+        f.sync_with("");
+        let (shared, _) = skills::share_tool_skills(
+            &f.setup,
+            vec!["walk-note-probe".into()],
+            fixture_skill_renderer,
+        );
+        assert_eq!(shared.imported, ["walk-note-probe"], "{shared:?}");
+        assert_eq!(f.text(copy), text);
+
+        assert!(skills::remove_saved_source_in(&f.setup, "walk-note-probe").unwrap());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert_eq!(f.text(original), text);
+        assert!(!f.setup.home.join(copy).exists());
+        // The folder is the person's again and is not offered as a new skill.
+        let synced = f.sync_with("");
+        assert!(synced.proposals.is_empty(), "{synced:?}");
+        assert_eq!(f.text(original), text);
     }
 
     #[test]

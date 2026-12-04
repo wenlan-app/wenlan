@@ -436,25 +436,29 @@ pub(crate) fn share_tool_skills(
     setup: &Setup,
     names: Vec<String>,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> wenlan_types::skill_registry::SkillImportResult {
+) -> (wenlan_types::skill_registry::SkillImportResult, Vec<String>) {
     let mut result = wenlan_types::skill_registry::SkillImportResult {
         imported: Vec::new(),
         failed: Vec::new(),
     };
+    // Names with no single new-skill folder to share: the caller takes them
+    // in the way it did before.
+    let mut elsewhere = Vec::new();
     for name in names {
         match share_tool_skill(setup, &name, &render) {
-            Ok(()) => result.imported.push(name),
+            Ok(true) => result.imported.push(name),
+            Ok(false) => elsewhere.push(name),
             Err(error) => result.failed.push((name, format!("{error:#}"))),
         }
     }
-    result
+    (result, elsewhere)
 }
 
 fn share_tool_skill(
     setup: &Setup,
     name: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<()> {
+) -> Result<bool> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let mut found = store.state.proposals.iter().filter(|(_, draft)| {
@@ -462,16 +466,18 @@ fn share_tool_skill(
             && draft.web.is_none()
             && matches!(draft.source, Candidate::Tool { changes: None, .. })
     });
-    let id = found
-        .next()
-        .map(|(id, _)| id.clone())
-        .context("no tool has a new skill of this name")?;
-    // Two tools with their own skill of one name is a choice for the person.
+    // No waiting folder (its tool is not brought in, or its question was
+    // dismissed), or one in two tools: not this path's to answer.
+    let (Some((id, _)), None) = (found.next(), found.next()) else {
+        return Ok(false);
+    };
+    let id = id.clone();
+    // Sharing must never replace a skill Wenlan already holds under the name.
     ensure!(
-        found.next().is_none(),
-        "more than one tool has a skill of this name. Run `wenlan rules review` to choose"
+        !store.state.kept.contains_key(name),
+        "Wenlan already holds a skill of this name. Run `wenlan rules review` to choose"
     );
-    drop(found);
+    refuse_installed_name(name)?;
     let prepared = prepare_skill_review(
         setup,
         &mut store,
@@ -483,8 +489,8 @@ fn share_tool_skill(
     )?;
     let token = prepared.preview.token.clone();
     accept_skill_review(setup, store, prepared, Some(&token))
-        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    Ok(())
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    Ok(true)
 }
 
 struct PreparedSkillReview {
@@ -935,6 +941,9 @@ struct Variants<Content = Vec<u8>> {
     // Recipients whose delivery of the current variant was reviewed.
     shared_reviewed: BTreeSet<SavedSkillTool>,
     reviewed_tools: BTreeSet<SavedSkillTool>,
+    /// The tool folder the person wrote this skill in and shared it from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written_in: Option<PathBuf>,
     installed_at: i64,
     updated_at: i64,
 }
@@ -948,6 +957,7 @@ impl<Content> Default for Variants<Content> {
             tool_modes: BTreeMap::new(),
             shared_reviewed: BTreeSet::new(),
             reviewed_tools: BTreeSet::new(),
+            written_in: None,
             installed_at: 0,
             updated_at: 0,
         }
@@ -996,6 +1006,9 @@ struct SkillState<Content = Vec<u8>> {
     /// Tool edits Wenlan sent on by itself, kept for Undo.
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     sent: Vec<sent::SentEdit<Content>>,
+    /// Folders a removed skill was written in: the removal leaves them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    released: BTreeSet<PathBuf>,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1007,6 +1020,7 @@ impl<Content> Default for SkillState<Content> {
             approved_local: BTreeMap::new(),
             review_holds: BTreeMap::new(),
             sent: Vec::new(),
+            released: BTreeSet::new(),
         }
     }
 }
@@ -1225,6 +1239,7 @@ impl SkillState<Vec<u8>> {
                 "Review the interrupted delivery with its original scope"
             );
         }
+        let mut written_in = None;
         let (files, modes) = match &draft.source {
             Candidate::Delivery => {
                 ensure!(
@@ -1258,6 +1273,10 @@ impl SkillState<Vec<u8>> {
                 }
                 self.approved_local.insert(folder.clone(), snapshot.clone());
                 self.ignored.remove(folder);
+                self.released.remove(folder);
+                if changes.is_none() && scope == SavedSkillScope::Shared {
+                    written_in = Some(folder.clone());
+                }
                 let files = snapshot.files();
                 match changes {
                     Some(changes) => {
@@ -1277,6 +1296,9 @@ impl SkillState<Vec<u8>> {
             }
         };
         self.keep(&name, scope, files, modes);
+        if let (Some(folder), Some(skill)) = (written_in, self.kept.get_mut(&name)) {
+            skill.written_in = Some(folder);
+        }
         self.proposals.remove(&id);
         Ok(name)
     }
@@ -1336,9 +1358,11 @@ impl SkillState<Vec<u8>> {
         self.review_holds.clear();
         self.approved_local.clear();
         self.sent.clear();
+        self.released.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {
+            skill.written_in = None;
             skill.shared_reviewed.clear();
             skill.reviewed_tools.clear();
         }
@@ -1349,9 +1373,10 @@ impl SkillState<Vec<u8>> {
             !self.review_holds.contains_key(name),
             "Finish the interrupted skill review before removing this skill."
         );
-        if self.kept.remove(name).is_none() {
+        let Some(removed) = self.kept.remove(name) else {
             return Ok(false);
-        }
+        };
+        self.released.extend(removed.written_in);
         let origins: Vec<_> = self
             .approved_local
             .keys()
@@ -1462,6 +1487,7 @@ fn map_skill_state<From, To>(
                     tool_modes: variants.tool_modes,
                     shared_reviewed: variants.shared_reviewed,
                     reviewed_tools: variants.reviewed_tools,
+                    written_in: variants.written_in,
                     installed_at: variants.installed_at,
                     updated_at: variants.updated_at,
                 },
@@ -1498,6 +1524,7 @@ fn map_skill_state<From, To>(
         approved_local,
         review_holds: state.review_holds,
         sent,
+        released: state.released,
     })
 }
 
@@ -1695,7 +1722,9 @@ pub(crate) fn retained_new_skill_folders<'a>(
                 if variants.shared.is_some() {
                     // The folder the person wrote the skill in and shared it
                     // from, however many tools it reached since.
-                    state.approved_local.contains_key(*folder)
+                    variants.written_in.as_deref() == Some(*folder)
+                        || (variants.shared_reviewed.len() == 1
+                            && state.approved_local.contains_key(*folder))
                 } else {
                     variants.tools.len() == 1
                         && rulesync_personal::PERSONAL_TARGETS.iter().any(|target| {
@@ -1855,7 +1884,10 @@ pub(crate) fn kept_skill_sources(
 /// Called only after the registry's person check. The applier reconciles
 /// the removed source and preserves every destination's recorded original.
 pub(crate) fn remove_saved_source(name: &str) -> Result<bool> {
-    let setup = Setup::system()?;
+    remove_saved_source_in(&Setup::system()?, name)
+}
+
+pub(crate) fn remove_saved_source_in(setup: &Setup, name: &str) -> Result<bool> {
     if !setup.data.try_exists()? {
         return Ok(false);
     }
@@ -1866,6 +1898,12 @@ pub(crate) fn remove_saved_source(name: &str) -> Result<bool> {
     }
     store.save()?;
     Ok(true)
+}
+
+/// Folders a removed skill was written in. Removing the skill takes the
+/// copies away and leaves these as the person wrote them.
+pub(crate) fn released_skill_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {
+    Ok(SkillStore::open(data)?.state.released)
 }
 
 /// Called under the setup lock after restoration undoes all managed writes.

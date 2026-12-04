@@ -331,18 +331,30 @@ async fn import_local_in(
         Delivery::Rulesync(home) => {
             // With the tool setup brought in, the skill is shared the way its
             // card would share it, so later edits flow between the tools.
-            if home.is_some() {
-                if let Some(shared) =
+            let (mut shared, names) = match home.is_some() {
+                true => {
                     rulesync_registry::use_in_all_tools(request.names.clone()).map_err(internal)?
-                {
-                    return Ok(shared);
                 }
+                false => None,
             }
-            let result = rulesync_registry::with_sources_lock(|| {
+            .unwrap_or_else(|| {
+                let none = SkillImportResult {
+                    imported: Vec::new(),
+                    failed: Vec::new(),
+                };
+                (none, request.names)
+            });
+            if names.is_empty() {
+                return Ok(shared);
+            }
+            let mut result = rulesync_registry::with_sources_lock(|| {
                 let found = scan_rulesync_sources(&root, home.as_deref());
-                actions::store_local_named(&root, &found, request.names, now)
+                actions::store_local_named(&root, &found, names, now)
             })
             .map_err(internal)?;
+            shared.imported.append(&mut result.imported);
+            shared.failed.append(&mut result.failed);
+            let result = shared;
             if home.is_some() && !result.imported.is_empty() {
                 match rulesync_registry::invoke_delivery() {
                     Ok(report) if !report.blocked.is_empty() => {
