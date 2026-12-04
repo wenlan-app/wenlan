@@ -1162,14 +1162,13 @@ impl Setup {
             credentials
                 .keys()
                 .map(|path| credential_reason(&manifest, path))
-                .chain(
+                .chain(credential_notes(
                     manifest
                         .credentials
                         .skills
                         .keys()
-                        .filter(|path| kept_skill_asset(&root, path))
-                        .map(|path| credential_note(path)),
-                ),
+                        .filter(|path| kept_skill_asset(&root, path)),
+                )),
         );
         status.in_sync = manifest.adopted
             && drafts.is_empty()
@@ -5233,14 +5232,14 @@ impl Setup {
         // blockers for deliveries to the other tools.
         let blocked = blocked.into_keys().collect();
         let locations = &manifest.credentials;
-        for path in locations
+        let paths = locations
             .rules
             .keys()
             .chain(locations.skills.keys())
-            .filter(|path| !path_blocked(&blocked, path))
-        {
+            .filter(|path| !path_blocked(&blocked, path));
+        for note in credential_notes(paths) {
             result.message.push('\n');
-            result.message.push_str(&credential_note(path));
+            result.message.push_str(&note);
         }
         Ok(blocked)
     }
@@ -7499,6 +7498,46 @@ fn credential_note(path: &Path) -> String {
     format!("{}: {CREDENTIAL_FILE_REASON}", path.display())
 }
 
+/// One line per file, except that a skill's files share one line naming the
+/// skill's folder: a skill can hold dozens of such files, and one line each
+/// buries everything else the sync says.
+fn credential_notes<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Vec<String> {
+    // (skill folder or the file itself, first file seen, files)
+    let mut groups: Vec<(PathBuf, &Path, usize)> = Vec::new();
+    for path in paths {
+        let key = skill_folder_of(path).unwrap_or_else(|| path.clone());
+        match groups.iter_mut().find(|(seen, _, _)| *seen == key) {
+            Some((_, _, count)) => *count += 1,
+            None => groups.push((key, path, 1)),
+        }
+    }
+    groups
+        .iter()
+        .map(|(folder, first, count)| match count {
+            1 => credential_note(first),
+            count => format!(
+                "{}: {count} files hold text that looks like a key, so Wenlan leaves them where they are.",
+                folder.display()
+            ),
+        })
+        .collect()
+}
+
+/// The skill folder a file sits in: the path through the name after `skills`.
+fn skill_folder_of(path: &Path) -> Option<PathBuf> {
+    let mut folder = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        folder.push(part);
+        if part.as_os_str() == "skills" {
+            folder.push(parts.next()?);
+            // The skill's own folder is not a file inside it.
+            return parts.next().map(|_| folder);
+        }
+    }
+    None
+}
+
 /// A tool's own rule file holding a key: it needs review, and says the step.
 fn credential_rule_note(path: &Path) -> String {
     format!(
@@ -7563,9 +7602,9 @@ fn changed_rule_file_note(path: &Path) -> String {
 }
 
 fn append_credential_notes(result: &mut RulesSyncReport, credentials: &CredentialLocations) {
-    for path in credentials.rules.keys().chain(credentials.skills.keys()) {
+    for note in credential_notes(credentials.rules.keys().chain(credentials.skills.keys())) {
         result.message.push('\n');
-        result.message.push_str(&credential_note(path));
+        result.message.push_str(&note);
     }
 }
 
@@ -9558,6 +9597,26 @@ mod tests {
         assert_eq!(f.text(CLAUDE), edited);
         assert_no_fixture_keys(&f.setup.data, &[], &[first, second]);
         assert_no_fixture_keys(&f.setup.home, &[CLAUDE], &[first, second]);
+    }
+
+    #[test]
+    fn rulesync_key_notes_give_a_skill_one_line_however_many_files_hold_a_key() {
+        let paths = [
+            ".agents/skills/last30days/README.md",
+            ".agents/skills/last30days/scripts/lib/env.py",
+            ".agents/skills/last30days/SKILL.md",
+            ".claude/skills/docs/readme.md",
+            ".codex/AGENTS.md",
+        ]
+        .map(PathBuf::from);
+        assert_eq!(
+            credential_notes(paths.iter()),
+            [
+                ".agents/skills/last30days: 3 files hold text that looks like a key, so Wenlan leaves them where they are.".to_owned(),
+                credential_note(Path::new(".claude/skills/docs/readme.md")),
+                credential_note(Path::new(".codex/AGENTS.md")),
+            ]
+        );
     }
 
     #[test]
