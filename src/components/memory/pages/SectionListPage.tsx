@@ -30,6 +30,8 @@ import { RULES_FOLDER_NAMES, SKILLS_FOLDER_NAMES, folderSection, sectionFolderPa
 import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY, useKnowledgeFolders } from "./useKnowledgeFolders";
 import { useSectionPages } from "./useSectionPages";
+import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
+import "./archivedNotes.css";
 import "./sectionList.css";
 
 export interface SectionListPageProps {
@@ -52,6 +54,8 @@ export interface SectionListPageProps {
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   /** Rules only: opens Skills, where a skill answer that holds back a rules change waits. */
   readonly onOpenSkills?: () => void;
+  /** Opens the archived pages. Docs holds the way back to them (UX-HOME-8). */
+  readonly onBrowseArchived?: () => void;
 }
 
 type RowMenu = { readonly pageId: string; readonly x: number; readonly y: number; readonly invoker: HTMLElement };
@@ -78,6 +82,7 @@ export function SectionListPage({
   onCreationFolderPathChange,
   onOpenTeamPage,
   onOpenSkills,
+  onBrowseArchived,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -88,6 +93,15 @@ export function SectionListPage({
   const member = teamAccess.member;
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
+  // The way back to archived pages, at the foot of Docs, only when there is one.
+  const archiveEntry = !!onBrowseArchived && section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const archived = useQuery({
+    queryKey: ARCHIVED_PAGES_QUERY_KEY,
+    queryFn: listAllArchivedPagesExplicitBrowse,
+    ...EXPLICIT_BROWSE_QUERY_POLICY,
+    enabled: archiveEntry,
+  });
+  const hasArchived = archiveEntry && (archived.data ?? []).some(isKnowledgePage);
   // Busy, still busy or failed: say so (with Try again), never read as empty.
   const rulesRead = useRulesSetupRead(section !== "docs" && !member);
   // Until the first status read answers, whether there is a setup (and its
@@ -484,6 +498,12 @@ export function SectionListPage({
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}
+          {/* No count beside it, as before on home (UX-HOME-2). */}
+          {hasArchived && (
+            <button className="wiki-archive-entry" type="button" onClick={onBrowseArchived}>
+              {t("pages.archive.title")}
+            </button>
+          )}
         </>
       )}
 

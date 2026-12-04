@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useQuery } from "@tanstack/react-query";
+import { NoteSuggestionsSummary, useAllNoteProposals } from "../sources/VaultNotes";
+import { LINKED_VAULTS_QUERY_KEY, LinkedVaultAsk, vaultToAsk } from "../sources/LinkedVaultAsk";
+import { useWritePages, WritePagesLine } from "../askAi/WritePages";
+import { HomeNightLines } from "../pages/HomeNightLines";
+import { SkillHomeLine } from "../skills/SkillHomeLine";
+import { isHowIWorkPage } from "../skills/howIWorkModel";
+import { useLibraryInventory } from "../pages/useLibraryInventory";
+import { listLinkedVaults } from "../../../lib/tauri";
+import { isWebBuild } from "../../../web/runtime";
+import type { SourceContainerLocation } from "../sources/SourceContainer";
+
+/**
+ * Where there is no home (UX-HOME-8), what home used to hold moves to the top
+ * of Activity: last night's steep with Replay, what waits for the person (an
+ * AI's suggested note edit, the linked-vault question), the line about
+ * writing pages, and the "how I work" line. Each part shows nothing when it
+ * has nothing to say.
+ */
+export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntelligence, onOpenPage, onReplayNight }: {
+  readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
+  readonly onConnectTool?: () => void;
+  readonly onOpenIntelligence?: () => void;
+  readonly onOpenPage: (pageId: string) => void;
+  readonly onReplayNight?: () => void;
+}) {
+  const web = isWebBuild();
+  const { pages } = useLibraryInventory();
+  const writePages = useWritePages(pages);
+  const howIWork = pages.filter(isHowIWorkPage);
+  return (
+    <div className="mem-activity-asks" data-testid="activity-asks">
+      {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
+      {web ? null : <LinkedVaultAsk />}
+      {web ? null : (
+        <WritePagesLine state={writePages} pages={pages} onConnectTool={onConnectTool} onUseLocalModel={onOpenIntelligence} />
+      )}
+      {howIWork.length > 0 ? <SkillHomeLine pages={howIWork} onOpenPage={onOpenPage} /> : null}
+      <HomeNightLines onReplayNight={onReplayNight} />
+    </div>
+  );
+}
+
+/** Something on Activity waits for the person, so its sidebar row says so. */
+export function useActivityNeedsYou(enabled: boolean): boolean {
+  const web = isWebBuild();
+  const proposals = useAllNoteProposals(enabled && !web);
+  const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled: enabled && !web });
+  if (!enabled) return false;
+  const suggestion = !web && (proposals.data ?? []).length > 0;
+  const vault = !web && vaultToAsk(vaults.data?.vaults ?? []) !== null;
+  return suggestion || vault;
+}

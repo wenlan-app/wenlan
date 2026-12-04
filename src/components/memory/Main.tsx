@@ -64,6 +64,8 @@ import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage } from "./pages/SectionListPage";
+import { useHomeRetired } from "./pages/homeRetired";
+import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
@@ -338,6 +340,9 @@ export default function Main({
     || (next.kind === "page-draft" && !!next.draftId && primaryDraftIdentityByTab.current.get(tab.key) === next.draftId)
   );
   const viewRef = useRef(view);
+  // Home has no job here, so it has no row or tab button (UX-HOME-8).
+  const noHome = useHomeRetired() === true;
+  const activityNeedsYou = useActivityNeedsYou(noHome);
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
     ? noteTabsRef.current.find(item => matchesNote(item, view))?.key
@@ -880,7 +885,7 @@ export default function Main({
   const noteTabStrip = <NoteTabs tabs={noteTabs}
     activeKey={isNoteView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
     onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab}
-    onHome={() => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
+    onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
     onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo({
       kind: "page-draft",
@@ -1098,6 +1103,17 @@ export default function Main({
   const openWikiDraft = (draftId: string, space: string | null) => openWikiNote({
     kind: "page-draft", draftId, space, inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
   });
+  // There is no home here (UX-HOME-8). The first time this run arrives at
+  // it, the app opens the page read last; later (Back, the last tab closed)
+  // it goes to Docs, never reopening a page the person just left.
+  const openedWhereLeftOffRef = useRef(false);
+  const leaveHome = (pages: readonly Page[]) => {
+    if (viewRef.current.kind !== "home") return;
+    const first = !openedWhereLeftOffRef.current;
+    openedWhereLeftOffRef.current = true;
+    const last = first ? readRecentPageHistory({ pages }).entries[0] : undefined;
+    replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
+  };
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
@@ -1620,8 +1636,9 @@ export default function Main({
               navigateTo({ kind: "sources" });
             }}
             activityCurrent={view.kind === "activity"}
+            activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
-            onNavigateHome={navigateHome}
+            onNavigateHome={noHome ? undefined : navigateHome}
             onNavigatePages={() => navigateSection("docs")}
             onNavigateSkills={() => navigateSection("skills")}
             onNavigateRules={() => navigateSection("rules")}
@@ -1728,7 +1745,12 @@ export default function Main({
                 onOpenSkills={() => navigateSection("skills")}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
+                onBrowseArchived={noHome ? () => {
+                  setWikiInventoryMode("archived");
+                  setWikiDirectoryOpenRequest(request => request + 1);
+                } : undefined}
               /> : <PagesOverview
+                onNoHome={leaveHome}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onBrowseArchived={() => {
                   // A browse mode for now only: the app never reopens in it.
@@ -1971,6 +1993,18 @@ export default function Main({
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
+              lead={noHome ? (
+                <ActivityAsks
+                  onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
+                  onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
+                  onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}
+                  onOpenIntelligence={web ? undefined : () => navigateTo({ kind: "settings", section: "intelligence" })}
+                  onOpenNoteSuggestion={web ? undefined : (container) => {
+                    setSourceLibraryState({ search: "", filter: "all", container });
+                    navigateTo({ kind: "sources" });
+                  }}
+                />
+              ) : undefined}
             />
           ) : view.kind === "source-document" ? (
             <SourceDocumentPage key={JSON.stringify([view.file.source, view.file.source_id, view.file.space ?? null])} file={view.file} onReady={() => setReadySourceView(view)} onRegisterFlush={registerSourceDescriptionFlush} onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })} onDeleted={navigateBack} />

@@ -32,6 +32,8 @@ import { JoinedTeamPages, shownJoinedTeamPages, useJoinedTeamLibrary, useShownJo
 import { SpaceRecentChanges } from "../space-detail/SpaceRecentChanges";
 import { isTeamMemberMode } from "../../../web/team";
 import { HomeLookView, useHomeLook } from "./HomeLook";
+import { useHomeRetired } from "./homeRetired";
+import type { Page } from "../../../lib/tauri";
 import { isWebBuild } from "../../../web/runtime";
 import { SkillHomeLine } from "../skills/SkillHomeLine";
 import { isHowIWorkPage } from "../skills/howIWorkModel";
@@ -63,6 +65,8 @@ interface PagesOverviewProps {
   readonly onOpenNoteSuggestion?: (location: SourceContainerLocation) => void;
   /** Opens a page of a team this computer joined (it lives on the team's server). */
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
+  /** Home has no job here (UX-HOME-8): go where the person left off. */
+  readonly onNoHome?: (pages: readonly Page[]) => void;
 }
 
 export function PagesOverview({
@@ -80,6 +84,7 @@ export function PagesOverview({
   onOpenIntelligence,
   onOpenNoteSuggestion,
   onOpenTeamPage,
+  onNoHome,
 }: PagesOverviewProps) {
   const web = isWebBuild();
   const { t } = useTranslation();
@@ -182,6 +187,13 @@ export function PagesOverview({
   // needs the person stay where they are.
   const homeLook = useHomeLook({ supported: !web && !team && !example && !onboarding && daemonReady, pages });
   const lookShown = homeLook.shown;
+  const retired = useHomeRetired();
+  // A dialog the welcome screen asked for opens here first.
+  const leave = retired === true && !!onNoHome && !adding;
+  useEffect(() => {
+    if (leave) onNoHome?.(pages);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once it is known
+  }, [leave]);
   const howIWorkPages = pages.filter(isHowIWorkPage);
   // With pages to list, "open a page" has nothing to add.
   const joinedSide = useShownJoinedSide();

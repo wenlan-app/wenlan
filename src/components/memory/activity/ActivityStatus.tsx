@@ -21,6 +21,8 @@ interface ActivityStatusProps {
   /** Opens a source that cannot be reached, or the whole source list for
    *  null. Without it, Activity does not check sources. */
   readonly onOpenSource?: (source: RegisteredSource | null) => void;
+  /** Something on Activity waits for the person (UX-HOME-8): a small dot. */
+  readonly needsYou?: boolean;
 }
 
 export default function ActivityStatus({
@@ -28,6 +30,7 @@ export default function ActivityStatus({
   current = false,
   compact = false,
   onOpenSource,
+  needsYou = false,
 }: ActivityStatusProps) {
   const { t } = useTranslation();
   const query = useActivity();
@@ -73,7 +76,7 @@ export default function ActivityStatus({
     ? t("activityStatus.sourcesBroken", { count: broken.length })
     : undefined;
   const attention = brokenLabel !== undefined;
-  const label = brokenLabel ?? (stateWord === undefined
+  const label = brokenLabel ?? (needsYou ? t("activityStatus.needsYou") : undefined) ?? (stateWord === undefined
     ? t("main.activity")
     : t("activityStatus.buttonLabel", { state: stateWord }));
 
@@ -146,6 +149,7 @@ export default function ActivityStatus({
           />
         )}
         {!compact && <span aria-hidden="true" className="mem-activity-status-label">{brokenLabel ?? t("main.activity")}</span>}
+        {needsYou && !attention ? <span aria-hidden="true" className="mem-activity-needs-dot" data-testid="activity-needs-you" /> : null}
       </button>
       {expanded && (
         <ActivitySummaryPopover
