@@ -189,7 +189,7 @@ export function PagesOverview({
   const lookShown = homeLook.shown;
   const retired = useHomeRetired();
   // A dialog the welcome screen asked for opens here first.
-  const leave = retired === true && !!onNoHome && !adding;
+  const leave = retired === true && !!onNoHome && !adding && peekStartIntent() === null;
   useEffect(() => {
     if (leave) onNoHome?.(pages);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once it is known
@@ -201,7 +201,7 @@ export function PagesOverview({
   const listsTeamPages = shownJoinedTeamPages(joinedLibrary.data, joinedSide).length > 0;
   const listsPages = lookShown || listsTeamPages || (newPages !== null && recentPages(pages).length > 0);
   // Leaving, or not yet known: nothing, never a home that is about to go.
-  if (onNoHome && !adding && retired !== false) return null;
+  if (onNoHome && !adding && retired !== false && peekStartIntent() === null) return null;
 
   return (
     <section

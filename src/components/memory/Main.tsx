@@ -1120,7 +1120,12 @@ export default function Main({
     // Before a big library has listed, the last start's answer sends us here
     // with no pages yet: take the history as written, not as filtered by none.
     const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
+    // Docs, not an archived list a moment ago's Back would have kept.
+    setWikiInventoryMode("folders");
     replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
+    // A page the right-hand group holds opens there and leaves this group on
+    // home, which shows nothing now: show Docs here instead.
+    if (viewRef.current.kind === "home") replaceView({ kind: "pages" });
     // The tab is named at once, not "New page" until the page has loaded.
     if (last?.title) {
       updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));

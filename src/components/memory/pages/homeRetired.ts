@@ -65,7 +65,7 @@ export function useHomeRetired(): boolean | undefined {
   // changed what there, so it stays.
   const team = !!scope.team || isTeamMemberMode();
   const example = useExampleWikiActive();
-  const { pages, ready, empty } = useLibraryInventory();
+  const { pages, ready, empty, failed: pagesFailed } = useLibraryInventory();
   const checklist = useGettingStartedState();
   const [things] = useExperiment("things");
   const phase = useDaemonStartupPhase();
@@ -75,13 +75,23 @@ export function useHomeRetired(): boolean | undefined {
     supported: !isWebBuild() && !team && !example && !gettingStartedOpen && daemonReady,
     pages,
   });
-  // A service that could not start keeps home: it says what went wrong there.
-  const decided = team || example || phase === "failed" ? false
+  // A service that could not start, or a read home waits on that failed,
+  // keeps home: it says what went wrong there, and nothing stays blank.
+  const failed = phase === "failed" || pagesFailed || checklist.failed;
+  const decided = team || example || failed ? false
     : !daemonReady || !ready || !checklist.loaded || !homeLook.settled ? undefined
     : homeRetired({ team, example, empty, newLibrary: checklist.newLibrary, gettingStartedOpen, thingsOn: things, homeLook: homeLook.hasLook });
-  // The team side and the example wiki are not the Private library's answer.
-  const ownAnswer = !team && !example && phase !== "failed" ? decided : undefined;
+  // The team side, the example wiki and a failure are not the library's answer.
+  const ownAnswer = !team && !example && !failed ? decided : undefined;
   useEffect(() => { if (ownAnswer !== undefined) rememberAnswer(ownAnswer); }, [ownAnswer]);
   if (decided !== undefined) return decided;
-  return lastAnswer() === true ? true : undefined;
+  // The last start's answer stands in, but leaves home only once the service
+  // is up: before that it may yet fail, and home is where that is said.
+  return standInAnswer(lastAnswer(), daemonReady);
+}
+
+/** What the last start's answer says before this start's is known. */
+export function standInAnswer(last: boolean | undefined, daemonReady: boolean): boolean | undefined {
+  if (last === false) return false;
+  return last === true && daemonReady ? true : undefined;
 }

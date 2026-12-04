@@ -160,6 +160,8 @@ export interface GettingStartedState {
   /** Whether `visible` is an answer yet: false until the library, agents and
    *  milestones have all loaded (an established library needs only pages). */
   readonly loaded: boolean;
+  /** A read it waits on failed, so `loaded` will not come by itself. */
+  readonly failed: boolean;
   /** A library still being built (fewer pages than an established one),
    *  whether or not the checklist is done: first-visit explanations and the
    *  everyday-use card are for this person. False until pages have loaded. */
@@ -182,7 +184,7 @@ export function useGettingStartedState(): GettingStartedState {
   });
   const dismissed = useSyncExternalStore(dismissedFlag.subscribe, dismissedFlag.read, () => false);
   const setDismissed = useCallback((value: boolean) => dismissedFlag.write(value), []);
-  const flags = { dismissed, setDismissed };
+  const flags = { dismissed, setDismissed, failed: agentsQuery.isError || milestonesQuery.isError };
 
   const loaded = ready && agentsQuery.isSuccess && milestonesQuery.isSuccess;
   // The example wiki is not the user's: no checklist over it, though its

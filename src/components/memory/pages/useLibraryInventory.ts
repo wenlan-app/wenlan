@@ -34,5 +34,6 @@ export function useLibraryInventory() {
   // new is about all of it: a person whose pages are all a team's is not new.
   const { inScope } = useScope();
   const pages = all.filter((page) => inScope(page.space));
-  return { pages, ready, empty: ready && all.length === 0 };
+  const failed = activePagesQuery.isError || draftPagesQuery.isError;
+  return { pages, ready, failed, empty: ready && all.length === 0 };
 }
