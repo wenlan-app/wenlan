@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import type { Page } from "../../../lib/tauri";
 import { pageMark, strongestMark } from "./PageInventoryPanel";
