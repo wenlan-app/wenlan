@@ -20,7 +20,7 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { targetDisplayName } from "./RulesToolsHeader";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
-import { refreshRulesSetup } from "./useRulesSetup";
+import { dropAnswered, refreshRulesSetup } from "./useRulesSetup";
 import "./findSkills.css";
 
 const byName = (a: HeldSkill, b: HeldSkill) => a.name.localeCompare(b.name);
@@ -180,10 +180,12 @@ function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill;
   const client = useQueryClient();
   const use = useMutation({
     mutationFn: () => importLocalSkills([skill.name]),
-    onSuccess: (outcome) => {
+    onSuccess: async (outcome) => {
       if (!outcome.imported.length) return;
       onUsed();
-      // The skill's "New skill" question, if one was waiting, is answered by the press.
+      // The skill's "New skill" question, if one was waiting, is answered by
+      // the press: it leaves at once, before anything rereads what it would do.
+      await dropAnswered(client, (item) => item.kind === "skill_proposal" && item.proposal.name === skill.name);
       void refreshRulesSetup(client);
       void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
     },
