@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_46_a_skill_added_by_hand_is_still_a_question() {
+    fn ux_skill_46_a_skill_added_by_hand_stays_in_its_tool_and_asks_nothing() {
         use crate::rulesync_registry as skills;
 
         let f = Fixture::new();
@@ -673,9 +673,30 @@ mod tests {
             ".claude/skills/fresh/SKILL.md",
             "---\nname: fresh\ndescription: Fixture\n---\nNew.\n",
         );
-        f.sync_with("");
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && synced.proposals.is_empty(),
+            "{synced:?}"
+        );
         assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
-        assert_eq!(pending().len(), 1);
+        assert!(pending().is_empty());
+        assert!(!skills::has_pending_skill_reviews(&f.setup.data).unwrap());
+        assert!(!f.setup.home.join(".agents/skills/fresh").exists());
+        // An edit of it is as quiet.
+        f.write(
+            ".claude/skills/fresh/SKILL.md",
+            "---\nname: fresh\ndescription: Fixture\n---\nNewer.\n",
+        );
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && pending().is_empty(),
+            "{synced:?}"
+        );
+        // "Use in all tools" still gives it to the others.
+        let (shared, _) =
+            skills::share_tool_skills(&f.setup, vec!["fresh".into()], fixture_skill_renderer);
+        assert_eq!(shared.imported, ["fresh"], "{shared:?}");
+        assert!(f.setup.home.join(".agents/skills/fresh/SKILL.md").exists());
     }
 
     #[test]

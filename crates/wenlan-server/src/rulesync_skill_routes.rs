@@ -187,13 +187,18 @@ pub(crate) fn pending_skill_reviews(
     state
         .proposals
         .iter()
+        .filter(|(id, _)| !state.quiet.contains(*id))
         .map(|(id, draft)| state.show(id, draft, enrolled))
         .collect()
 }
 
 pub(crate) fn has_pending_skill_reviews(data: &Path) -> Result<bool> {
     let store = SkillStore::open(data)?;
-    Ok(!store.state.proposals.is_empty() || !store.state.review_holds.is_empty())
+    let state = &store.state;
+    Ok(
+        state.proposals.keys().any(|id| !state.quiet.contains(id))
+            || !state.review_holds.is_empty(),
+    )
 }
 
 /// The ids of every skill card still waiting for the person.
@@ -201,10 +206,11 @@ pub(crate) fn skill_proposal_ids(data: &Path) -> Result<BTreeSet<String>> {
     if !data.try_exists()? {
         return Ok(BTreeSet::new());
     }
-    Ok(SkillStore::open(data)?
-        .state
+    let state = SkillStore::open(data)?.state;
+    Ok(state
         .proposals
         .into_keys()
+        .filter(|id| !state.quiet.contains(id))
         .collect())
 }
 
@@ -1009,6 +1015,10 @@ struct SkillState<Content = Vec<u8>> {
     /// Folders a removed skill was written in: the removal leaves them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     released: BTreeSet<PathBuf>,
+    /// Drafts of a new skill only its own tool has. It stays there and asks
+    /// nothing; the draft is what "Use in all tools" shares.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    quiet: BTreeSet<String>,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1021,6 +1031,7 @@ impl<Content> Default for SkillState<Content> {
             review_holds: BTreeMap::new(),
             sent: Vec::new(),
             released: BTreeSet::new(),
+            quiet: BTreeSet::new(),
         }
     }
 }
@@ -1529,6 +1540,7 @@ fn map_skill_state<From, To>(
         review_holds: state.review_holds,
         sent,
         released: state.released,
+        quiet: state.quiet,
     })
 }
 
@@ -2190,6 +2202,7 @@ pub(crate) fn collect_tool_proposals_beside(
                 .get(&draft.name)
                 .is_some_and(|hold| hold.proposal == *id)
     });
+    store.state.quiet.clear();
     let mut blocked = BTreeMap::new();
     let mut credentials = BTreeMap::new();
     for (folder, tool) in candidates {
@@ -2313,15 +2326,21 @@ pub(crate) fn collect_tool_proposals_beside(
             blocked.insert(folder, (Code::SkillQueueFull, format!("The skill review queue is full. Review some entries with `{PENDING_SKILLS_COMMAND}`, then sync again.")));
             continue;
         }
-        blocked.insert(
-            folder.clone(),
-            (
-                Code::ReviewNeeded,
-                format!(
-                "Skill changes need your approval. Run `{PENDING_SKILLS_COMMAND}` to review them."
-            ),
-            ),
-        );
+        // A new skill under a name Wenlan holds nothing for stays in its
+        // tool and asks nothing (UX-SKILL-46).
+        let quiet =
+            changes.is_none() && !held.contains_key(name) && !store.state.kept.contains_key(name);
+        if !quiet {
+            blocked.insert(
+                folder.clone(),
+                (
+                    Code::ReviewNeeded,
+                    format!(
+                    "Skill changes need your approval. Run `{PENDING_SKILLS_COMMAND}` to review them."
+                ),
+                ),
+            );
+        }
         let draft = Draft {
             name: name.into(),
             scope: SavedSkillScope::Tool { tool },
@@ -2333,7 +2352,11 @@ pub(crate) fn collect_tool_proposals_beside(
             },
             web: None,
         };
-        store.state.proposals.insert(fingerprint(&draft)?, draft);
+        let id = fingerprint(&draft)?;
+        if quiet {
+            store.state.quiet.insert(id.clone());
+        }
+        store.state.proposals.insert(id, draft);
     }
     store
         .state
@@ -2589,8 +2612,13 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        assert_eq!(pending.blocked.len(), 1);
-        assert!(pending.blocked.contains_key(&folder));
+        // It stays in its tool and asks nothing; the draft is kept so the
+        // person can give it to the other tools.
+        assert!(pending.blocked.is_empty() && !folder.as_os_str().is_empty());
+        assert!(pending_skill_reviews(&data, &BTreeSet::new())
+            .unwrap()
+            .is_empty());
+        assert!(!has_pending_skill_reviews(&data).unwrap());
         let mut store = SkillStore::open(&data).unwrap();
         let (id, draft) = store.state.proposals.first_key_value().unwrap();
         let proposal = draft.preview(id.clone()).unwrap();
@@ -2688,8 +2716,11 @@ mod tests {
                 &BTreeSet::new(),
             )
             .unwrap();
-            assert_eq!(blocked.blocked.len(), 1);
-            assert!(blocked.blocked.contains_key(&folder));
+            // New, it asks nothing; an edit of what Wenlan then holds asks.
+            assert_eq!(
+                blocked.blocked.contains_key(&folder),
+                scope == SavedSkillScope::Shared
+            );
             let mut store = SkillStore::open(&data).unwrap();
             let (id, draft) = store.state.proposals.first_key_value().unwrap();
             let proposal = draft.preview(id.clone()).unwrap();

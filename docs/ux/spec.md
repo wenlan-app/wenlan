@@ -3118,8 +3118,12 @@ and wait for evidence that people need them.
   as the person wrote them. A skill the person
   left in its tool (dismissed, or removed from Wenlan) says nothing on
   later syncs. A skill
-  the person adds to a tool by hand is still a question until a skill can
-  be given to all tools from its own row.
+  the person adds to a tool by hand asks nothing either: it stays in that
+  tool, is listed under it with Use in all tools (UX-SKILL-42), is not in
+  `wenlan rules review` or the sync's notices, and does not hold up other
+  deliveries. `wenlan skills import <name>` gives it to all tools from the
+  terminal. It is a question only when Wenlan already holds a skill of
+  that name with other files.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.

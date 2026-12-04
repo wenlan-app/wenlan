@@ -17422,6 +17422,7 @@ mod tests {
         let f = Fixture::new();
         f.adopt_from_plan();
         f.write(CODEX, &format!("{}A new line.\n", f.text(CODEX)));
+        // A new skill only one tool has asks nothing (UX-SKILL-46).
         let skill = ".claude/skills/new-skill/SKILL.md";
         fs::create_dir_all(f.setup.home.join(skill).parent().unwrap()).unwrap();
         f.write(skill, "New instructions.\n");
@@ -17429,24 +17430,15 @@ mod tests {
         let report = f.sync_with("");
         assert_block(
             &report,
-            "Skill changes need your approval",
-            Code::ReviewNeeded,
-        );
-        assert_block(
-            &report,
             "Rule changes need your approval",
             Code::ReviewNeeded,
         );
-        assert_eq!(report.blocked_codes[0].tools, ["Claude Code"]);
-        assert_eq!(report.blocked_codes[1].tools, ["Codex"]);
+        assert_eq!(report.blocked_codes[0].tools, ["Codex"]);
         let json = serde_json::to_value(report).unwrap();
         assert_eq!(json["blocked_codes"][0]["code"], "review_needed");
         assert_eq!(
             json["blocked"],
             serde_json::json!([
-                &format!(
-                    ".claude/skills/new-skill: Skill changes need your approval. Run `{TO_REVIEW_COMMAND}` to review them."
-                ),
                 ".codex/AGENTS.md: Rule changes need your approval. Use `wenlan rules review` with the proposal below."
             ])
         );
