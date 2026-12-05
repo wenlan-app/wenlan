@@ -1,5 +1,86 @@
 # Changelog
 
+## [0.22.11](https://github.com/wenlan-app/wenlan/compare/v0.22.10...v0.22.11) (2026-12-05)
+
+
+### Features
+
+* **app:** order sidebar sections Rules, Skills, Docs ([#1430](https://github.com/wenlan-app/wenlan/issues/1430)) ([293557e](https://github.com/wenlan-app/wenlan/commit/293557e78da8548e22329eb9ce5c5b2cfe952e76))
+* **cli:** name the file and tool when answering rule reviews ([#1445](https://github.com/wenlan-app/wenlan/issues/1445)) ([630074a](https://github.com/wenlan-app/wenlan/commit/630074ad3c124d74b1bde37b30c922fd280f4d8e))
+* **dev-channel:** open live builds in the browser with a Wenlan Web launcher ([#1469](https://github.com/wenlan-app/wenlan/issues/1469)) ([0eeef5d](https://github.com/wenlan-app/wenlan/commit/0eeef5de6da0651ef6efb85ee769f219142e629f))
+* **dev:** live dev channel on the Mac, and a gate that decides which PRs wait ([#1434](https://github.com/wenlan-app/wenlan/issues/1434)) ([5b0fb3c](https://github.com/wenlan-app/wenlan/commit/5b0fb3c9615fee59bd7c26eea2ef4516f2371f40))
+* **docs:** bring back the folder tree beside Docs pages ([#1502](https://github.com/wenlan-app/wenlan/issues/1502)) ([74efef9](https://github.com/wenlan-app/wenlan/commit/74efef9d125681827b4d6ecd0cbdf06b0797e8d2))
+* **home:** no home on Private; open where you left off ([#1506](https://github.com/wenlan-app/wenlan/issues/1506)) ([593ad3b](https://github.com/wenlan-app/wenlan/commit/593ad3b76224540e4dbc1cf6b9fbce7312c3f639))
+* **mcp:** answer Wenlan's rule offer inside the AI tool ([#1448](https://github.com/wenlan-app/wenlan/issues/1448)) ([832705d](https://github.com/wenlan-app/wenlan/commit/832705d7e18ca4aa0642980df7e10e478feffae7))
+* **mcp:** let the person OK an AI's rule change in the AI tool's own question box ([#1455](https://github.com/wenlan-app/wenlan/issues/1455)) ([64f1895](https://github.com/wenlan-app/wenlan/commit/64f1895ab12a53aee48ad4799767ffa58df3df62))
+* **mcp:** let the person OK an AI's saved skill in the AI tool's own question box ([#1462](https://github.com/wenlan-app/wenlan/issues/1462)) ([0ee4e33](https://github.com/wenlan-app/wenlan/commit/0ee4e3351a1e287457e5e2dba9be239ad50e9740))
+* **mcp:** name each AI tool a saved or removed rule reached ([#1452](https://github.com/wenlan-app/wenlan/issues/1452)) ([67f7910](https://github.com/wenlan-app/wenlan/commit/67f7910d9a78e21c987792a49b2e2d52988b6db6))
+* **mcp:** show a "Wenlan · N things updated" card after a save ([#1446](https://github.com/wenlan-app/wenlan/issues/1446)) ([8301a7c](https://github.com/wenlan-app/wenlan/commit/8301a7c730f140f3557dd7c463b2f9f258dabc0b))
+* **mcp:** web apps keep rules and skills in step and suggest changes back ([#1441](https://github.com/wenlan-app/wenlan/issues/1441)) ([f8cf259](https://github.com/wenlan-app/wenlan/commit/f8cf2590024909c356b0683ebfd6dcf54ef28c0c))
+* **mcp:** web-connected apps can list and read the person's skills ([#1427](https://github.com/wenlan-app/wenlan/issues/1427)) ([299c31c](https://github.com/wenlan-app/wenlan/commit/299c31c582426f7a3832ec56ed750b88b7edeaa9))
+* **rules:** Bring in follows rule files your rules point to ([#1449](https://github.com/wenlan-app/wenlan/issues/1449)) ([76b5e61](https://github.com/wenlan-app/wenlan/commit/76b5e613d5bd0a599ac3abfbbc7c8636ced8b8e5))
+* **rules:** one Apply also puts back a rule file removed outside Wenlan ([#1468](https://github.com/wenlan-app/wenlan/issues/1468)) ([e4818b7](https://github.com/wenlan-app/wenlan/commit/e4818b790d3f9b841586044ad3ff016799b24608))
+* **rules:** one list of what needs you on the Rules page ([#1474](https://github.com/wenlan-app/wenlan/issues/1474)) ([5a01f4f](https://github.com/wenlan-app/wenlan/commit/5a01f4f976e8bdcf39c1dacf598d2c832b012f92))
+* **rules:** share session-start and turn-end hooks between Claude Code and Codex ([#1442](https://github.com/wenlan-app/wenlan/issues/1442)) ([8227016](https://github.com/wenlan-app/wenlan/commit/822701608c65b63c05b5385401d954dca73b4a9e))
+* **skills:** a skill added to one tool by hand stays there and asks nothing ([#1504](https://github.com/wenlan-app/wenlan/issues/1504)) ([6467c80](https://github.com/wenlan-app/wenlan/commit/6467c8052995e262964ae2558925d0f84b8a77a1))
+* **skills:** a skill only one tool has asks nothing and offers Use in all tools ([#1495](https://github.com/wenlan-app/wenlan/issues/1495)) ([35797d6](https://github.com/wenlan-app/wenlan/commit/35797d655222d7665573847961c826ab49f2ad6c))
+* **skills:** an edit of a skill only one tool has asks nothing ([#1493](https://github.com/wenlan-app/wenlan/issues/1493)) ([9f6e80a](https://github.com/wenlan-app/wenlan/commit/9f6e80af58ec40bad5dff953fb749d25298e6f1e))
+* **skills:** one list of what needs you on the Skills page ([#1479](https://github.com/wenlan-app/wenlan/issues/1479)) ([4f742fe](https://github.com/wenlan-app/wenlan/commit/4f742fe0f72ed08dc82d6d612249c90b1a4764ec))
+* **skills:** send a plain command edit made in one tool to the other tools, with undo ([#1491](https://github.com/wenlan-app/wenlan/issues/1491)) ([0318703](https://github.com/wenlan-app/wenlan/commit/031870377cee62fd8fe12de8a2fc448ca381b41c))
+* **skills:** send a plain skill edit made in one tool to the other tools, with undo ([#1492](https://github.com/wenlan-app/wenlan/issues/1492)) ([00901e5](https://github.com/wenlan-app/wenlan/commit/00901e576f6e18c4325d71275857714ff6bb84f1))
+* **skills:** take a new version of a skill that came with an npm package ([#1477](https://github.com/wenlan-app/wenlan/issues/1477)) ([0c74061](https://github.com/wenlan-app/wenlan/commit/0c74061c6f48e3e56bfd170bd859bf84d71c71ca))
+* **skills:** take an adopted skill's new version with one yes ([#1475](https://github.com/wenlan-app/wenlan/issues/1475)) ([49ebf42](https://github.com/wenlan-app/wenlan/commit/49ebf424dc6280161cb9cbcf2cd96e7787c621df))
+* **skills:** take an adopted skill's new version without asking, with undo ([#1490](https://github.com/wenlan-app/wenlan/issues/1490)) ([4b3215f](https://github.com/wenlan-app/wenlan/commit/4b3215fe40f80e82aa4cf9f21bf709f73336c0fa))
+* **team:** a page you sent to the team says so, and review shows every cited memory ([#1439](https://github.com/wenlan-app/wenlan/issues/1439)) ([168ef1e](https://github.com/wenlan-app/wenlan/commit/168ef1e8b3654b35cd0f582be38b0a5ac416e9c2))
+* **web:** choose a folder in the owner's web build ([#1487](https://github.com/wenlan-app/wenlan/issues/1487)) ([730b0b6](https://github.com/wenlan-app/wenlan/commit/730b0b635213554d62ac32014ed2b653f3a83cb2))
+* **web:** open every Settings section on the owner's web build ([#1486](https://github.com/wenlan-app/wenlan/issues/1486)) ([e805198](https://github.com/wenlan-app/wenlan/commit/e805198517ed0aa2fe253d9679d0dfefe4faab16))
+* **web:** sign in once and the browser stays signed in at 127.0.0.1:7878 ([#1472](https://github.com/wenlan-app/wenlan/issues/1472)) ([162cd02](https://github.com/wenlan-app/wenlan/commit/162cd02c8d0630e9692245c2cb47fd356301ab56))
+
+
+### Bug Fixes
+
+* **activity:** calm the Activity panel and fix the two checks that stranded items ([#1471](https://github.com/wenlan-app/wenlan/issues/1471)) ([4e3474d](https://github.com/wenlan-app/wenlan/commit/4e3474d2c2f3dc16967affa6adfdd4dd28ff6a74))
+* **app:** Dock Quit keeps Wenlan in the menu bar ([#1501](https://github.com/wenlan-app/wenlan/issues/1501)) ([4db1d52](https://github.com/wenlan-app/wenlan/commit/4db1d52acde741c1aa22fd9f8c080c9d98a6a9a6))
+* **ci:** accept SignPath's signingRequests envelope in signpath-status ([#1334](https://github.com/wenlan-app/wenlan/issues/1334)) ([e1d1569](https://github.com/wenlan-app/wenlan/commit/e1d1569083e32f249661e1697b22bca4af20ef13))
+* **ci:** the dot-folder rule test passes on macOS, so main goes green again ([#1464](https://github.com/wenlan-app/wenlan/issues/1464)) ([68f4a95](https://github.com/wenlan-app/wenlan/commit/68f4a95784123d63955a9a44f61308981f0927fd))
+* **ci:** use expect_err in a personal-rules test so main's clippy passes ([#1443](https://github.com/wenlan-app/wenlan/issues/1443)) ([93dc8d2](https://github.com/wenlan-app/wenlan/commit/93dc8d26cefb27ee4b62dbc277e09b8217f9f3df))
+* **cli:** let the person confirm a memory from their own terminal ([#1453](https://github.com/wenlan-app/wenlan/issues/1453)) ([d40e61c](https://github.com/wenlan-app/wenlan/commit/d40e61c2bd2f78314d1ee4406af4b88ed22662a4))
+* **dev-channel:** a tried PR's copy never keeps real shared folders ([#1488](https://github.com/wenlan-app/wenlan/issues/1488)) ([805188e](https://github.com/wenlan-app/wenlan/commit/805188e09e9fcdcd3a132dbba1191bb7d9f55034))
+* **relay:** move the test-only ws package past a new advisory ([#1461](https://github.com/wenlan-app/wenlan/issues/1461)) ([aa76679](https://github.com/wenlan-app/wenlan/commit/aa766795ae88c0369d702e68dd424048d3046d15))
+* **rules:** a blank line above a hand-added note no longer blocks shared changes ([#1458](https://github.com/wenlan-app/wenlan/issues/1458)) ([89f8973](https://github.com/wenlan-app/wenlan/commit/89f8973e89fc7391e5ee780e99f88324e0d42de7))
+* **rules:** a shared folder that never answers no longer hangs rule changes ([#1459](https://github.com/wenlan-app/wenlan/issues/1459)) ([42b9300](https://github.com/wenlan-app/wenlan/commit/42b930046ef9f553c11f8fdbb74acca4177cd738))
+* **rules:** a skill that holds keys gets one sync line, not one per file ([#1505](https://github.com/wenlan-app/wenlan/issues/1505)) ([6e61e4d](https://github.com/wenlan-app/wenlan/commit/6e61e4d43439da856c89fa339719f61ef107f664))
+* **rules:** a tool that keeps its own version leaves Wenlan's care ([#1444](https://github.com/wenlan-app/wenlan/issues/1444)) ([4e13220](https://github.com/wenlan-app/wenlan/commit/4e132206daade9ba4a3dccba3bbc8790c3aea3ea))
+* **rules:** a tool's kept line no longer blocks later rule changes, and the AI gets the real reason ([#1437](https://github.com/wenlan-app/wenlan/issues/1437)) ([5753d03](https://github.com/wenlan-app/wenlan/commit/5753d03b54cec3ac5df5e57489ae11b7b1600897))
+* **rules:** an open tool-edit card no longer blocks a personal rule change ([#1433](https://github.com/wenlan-app/wenlan/issues/1433)) ([434e604](https://github.com/wenlan-app/wenlan/commit/434e604d895c941e8b57dadbc3dc3b494e190a17))
+* **rules:** catch lowercase passwords before rules or skills leave Wenlan ([#1428](https://github.com/wenlan-app/wenlan/issues/1428)) ([45442cb](https://github.com/wenlan-app/wenlan/commit/45442cb1863cdc0150451f1f297863dfe859212f))
+* **rules:** Codex follows the rules the person already gave Wenlan ([#1438](https://github.com/wenlan-app/wenlan/issues/1438)) ([cd70fb1](https://github.com/wenlan-app/wenlan/commit/cd70fb137d85325a23620821f8f99f8a27803c9a))
+* **rules:** never call a removed or linked rule file up to date, and stop writing "How I work" headings ([#1425](https://github.com/wenlan-app/wenlan/issues/1425)) ([51fb21c](https://github.com/wenlan-app/wenlan/commit/51fb21cf0af38abe5f30b2425ac771f6e2159cf9))
+* **rules:** one plan counts as one thing to OK, and only one merge offer is listed ([#1460](https://github.com/wenlan-app/wenlan/issues/1460)) ([a4868ea](https://github.com/wenlan-app/wenlan/commit/a4868ea76748763a962fbc3c0b6a7b0e70cc4d44))
+* **rules:** one tool that needs review no longer blocks a rule change for the others ([#1457](https://github.com/wenlan-app/wenlan/issues/1457)) ([26ea93d](https://github.com/wenlan-app/wenlan/commit/26ea93d995c0cd95ed75166a8fdcb136d3a58662))
+* **rules:** show a connected tool with a filled dot, not a hollow ring ([#1436](https://github.com/wenlan-app/wenlan/issues/1436)) ([2659f5e](https://github.com/wenlan-app/wenlan/commit/2659f5e8bc2808ed70160745b87646107ebc3565))
+* **rules:** smooth the new-user rules sync walk ([#1426](https://github.com/wenlan-app/wenlan/issues/1426)) ([4b318e9](https://github.com/wenlan-app/wenlan/commit/4b318e9e0fea497e82342ceaecefa68db01c266e))
+* **rules:** tests on the shapes real rule files hold, and the fixes they found ([#1456](https://github.com/wenlan-app/wenlan/issues/1456)) ([87557f1](https://github.com/wenlan-app/wenlan/commit/87557f149d5e341efbeb3e7477c63b18969533a2))
+* **rules:** tool card matches its warning, no commit ids, same words on Rules and Skills ([#1507](https://github.com/wenlan-app/wenlan/issues/1507)) ([03d71ba](https://github.com/wenlan-app/wenlan/commit/03d71ba358c2421a978069ff553d66cfb6dedbf9))
+* **rulesync:** a sync from the terminal sends a plain tool edit on by itself ([#1503](https://github.com/wenlan-app/wenlan/issues/1503)) ([0868f49](https://github.com/wenlan-app/wenlan/commit/0868f492e59b57c0432f459103bddc158cb91564))
+* **rulesync:** an edit to the original after Use in all tools reaches the other tools ([#1500](https://github.com/wenlan-app/wenlan/issues/1500)) ([28fa52c](https://github.com/wenlan-app/wenlan/commit/28fa52c0300a04eda7996f4520546419db42c901))
+* **scripts:** keep real-setup copies out of Git folders ([#1447](https://github.com/wenlan-app/wenlan/issues/1447)) ([2641ad5](https://github.com/wenlan-app/wenlan/commit/2641ad5e77c027352b5e821ed74f2b8331c8a7bb))
+* **skills:** a skill copy in another tool is the same file as the original ([#1499](https://github.com/wenlan-app/wenlan/issues/1499)) ([343487a](https://github.com/wenlan-app/wenlan/commit/343487aee1dc2e7c81b6cff2e74d729cc290e900))
+* **skills:** count and list every skill Wenlan holds, not only installed ones ([#1440](https://github.com/wenlan-app/wenlan/issues/1440)) ([1b3dcfb](https://github.com/wenlan-app/wenlan/commit/1b3dcfbfb5900ff45edaa85f8cf9a06426dcf9b8))
+* **skills:** keep a one-tool skill edit without writing its files ([#1494](https://github.com/wenlan-app/wenlan/issues/1494)) ([a8bc293](https://github.com/wenlan-app/wenlan/commit/a8bc293e6178dee43bca23cb5520f173ea0b5ce2))
+* **skills:** the review list no longer waits for a slow update check ([#1481](https://github.com/wenlan-app/wenlan/issues/1481)) ([a358f40](https://github.com/wenlan-app/wenlan/commit/a358f40e39494ff32342c7fd95c2771f60c07ca9))
+* **skills:** the Skills page shows the person's skills, plus a real-setup copy for checks ([#1435](https://github.com/wenlan-app/wenlan/issues/1435)) ([03dded9](https://github.com/wenlan-app/wenlan/commit/03dded96fe43f09508490f65dec04919a13570cb))
+* **team:** close three team-sharing gaps from the 0.23 check ([#1454](https://github.com/wenlan-app/wenlan/issues/1454)) ([bb27e03](https://github.com/wenlan-app/wenlan/commit/bb27e03d0b1b3cd1b681388b18c6eea8022057a4))
+* **team:** re-sending a page updates the team copy instead of adding a second one ([#1432](https://github.com/wenlan-app/wenlan/issues/1432)) ([b4a2951](https://github.com/wenlan-app/wenlan/commit/b4a2951edaccdaf3206a860b82f14879091604ad))
+* **web:** local tabs say open from Wenlan, never sign in ([#1489](https://github.com/wenlan-app/wenlan/issues/1489)) ([50053b3](https://github.com/wenlan-app/wenlan/commit/50053b3c6eb59c62df5ae8fff3f6fea1cb1a58a3))
+* **web:** no empty Share box, no refused graph reads, exact Space page counts ([#1482](https://github.com/wenlan-app/wenlan/issues/1482)) ([65af0b2](https://github.com/wenlan-app/wenlan/commit/65af0b20fef7b8e4bc474a7db58892b547c36ee0))
+* **web:** stay signed in after Wenlan restarts in an open tab ([#1485](https://github.com/wenlan-app/wenlan/issues/1485)) ([fd820e5](https://github.com/wenlan-app/wenlan/commit/fd820e5d4084856927254cd2cf669c6e82522d35))
+
+
+### Performance Improvements
+
+* **rules:** scan a file's text for keys once, not on every read of the setup ([#1478](https://github.com/wenlan-app/wenlan/issues/1478)) ([c327eda](https://github.com/wenlan-app/wenlan/commit/c327edaf877465cacd546d96366bb853d23c21a6))
+
 ## [0.22.10](https://github.com/wenlan-app/wenlan/compare/v0.22.9...v0.22.10) (2026-11-29)
 
 
