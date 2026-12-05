@@ -18,16 +18,16 @@ for (const locale of locales) {
     await installTauriMock(page, { locale, rawActions: [], rulesSetup: "readwhenneeded" });
     await page.goto("/");
     const directory = await openSection(page, "rules");
-    const store = directory.locator("section.rules-store");
-    const section = store.getByRole("group", { name: t.rulesSetup.store.readWhenNeededCount.replace("{{count}}", "2") });
-    await expect(section).toContainText(t.rulesSetup.store.readWhenNeededHint);
-    await expect(section.locator("details")).toHaveCount(2);
-    await expect(section).toContainText("Before opening a pull request");
-    await expect(section).toContainText("Cursor");
-    await expect(section).not.toContainText("/Users/preview");
+    const store = directory.locator("section.rules-tiles");
+    // Each read-when-needed rule is a tile tagged so; the tag names the tools it is only for.
+    const section = store.locator(".skills-list-tile").filter({ hasText: t.rulesSetup.store.readWhenNeeded });
+    await expect(section).toHaveCount(2);
+    await expect(store).toContainText("Before opening a pull request");
+    await expect(section.filter({ hasText: "Cursor" })).toHaveCount(1);
+    await expect(store).not.toContainText("/Users/preview");
     if (shots) await store.screenshot({ path: `${shots}/rules-list-${locale}-collapsed.png` });
-    await section.locator("details").first().locator("summary").click();
-    await expect(section).toContainText("Say what was not checked.");
+    await section.first().getByRole("button").click();
+    await expect(store).toContainText("Say what was not checked.");
     if (shots) {
       await page.screenshot({ path: `${shots}/rules-page-${locale}-expanded.png` });
       if (locale === "en") {
