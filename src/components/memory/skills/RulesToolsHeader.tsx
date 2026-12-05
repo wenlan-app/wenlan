@@ -146,8 +146,8 @@ type ShownTool = { readonly tool: ToolRulesDelivery; readonly standing: ToolStan
 
 /** One tool: its logo (or a short badge), its name and a dot. Hover or
  *  keyboard focus shows a small card with the tool's name, what Wenlan can
- *  say about it, and, once delivered, how many rules it holds across all
- *  Spaces and when. A click or a tap pins the card open until the next click
+ *  say about it (or that a change waits for the person's answer), and, once
+ *  delivered, when. A click or a tap pins the card open until the next click
  *  or a press elsewhere; Escape closes it however it opened. The pointer can
  *  move into the card, and the card stays inside the window. */
 function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = false }: {
@@ -234,7 +234,10 @@ function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = fal
           <span className="rules-tools-card-head"><ToolMark id={tool.id} badge={badge} />{name}</span>
           {review
             // The chip shows a warning mark, so the card must not say all is well.
-            ? <span className="rules-tools-card-state" data-dot="problem"><ToolDotMark dot="problem" /><span className="rules-tools-card-state-text">{t("howIWork.tools.waiting")}</span></span>
+            ? <>
+              <span className="rules-tools-card-state" data-dot="problem"><ToolDotMark dot="problem" /><span className="rules-tools-card-state-text">{t("howIWork.tools.waiting")}</span></span>
+              {dot === "problem" ? <span className="rules-tools-card-detail">{t(`howIWork.tools.${standing}`)}</span> : null}
+            </>
             : <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(onSkills && standing === "delivered" ? "howIWork.tools.deliveredSkills" : `howIWork.tools.${standing}`)}</span></span>}
           {detail ? <span className="rules-tools-card-detail">{detail}</span> : null}
           {review && opensSkills ? <span className="rules-tools-card-detail">{t("rulesSetup.chipOnSkills")}</span> : null}

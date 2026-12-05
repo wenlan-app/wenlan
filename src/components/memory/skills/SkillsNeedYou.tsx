@@ -125,7 +125,7 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
     // The first press shows the plan's question; the yes is the next press.
     if (!shown) { await plan(item); return; }
     if (await take(item, shown)) {
-      onNote({ failed: false, message: t("rulesSetup.need.updated", { name: shown.name, to: shortVersion(shown.to) }) });
+      onNote({ failed: false, message: isCommit(shown.to) ? t("rulesSetup.need.updatedAny", { name: shown.name }) : t("rulesSetup.need.updated", { name: shown.name, to: shortVersion(shown.to) }) });
       await refreshRulesSetup(client, true);
     }
   }
