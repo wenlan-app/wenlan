@@ -20,7 +20,7 @@ import {
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
-import { RulesSetupDiff } from "./RulesSetupDiff";
+import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel, RulesSetupSkillText } from "./RulesSetupDiff";
 import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
 import { plainWikiLinks, rulePreview, useRulesOverview } from "./RulesStoreList";
 import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
@@ -338,9 +338,9 @@ function PlanRow({ rowKey, plan, review, open, onToggle, saidElsewhere }: {
         {!!plan.blocked_tools.length && <p className="rules-need-sub">{t("rulesSetup.reviewRemaining")}</p>}
         {failed && <p className="rules-setup-note" role="alert">{t(failed)}</p>}
       </>}>
-      <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+      <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         <PersonalRuleDetails plan={plan} inRow />
-      </article>
+      </article></RulesSetupDiffArea>
     </Row>
   );
 }
@@ -383,9 +383,9 @@ function MoveRow({ rowKey, item, review, open, onToggle, saidElsewhere }: {
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(true)}>{t("rulesSetup.need.moveThem", { count })}</Button>
         <Button type="button" size="sm" disabled={busy} onClick={() => void answer(false)}>{planAnswers(t, plan, true).no}</Button>
       </>}>
-      <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+      <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         <PersonalRuleDetails plan={plan} inRow />
-      </article>
+      </article></RulesSetupDiffArea>
     </Row>
   );
 }
@@ -611,13 +611,13 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       narrowActions={keep ? undefined : answers(t("rulesSetup.need.allToolsShort"), t("rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
-      <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+      <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         {proposal.files.map((file) => <section key={file.path} className="rules-need-change">
-          {proposal.files.length > 1 && <h3>{file.path}</h3>}
+          {proposal.files.length > 1 && <h3><RulesSetupFileLabel path={file.path} /></h3>}
           {file.diff ? <RulesSetupDiff diff={file.diff} exact />
-            : file.text !== null ? <SkillText text={file.text} /> : <p className="rules-need-sub">{rulesSetupMessage(t)}</p>}
+            : file.text !== null ? <RulesSetupSkillText text={file.text} /> : <p className="rules-need-sub">{rulesSetupMessage(t)}</p>}
         </section>)}
-      </article>
+      </article></RulesSetupDiffArea>
     </Row>
   );
 }

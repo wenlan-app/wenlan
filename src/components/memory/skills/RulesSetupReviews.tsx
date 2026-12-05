@@ -12,7 +12,7 @@ import {
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
-import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
+import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
@@ -410,7 +410,7 @@ export function PersonalRuleReview({ plan, labelledBy }: { readonly plan: Person
   const labels = planAnswers(t, plan);
   return <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? heading}>
     {!labelledBy && <h2 id={heading}>{planTitle(t, plan)}</h2>}
-    <PersonalRuleDetails plan={plan} />
+    {labelledBy ? <RulesSetupDiffArea><PersonalRuleDetails plan={plan} /></RulesSetupDiffArea> : <PersonalRuleDetails plan={plan} />}
     {!!plan.blocked_tools.length && <p>{t("rulesSetup.reviewRemaining")}</p>}
     <div className="rules-setup-actions">
       <Button type="button" variant="primary" disabled={busy || !!plan.blocked_tools.length} onClick={() => void answer(true)}>{labels.apply}</Button>
@@ -638,6 +638,12 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   const names = [...new Set(card.files.map((file) => rulesSetupName(tools[file]?.name)).filter(Boolean))];
   const [file] = card.files;
   const fileLabel = card.files.length === 1 ? rulesSetupFileLabel(t, tools[file], file) : undefined;
+  const exactFileLabels = Object.fromEntries(card.files.map((path) => [
+    path,
+    `${rulesSetupName(tools[path]?.name) || t("rulesSetup.thisTool")} · ${path.split(/[\\/]/u).pop() || path}`,
+  ]));
+  const exactFileLabelList = card.files.map((path) => exactFileLabels[path]);
+  const plainFileLabelList = card.files.map((path) => rulesSetupName(tools[path]?.name) || t("rulesSetup.thisTool"));
   const scope = card.kind === "scope";
   const edited = card.reason_code === "read_when_needed_edit";
   // A delivered rules file deleted by hand: put it back, or keep it removed (UX-SKILL-30).
@@ -678,7 +684,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
         </label>
       ) : !removed && fileLabel && fileLabel !== names[0] && <p className="rules-setup-files">{fileLabel}</p>}
       {removed && <p className="rules-setup-files">{t("rulesSetup.fileRemovedLines")}</p>}
-      <RulesSetupDiff diff={card.diff} codes={card.diff_codes} />
+      {labelledBy ? <RulesSetupDiffArea><RulesSetupDiff diff={card.diff} codes={card.diff_codes} fileLabels={exactFileLabels} fileLabelList={exactFileLabelList} plainFileLabelList={plainFileLabelList} /></RulesSetupDiffArea> : <RulesSetupDiff diff={card.diff} codes={card.diff_codes} />}
       <div className="rules-setup-actions">
         {answers.includes("all_tools") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("all_tools", all)}>{all}</Button>}
         {removed && answers.includes("revert") && <Button type="button" variant="primary" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
@@ -693,9 +699,9 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
 }
 
 
-export function SettingsChanges({ plan }: { readonly plan: RulesSettingsPlan }) {
+export function SettingsChanges({ plan, area = false }: { readonly plan: RulesSettingsPlan; readonly area?: boolean }) {
   const { t } = useTranslation();
-  return <>
+  const content = <>
     {plan.notice && <p>{rulesSetupMessage(t, "recovery_needed")}</p>}
     {plan.files.map((file) => (
       <section key={file.path}>
@@ -704,6 +710,7 @@ export function SettingsChanges({ plan }: { readonly plan: RulesSettingsPlan }) 
       </section>
     ))}
   </>;
+  return area ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content;
 }
 
 function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }: {
@@ -729,15 +736,17 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
       {!labelledBy && <h2 id={heading}>{item.kind === "settings" ? t("rulesSetup.settingsChanges")
         : item.kind === "skill_update" ? t("rulesSetup.updateFor", { name: item.update.name })
         : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>}
-      {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} />
+      {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} area={!!labelledBy} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <><p>{item.update.status.revision}</p><p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
       {proposal?.origin.kind === "agent" && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
       {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
       {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}
-      {proposal?.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
-        : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}
+      {proposal?.files.length ? labelledBy ? <RulesSetupDiffArea>{proposal.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
+        : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}</RulesSetupDiffArea>
+        : proposal.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
+          : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />) : null}
       {proposal?.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
       {!!proposal?.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
       <div className="rules-setup-actions">

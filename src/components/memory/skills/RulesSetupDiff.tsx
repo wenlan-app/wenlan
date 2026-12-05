@@ -1,111 +1,366 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
-/** The header Wenlan writes at the top of a file it manages: not the person's text. */
-const managedHeader = /^<!-- managed by Wenlan\b.*-->$/u;
+const VIEW_KEY = "wenlan.rules-setup-diff-view";
+type View = "plain" | "exact";
+type Row = { readonly text: string; readonly change: "added" | "removed"; readonly file?: string; readonly hunk: number };
+export type PlainRow = { readonly text: string; readonly change: "added" | "removed" | "changed"; readonly before?: string; readonly after?: string; readonly file?: string;
+  /** A whole file going away: its name is what is struck through, its description stays readable. */
+  readonly name?: string };
+type ViewContextValue = { readonly view: View; readonly setView: (view: View) => void };
+const ViewContext = createContext<ViewContextValue | null>(null);
 
-export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false, fileNames = false }: {
-  readonly diff: string;
-  readonly codes?: string[];
-  /** Leave out added or removed lines with no text, which show as a bare + or −. */
-  readonly skipBlank?: boolean;
-  /** Leave out changed lines whose text matches, such as fields the card already shows. */
-  readonly hide?: RegExp;
-  /** Show paths as written. For text an AI proposed: the person approves exactly what it says. */
-  readonly exact?: boolean;
-  /** Leave out a line removed in one place and added word for word in another: it moved, it did not change. */
-  readonly hideMoved?: boolean;
-  /** Show a Markdown file's name in a masked path (the Bring in preview). */
-  readonly fileNames?: boolean;
-}) {
-  const { t } = useTranslation();
+/** Parse the changed lines and their source-file labels once for every diff view. */
+export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: string[]; newlineHunks: number[] } {
   const lines = diff.split("\n");
-  const rows: { text: string; change: "added" | "removed" }[] = [];
-  let newlineOnly = codes.includes(newlineCode);
-  let hasFile = false;
+  const rows: Row[] = [];
+  const fileLabels: string[] = [];
+  const newlineHunks: number[] = [];
+  let file: string | undefined;
+  let hunkId = 0;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
-      hasFile = true;
+      const oldPath = line.slice(4).replace(/^a\//u, "");
+      const newPath = lines[index + 1].slice(4).replace(/^b\//u, "");
+      file = newPath === "/dev/null" ? oldPath : newPath;
+      if (!fileLabels.includes(file)) fileLabels.push(file);
       index++;
       continue;
     }
-    if (!hasFile) continue;
+    if (file === undefined) continue;
     const hunk = /^@@ -\d+,(\d+) \+\d+,(\d+) @@$/u.exec(line);
     if (!hunk) continue;
-
+    hunkId++;
     let remaining = Number(hunk[1]) + Number(hunk[2]);
-    let newlineMarkers = 0;
-    let afterHeader = false;
-    const start = rows.length;
-    // Use the hunk's line count so authored lines that look like headers stay visible.
-    while (index + 1 < lines.length) {
+    while (index + 1 < lines.length && remaining > 0) {
       const next = lines[index + 1];
-      if (next === "\\ No newline at end of file") {
-        newlineMarkers++;
-      } else if (remaining > 0 && (next.startsWith("+") || next.startsWith("-"))) {
-        remaining--;
-        const blank = !next.slice(1).trim();
-        const header = managedHeader.test(next.slice(1));
-        // The managed header and the blank line Wenlan writes under it.
-        if (header || (afterHeader && blank) || (skipBlank && blank) || hide?.test(next.slice(1))) {
-          afterHeader = header;
-          index++;
-          continue;
-        }
-        afterHeader = false;
-        rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed" });
-      } else {
-        break;
-      }
+      if (next === "\\ No newline at end of file") { newlineHunks.push(hunkId); index++; continue; }
+      if (next.startsWith(" ")) { remaining -= 2; index++; continue; }
+      if (!next.startsWith("+") && !next.startsWith("-")) break;
+      remaining--;
+      rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed", file, hunk: hunkId });
       index++;
     }
-    // A final newline change is encoded as the same line removed and added back.
-    if (remaining === 0 && hunk[1] === "1" && hunk[2] === "1" && newlineMarkers === 1
-      && rows[start].text === rows[start + 1].text) {
-      rows.length = start;
-      newlineOnly = true;
+  }
+  return { rows, fileLabels, newlineHunks };
+}
+
+function cleanPlainLine(line: string): string {
+  return line.trim()
+    .replace(/^#{1,6}\s+.*$/u, "")
+    .replace(/^\s*(?:[-*+] |\d+[.)] )/u, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/gu, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/gu, "$2")
+    .replace(/\[\[([^\]]+)\]\]/gu, "$1")
+    .replace(/`([^`]+)`/gu, "$1")
+    .replace(/\*\*([^*]+)\*\*/gu, "$1")
+    .replace(/__([^_]+)__/gu, "$1")
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/gu, "$1")
+    .replace(/(?<!_)_([^_]+)_(?!_)/gu, "$1")
+    .replace(/<[^>]+>/gu, "")
+    .trim();
+}
+
+function similarity(a: string, b: string): number {
+  const left = new Set(a.toLocaleLowerCase().split(/\W+/u).filter(Boolean));
+  const right = new Set(b.toLocaleLowerCase().split(/\W+/u).filter(Boolean));
+  if (!left.size && !right.size) return 1;
+  const shared = [...left].filter((word) => right.has(word)).length;
+  return shared / Math.max(left.size, right.size, 1);
+}
+
+function removePlainPaths(text: string): string {
+  const withoutLinkTargets = text.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1");
+  return rulesSetupDiffParts(withoutLinkTargets).filter((part) => !part.hidden).map((part) => part.text).join("");
+}
+
+function shortenHome(path: string): string {
+  return path.replace(/\/Users\/[^/]+/gu, "~").replace(/\/home\/[^/]+/gu, "~")
+    .replace(/[A-Za-z]:\\Users\\[^\\]+/gu, "~");
+}
+
+function exactFileLabel(path: string): string {
+  const shortened = shortenHome(path.replace(/\\/gu, "/"));
+  return shortened.slice(shortened.lastIndexOf("/") + 1) || shortened;
+}
+
+export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], index: number, filePath = ""): boolean {
+  if (/\.(?:sh|bash|zsh|py|js|jsx|ts|tsx|rs|go|java|c|h|cpp|cs|rb|php|toml|json|yaml|yml|xml|sql)$/iu.test(filePath)) return true;
+  if (/^(?: {4,}|\t)/u.test(text)
+    || /^\s*(?:\$|(?:npm|pnpm|cargo|git|python|node|bun|deno|docker|make|uv|pip)\s|\.\/|~\/|[A-Za-z]:\\)/iu.test(text)
+    || /^\s*(?:const|let|var|function|return|import|export|class|if|for|while|switch|async|await)\b/u.test(text)) return true;
+  let inside = false;
+  for (let at = 0; at <= index; at++) {
+    const fence = /^\s*(?:```|~~~)/u.test(rows[at].text);
+    if (at === index) return inside || fence;
+    if (fence) inside = !inside;
+  }
+  return false;
+}
+
+/** Readable Plain rows: front matter is omitted, Markdown is cleaned, and nearby edits pair. */
+export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): { rows: PlainRow[]; fileLabels: string[]; description?: string } {
+  const parsed = parseRulesSetupDiff(diff);
+  const all = filteredRows ?? parsed.rows;
+  let description: string | undefined;
+  let oldDescription: string | undefined;
+  const rows: PlainRow[] = [];
+  // A whole skill file going away reads as its name and what it did, not every line it held.
+  const removedFiles = new Set<string>();
+  for (const file of parsed.fileLabels) {
+    const fileRows = all.filter((row) => row.file === file);
+    const first = fileRows.find((row) => row.text.trim());
+    if (!fileRows.length || fileRows.some((row) => row.change === "added") || first?.text.trim() !== "---") continue;
+    removedFiles.add(file);
+    const field = (key: string) => fileRows.map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
+    const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
+    const what = field("description");
+    const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
+    rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
+  }
+  const inFrontMatter: Record<"added" | "removed", boolean> = { added: false, removed: false };
+  const inFence: Record<"added" | "removed", boolean> = { added: false, removed: false };
+  const source: (Row & { readonly joins: boolean })[] = [];
+  let previous: Row | undefined;
+  for (const row of all) {
+    if (row.file !== undefined && removedFiles.has(row.file)) continue;
+    const raw = row.text.trim();
+    const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
+    if (raw === "---") { inFrontMatter[row.change] = !inFrontMatter[row.change]; previous = undefined; continue; }
+    if (inFrontMatter[row.change] || /^(?:name|description):\s*/iu.test(raw)) {
+      if (descriptionLine?.[1]) {
+        if (row.change === "added") description = descriptionLine[1].trim();
+        else oldDescription = descriptionLine[1].trim();
+      }
+      previous = undefined;
+      continue;
+    }
+    // Code is for the Exact view: Plain keeps only the sentences.
+    if (/^(?:```|~~~)/u.test(raw)) { inFence[row.change] = !inFence[row.change]; previous = undefined; continue; }
+    if (inFence[row.change] || /^(?: {4,}|\t)/u.test(row.text) || /^\s*(?:[-*+] |\d+[.)] )?`[^`]*`\s*$/u.test(row.text)
+      || /^#{1,6}\s/u.test(raw) || !raw) { previous = undefined; continue; }
+    // A hard-wrapped sentence goes on in the next line of the same change.
+    const joins = !!previous && previous.change === row.change && previous.hunk === row.hunk
+      && !/^\s*(?:[-*+] |\d+[.)] |>|\|)/u.test(row.text);
+    source.push({ ...row, joins });
+    previous = row;
+  }
+  for (let index = 0; index < source.length;) {
+    const current = source[index];
+    const next = source[index + 1];
+    if (current.change === "removed" && next?.change === "added" && current.hunk === next.hunk && !next.joins
+      && similarity(cleanPlainLine(current.text), cleanPlainLine(next.text)) >= 0.25) {
+      const before = tidy(cleanPlainLine(removePlainPaths(current.text)));
+      const after = tidy(cleanPlainLine(removePlainPaths(next.text)));
+      if ((before || after) && before !== after) rows.push({ text: `${before} → ${after}`.trim(), change: "changed", before, after, file: current.file });
+      index += 2;
+      continue;
+    }
+    const text = tidy(cleanPlainLine(removePlainPaths(current.text)));
+    const last = rows[rows.length - 1];
+    if (text && current.joins && last?.change === current.change && last.file === current.file) {
+      rows[rows.length - 1] = { ...last, text: tidy(`${last.text} ${text}`) };
+    } else if (text) rows.push({ text, change: current.change, file: current.file });
+    index++;
+  }
+  const priority: Record<PlainRow["change"], number> = { added: 0, removed: 1, changed: 2 };
+  rows.sort((a, b) => priority[a.change] - priority[b.change]);
+  // A description that changed reads "old → new"; one that only appears reads as itself.
+  if (description && oldDescription && oldDescription !== description) description = `${oldDescription} → ${description}`;
+  else if (description && oldDescription === description) description = undefined;
+  return { rows, fileLabels: parsed.fileLabels, ...(description ? { description } : {}) };
+}
+
+/** Spaces a dropped path or mark leaves behind. */
+function tidy(text: string): string {
+  return text.replace(/\s{2,}/gu, " ").replace(/\s+([,.;:!?])/gu, "$1").replace(/^[,;:]\s*/u, "").trim();
+}
+
+export function plainSkillText(text: string): { rows: string[]; description?: string } {
+  // A new skill reads like a file that is all added lines: the same Plain rules apply.
+  const lines = text.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").replace(/\n$/u, "").split("\n");
+  const plain = plainRulesSetupDiff(`--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n`);
+  return { rows: plain.rows.map((row) => row.text), ...(plain.description ? { description: plain.description } : {}) };
+}
+
+export function RulesSetupSkillText({ text }: { readonly text: string }) {
+  const { t } = useTranslation();
+  const view = useContext(ViewContext)?.view;
+  if (!view) return <pre className="rules-need-skill-text" dir="auto">{text}</pre>;
+  const plain = view === "plain" ? plainSkillText(text) : undefined;
+  return <div className="rules-setup-skill-view" dir="auto">
+    {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+    {plain && !plain.rows.length && !plain.description
+      ? <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
+      : view === "exact"
+        ? <div className="rules-setup-exact-skill">{exactSkillSegments(text).map((segment, index) => segment.code
+          ? <pre className="rules-setup-skill-code" key={index}>{shortenHome(segment.text)}</pre>
+          : <p className="rules-setup-skill-prose" key={index}>{shortenHome(segment.text)}</p>)}</div>
+        : <ul className="rules-setup-plain-text">{plain?.rows.map((row, index) => <li key={index} dir="auto">{row}</li>)}</ul>}
+  </div>;
+}
+
+function exactSkillSegments(text: string): { code: boolean; text: string }[] {
+  const result: { code: boolean; text: string }[] = [];
+  let code = false;
+  let lines: string[] = [];
+  for (const line of text.replace(/\r\n?/gu, "\n").split("\n")) {
+    const fence = /^\s*(?:```|~~~)/u.test(line);
+    if (fence && !code) {
+      if (lines.length) result.push({ code: false, text: lines.join("\n") });
+      lines = [line]; code = true;
+    } else if (fence && code) {
+      lines.push(line); result.push({ code: true, text: lines.join("\n") });
+      lines = []; code = false;
+    } else lines.push(line);
+  }
+  if (lines.length) result.push({ code, text: lines.join("\n") });
+  return result;
+}
+
+function readView(): View {
+  try { return window.localStorage.getItem(VIEW_KEY) === "exact" ? "exact" : "plain"; }
+  catch { return "plain"; }
+}
+function writeView(view: View) {
+  try { window.localStorage.setItem(VIEW_KEY, view); } catch { /* Storage can be unavailable in private contexts. */ }
+}
+
+/** One shared, persisted Plain/Exact choice for all diffs in an opened area. */
+export function RulesSetupDiffArea({ children }: { readonly children: ReactNode }) {
+  const [view, setView] = useState<View>(readView);
+  const choose = (next: View) => { setView(next); writeView(next); };
+  return <ViewContext.Provider value={{ view, setView: choose }}>
+    <div className="rules-setup-diff-area">
+      <ViewSwitch view={view} onChange={choose} />
+      {children}
+    </div>
+  </ViewContext.Provider>;
+}
+
+function ViewSwitch({ view, onChange }: { readonly view: View; readonly onChange: (view: View) => void }) {
+  const { t } = useTranslation();
+  return <div className="rules-setup-diff-switch" role="group" aria-label={t("rulesSetup.diffViewLabel")}>
+    <button type="button" aria-pressed={view === "plain"} onClick={() => onChange("plain")}>{t("rulesSetup.diffPlain")}</button>
+    <button type="button" aria-pressed={view === "exact"} onClick={() => onChange("exact")}>{t("rulesSetup.diffExact")}</button>
+  </div>;
+}
+
+/** The header Wenlan writes at the top of a file it manages: not the person's text. */
+const managedHeader = /^<!-- managed by Wenlan\b.*-->$/u;
+
+export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exact = false, hideMoved = false, fileNames = false, fileLabels, fileLabelList, plainFileLabelList }: {
+  readonly diff: string;
+  readonly codes?: string[];
+  readonly skipBlank?: boolean;
+  readonly hide?: RegExp;
+  /** Preserve authored Markdown formatting; does not choose Plain/Exact view. */
+  readonly exact?: boolean;
+  readonly hideMoved?: boolean;
+  readonly fileNames?: boolean;
+  readonly fileLabels?: Readonly<Record<string, string>>;
+  readonly fileLabelList?: readonly string[];
+  readonly plainFileLabelList?: readonly string[];
+}) {
+  const { t } = useTranslation();
+  const inherited = useContext(ViewContext);
+  const view = inherited?.view;
+  const parsed = parseRulesSetupDiff(diff);
+  let rows = parsed.rows.filter(({ text }, index) => {
+    const blank = !text.trim();
+    const previous = parsed.rows[index - 1];
+    const managedSpacer = blank && previous && managedHeader.test(previous.text);
+    return !managedHeader.test(text) && !managedSpacer && !(skipBlank && blank) && !hide?.test(text);
+  });
+  const newlineHunks = new Set(parsed.newlineHunks);
+  const newlineRows = new Set<number>();
+  for (let index = 0; index + 1 < rows.length; index++) {
+    if (newlineHunks.has(rows[index].hunk) && rows[index].hunk === rows[index + 1].hunk
+      && rows[index].change === "removed" && rows[index + 1].change === "added" && rows[index].text === rows[index + 1].text) {
+      newlineRows.add(index); newlineRows.add(index + 1);
     }
   }
-
+  if (codes.includes(newlineCode) && rows.length === 2 && rows[0].text === rows[1].text
+    && rows[0].change === "removed" && rows[1].change === "added") { newlineRows.add(0); newlineRows.add(1); }
+  const sameText = newlineRows.size > 0;
+  if (sameText) rows = rows.filter((_, index) => !newlineRows.has(index));
   if (hideMoved) {
     const added = new Set(rows.filter((row) => row.change === "added").map((row) => row.text.trim()));
     const removed = new Set(rows.filter((row) => row.change === "removed").map((row) => row.text.trim()));
-    const moved = rows.filter((row) => added.has(row.text.trim()) && removed.has(row.text.trim()));
-    if (moved.length) rows.splice(0, rows.length, ...rows.filter((row) => !moved.includes(row)));
+    rows = rows.filter((row) => !(added.has(row.text.trim()) && removed.has(row.text.trim())));
   }
   const notes = codes.filter((code) => code !== newlineCode).map((code) => rulesSetupMessage(t, code));
-  if (!rows.length && !notes.length) {
-    if (newlineOnly) notes.push(rulesSetupMessage(t, newlineCode));
-    else if (diff.trim()) notes.push(rulesSetupMessage(t));
-  }
-  return rows.length || notes.length ? (
-    <div className="rules-setup-diff" dir="auto">
-      {rows.map(({ text, change }, index) => (
-        <div key={index} data-change={change} dir="auto">
-          {change === "added" ? "+ " : "− "}{exact ? withoutBullet(text)
-            : <RulesSetupPathText text={withoutBullet(text)} fileNames={fileNames} />}
-        </div>
-      ))}
-      {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
+  const newlineOnly = (codes.includes(newlineCode) || parsed.newlineHunks.length > 0) && sameText && rows.length === 0;
+  if (!rows.length && !notes.length && newlineOnly) notes.push(rulesSetupMessage(t, newlineCode));
+  else if (!rows.length && !notes.length && diff.trim()) notes.push(rulesSetupMessage(t));
+  const plain = inherited?.view === "plain" ? plainRulesSetupDiff(diff, rows) : undefined;
+  if (inherited?.view === "plain" && !plain?.rows.length && !plain?.description && !notes.length && diff.trim()) notes.push(rulesSetupMessage(t));
+  if (!rows.length && !notes.length && !plain?.description && !plain?.rows.length) return null;
+  const visibleFiles = inherited ? (parsed.fileLabels.length ? parsed.fileLabels : [""]) : [""];
+  const displayRows: readonly (Row | PlainRow)[] = plain?.rows ?? rows;
+  const plainGroups = ["added", "removed", "changed"] as const;
+  return (
+    <div className="rules-setup-diff-wrap">
+      <div className="rules-setup-diff" data-view={inherited ? view : undefined} dir="auto">
+        {visibleFiles.map((path, fileIndex) => {
+          const fileRows = displayRows.filter((row) => !path || row.file === path);
+          const exactPath = inherited && view === "exact" && path && !/^shared(?: rules)?$/u.test(path) ? exactFileLabel(path) : "";
+          // One file needs no heading of its own in Plain: the row already names it.
+          const plainLabel = view === "plain" && visibleFiles.length > 1 ? plainFileLabelList?.[fileIndex] : undefined;
+          return <section key={path || `file-${fileIndex}`} className="rules-setup-diff-file-group">
+            {exactPath && <div className="rules-setup-diff-file" dir="auto">{fileLabels?.[path] ?? fileLabelList?.[fileIndex] ?? exactPath}</div>}
+            {plainLabel && <div className="rules-setup-diff-file" dir="auto">{plainLabel}</div>}
+            {plain?.description && fileIndex === 0 && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+            {plain ? plainGroups.map((kind) => {
+              const matching = fileRows.filter((row) => row.change === kind);
+              if (!matching.length) return null;
+              const label = kind === "added" ? t("rulesSetup.diffAdditions") : kind === "removed" ? t("rulesSetup.diffRemovals") : t("rulesSetup.diffChanges");
+              return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
+                const name = "name" in row ? row.name : undefined;
+                return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">
+                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : row.text}</li>;
+              })}</ul></div>;
+            }) : fileRows.map(({ text, change }, index) => (
+              <div key={index} data-change={change} data-code={view === "exact" && isExactCodeRow(text, fileRows, index, path) || undefined} dir="auto">
+                {view === "exact" && inherited ? <><span className="rules-setup-diff-mark" aria-hidden="true">{change === "added" ? "+" : "−"}</span><span>{shortenHome(text)}</span></>
+                  : change === "added" ? "+ " : "− "}{view === "exact" && inherited ? null
+                  : !inherited ? exact ? <RulesSetupPathText text={text} fileNames={fileNames} /> : <RulesSetupPathText text={withoutBullet(text)} fileNames={fileNames} />
+                      : text}
+              </div>
+            ))}
+          </section>;
+        })}
+        {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
+      </div>
     </div>
-  ) : null;
+  );
 }
 
-/** Text with each path Wenlan hides drawn as a marked token; see [`rulesSetupDiffParts`] for `fileNames`. */
+/** Text with each path hidden in Plain view and its exact spelling shown in Exact view. */
 export function RulesSetupPathText({ text, fileNames = false }: { readonly text: string; readonly fileNames?: boolean }) {
   const { t } = useTranslation();
+  const view = useContext(ViewContext)?.view;
+  if (view === "exact") return shortenHome(text);
+  if (view === "plain") return cleanPlainLine(removePlainPaths(text));
   return rulesSetupDiffParts(text, fileNames).map((part, at) => part.hidden
-    // A path stays private; the token says so instead of reading as broken text.
     ? <span key={at} className="rules-setup-hidden-path" role="img" aria-label={t("rulesSetup.hiddenPathHint")}
       title={t("rulesSetup.hiddenPathHint")}>{t("rulesSetup.hiddenPath")}</span>
     : part.text);
 }
 
-/** A rule line's own "- " bullet would sit next to the +/− mark and read as a
- *  second change, so the card shows the rule without it. */
+/** A review-row file heading: Plain omits its path; Exact names the file. */
+export function RulesSetupFileLabel({ path }: { readonly path: string }) {
+  const view = useContext(ViewContext)?.view;
+  if (view === "plain") return null;
+  return <>{view === "exact" ? exactFileLabel(path) : <RulesSetupPathText text={path} />}</>;
+}
+
+/** A rule line's own list marker would sit next to +/− and read as a second change. */
 function withoutBullet(text: string): string {
   return text.replace(/^[-*] (?=\S)/u, "");
 }

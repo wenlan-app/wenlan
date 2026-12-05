@@ -121,7 +121,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const card = await within(row).findByRole("article");
     expect(card).toHaveTextContent("Claude Code deleted this file. Your other tools still have it.");
     expect(card).not.toHaveTextContent(/A command or agent changed|No puts/);
-    expect(within(card).getAllByRole("button").map((button) => button.textContent))
+    expect(within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? "")).map((button) => button.textContent))
       .toEqual(["Remove from all tools", "Remove from Claude Code only", "Put it back"]);
   });
 
@@ -274,13 +274,17 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     const orchestration = line(row, "orchestration")!;
     await userEvent.click(within(orchestration).getByRole("button", { name: "See changes in orchestration" }));
     expect(await within(orchestration).findByText("Update orchestration to 9c41e07 in 8 tools?")).toBeInTheDocument();
-    expect(within(orchestration).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent))
-      .toEqual(["Changes SKILL.md", "Adds references/patterns.md"]);
+    expect(within(orchestration).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent?.trim()))
+      .toEqual(["Changes", "Adds"]);
+    const view = within(orchestration).getByRole("group", { name: "How to show changes" });
+    await userEvent.click(within(view).getByRole("button", { name: "Exact" }));
+    expect(within(orchestration).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent?.trim()))
+      .toEqual(["Changes SKILL.md", "Adds patterns.md"]);
     expect(orchestration).toHaveTextContent("Nothing in it can run.");
     expect(orchestration).toHaveTextContent("Split the work into steps a helper can finish alone.");
     const orca = line(row, "orca-cli")!;
     await userEvent.click(within(orca).getByRole("button", { name: "See changes in orca-cli" }));
-    expect(await within(orca).findByRole("heading", { level: 3, name: "Adds scripts/orca-batch.sh · can run" })).toBeInTheDocument();
+    expect(await within(orca).findByRole("heading", { level: 3, name: "Adds orca-batch.sh · can run" })).toBeInTheDocument();
     expect(calls("rules_setup_take_update")).toHaveLength(0);
   });
 
@@ -343,7 +347,10 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     // Each skill's files are behind its See changes.
     expect(asked.querySelector(".rules-need-update-files")).toBeNull();
     await userEvent.click(within(asked).getByRole("button", { name: "See changes in orca-cli" }));
-    expect(within(asked).getByRole("heading", { level: 3, name: "Adds scripts/orca-batch.sh · can run" })).toBeInTheDocument();
+    expect(within(asked).getByRole("heading", { level: 3, name: "Adds · can run" })).toBeInTheDocument();
+    const view = within(asked).getByRole("group", { name: "How to show changes" });
+    await userEvent.click(within(view).getByRole("button", { name: "Exact" }));
+    expect(within(asked).getByRole("heading", { level: 3, name: "Adds orca-batch.sh · can run" })).toBeInTheDocument();
     // The yes takes exactly the plans shown, with their tokens.
     await userEvent.click(within(asked).getByRole("button", { name: "Update both" }));
     await waitFor(() => expect(calls("rules_setup_take_update").map(([, args]) => args)).toEqual([

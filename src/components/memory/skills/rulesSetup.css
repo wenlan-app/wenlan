@@ -67,8 +67,6 @@
 }
 
 .rules-setup-diff {
-  max-height: 14rem;
-  overflow: auto;
   margin: 0;
   padding: 8px 0;
   border-radius: var(--mem-radius-md);
@@ -78,6 +76,34 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.rules-setup-diff-switch { display: inline-flex; width: fit-content; gap: 2px; padding: 2px; border: 1px solid var(--mem-control-border); border-radius: var(--mem-r-6); background: var(--mem-card-surface); }
+.rules-setup-diff-switch button { border: 0; border-radius: var(--mem-r-4); padding: 3px 9px; background: transparent; color: var(--mem-text-secondary); font: 12px var(--mem-font-body); cursor: pointer; }
+.rules-setup-diff-switch button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
+.rules-setup-diff-switch button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 1px; }
+/* The switch sits at the top right and the opened text flows beside it, with no empty band. */
+.rules-setup-diff-area { display: flow-root; min-width: 0; }
+.rules-setup-diff-area > .rules-setup-diff-switch { float: right; margin: 0 0 6px 12px; }
+.rules-setup-diff-area > :not(.rules-setup-diff-switch) + * { margin-top: 6px; }
+.rules-setup-diff[data-view="exact"] { font: 12.5px/1.55 var(--mem-font-mono, monospace); clear: both; }
+.rules-setup-diff[data-view="exact"] > section > div[data-change] { display: grid; grid-template-columns: 14px minmax(0, 1fr); padding: 1px 12px 1px 8px; }
+.rules-setup-diff[data-view="exact"] > section > div[data-code] > span:last-child { white-space: pre; overflow-x: auto; }
+.rules-setup-diff-mark { color: var(--mem-text-secondary); user-select: none; }
+.rules-setup-diff-wrap { display: grid; justify-items: stretch; gap: 4px; min-width: 0; width: 100%; }
+.rules-setup-diff { width: 100%; box-sizing: border-box; clear: both; }
+.rules-setup-diff-area > .rules-setup-diff-wrap { clear: both; }
+.rules-setup-diff-file { font-weight: 600; color: var(--mem-text-secondary); }
+.rules-setup-diff-file-group, .rules-setup-diff-group { display: grid; gap: 4px; min-width: 0; }
+.rules-setup-diff-group > strong { padding: 2px 12px; color: var(--mem-text-secondary); font-size: 12px; }
+.rules-setup-diff-group > ul { margin: 0; padding: 0 12px 0 30px; list-style: disc; }
+.rules-setup-diff-group li { padding: 2px 0; text-align: start; }
+.rules-setup-diff .rules-setup-diff-group li[data-change] { background: none; }
+.rules-setup-diff .rules-setup-diff-group li[data-change="removed"] { color: var(--mem-text-secondary); text-decoration: line-through; }
+.rules-setup-diff .rules-setup-diff-group li[data-change="removed"][data-whole] { text-decoration: none; }
+.rules-setup-plain-text { margin: 0; padding: 8px 12px 8px 30px; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); list-style: disc; overflow-wrap: anywhere; }
+.rules-setup-diff [data-code="true"] { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.rules-setup-exact-skill { display: grid; gap: 8px; min-width: 0; }
+.rules-setup-skill-prose { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rules-setup-skill-code { max-width: 100%; margin: 0; padding: 8px 12px; overflow-x: auto; white-space: pre; overflow-wrap: normal; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); font: 12.5px/1.55 var(--mem-font-mono, monospace); }
 
 .rules-setup-diff > div {
   padding: 2px 12px;
@@ -357,7 +383,7 @@
 .rules-need-link:disabled { cursor: default; opacity: 0.5; }
 /* A new skill's own text in See changes: every line kept, wrapped, never cut. */
 .rules-need-skill-text {
-  margin: 0; padding: 8px 12px; max-height: 18rem; overflow: auto;
+  margin: 0; padding: 8px 12px;
   border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised);
   color: var(--mem-text); font: 12.5px/1.55 var(--mem-font-mono, monospace);
   white-space: pre-wrap; overflow-wrap: anywhere;
@@ -377,3 +403,7 @@
 .rules-tile-heading { display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; }
 .rules-tile-heading .skills-tile-title { min-width: 0; }
 .rules-tile-count { flex: none; margin-left: auto; color: var(--mem-text-secondary); font-size: 12px; }
+/* A card nested in the changes area flows around the view switch: its first lines wrap beside it, the changes start below it. */
+.rules-setup-diff-area > .rules-setup-review.is-embedded { display: block; }
+.rules-setup-diff-area > .rules-setup-review.is-embedded > * + * { margin-top: 8px; }
+.rules-setup-diff-area > .rules-setup-review.is-embedded > :not(p) { clear: both; }
