@@ -163,6 +163,10 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
       return found;
     });
     expect(taken).toHaveTextContent("Wenlan updated verify-agent-harness to 0.5.0 in 8 tools");
+    // A commit id is never shown: the line names only the skill.
+    const fromGit = document.querySelector<HTMLElement>('[data-updated="web-research"]')!;
+    expect(fromGit).toHaveTextContent("Wenlan updated web-research in 1 tool");
+    expect(fromGit).not.toHaveTextContent("df13886");
     expect(list.contains(taken)).toBe(false);
     expect(titles(list).join(" ")).not.toContain("verify-agent-harness");
     await userEvent.click(within(taken).getByRole("button", { name: "Undo the update of verify-agent-harness" }));
@@ -540,6 +544,11 @@ describe("UX-SKILL-42: Rules waits on a skill answer", () => {
     await waitFor(() => expect(list.querySelector('[data-row="spaces"]')).not.toBeNull());
     await userEvent.click(document.querySelector<HTMLButtonElement>(".rules-setup-line-toggle")!);
     const chip = await screen.findByRole("button", { name: "Claude Code waits on a skill answer. Open Skills" });
+    // Its card agrees with the chip's warning mark and says where to answer.
+    const card = document.getElementById(chip.getAttribute("aria-describedby")!)!;
+    expect(card).toHaveTextContent("connected, waiting for your answer");
+    expect(card).toHaveTextContent("Answer it on Skills.");
+    expect(card).not.toHaveTextContent("rules delivered");
     await userEvent.click(chip);
     expect(handlers.onOpenSkills).toHaveBeenCalledOnce();
     // A tool with a rule change waiting still opens its row on Rules.

@@ -170,10 +170,10 @@ function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = fal
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const delivered = standing === "delivered";
   const when = delivered && tool.delivered_at ? (locale.startsWith("en") ? formatTimeAgo(tool.delivered_at) : formatTimeAgo(tool.delivered_at, locale)) : null;
-  // The daemon counts the rules in the tool's file, from every Space.
-  const count = delivered && tool.rule_count > 0 ? t("howIWork.tools.rulesDelivered", { count: tool.rule_count }) : null;
   const name = rulesSetupName(tool.display_name) || t("rulesSetup.thisTool");
-  const detail = [count, when].filter(Boolean).join(" · ");
+  // Only when it was delivered. The daemon's count is of rules taken from
+  // pages, which disagreed with the "Rules every tool gets" count beside it.
+  const detail = when ?? "";
 
   useEffect(() => {
     if (!open) return;
@@ -232,7 +232,10 @@ function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = fal
       <span className="rules-tools-card" id={cardId} role="tooltip" hidden={!open} style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
         <span className="rules-tools-card-surface mem-popover-surface" ref={surfaceRef}>
           <span className="rules-tools-card-head"><ToolMark id={tool.id} badge={badge} />{name}</span>
-          <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(onSkills && standing === "delivered" ? "howIWork.tools.deliveredSkills" : `howIWork.tools.${standing}`)}</span></span>
+          {review
+            // The chip shows a warning mark, so the card must not say all is well.
+            ? <span className="rules-tools-card-state" data-dot="problem"><ToolDotMark dot="problem" /><span className="rules-tools-card-state-text">{t("howIWork.tools.waiting")}</span></span>
+            : <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(onSkills && standing === "delivered" ? "howIWork.tools.deliveredSkills" : `howIWork.tools.${standing}`)}</span></span>}
           {detail ? <span className="rules-tools-card-detail">{detail}</span> : null}
           {review && opensSkills ? <span className="rules-tools-card-detail">{t("rulesSetup.chipOnSkills")}</span> : null}
         </span>

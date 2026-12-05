@@ -302,7 +302,7 @@ describe("How-I-work page", () => {
     expect(status).toHaveTextContent("Cursor has a change waiting for your review. Review it first.");
   });
 
-  it("UX-SKILL-11: each tool chip shows its logo or a short badge, and keyboard focus opens a card with its state, its rules across all Spaces and delivered time", async () => {
+  it("UX-SKILL-11: each tool chip shows its logo or a short badge, and keyboard focus opens a card with its state, and when it was delivered", async () => {
     api.delivery.mockResolvedValue([
       tool("claude-code", "Claude Code", { delivered_at: now - 7200, rule_count: 3 }),
       tool("antigravity", "Antigravity", { state: "over_limit" }),
@@ -321,7 +321,7 @@ describe("How-I-work page", () => {
     expect(card).not.toBeVisible();
     fireEvent.focus(claude);
     expect(card).toBeVisible();
-    expect(card).toHaveTextContent("Claude Codeconnected, rules delivered3 rules delivered, across all Spaces · 2h ago");
+    expect(card).toHaveTextContent("Claude Codeconnected, rules delivered2h ago");
     fireEvent.keyDown(claude, { key: "Escape" });
     expect(card).not.toBeVisible();
     fireEvent.blur(claude);
