@@ -12,6 +12,12 @@ import { readPinnedPages } from "../navigation/pinnedPages";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
+/** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
+function tileRuleSum(store: HTMLElement): number {
+  return [...store.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")].reduce((sum, tile) =>
+    sum + (tile.hasAttribute("data-page-id") ? 1 : Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0)), 0);
+}
+
 const { active, drafts } = vi.hoisted(() => ({ active: vi.fn(), drafts: vi.fn() }));
 vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: active, listAllDraftPages: drafts, listAllActivePagesExplicitBrowse: active, listAllDraftPagesExplicitBrowse: drafts, ARCHIVED_PAGES_QUERY_KEY: ["archived-pages"], listAllArchivedPagesExplicitBrowse: vi.fn().mockResolvedValue([]), isKnowledgePage: () => true }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
@@ -75,6 +81,15 @@ async function openToolsLine() {
   });
   if (toggle.getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
   return screen.findByTestId("rules-tools");
+}
+
+async function rulesTileSection(readySelector = ".skills-list-tile:not([data-page-id]) .rules-tile-count") {
+  const list = await screen.findByTestId("section-list");
+  return waitFor(() => {
+    const section = list.querySelector<HTMLElement>(".rules-tiles");
+    if (!section?.querySelector(readySelector)) throw new Error("Rules tiles are not loaded yet");
+    return section;
+  });
 }
 
 describe("personal rules setup in the section lists", () => {
@@ -353,7 +368,9 @@ describe("section list page", () => {
   it("UX-FIND-4: Skills and Rules list their pages wherever the file is, with no folder cards", async () => {
     setup({ section: "rules" });
     expect(await screen.findByRole("heading", { level: 1, name: "Rules" })).toBeInTheDocument();
-    expect((await screen.findAllByRole("button", { name: /^Open / })).map((row) => row.getAttribute("aria-label"))).toEqual(["Open Wenlan", "Open Git rules"]);
+    const rules = await rulesTileSection('[data-page-id="How I work — Wenlan"]');
+    expect(rules.querySelector('[data-page-id="How I work — Wenlan"]')).toHaveTextContent("Space");
+    expect(rules.querySelector('[data-page-id="Git rules"]')).toHaveTextContent("Page");
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
 
@@ -427,7 +444,7 @@ describe("section list page", () => {
   it("a new rules page lands in the Rules folder, which is made when the library has none", async () => {
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Open Git rules" });
+    expect((await rulesTileSection('[data-page-id="Git rules"]')).querySelector('[data-page-id="Git rules"]')).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "New" }));
     expect(handlers.onCreatePage).toHaveBeenCalledWith("Rules");
     expect(knowledgeFolderCreate).not.toHaveBeenCalled();
@@ -475,7 +492,7 @@ describe("section list page", () => {
     vi.mocked(knowledgeFolderCreate).mockResolvedValue({ path: "Rules" });
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Open Team git" });
+    expect((await rulesTileSection('[data-page-id="Team git"]')).querySelector('[data-page-id="Team git"]')).toBeInTheDocument();
     await waitFor(() => expect(getSpaceFolders).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "New" }));
     await waitFor(() => expect(knowledgeFolderCreate).toHaveBeenCalledWith("", "Rules"));
@@ -488,7 +505,7 @@ describe("section list page", () => {
     vi.mocked(knowledgeFolderCreate).mockRejectedValue(new Error("read-only"));
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Open Git rules" });
+    expect((await rulesTileSection('[data-page-id="Git rules"]')).querySelector('[data-page-id="Git rules"]')).toBeInTheDocument();
     await waitFor(() => expect(knowledgeFoldersList).toHaveBeenCalled());
     await user.click(await screen.findByRole("button", { name: "New" }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn’t make the Rules folder."));
@@ -501,7 +518,7 @@ describe("section list page", () => {
     vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [{ path: "Rules", name: "Rules", parent_path: "" }], truncated: false });
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Open Wenlan" });
+    expect((await rulesTileSection('[data-page-id="How I work — Wenlan"]')).querySelector('[data-page-id="How I work — Wenlan"]')).toBeInTheDocument();
     // The Space's page is a Docs page, so it is not listed under Rules.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Open Plan" })).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "New" }));
@@ -534,7 +551,7 @@ describe("section list page", () => {
     setup({ folderPath: "Rules" });
     expect(await screen.findByRole("button", { name: "Open Plan" })).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open Git rules" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("section-list").querySelector('.rules-tiles [data-page-id="Git rules"]')).toBeNull();
   });
 
   it("UX-FIND-6: right-clicking a page in the list pins it, and again unpins it", async () => {
@@ -615,23 +632,39 @@ describe("rules every tool gets on the Rules page", () => {
     });
   }
 
-  it("lists the shared rules by heading and each tool's own lines, read-only, instead of No rules yet", async () => {
+  it("UX-SKILL-42 lists shared and tool-only rules as tagged tiles with previews that open in place", async () => {
     active.mockResolvedValue([]);
-    mockRules();
+    const knownTools = synced.tools ?? [];
+    mockRules(overview, [], { ...synced, tools: [...knownTools, { ...(knownTools[0] ?? {}), id: "claude-code", name: "Claude Code" }] });
     setup({ section: "rules" });
-    // Each section heading carries its total; a tool's own lines sit under "Only in one tool".
-    const store = await screen.findByRole("region", { name: "Rules every tool gets · 3" });
-    const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
-    expect(groups).toEqual(["Working together2 rules", "Evidence1 rule", "Claude Code1 rule"]);
-    expect(within(store).getByRole("group", { name: "Only in one tool · 1" })).toHaveTextContent("Claude Code");
-    expect(store.querySelectorAll("details[open]")).toHaveLength(0);
-    expect(store).toHaveTextContent("Act on a clear request.");
-    expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor/);
-    expect(within(store).queryByRole("link")).toBeNull();
-    expect(within(store).queryByRole("textbox")).toBeNull();
-    expect(within(store).queryByRole("button")).toBeNull();
+    const store = await rulesTileSection();
+    const all = within(store).getByRole("button", { name: /^All · \d+$/, pressed: true });
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
+    expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
+    const working = within(store).getByRole("button", { name: /^Working together/ });
+    expect(working).toHaveTextContent("2 rules");
+    expect(working).toHaveTextContent("Every tool");
+    expect(working).toHaveTextContent("Act on a clear request.");
+    expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
+    await userEvent.click(working);
+    expect(working).toHaveAttribute("aria-expanded", "true");
+    const preview = within(store).getByRole("region", { name: "Working together" });
+    expect(preview).toHaveTextContent("Act on a clear request.");
+    expect(preview).toHaveTextContent("Ask only when it matters");
+    expect(preview).not.toHaveTextContent("https://example.com");
+    await userEvent.click(working);
+    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
+
+    const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
+    await userEvent.click(claude);
+    expect(claude).toHaveAttribute("aria-pressed", "true");
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
+    expect(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).toHaveTextContent("Only in Claude Code");
+    await userEvent.click(all);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
-    expect(screen.queryByText(/^Rules on pages/)).toBeNull();
+    expect(store.querySelector("[data-page-id]")).toBeNull();
   });
 
   const readWhenNeeded = [
@@ -639,23 +672,62 @@ describe("rules every tool gets on the Rules page", () => {
     { name: "codex-notes", when: "Before editing Codex config", only: ["codexcli", "cursor"], path: "/home/test/.wenlan/rules/codex-notes.md", body: "Keep the config small.\n" },
   ];
 
-  it("UX-SKILL-29: lists read-when-needed rules after the other groups, with the tool-only count slot and the body when opened", async () => {
-    active.mockResolvedValue([]);
-    mockRules({ ...overview, read_when_needed: readWhenNeeded });
-    setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: /^Rules every tool gets/ });
-    const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
-    expect(groups).toEqual([
-      "Working together2 rules", "Evidence1 rule", "Claude Code1 rule",
-      "Before opening a pull request", "Before editing Codex configOnly for Codex and Cursor",
+  it("UX-SKILL-29: read-when-needed rules are tagged tiles, filtered by tool and opened in place", async () => {
+    active.mockResolvedValue([
+      page("Git rules", { storage_path: "Rules/git.md", content: "# Git\n\n- Use the merge queue.\n" }),
+      page("How I work — Wenlan", { space: "Wenlan", content: "# How I work — Wenlan\n\n- Keep answers plain.\n" }),
     ]);
-    const section = within(store).getByRole("group", { name: "Read when needed · 2" });
-    expect(section).toHaveTextContent("AI tools see only these titles. They read the full rule when that moment comes.");
-    // The text is in the page for the reader to open; nothing is editable.
-    expect(section).toHaveTextContent("Show the evidence.");
+    const knownTools = synced.tools ?? [];
+    mockRules({ ...overview, read_when_needed: readWhenNeeded }, [], {
+      ...synced, tools: [...knownTools, { ...(knownTools[0] ?? {}), id: "claude-code", name: "Claude Code" }],
+    });
+    setup({ section: "rules" });
+    const store = await rulesTileSection();
+    const prProof = within(store).getByRole("button", { name: /^Before opening a pull request/ });
+    expect(prProof).toHaveTextContent("Read when needed");
+    expect(prProof).toHaveTextContent("Link the test run.");
+    await userEvent.click(prProof);
+    expect(within(store).getByRole("region", { name: "Before opening a pull request" })).toHaveTextContent("Link the test run.");
+    expect(store.querySelector('[data-page-id="Git rules"]')).not.toBeNull();
+    expect(store.querySelector('[data-page-id="How I work — Wenlan"]')).not.toBeNull();
+    const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
+    const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
+    await userEvent.click(claude);
+    expect(claude).toHaveAttribute("aria-pressed", "true");
+    expect(tileRuleSum(store)).toBe(claudeCount);
+    // Unrestricted rules stay visible; Codex and Cursor rules and page tiles do not.
+    expect(within(store).getByRole("button", { name: /^Before opening a pull request/ })).toHaveTextContent("Read when needed");
+    expect(within(store).queryByRole("button", { name: /^Before editing Codex config/ })).toBeNull();
+    expect(store.querySelector("[data-page-id]")).toBeNull();
+    expect(within(store).queryByRole("link")).toBeNull();
     expect(within(store).queryByRole("textbox")).toBeNull();
-    expect(within(store).queryByRole("button")).toBeNull();
     expect(store).not.toHaveTextContent("/home/test");
+  });
+
+  it("UX-FIND-6: a Rules page tile opens its context menu by right-click and both keyboard context-menu keys", async () => {
+    active.mockResolvedValue([page("How I work — Wenlan", { space: "Wenlan", content: "# How I work — Wenlan\n\n- Keep answers plain.\n" })]);
+    mockRules();
+    const handlers = setup({ section: "rules" });
+    const user = userEvent.setup();
+    const rules = await rulesTileSection('[data-page-id="How I work — Wenlan"]');
+    const tile = rules.querySelector<HTMLElement>('[data-page-id="How I work — Wenlan"]')!;
+    const button = within(tile).getByRole("button");
+    const menu = () => screen.getByRole("menu");
+
+    await user.pointer({ keys: "[MouseRight]", target: button });
+    expect(await within(menu()).findByRole("menuitem", { name: "Open" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    button.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(await within(menu()).findByRole("menuitem", { name: "Open" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    button.focus();
+    await user.keyboard("{ContextMenu}");
+    expect(await within(menu()).findByRole("menuitem", { name: "Open" })).toBeInTheDocument();
+    await user.click(within(menu()).getByRole("menuitem", { name: "Open" }));
+    expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
   });
 
   it("UX-SKILL-29: read-when-needed rules alone are enough to show the list, and an older daemon without them is unchanged", async () => {
@@ -663,9 +735,10 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules({ shared: "<!-- generated -->\n", tools: [], read_when_needed: readWhenNeeded.slice(0, 1) });
     setup({ section: "rules" });
     // No shared rule: the list is named by the section it has.
-    const store = await screen.findByRole("region", { name: "Read when needed · 1" });
-    expect(screen.queryByText(/^Rules every tool gets/)).toBeNull();
-    expect(store.querySelectorAll("details")).toHaveLength(1);
+    const store = await rulesTileSection();
+    expect(within(store).queryByRole("button", { name: /^Working together/ })).toBeNull();
+    expect(within(store).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(store).getByRole("button", { name: /^Before opening a pull request/ })).toHaveTextContent("Read when needed");
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
@@ -673,21 +746,23 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules({ ...overview, read_when_needed: readWhenNeeded.slice(0, 1) });
     setup({ section: "rules" });
-    const store = await screen.findByRole("region", { name: /^Rules every tool gets/ });
-    expect(store).not.toHaveTextContent(/read .*pr-proof\.md/);
+    const store = await rulesTileSection();
+    expect(store).not.toHaveTextContent(/read .*pr-proof\.md|\/home\/test/);
   });
 
   it("UX-SKILL-19: lists a Space's accepted rules under Only in one Space and other rules pages under their own label", async () => {
     mockRules();
     const handlers = setup({ section: "rules" });
-    expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toBeInTheDocument();
-    // One line per Space with accepted rules, opening that Space's page.
-    const spaces = await screen.findByRole("list", { name: "Only in one Space · 1" });
-    expect(within(spaces).getAllByRole("button").map((line) => line.textContent)).toEqual(["Wenlan"]);
-    await userEvent.click(within(spaces).getByRole("button", { name: "Open Wenlan" }));
+    const store = await rulesTileSection();
+    // Accepted Space and ordinary Rules pages are tiles with their source tag.
+    const wenlan = store.querySelector<HTMLElement>('[data-page-id="How I work — Wenlan"]')!;
+    expect(wenlan).toHaveTextContent("Space");
+    await userEvent.click(within(wenlan).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
-    expect(await screen.findByRole("heading", { name: "Rules on pages · 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Git rules/ })).toBeInTheDocument();
+    const git = store.querySelector<HTMLElement>('[data-page-id="Git rules"]')!;
+    expect(git).toHaveTextContent("Page");
+    await userEvent.click(within(git).getByRole("button"));
+    expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "Git rules" }));
   });
 
   it("UX-SKILL-19: hides only a group with no text, and counts numbered and + rules too", async () => {
@@ -697,12 +772,14 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules(store);
     setup({ section: "rules" });
     // 3 dashed rules, 2 numbered, 1 "+" bullet.
-    const list = await screen.findByRole("region", { name: "Rules every tool gets · 6" });
-    // The empty General is not listed; prose with no list item still is, without a count.
-    expect([...list.querySelectorAll(":scope > details > summary")].map((summary) => summary.textContent))
-      .toEqual(["Working together2 rules", "Evidence1 rule", "Git2 rules", "Notes1 rule", "Tone"]);
+    const list = await rulesTileSection();
+    // The empty General is not listed; prose with no list item still gets a tile without a count.
+    expect(within(list).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(list).getByRole("button", { name: /^Git2 rules/ })).toHaveTextContent("Rebase before merging.");
+    expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("Write the way you talk.");
+    expect(within(list).getByRole("button", { name: /^Tone/ })).not.toHaveTextContent("rules");
     expect(storeRuleCount(store)).toBe(7);
-    expect(within(list).getByRole("group", { name: "Only in one tool · 1" })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: /^Codex · \d+$/ })).toBeInTheDocument();
   });
 
   it("still says No rules yet when the store is empty", async () => {
@@ -710,14 +787,14 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules({ shared: "<!-- generated -->\n", tools: [] });
     setup({ section: "rules" });
     expect(await screen.findByText("No rules yet")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: /^Rules every tool gets/ })).toBeNull();
+    expect(screen.getByTestId("section-list").querySelector(".rules-tiles")).toBeNull();
   });
 
   it("keeps listing stored rules after a restore turns delivery off", async () => {
     active.mockResolvedValue([]);
     mockRules(overview, [], { ...synced, adopted: false, in_sync: false });
     setup({ section: "rules" });
-    expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toHaveTextContent("Act on a clear request.");
+    expect(await rulesTileSection()).toHaveTextContent("Act on a clear request.");
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
@@ -745,7 +822,7 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules();
     setup({ section: "skills" });
     await openToolsLine();
-    expect(screen.queryByRole("region", { name: /^Rules every tool gets/ })).toBeNull();
+    expect(screen.getByTestId("section-list").querySelector(".rules-tiles")).toBeNull();
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
   });
 
