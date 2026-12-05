@@ -1640,6 +1640,11 @@ and wait for evidence that people need them.
   delivered (not yet, too long for the tool, or a file Wenlan cannot
   change). The Rules and Skills headers show managed personal targets as
   small chips. A problem carries a warning mark; a healthy chip has no check.
+  A chip with a warning mark never opens a card that says all is well: while
+  a change waits for the person, the card reads "connected, waiting for your
+  answer" (and "Answer it on Skills." when the answer is there). A card names
+  when the rules were delivered, not a rule count, which differed from the
+  page's own count.
   A quiet expandable link lists other connected clients, excluding internal
   identifiers. The shared Rules and Skills status reports one up-to-date line
   with the number of connected managed tools when all are current. Otherwise
@@ -2174,13 +2179,13 @@ and wait for evidence that people need them.
   stay so for good) or a review waiting for the person (a tool's card, a
   scope or shared-rule proposal, a skill review, a settings change) alone
   never shows it; its own row says what to do. Under the list, "Rules every tool gets ·
-  55", "Only for one tool · 32" (one closed row per tool), "Only for one
+  55", "Only in one tool · 32" (one closed row per tool), "Only in one
   Space · 3" (one rules page per Space) and "Rules on pages · 1" carry their
   totals, which add up to the sidebar's Rules count (rules plus rules pages).
   The Space lines look like the rule groups above them. A rule is a
   list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
   with their counts; only a group with no text at all (an empty General) is
-  left out, so prose with no list item still shows. "Only for one Space"
+  left out, so prose with no list item still shows. "Only in one Space"
   lists one line per Space with accepted rules, with a chevron like the
   group rows, opening that Space's "How I work" page. Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of
@@ -3063,7 +3068,9 @@ and wait for evidence that people need them.
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
   list names it under what Wenlan did, not under what needs the person:
-  "Wenlan updated acpx to 0.23.0 in 8 tools", with Undo (the terminal also
+  "Wenlan updated acpx to 0.23.0 in 8 tools", with Undo; a version that is
+  only a commit id is not named on the page ("Wenlan updated web-research in
+  1 tool"), since the id means nothing to a person (the terminal also
   names the version it replaced, when the source names one). Undo puts back every
   file that version replaced, in every tool, and leaves that version out
   like Skip; only the person undoes (one press on the page;

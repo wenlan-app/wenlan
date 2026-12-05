@@ -28,6 +28,11 @@ export function shortVersion(revision: string): string {
   return /^[0-9a-f]{12,}$/iu.test(revision) ? revision.slice(0, 7) : revision;
 }
 
+/** Whether a version is a commit id rather than a release number. */
+export function isCommit(revision: string): boolean {
+  return /^[0-9a-f]{7,}$/iu.test(revision) && /[a-f]/iu.test(revision);
+}
+
 function offeredVersion(item: SkillUpdateItem): string {
   return item.update.status.state === "available" ? shortVersion(item.update.status.revision) : "";
 }
@@ -120,7 +125,7 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
     // The first press shows the plan's question; the yes is the next press.
     if (!shown) { await plan(item); return; }
     if (await take(item, shown)) {
-      onNote({ failed: false, message: t("rulesSetup.need.updated", { name: shown.name, to: shortVersion(shown.to) }) });
+      onNote({ failed: false, message: isCommit(shown.to) ? t("rulesSetup.need.updatedAny", { name: shown.name }) : t("rulesSetup.need.updated", { name: shown.name, to: shortVersion(shown.to) }) });
       await refreshRulesSetup(client, true);
     }
   }
@@ -290,8 +295,15 @@ export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly Sk
   const [note, setNote] = useState<ReviewNote>();
   const rows: DoneLine[] = [
     ...lines.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoUpdateNamed", { name: line.name }), undone: t("rulesSetup.need.undoneUpdate", { name: line.name }), texts: [
-      t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
-      t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
+      // A commit id means nothing to a person, so a line that needs nothing
+      // from them names the version only when it is a release number.
+      ...(isCommit(line.to) ? [
+        t("rulesSetup.need.updatedBySelfAny", { name: line.name, count: line.tools.length }),
+        t("rulesSetup.need.updatedBySelfAnyShort", { name: line.name }),
+      ] : [
+        t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
+        t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
+      ]),
       t("rulesSetup.need.updatedBySelfShortest", { name: line.name }),
     ] })),
     ...sent.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoSentNamed", { name: line.name }), undone: t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }), texts: [

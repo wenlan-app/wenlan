@@ -264,7 +264,11 @@ const SHIP_PREVIEW = {
 export function createOwnerRulesFixture({ keepWrites = false, skillWait = false }: { readonly keepWrites?: boolean; readonly skillWait?: boolean } = {}) {
   const resolved = new Set<string>();
   // A version Wenlan took by itself (UX-SKILL-43): a line with Undo, not an item.
-  const updated = [{ id: "owner-updated-verify", name: "verify-agent-harness", from: "0.4.1", to: "0.5.0", tools: TOOLS.map(([, name]) => name), at: 1795266000 }];
+  const updated = [
+    { id: "owner-updated-verify", name: "verify-agent-harness", from: "0.4.1", to: "0.5.0", tools: TOOLS.map(([, name]) => name), at: 1795266000 },
+    // A skill from a Git source: its version is a commit id.
+    { id: "owner-updated-web-research", name: "web-research", from: "4be20c91f7d3a6e5", to: "df13886a2c9e4b71", tools: [TOOLS[0][1]], at: 1795266000 },
+  ];
   // An edit made in one tool that Wenlan sent to the others (UX-SKILL-44): a line with Undo too.
   const sent = [{ id: "sent:owner-review", name: "weekly-report", tool: "Codex", tools: TOOLS.filter(([id]) => id !== "codex").map(([, name]) => name), at: 1795266000 }];
   const undone = new Set<string>();

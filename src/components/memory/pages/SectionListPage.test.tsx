@@ -594,11 +594,11 @@ describe("rules every tool gets on the Rules page", () => {
     active.mockResolvedValue([]);
     mockRules();
     setup({ section: "rules" });
-    // Each section heading carries its total; a tool's own lines sit under "Only for one tool".
+    // Each section heading carries its total; a tool's own lines sit under "Only in one tool".
     const store = await screen.findByRole("region", { name: "Rules every tool gets · 3" });
     const groups = [...store.querySelectorAll("details > summary")].map((summary) => summary.textContent);
     expect(groups).toEqual(["Working together2 rules", "Evidence1 rule", "Claude Code1 rule"]);
-    expect(within(store).getByRole("group", { name: "Only for one tool · 1" })).toHaveTextContent("Claude Code");
+    expect(within(store).getByRole("group", { name: "Only in one tool · 1" })).toHaveTextContent("Claude Code");
     expect(store.querySelectorAll("details[open]")).toHaveLength(0);
     expect(store).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor/);
@@ -652,12 +652,12 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store).not.toHaveTextContent(/read .*pr-proof\.md/);
   });
 
-  it("UX-SKILL-19: lists a Space's accepted rules under Only for one Space and other rules pages under their own label", async () => {
+  it("UX-SKILL-19: lists a Space's accepted rules under Only in one Space and other rules pages under their own label", async () => {
     mockRules();
     const handlers = setup({ section: "rules" });
     expect(await screen.findByRole("region", { name: /^Rules every tool gets/ })).toBeInTheDocument();
     // One line per Space with accepted rules, opening that Space's page.
-    const spaces = await screen.findByRole("list", { name: "Only for one Space · 1" });
+    const spaces = await screen.findByRole("list", { name: "Only in one Space · 1" });
     expect(within(spaces).getAllByRole("button").map((line) => line.textContent)).toEqual(["Wenlan"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open Wenlan" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
@@ -677,7 +677,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect([...list.querySelectorAll(":scope > details > summary")].map((summary) => summary.textContent))
       .toEqual(["Working together2 rules", "Evidence1 rule", "Git2 rules", "Notes1 rule", "Tone"]);
     expect(storeRuleCount(store)).toBe(7);
-    expect(within(list).getByRole("group", { name: "Only for one tool · 1" })).toBeInTheDocument();
+    expect(within(list).getByRole("group", { name: "Only in one tool · 1" })).toBeInTheDocument();
   });
 
   it("still says No rules yet when the store is empty", async () => {

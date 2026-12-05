@@ -242,7 +242,8 @@
 .rules-setup-settings { display: grid; gap: 8px; margin: 0 0 16px; }
 .rules-setup-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .rules-setup-line-toggle {
-  display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+  /* Wraps on a phone instead of pushing the caret past the edge. */
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: calc(100% + 8px);
   padding: 4px 8px; margin-inline-start: -8px; border-radius: var(--mem-radius-sm);
   color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); text-align: start;
 }

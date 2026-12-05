@@ -288,9 +288,9 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // General holds no text at all, so it is not listed; every group starts closed.
     expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(OWNER_GROUPS.map(([name, count]) => `${name}${count} rules`));
     expect(groups.every((group) => !group.open)).toBe(true);
-    const oneTool = within(store).getByRole("group", { name: "Only for one tool · 32" });
+    const oneTool = within(store).getByRole("group", { name: "Only in one tool · 32" });
     expect([...oneTool.querySelectorAll("summary")].map((summary) => summary.textContent)).toEqual(["Claude Code12 rules", "Codex5 rules", "Gemini CLI9 rules", "Muse Code6 rules"]);
-    const spaces = await screen.findByRole("list", { name: "Only for one Space · 3" });
+    const spaces = await screen.findByRole("list", { name: "Only in one Space · 3" });
     expect(within(spaces).getAllByRole("button").map((button) => button.textContent).sort()).toEqual(["Wenlan", "research", "teaching"]);
     await userEvent.click(within(spaces).getByRole("button", { name: "Open research" }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
@@ -308,7 +308,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const sidebar = Number(/(\d+)$/.exec(rulesButton.textContent ?? "")![1]);
     const totals = [...page.querySelectorAll("h2.section-list-label")]
       .map((heading) => /· (\d+)$/.exec(heading.textContent ?? "")?.[1]).filter(Boolean).map(Number);
-    // Each Space's rules are one page, so "Only for one Space" counts its lines, as the sidebar does.
+    // Each Space's rules are one page, so "Only in one Space" counts its lines, as the sidebar does.
     expect(totals).toEqual([55, 32, 3, 1]);
     expect(totals.reduce((sum, value) => sum + value, 0)).toBe(sidebar);
   });

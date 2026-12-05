@@ -92,7 +92,7 @@ export function RulesStoreList() {
     .filter((tool) => tool.groups.length > 0);
   const readWhenNeeded = overview.data.read_when_needed ?? [];
   if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
-  // Each heading carries its total; with the page's "Only for one Space" and
+  // Each heading carries its total; with the page's "Only in one Space" and
   // "Rules on pages" counts they add up to the sidebar's Rules count.
   const sharedTotal = shared.reduce((sum, group) => sum + group.rules, 0);
   const toolTotal = tools.reduce((sum, tool) => sum + tool.rules, 0);

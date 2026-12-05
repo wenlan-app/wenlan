@@ -129,7 +129,7 @@
 .section-list-page:hover { background: var(--mem-hover); }
 .section-list-page-title { min-width: 0; overflow: hidden; font: 16px/1.5 var(--mem-font-body); text-overflow: ellipsis; white-space: nowrap; }
 .section-list-page-time { flex: none; color: var(--mem-text-secondary); font: 14px/1.5 var(--mem-font-body); white-space: nowrap; }
-/* The Spaces under "Only for one Space" look like the rule groups above them. */
+/* The Spaces under "Only in one Space" look like the rule groups above them. */
 .rules-space-pages { gap: 6px; margin: 0 0 12px; }
 .rules-space-pages .section-list-page { padding: 11px 16px; border-radius: var(--mem-r-10); background: var(--mem-hover); }
 .rules-space-pages .section-list-page:hover { background: var(--mem-hover-strong); }
