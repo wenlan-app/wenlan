@@ -52,9 +52,10 @@ for (const locale of ["zh-Hant", "en"] as const) {
     await page.getByRole("button", { name: zh ? "‹ 回到搜尋" : "‹ Back to search" }).click();
     await expect(page.getByRole("heading", { level: 2, name: zh ? "你的技能" : "Your skills" })).toHaveCount(0);
     const skills = await openSection(page, "skills");
-    // Installed into one Space, it is under "Only in one Space", in that Space's closed line.
-    await skills.locator("summary", { hasText: "Wenlan" }).click();
-    await expect(skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" })).toBeVisible();
+    // Installed into one Space, it is a tile whose tag names that Space.
+    const tile = skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" });
+    await expect(tile).toBeVisible();
+    await expect(tile).toContainText(zh ? "只在 Wenlan" : "Only in Wenlan");
     await shot(page, `4-your-skills-${locale}`);
     expect(errors.pageErrors).toEqual([]);
   });

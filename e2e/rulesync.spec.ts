@@ -164,7 +164,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const tiles = directory.getByRole("region", { name: "Skills" });
   const all = tiles.getByRole("button", { name: "All · 39" });
   await expect(all).toHaveAttribute("aria-pressed", "true");
-  await expect(tiles.getByRole("listitem")).toHaveCount(39);
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
   await claude.click();
   await expect(claude).toHaveAttribute("aria-pressed", "true");
@@ -177,7 +177,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   }
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
   await all.click();
-  await expect(tiles.getByRole("listitem")).toHaveCount(39);
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
   await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
