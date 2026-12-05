@@ -51,11 +51,13 @@ for (const locale of ["zh-Hant", "en"] as const) {
     // Find skills is only the search; the installed skill is listed on the Skills page.
     await page.getByRole("button", { name: zh ? "‹ 回到搜尋" : "‹ Back to search" }).click();
     const skills = await openSection(page, "skills");
-    const meetingNotes = skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" });
-    await expect(meetingNotes).toBeVisible();
-    await meetingNotes.click();
+    // Installed into one Space, it is a tile whose tag names that Space.
+    const tile = skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" });
+    await expect(tile).toBeVisible();
+    await expect(tile).toContainText(zh ? "只在 Wenlan" : "Only in Wenlan");
+    await tile.click();
     await expect(skills.getByRole("region", { name: "meeting-notes" })).toContainText("Follow the house style.");
-    await meetingNotes.click();
+    await tile.click();
     await expect(skills.getByRole("region", { name: "meeting-notes" })).toHaveCount(0);
     await shot(page, `4-your-skills-${locale}`);
     expect(errors.pageErrors).toEqual([]);
