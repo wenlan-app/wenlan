@@ -19,7 +19,9 @@ import { targetDisplayName } from "./RulesToolsHeader";
 import { ToolFilterChips } from "./ToolFilterChips";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
-import { dropAnswered, refreshRulesSetup } from "./useRulesSetup";
+import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
+import { isSkillItem } from "./RulesNeedYou";
+import { TileUpdate } from "./SkillsNeedYou";
 import "./findSkills.css";
 
 /** Where a skill is listed: the tools that hold it on disk when the daemon
@@ -45,6 +47,24 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [used, setUsed] = useState<readonly string[]>([]);
+  const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
+  const review = useRulesSetupReview(true);
+  const data = readHealth(review) === "failed" ? undefined : review.data;
+  const waiting = (name: string) => data?.items.find((item) => {
+    if (!isSkillItem(item)) return false;
+    if (item.kind === "skill_proposal") return item.proposal.name === name;
+    if (item.kind === "skill_update") return item.update.name === name;
+    if (item.kind !== "tool_edit") return false;
+    return item.card.files.some((file) => {
+      const parts = file.replace(/\\/g, "/").split("/");
+      const index = parts.findIndex((part) => /^(skills|commands?|agents?|prompts)$/.test(part));
+      const candidate = parts[index + 1];
+      return index >= 0 && !!candidate && candidate.replace(/\.md$/i, "") === name;
+    });
+  });
+  // What Wenlan did by itself for a skill: a new version taken, or an edit sent to the other tools.
+  const done: readonly import("./SkillsNeedYou").DoneLine[] = [...data?.updated ?? [], ...data?.sent ?? []];
+  const updated = (name: string) => done.filter((line) => line.name === name).sort((a, b) => b.at - a.at)[0];
   const toolIds = new Map<string, string>();
   for (const skill of held) {
     const where = placed(skill);
@@ -58,6 +78,8 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
     ...held.map((skill) => ({ kind: "held" as const, skill })),
     ...local.map((skill) => ({ kind: "local" as const, skill })),
   ].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
+  // A skill with no tile of its own, or whose tile shows it waits for an answer, keeps its Undo here.
+  const otherUpdates = done.filter((line) => !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
   // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
   const has = (tool: string) => (entry: typeof entries[number]) => {
     if (entry.kind === "local") return !!entry.skill.tool && targetDisplayName(entry.skill.tool) === tool;
@@ -78,22 +100,32 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
   });
   const toggle = (name: string) => setOpen((current) => current === name ? null : name);
   return (
-    <section className="skills-list" aria-label={t("sidebar.skills")}>
+    <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
+      {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <ToolFilterChips all={entries.length} active={filter} onChange={setFilter} label={t("rulesSetup.skillList.filterLabel")}
         tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => entry.kind === "held"
-          ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} open={open === entry.skill.name} onToggle={() => toggle(entry.skill.name)} />
-          : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
+          ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} open={open === entry.skill.name} onToggle={() => toggle(entry.skill.name)} waiting={waiting(entry.skill.name)} updated={updated(entry.skill.name)} onNote={setNote} />
+          : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
       {after}
     </section>
+      {!filter && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
+        {otherUpdates.map((line) => <li key={line.id} className="skills-list-tile">
+          <div className="skills-tile-content"><span className="skills-tile-title">{line.name}</span></div>
+          <TileUpdate line={line} onNote={setNote} />
+        </li>)}
+      </ul>}
+    </>
   );
 }
 
-function SkillItem({ skill, open, onToggle }: {
+function SkillItem({ skill, open, onToggle, waiting, updated, onNote }: {
   readonly skill: HeldSkill; readonly open: boolean; readonly onToggle: () => void;
+  readonly waiting?: import("../../../lib/tauri").RulesReviewItem; readonly updated?: import("./SkillsNeedYou").DoneLine;
+  readonly onNote: (note: import("./RulesSetupReviews").ReviewNote) => void;
 }) {
   const { t, i18n } = useTranslation();
   const detailId = useId();
@@ -115,6 +147,7 @@ function SkillItem({ skill, open, onToggle }: {
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>
       </button>
+      {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
     </li>
     {open && <li role="none" className="skills-list-expanded"><SkillDetail id={detailId} skill={skill} /></li>}
     </>
@@ -123,7 +156,12 @@ function SkillItem({ skill, open, onToggle }: {
 
 /** A skill one AI tool has that Wenlan doesn't hold yet: it stays where it
  *  is, and one press gives it to every tool. */
-function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill; readonly canUse: boolean; readonly onUsed: () => void }) {
+function TileWaiting({ name, item }: { readonly name: string; readonly item: import("../../../lib/tauri").RulesReviewItem }) {
+  const { t } = useTranslation();
+  return <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name })} onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: item.kind === "skill_update" ? "updates" : `item:${item.id}` }))}>{t("rulesSetup.skillList.needsAnswer")}</button>;
+}
+
+function LocalSkillItem({ skill, canUse, onUsed, waiting }: { readonly skill: LocalSkill; readonly canUse: boolean; readonly onUsed: () => void; readonly waiting?: import("../../../lib/tauri").RulesReviewItem }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const use = useMutation({
@@ -156,6 +194,7 @@ function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill;
           aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
           {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       </div>
+      {waiting && <TileWaiting name={skill.name} item={waiting} />}
       {refused && <p className="find-skills-note" role="alert">{t(refusedForKey ? "rulesSetup.skillList.useHoldsKey" : refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
     </li>

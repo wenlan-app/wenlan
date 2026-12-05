@@ -121,10 +121,15 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
   await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
-  const spaces = rows.filter({ hasText: "20 Spaces have rules from your pages" });
-  await expect(spaces.getByRole("button", { name: "Accept all" })).toHaveCount(0);
-  await spaces.getByRole("button", { name: "Review" }).click();
+  const spaces = rows.filter({ hasText: "New rules from your pages, in 20 Spaces" });
+  await expect(spaces).toContainText("Each set applies only in its own Space, except rules marked Every Space.");
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
+  await spaces.getByRole("button", { name: "Go through them" }).click();
+  const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");
+  await expect(spaceTiles).toHaveCount(20);
+  await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("18 rules from 2 pages");
+  await spaceTiles.filter({ hasText: "writing" }).getByRole("button", { name: "See rules" }).click();
+  await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("Read it aloud once.");
   const directory = page.getByTestId("section-list");
   const ruleTiles = directory.locator(".rules-tiles");
   await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);

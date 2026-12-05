@@ -13,11 +13,13 @@ import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
-import { SpaceRulesWaiting } from "../skills/RulesNeedYou";
+import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, RulesStoreList, storeRuleCount, useRulesOverview } from "../skills/RulesStoreList";
-import { readHealth, useRulesSetup, useRulesSetupRead } from "../skills/useRulesSetup";
+import { reviewItemTools } from "../skills/RulesSetupReviews";
+import { targetAgentId } from "../skills/RulesToolsHeader";
+import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
 import { RulesReadState } from "../skills/RulesReadState";
 import { useScope } from "../team/scope";
 import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
@@ -115,6 +117,21 @@ export function SectionListPage({
   const savedRulesUnreadable = !!rulesSetup?.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
   const showStore = section === "rules" && !!rulesSetup && !savedRulesUnreadable;
   const overview = useRulesOverview(showStore);
+  const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
+  const waitingSpaces = useSpaceRulesWaiting(section === "rules");
+  const waitingReviewKeys = new Map<string, string>();
+  if (readHealth(waitingReview) !== "failed" && waitingReview.data) {
+    for (const item of waitingReview.data.items) {
+      // Skill proposals are answered on Skills. Other tool changes can open
+      // the review row directly from that tool's rules tile.
+      if (isSkillItem(item)) continue;
+      for (const id of reviewItemTools(item, waitingReview.data)) {
+        const tool = targetAgentId(id);
+        if (!waitingReviewKeys.has(tool)) waitingReviewKeys.set(tool, item.kind === "personal_plan" ? `${item.plan.page_merge ? "move" : "plan"}:${item.id}` : `item:${item.id}`);
+      }
+    }
+  }
+  const waitingSpaceIds = new Map(waitingSpaces.spaces.map((space) => [space.space_name, space.space_id]));
   // A busy refresh keeps the last overview; one that failed otherwise is out of date.
   const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
   const storeHasRules = showStore && overviewHasRules(overviewData);
@@ -320,6 +337,8 @@ export function SectionListPage({
   // A skill with a page is listed once as a tile; other pages keep their rows.
   const skillNames = new Set([...heldNames, ...localLeft.map((skill) => skill.name)]);
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
+  const updateNames = readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? []].map((line) => line.name);
+  const extraUpdates = new Set(updateNames.filter((name) => !skillNames.has(name)));
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
@@ -429,9 +448,9 @@ export function SectionListPage({
           {section === "rules" && <RulesStoreList showStore={showStore}
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space }; })}
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
-            toolIds={rulesSetup?.tools?.map((tool) => tool.id)} openPage={openRow} openMenu={openMenuAt} />}
+            toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
+          {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList held={heldRows} local={localLeft} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

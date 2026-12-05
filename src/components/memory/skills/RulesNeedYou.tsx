@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { TFunction } from "i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import {
   acceptSpaceRules, applyRulesReview, declineSpaceRules, listSpaceRulesSuggestions, reviewRulesSkill, skillsFromLibraryEnabled,
-  type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList, type RulesSkillReviewResult, type SkillLine,
+  type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList, type RulesSkillReviewResult,
   type SpaceRulesSuggestion,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
-import { HOW_I_WORK_QUERY_KEYS, visibleSourceTitle } from "./howIWorkModel";
+import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
   reviewItemWhy, usePlanAnswer, type ReviewNote,
@@ -20,11 +22,12 @@ import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff } from "./RulesSetupDiff";
 import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
-import { useRulesOverview } from "./RulesStoreList";
+import { plainWikiLinks, rulePreview, useRulesOverview } from "./RulesStoreList";
 import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
 import "./rulesSetup.css";
+import "./findSkills.css";
 
 /** A tool that needs the person but has no card to answer: its rules file is
  *  held as it is (a link, a key, unreadable). A tool not managed yet is no row:
@@ -219,7 +222,7 @@ export function needRows(
 
 /** The one list of what waits for the person on the Rules page (UX-SKILL-19,
  *  UX-SKILL-25). One row per thing to answer; one row opens at a time, in place. */
-export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage, skillTools }: {
+export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }: {
   readonly rows: readonly NeedRow[];
   readonly review: RulesReviewList | undefined;
   /** A tool chip's Review: open the row that answers that tool. */
@@ -233,6 +236,24 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage, s
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<ReviewNote | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const openRow = (event: Event) => {
+      const detail = (event as CustomEvent<string | { space_id?: string; rowKey?: string }>).detail;
+      const key = typeof detail === "string" && rows.some((candidate) => candidate.key === detail)
+        ? detail
+        : typeof detail === "string" || detail?.space_id
+          ? rows.find((candidate) => candidate.kind === "spaces" && candidate.spaces.some((space) => space.space_id === (typeof detail === "string" ? detail : detail.space_id)))?.key
+          : detail?.rowKey;
+      const row = rows.find((candidate) => candidate.key === key);
+      if (!row) return;
+      if (row.kind !== "plan" && row.kind !== "move") setOpen(row.key);
+      const element = [...listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []].find((candidate) => candidate.dataset.row === key);
+      element?.scrollIntoView?.({ block: "nearest" });
+      element?.focus({ preventScroll: true });
+    };
+    window.addEventListener("wenlan:open-review-row", openRow);
+    return () => window.removeEventListener("wenlan:open-review-row", openRow);
+  }, [rows]);
   useEffect(() => {
     if (!focusTool) return;
     const row = rows.find((candidate) => (candidate.kind === "tool" ? [candidate.tool.id] : "tools" in candidate ? candidate.tools : []).includes(focusTool));
@@ -261,7 +282,7 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, onOpenPage, s
           const onToggle = () => toggle(row.key);
           if (row.kind === "plan") return <PlanRow key={row.key} rowKey={row.key} plan={row.plan} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
           if (row.kind === "updates") return <UpdatesRow key={row.key} rowKey={row.key} items={row.items} open={isOpen} onToggle={onToggle} onNote={onNote} />;
-          if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onOpenPage={onOpenPage} onNote={onNote} />;
+          if (row.kind === "spaces") return <SpacesRow key={row.key} rowKey={row.key} spaces={row.spaces} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           if (row.kind === "spacesRead") return <SpacesReadRow key={row.key} rowKey={row.key} read={row.read} />;
           if (row.kind === "tool") return <ToolRow key={row.key} rowKey={row.key} tool={row.tool} />;
           if (row.kind === "move") return <MoveRow key={row.key} rowKey={row.key} item={row.item} review={review} open={isOpen} onToggle={onToggle} saidElsewhere={saidElsewhere} />;
@@ -649,29 +670,10 @@ function SpacesReadRow({ rowKey, read }: { readonly rowKey: string; readonly rea
   );
 }
 
-/** How many source pages a Space names before "and N more". */
-const MAX_SOURCES = 2;
-
-/** A Space's rules grouped by the page they came from, so each source is
- *  named once. */
-function bySource(lines: readonly SkillLine[]): { id: string; title: string; lines: SkillLine[] }[] {
-  const groups = new Map<string, { id: string; title: string; lines: SkillLine[] }>();
-  for (const line of lines) {
-    const group = groups.get(line.source_page_id) ?? { id: line.source_page_id, title: line.source_page_title, lines: [] };
-    group.lines.push(line);
-    groups.set(line.source_page_id, group);
-  }
-  return [...groups.values()];
-}
-
-/** Every Space with rules the AI drew from its pages, as one row. Opened, each
- *  Space is a header with its name, count and source page, named once, and
- *  Accept and No; its rules follow, bare. Accept all sits after them. An
- *  answer only ever follows rules the person was shown, and each is for that
- *  Space only (UX-SKILL-1). */
-function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
+/** A single prompt leads into a compact tile review for Spaces whose rules came from pages. */
+function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
   readonly rowKey: string; readonly spaces: readonly SpaceRulesSuggestion[]; readonly open: boolean;
-  readonly onToggle: () => void; readonly onOpenPage: (pageId: string) => void; readonly onNote: (note: ReviewNote) => void;
+  readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -679,35 +681,51 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ at: number; count: number } | null>(null);
+  const [expandedSpace, setExpandedSpace] = useState<string | null>(null);
   const answered = (spaceId: string) => client.setQueryData<SpaceRulesSuggestion[]>(
     HOW_I_WORK_QUERY_KEYS.spaceSuggestions, (current) => current?.filter((item) => item.space_id !== spaceId) ?? []);
   const changedPages = (names: readonly string[]) => {
     for (const name of names) void client.invalidateQueries({ queryKey: ["space-pages", name] });
     void client.invalidateQueries({ queryKey: ["pages"] });
   };
-  // Accept all is the same per-Space Accept, once for each Space listed, in order.
-  // Each Space can take a while, so Accept all says which one it is on.
-  async function run(list: readonly SpaceRulesSuggestion[], accept: boolean) {
+  async function answer(space: SpaceRulesSuggestion, accept: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await (accept ? acceptSpaceRules(space.space_id, true) : declineSpaceRules(space.space_id, true));
+      answered(space.space_id);
+      if (accept) {
+        changedPages([space.space_name]);
+        await refreshRulesSetup(client);
+      }
+    } catch (error) {
+      setFailed(isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  // Accept all remains the existing sequential, per-Space action, with progress
+  // and a partial-completion message if an answer fails partway through.
+  async function acceptAll() {
     setBusy(true);
     setFailed(null);
     const done: string[] = [];
     try {
-      for (const [index, space] of list.entries()) {
-        if (accept && list.length > 1) setProgress({ at: index + 1, count: list.length });
-        await (accept ? acceptSpaceRules(space.space_id, true) : declineSpaceRules(space.space_id, true));
+      for (const [index, space] of spaces.entries()) {
+        setProgress({ at: index + 1, count: spaces.length });
+        await acceptSpaceRules(space.space_id, true);
         answered(space.space_id);
         done.push(space.space_name);
       }
-      if (accept && list.length > 1) onNote({ failed: false, message: t("rulesSetup.need.spacesAccepted", { count: list.length }) });
+      onNote({ failed: false, message: t("rulesSetup.need.spacesAccepted", { count: spaces.length }) });
     } catch (error) {
-      const partly = accept && list.length > 1 && done.length;
-      setFailed(partly
-        ? t(isRulesBusy(error) ? "rulesSetup.need.spacesPartlyBusy" : "rulesSetup.need.spacesPartly", { done: done.length, count: list.length })
+      setFailed(done.length
+        ? t(isRulesBusy(error) ? "rulesSetup.need.spacesPartlyBusy" : "rulesSetup.need.spacesPartly", { done: done.length, count: spaces.length })
         : isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : t("howIWork.ask.failed"));
     } finally {
-      if (accept && done.length) {
+      if (done.length) {
         changedPages(done);
-        // Accepted Space rules can join the move and change the totals.
         void refreshRulesSetup(client);
       }
       setProgress(null);
@@ -715,54 +733,49 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onOpenPage, onNote }: {
     }
   }
   return (
-    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spaces", { count: spaces.length })} open={open}
+    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.spacesReviewTitle", { count: spaces.length })} open={open}
       extra={<>
-        <FitText className="rules-need-sub rules-need-why" texts={spaces.some((space) => space.lines.some((line) => line.general))
-          ? [t("rulesSetup.need.whySpacesEvery"), t("rulesSetup.need.whySpacesEveryShort")] : [t("rulesSetup.need.whySpaces")]} />
+        <p className="rules-need-sub rules-need-why">{t(spaces.some((space) => space.lines.some((line) => line.general)) ? "rulesSetup.need.whySpacesEvery" : "rulesSetup.need.spacesReviewLine")}</p>
         {progress && <p className="rules-need-sub" role="status">{t("rulesSetup.need.accepting", progress)}</p>}
         {failed && !open && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}
-      actions={<ReviewToggle open={open} onToggle={onToggle} />}>
-      <ul className="rules-need-spaces" aria-labelledby={titleId}>
+      actions={<>
+        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void acceptAll()}>{t("rulesSetup.need.acceptAll")}</Button>
+        <Button type="button" size="sm" variant={open ? "secondary" : "primary"} aria-expanded={open}
+          onClick={onToggle}>{t(open ? "rulesSetup.need.hideSpaceRules" : "rulesSetup.need.goThroughSpaces")}</Button>
+      </>}>
+      <ul className="skills-list-tiles space-rules-tiles" aria-labelledby={titleId}>
         {spaces.map((space) => {
-          const label = `${space.space_name} · ${t("rulesSetup.ruleCount", { count: space.lines.length })}`;
-          // The pages its rules come from, named once under its name; the rules follow bare.
-          const sources = bySource(space.lines);
-          const named = sources.slice(0, MAX_SOURCES);
-          return <li key={space.space_id} aria-label={label}>
-            <div className="rules-need-space-head">
-              <span className="rules-need-space" title={space.space_name}>
-                <span className="rules-need-space-name">{space.space_name}</span>
-                <span className="rules-need-space-count">{t("rulesSetup.ruleCount", { count: space.lines.length })}</span>
-              </span>
-              <span className="rules-need-actions">
+          const expanded = expandedSpace === space.space_id;
+          const pageCount = new Set(space.lines.map((line) => line.source_page_id)).size;
+          const firstRule = rulePreview(space.lines[0]?.text ?? "");
+          const detailId = `space-rules-${space.space_id}`;
+          return <li key={space.space_id} className="skills-list-tile" data-open={expanded || undefined}>
+            <div className="skills-tile-content">
+              <span className="skills-tile-title">{space.space_name}</span>
+              <span className="skills-tile-description">{t(`rulesSetup.need.${space.lines.length === 1 ? "spaceRuleCount" : "spaceRulesCount"}_${pageCount === 1 ? "onePage" : "otherPages"}`, { rules: space.lines.length, pages: pageCount })}</span>
+              {firstRule && !expanded && <span className="skills-tile-description">{firstRule}</span>}
+              {space.lines[0]?.general && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
+              <div className="rules-need-actions">
                 <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
-                  onClick={() => void run([space], true)}>{t("rulesSetup.need.accept")}</Button>
+                  onClick={() => void answer(space, true)}>{t("rulesSetup.need.accept")}</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={t("rulesSetup.need.declineSpace", { space: space.space_name })}
-                  onClick={() => void run([space], false)}>{t("rulesSetup.no")}</Button>
-              </span>
+                  onClick={() => void answer(space, false)}>{t("rulesSetup.need.skipSpaceRules")}</Button>
+                <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={detailId}
+                  onClick={() => setExpandedSpace(expanded ? null : space.space_id)}>{t(expanded ? "rulesSetup.need.hideRules" : "rulesSetup.need.seeSpaceRules")}</Button>
+              </div>
             </div>
-            <div className="rules-need-space-lines">
-              <p className="rules-need-space-sources">
-                {named.map((group, index) => <Fragment key={group.id}>
-                  {index > 0 && t("rulesSetup.need.sourceSep")}
-                  <button type="button" className="rules-need-space-source" onClick={() => onOpenPage(group.id)}>
-                    {t(index === 0 ? "howIWork.from" : "rulesSetup.need.sourceTitle", { title: visibleSourceTitle(group.title, t) })}</button>
-                </Fragment>)}
-                {sources.length > named.length && ` ${t("rulesSetup.need.moreSources", { count: sources.length - named.length })}`}
-              </p>
-              <ul className="rules-need-rules">{sources.flatMap((group) => group.lines).map((line) => <li key={line.id}>
-                {line.text}
-                {line.general && <> <span className="rules-need-every">{t("rulesSetup.need.everySpace")}</span></>}
-              </li>)}</ul>
+            <div id={detailId} className="skills-list-expanded" hidden={!expanded}>
+              <div className="skills-detail"><div className="rules-store-body">
+                {space.lines.map((line) => <div key={line.id}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>{plainWikiLinks(line.text)}</ReactMarkdown>
+                  {line.general && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
+                </div>)}
+              </div></div>
             </div>
           </li>;
         })}
       </ul>
-      {/* After every Space's rules were shown; one Space has its own Accept. */}
-      {spaces.length > 1 && <div className="rules-setup-actions">
-        <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void run(spaces, true)}>{t("rulesSetup.need.acceptAll")}</Button>
-      </div>}
       {failed && <p className="rules-setup-note" role="alert">{failed}</p>}
     </Row>
   );

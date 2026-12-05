@@ -176,41 +176,79 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(calls("rules_setup_update_plan")).toHaveLength(0);
   });
 
-  it("UX-SKILL-43: a version Wenlan took by itself is a line with Undo under the rows, and is not counted with them", async () => {
-    mount();
-    const list = await needList();
-    const taken = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>('[data-updated="verify-agent-harness"]');
-      if (!found) throw new Error("no updated line");
+  it("UX-SKILL-43: an automatic update is on its tile and Undo restores it", async () => {
+    const fixture = createOwnerRulesFixture();
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, updated: (list.updated ?? []).map((line) => ({ ...line, name: line.name === "verify-agent-harness" ? "brainstorming" : "changelog", at: Date.now() / 1000 })), sent: (list.sent ?? []).map((line) => ({ ...line, at: Date.now() / 1000 })) };
+    });
+    await needList();
+    expect(await screen.findByText("Wenlan updated 3 skills today")).toBeInTheDocument();
+    const tile = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-updated="brainstorming"]');
+      if (!found) throw new Error("no updated tile");
       return found;
     });
-    expect(taken).toHaveTextContent("Wenlan updated verify-agent-harness to 0.5.0 in 8 tools");
-    // A commit id is never shown: the line names only the skill.
-    const fromGit = document.querySelector<HTMLElement>('[data-updated="web-research"]')!;
-    expect(fromGit).toHaveTextContent("Wenlan updated web-research in 1 tool");
-    expect(fromGit).not.toHaveTextContent("df13886");
-    expect(list.contains(taken)).toBe(false);
-    expect(titles(list).join(" ")).not.toContain("verify-agent-harness");
-    await userEvent.click(within(taken).getByRole("button", { name: "Undo the update of verify-agent-harness" }));
+    expect(tile).toHaveTextContent("Updated today");
+    await userEvent.click(within(tile).getByRole("button", { name: "Undo the update of brainstorming" }));
     await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "owner-updated-verify" }]]));
-    await waitFor(() => expect(document.querySelector('[data-updated="verify-agent-harness"]')).toBeNull());
-    expect(await screen.findByText("Put verify-agent-harness back. This version is skipped.")).toBeInTheDocument();
+    expect(await screen.findByText("Put brainstorming back. This version is skipped.")).toBeInTheDocument();
   });
 
-  it("UX-SKILL-44: an edit Wenlan sent to the other tools is a line with Undo, and undoing it says the edit stays where it was made", async () => {
+  it("UX-SKILL-44: a sent edit can be undone from its tile", async () => {
     mount();
-    const list = await needList();
-    const sent = await waitFor(() => {
+    await needList();
+    const tile = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-updated="weekly-report"]');
-      if (!found) throw new Error("no sent line");
+      if (!found) throw new Error("no sent tile");
       return found;
     });
-    expect(sent).toHaveTextContent("Your Codex change to weekly-report is now in 7 other tools");
-    expect(list.contains(sent)).toBe(false);
-    await userEvent.click(within(sent).getByRole("button", { name: "Undo sending weekly-report to the other tools" }));
+    await userEvent.click(within(tile).getByRole("button", { name: "Undo sending weekly-report to the other tools" }));
     await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
-    await waitFor(() => expect(document.querySelector('[data-updated="weekly-report"]')).toBeNull());
     expect(await screen.findByText("The other tools have the earlier weekly-report again. Your change stays in Codex.")).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-42: a waiting tile opens and focuses its review row", async () => {
+    mount();
+    const list = await needList();
+    const button = await screen.findByRole("button", { name: "orca-cli needs your answer" });
+    await userEvent.click(button);
+    const row = rowOf(list, "updates");
+    expect(row).toHaveFocus();
+    expect(line(row, "orca-cli")).toBeVisible();
+  });
+
+  it("UX-SKILL-43: the quiet update count is singular and disappears when empty", async () => {
+    const fixture = createOwnerRulesFixture();
+    let empty = false;
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, updated: empty ? [] : (list.updated ?? []).slice(0, 1).map((line) => ({ ...line, name: "brainstorming", at: Date.now() / 1000 })), sent: [] };
+    });
+    expect(await screen.findByText("Wenlan updated 1 skill today")).toBeVisible();
+    empty = true;
+    await userEvent.click(screen.getByRole("button", { name: "Undo the update of brainstorming" }));
+    await waitFor(() => expect(screen.queryByText(/Wenlan updated .* skill/)).toBeNull());
+  });
+
+  it("UX-SKILL-44: a sent command keeps Undo even when a skill has the same name", async () => {
+    const fixture = createOwnerRulesFixture();
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, updated: [], sent: (list.sent ?? []).map((entry) => ({ ...entry, name: "brainstorming", at: Date.now() / 1000 - 86400 * 2 })) };
+    });
+    await needList();
+    const tile = await screen.findByRole("button", { name: "Undo sending brainstorming to the other tools" });
+    expect(tile.parentElement).toHaveTextContent("Updated 2 days ago");
+    expect(screen.queryByText(/Wenlan updated .* skill/)).toBeNull();
+    await userEvent.click(tile);
+    await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
   });
 
   it("UX-SKILL-42: Update first asks the plan's one question with what can run, and only the next press takes it with its token", async () => {

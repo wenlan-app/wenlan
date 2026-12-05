@@ -566,30 +566,29 @@ describe("section list page", () => {
     expect(readPinnedPages()).toEqual([]);
   });
 
-  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: rules the AI drew from pages wait in one closed row on the Rules list, with Accept and No per Space", async () => {
+  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: rules from pages have one decision and a per-Space tile review", async () => {
     vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
     vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([{ space_id: "s1", space_name: "Wenlan", lines: [{ id: "l1", kind: "rule", text: "Thank the customer first", source_page_id: "src", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: "Thank the customer first" }] }]);
     const handlers = setup({ section: "rules" });
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
-    const row = (await within(list).findByText("1 Space has rules from your pages")).closest("li")!;
-    // Closed by default: no Space, no Accept until it opens.
-    expect(within(row).queryByRole("button", { name: /Accept/ })).toBeNull();
-    await user.click(within(row).getByRole("button", { name: "Review" }));
-    expect(within(row).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "No to the rules for Wenlan" })).toBeInTheDocument();
-    // One Space needs no Accept all.
-    expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
-    expect(row.textContent).not.toMatch(/follow|obey/i);
-    // Opened, the Space's rules are on screen beside its Accept, each with the page it came from.
-    const space = within(row).getByRole("listitem", { name: "Wenlan · 1 rule" });
-    expect(within(space).getByText("Thank the customer first")).toBeInTheDocument();
-    expect(within(space).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "from “Replies”" }));
-    expect(handlers.onOpenPageId).toHaveBeenCalledWith("src");
+    const row = (await within(list).findByText("New rules from your pages, in 1 Space")).closest("li")!;
+    expect(within(row).getByText("Each one applies only inside its own Space.")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Go through them" }));
+    const tile = within(row).getByText("Wenlan", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(tile).toHaveTextContent("1 rule from 1 page");
+    expect(tile).toHaveTextContent("Thank the customer first");
+    expect(within(tile).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
+    expect(within(tile).getByRole("button", { name: "No to the rules for Wenlan" })).toHaveTextContent("Skip");
+    await user.click(within(tile).getByRole("button", { name: "See rules" }));
+    // Open, the rule shows once, in full: the one-line preview steps aside.
+    expect(within(tile).getAllByText("Thank the customer first")).toHaveLength(1);
+    expect(within(tile).getByText("Thank the customer first").closest(".skills-list-expanded")).not.toBeNull();
+    expect(handlers.onOpenPageId).not.toHaveBeenCalled();
   });
 
-  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: every Space with rules waiting is one line in the Spaces row, and Accept all answers each Space for itself", async () => {
+  it("UX-SKILL-11, UX-SKILL-1, UX-SKILL-25: Accept all answers every Space for itself", async () => {
     vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
     const line = (id: string, text: string) => ({ id, kind: "rule" as const, text, source_page_id: "src", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: text });
     vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([
@@ -600,15 +599,12 @@ describe("section list page", () => {
     setup({ section: "rules" });
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
-    const row = (await within(list).findByText("2 Spaces have rules from your pages")).closest("li")!;
-    expect(within(row).queryByRole("button", { name: "Accept all" })).toBeNull();
-    await user.click(within(row).getByRole("button", { name: "Review" }));
-    expect(within(row).getByRole("listitem", { name: "Wenlan · 1 rule" })).toHaveTextContent("Thank the customer first");
-    expect(within(row).getByRole("listitem", { name: "Support · 2 rules" })).toHaveTextContent("Never promise a date");
+    const row = (await within(list).findByText("New rules from your pages, in 2 Spaces")).closest("li")!;
     await user.click(within(row).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: true }));
     expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
   });
+
 });
 
 describe("rules every tool gets on the Rules page", () => {
@@ -665,6 +661,35 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(store.querySelector("[data-page-id]")).toBeNull();
+  });
+
+  it("marks a waiting tool tile and its Space tile, and opens the matching review rows", async () => {
+    active.mockResolvedValue([page("How I work — Wenlan", { space: "Wenlan" })]);
+    const card = { id: "r1", kind: "tool_edit" as const, files: [".cursor/AGENTS.md"], reason_code: "rule_changed", diff: "-Old\n+New" };
+    vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
+    vi.mocked(listSpaceRulesSuggestions).mockResolvedValue([{ space_id: "s1", space_name: "Wenlan", lines: [{ id: "l1", kind: "rule", text: "Thank the customer first", source_page_id: "source-page", source_page_title: "Replies", source_revision: 1, source_revision_at: 1, source_quote: "Thank the customer first" }] }]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...synced, tools: [{ id: "cursor", name: "Cursor", state: "needs_review", counts: { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 } }] };
+      if (command === "rules_setup_review_list") return { items: [{ id: "r1", kind: "tool_edit", card, answers: ["tool_only", "all_tools"] }], review_tools: { ".cursor/AGENTS.md": { id: "cursor", name: "Cursor" } } };
+      if (command === "rules_setup_personal_overview") return { shared: "# Rules\n\n- Shared rule.", tools: [{ tool: "cursor", text: "- Cursor rule." }] };
+      if (command === "rules_setup_skill_updates") return [];
+      return undefined;
+    });
+    const opened = vi.fn();
+    window.addEventListener("wenlan:open-review-row", opened);
+    setup({ section: "rules" });
+    const store = await rulesTileSection();
+    const cursor = within(store).getByRole("button", { name: /^Cursor1 rule/ });
+    await userEvent.click(cursor);
+    expect(within(store).getByRole("region", { name: "Cursor" })).toBeVisible();
+    await userEvent.click(within(store).getByRole("button", { name: "Cursor needs your answer" }));
+    expect(opened).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "item:r1" }));
+
+    const space = within(store).getByRole("button", { name: "Wenlan needs your answer" });
+    expect(space).toHaveClass("skills-tile-attention");
+    await userEvent.click(space);
+    expect(opened).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "spaces" }));
+    window.removeEventListener("wenlan:open-review-row", opened);
   });
 
   const readWhenNeeded = [
