@@ -313,14 +313,14 @@ export function SectionListPage({
   // never show on Rules or Docs.
   const heldRows = ownSkills ? heldSkills.data ?? [] : [];
   const heldNames = new Set(heldRows.map((skill) => skill.name));
-  // The skills the AI tools have that Wenlan doesn't hold yet: listed under their tool.
+  // The skills the AI tools have that Wenlan doesn't hold yet.
   const localLeft = useMemo(() => (ownSkills && heldSkills.isSuccess ? localSkills.data ?? [] : []).filter((skill) => !heldNames.has(skill.name)),
     // `heldNames` follows `heldSkills.data`.
     [ownSkills, heldSkills.isSuccess, heldSkills.data, localSkills.data]);
-  // One list: a held skill with a page is listed once, as a skill; a skill
-  // page with no held skill keeps its page row (the sidebar counts both so).
-  const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && heldNames.has(page.title))) : pageRows;
-  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length + shownPageRows.length : null;
+  // A skill with a page is listed once as a tile; other pages keep their rows.
+  const skillNames = new Set([...heldNames, ...localLeft.map((skill) => skill.name)]);
+  const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
+  const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   const title = folderName ?? (skillCount ? t("sections.titleCount", { title: sectionTitle, count: skillCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
@@ -424,7 +424,7 @@ export function SectionListPage({
         <>
           {showStore && <RulesStoreList />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
+          {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

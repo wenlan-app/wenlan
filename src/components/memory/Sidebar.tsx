@@ -123,18 +123,15 @@ export default function Sidebar({
   const joinedSide = useShownJoinedSide();
   const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
   if (counts.docs !== undefined) counts.docs += shownJoinedTeamPages(joinedLibrary.data, joinedSide).length;
-  // Skills the person took in or installed live in the skill store, not pages.
-  // A held skill that also has a Skills page counts once.
+  // Count the skill tiles, including skills only an AI tool has.
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
   const heldSkills = held.data ?? [];
   // A skill only an AI tool has is listed on the Skills page too, so it counts.
   const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
-  if (counts.skills !== undefined && !exampleWiki) {
-    const pageTitles = new Set(sections.bySection.skills.filter((page) => page.status === "active").map((page) => page.title));
-    counts.skills += heldSkills.filter((skill) => !pageTitles.has(skill.name)).length;
+  if (counts.skills !== undefined && !exampleWiki && !teamMember && held.isSuccess) {
     const heldNames = new Set(heldSkills.map((skill) => skill.name));
-    if (held.isSuccess) counts.skills += localSkills.filter((skill) => !heldNames.has(skill.name)).length;
+    counts.skills = heldSkills.length + localSkills.filter((skill) => !heldNames.has(skill.name)).length;
   }
   const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)
     .map((recent) => ({ ...recent, title: howIWorkPageTitle(recent.page, t) }));

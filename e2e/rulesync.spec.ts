@@ -139,6 +139,8 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
+  await expect(page.getByRole("complementary", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }))
+    .toHaveAttribute("aria-description", "Skills, 39 pages");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([
@@ -159,17 +161,24 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(updates).toContainText("2 skills have new versions");
   await expect(updates.locator('[data-update="acpx"]').getByRole("button")).toHaveText(["Skip"]);
 
-  // The two skills only Claude Code has are listed under it; one press each gives them to every tool.
-  await expect(directory.getByRole("heading", { name: "Only in one tool · 8" })).toBeVisible();
-  await directory.locator(".skills-list summary", { hasText: "Claude Code" }).click();
+  const tiles = directory.getByRole("region", { name: "Skills" });
+  const all = tiles.getByRole("button", { name: "All · 39" });
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
+  const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
+  await claude.click();
+  await expect(claude).toHaveAttribute("aria-pressed", "true");
+  await expect(tiles.getByRole("button", { name: "Open orchestration" })).toHaveCount(0);
+  // One press gives the local skill to every tool and updates its tile in place.
   for (const name of ["last30days", "remotion-best-practices"]) {
-    await directory.getByRole("button", { name: `Use ${name} in all tools` }).click();
+    await tiles.getByRole("button", { name: `Use ${name} in all tools` }).click();
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
+    await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Every tool");
   }
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
-  await expect(directory.getByRole("heading", { name: "Every AI tool · 31" })).toBeVisible();
-  await expect(directory.getByRole("heading", { name: "Only in one tool · 6" })).toBeVisible();
-  await expect(directory.getByRole("heading", { name: "In some tools · 2" })).toBeVisible();
+  await all.click();
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
+  await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
   await expect(directory.getByRole("region", { name: "acpx" })).toContainText("1. Read what the person asked.");

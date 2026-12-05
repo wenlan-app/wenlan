@@ -804,6 +804,17 @@ const en = {
   },
   rulesSetup: {
     skillList: {
+      all: "All · {{count}}",
+      filterLabel: "Filter skills by tool",
+      tagTooLargeTool: "Only in {{name}} · too large",
+      tagTooLarge: "Too large for Wenlan",
+      tagOnly: "Only in {{name}}",
+      tagSome: "In {{count}} tools",
+      toolChip: "{{name}} · {{count}}",
+      tagEvery: "Every tool",
+      tagSpace: "Only in {{name}}",
+      tagNone: "Not in any tool’s folder",
+
       everyTool: "Every AI tool · {{count}}",
       oneTool: "Only in one tool · {{count}}",
       useInAllTools: "Use in all tools",
@@ -4883,6 +4894,17 @@ const zhHans = {
   },
   rulesSetup: {
     skillList: {
+      all: "全部 · {{count}}",
+      filterLabel: "按工具筛选技能",
+      tagTooLargeTool: "只在 {{name}} · 太大",
+      tagTooLarge: "Wenlan 收不下",
+      tagOnly: "只在 {{name}}",
+      tagEvery: "每个工具",
+      tagSome: "{{count}} 个工具都有",
+      toolChip: "{{name}} · {{count}}",
+      tagSpace: "只在 {{name}}",
+      tagNone: "不在任何工具的文件夹里",
+
       everyTool: "每个 AI 工具 · {{count}}",
       oneTool: "只在一个工具 · {{count}}",
       useInAllTools: "用在所有工具",
@@ -8917,6 +8939,17 @@ const zhHant = {
   },
   rulesSetup: {
     skillList: {
+      all: "全部 · {{count}}",
+      filterLabel: "依工具篩選技能",
+      tagTooLargeTool: "只在 {{name}} · 太大",
+      tagTooLarge: "Wenlan 收不下",
+      tagOnly: "只在 {{name}}",
+      tagEvery: "每個工具",
+      tagSome: "{{count}} 個工具都有",
+      toolChip: "{{name}} · {{count}}",
+      tagSpace: "只在 {{name}}",
+      tagNone: "不在任何工具的資料夾裡",
+
       everyTool: "每個 AI 工具 · {{count}}",
       oneTool: "只在一個工具 · {{count}}",
       useInAllTools: "用在所有工具",

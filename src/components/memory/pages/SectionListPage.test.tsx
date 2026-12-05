@@ -258,16 +258,22 @@ describe("personal rules setup in the section lists", () => {
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
   });
 
-  it("UX-SKILL-12: the Skills page lists every skill Wenlan holds and the ones the AI tools still keep alone", async () => {
-    active.mockResolvedValue([]);
+  it("UX-SKILL-12, UX-SKILL-42: the Skills tiles count held and local skills, while standalone pages keep their own slot", async () => {
+    active.mockResolvedValue([
+      page("Release notes", { storage_path: "Skills/release-notes.md" }),
+      page("pr-review", { storage_path: "Skills/pr-review.md" }),
+    ]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_status") return synced;
-      if (command === "rules_setup_skill_updates") return [{ name: "acpx", status: { state: "available", revision: "2" } }];
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
       if (command === "rules_setup_held_skills") return { skills: [
         { name: "acpx", description: null, store: "personal", scope: { kind: "every" } },
         { name: "pr-review", description: "How I review.", store: "personal", scope: { kind: "every" } },
         { name: "codex-only", description: null, store: "personal", scope: { kind: "tools", tools: ["codex"] } },
-      ] };
+        { name: "draft-guide", description: null, store: "personal", scope: { kind: "space", name: "Writing" } },
+        { name: "undelivered", description: null, store: "personal", scope: { kind: "every" }, delivered: [] },
+        { name: "three-tools", description: null, store: "personal", scope: { kind: "tools", tools: ["claudecode", "codexcli", "cursor"] } },
+      ], tools: ["claudecode", "codexcli"] };
       // Taken in, but its safety check said "warn": the held list leaves it out.
       if (command === "skills_installed") return [
         { name: "pr-review", source: "s", skillId: "pr-review", repoPath: "", commit: "c", hash: "h", verdict: "pass", scope: { kind: "all" }, description: null, installedAt: 1, updatedAt: 1, additions: "" },
@@ -276,24 +282,43 @@ describe("personal rules setup in the section lists", () => {
       if (command === "skills_scan_local") return [
         { name: "pr-review", path: "/h/.claude/skills/pr-review", description: null },
         { name: "warned-skill", path: "/h/.claude/skills/warned-skill", description: null },
-        { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null, tool: "codexcli" },
+        { name: "deploy-notes", path: "/h/.codex/skills/deploy-notes", description: null, tool: "codexcli", tooLarge: true },
+        { name: "lint-notes", path: "/h/.codex/skills/lint-notes", description: null, tool: "codexcli" },
       ];
       return undefined;
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
-    // The groups add up to the page's count, which the sidebar shows too.
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 5" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Every AI tool · 3" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "Only in one tool · 2" })).toBeInTheDocument();
-    expect(screen.getByText("Codex").closest("summary")).toHaveTextContent("Codex2 skills");
+    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 9" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Release notes" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Open pr-review" })).toHaveLength(1);
+    const tiles = within(screen.getByRole("region", { name: "Skills" }));
+    expect(tiles.getByRole("button", { name: "All · 9", pressed: true })).toBeInTheDocument();
+    expect(tiles.getAllByRole("listitem")).toHaveLength(9);
+    // More than two tools would wrap the tag: it says how many, and names them on hover.
+    expect(tiles.getByRole("button", { name: "Open three-tools" })).toHaveTextContent("In 3 tools");
+    expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
+    expect(tiles.getByRole("button", { name: "Open draft-guide" })).toHaveTextContent("Only in Writing");
+    expect(tiles.getByRole("button", { name: "Open undelivered" })).toHaveTextContent(/Not in any tool['’]s folder/);
+    expect(tiles.getByText("deploy-notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
     expect(screen.getAllByText("acpx")).toHaveLength(1);
-    // A skill only a tool has is listed under that tool, never as something that needs you.
-    expect(screen.getByRole("button", { name: "Use deploy-notes in all tools" })).toBeInTheDocument();
+    expect(tiles.getByRole("button", { name: "Use lint-notes in all tools" })).toBeInTheDocument();
+    expect(tiles.queryByRole("button", { name: "Use deploy-notes in all tools" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Use pr-review in all tools" })).toBeNull();
     expect(screen.queryByText(/isn’t in Wenlan/)).toBeNull();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
+    await userEvent.click(tiles.getByRole("button", { name: /^Codex · \d+$/ }));
+    // Each tool chip counts the tiles it shows.
+    expect(tiles.getByRole("button", { pressed: true, name: /^Codex/ })).toHaveAccessibleName(`Codex · ${tiles.getAllByRole("listitem").length}`);
+    expect(tiles.queryByText("draft-guide")).toBeNull();
+    expect(tiles.queryByText("undelivered")).toBeNull();
+    expect(tiles.getByText("deploy-notes")).toBeVisible();
+    expect(tiles.getByText("three-tools")).toBeVisible();
+    await userEvent.click(tiles.getByRole("button", { name: /^Cursor · \d+$/ }));
+    expect(tiles.getByRole("button", { pressed: true, name: /^Cursor/ })).toHaveAccessibleName(`Cursor · ${tiles.getAllByRole("listitem").length}`);
+    expect(tiles.queryByText("lint-notes")).toBeNull();
+    expect(tiles.getByText("three-tools")).toBeVisible();
   });
 });
 

@@ -3034,9 +3034,8 @@ and wait for evidence that people need them.
   plans shown, one at a time ("Updating 1 of 2…"); if some fail it says
   "Updated 1 of 2 skills." and keeps their lines, and the note goes once
   those lines are answered or the list changes. An answered line goes at
-  once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet sits
-  under "Only in one tool" in that tool's line, after the ones Wenlan holds,
-  and is counted in the header and in its group; its line ends with Use in
+  once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet is a tile,
+  counted in the header; its tile carries Use in
   all tools, and one press gives it to the other tools while the original
   stays. From then on an edit made in the original's folder reaches the
   other tools the same way as an edit of any shared skill (UX-SKILL-45), not
@@ -3044,17 +3043,18 @@ and wait for evidence that people need them.
   the person wrote it. The page then says what the press did: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
-  Wenlan yet, the line has no button.
-  One too large for Wenlan has no button; its line says "Too large for
-  Wenlan, so it stays here". One refused at the press says why
+  Wenlan yet, the tile has no button.
+  One too large for Wenlan has no button; its tag says "Only in Codex · too large"
+  or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
-  is not offered again. Under the list, "Every AI
-  tool · 29", "Only in one tool · 6" (one closed line per tool) and "In some tools · 2" (each line names its tools, on a second line under the
-  name when the row is narrow, so the name is never cut) add up to the header. A skill is
-  grouped by the tools whose folders hold it on disk, not by where it was
-  meant to go: one kept for every tool that reached two is under "In some
-  tools", and one in no tool's folder is under "Not in any AI tool’s
-  folder". An AI tool reading skills is not told where they sit on disk.
+  is not offered again. Under the list is one grid of tiles sorted by name,
+  each with its name, a description of up to two lines, and one tag showing
+  where it is: "Every tool", "Only in Claude Code", the tool names for several
+  tools, "Only in <Space>", or "Not in any tool's folder". Filter chips above
+  it show "All · N" and one chip with its logo for each tool that has skills.
+  A tool's chip shows the skills it has, including every-tool skills. The tag
+  reflects the tools whose folders hold the skill on disk, not where it was
+  meant to go. An AI tool reading skills is not told where they sit on disk.
   A skill that also has a page is listed and counted once. The
   list is sorted by name and never reorders after it loads. Pressing a skill
   opens it in place: what it says it does, where it came from, its text, and
