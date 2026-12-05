@@ -422,7 +422,10 @@ export function SectionListPage({
         </div>
       ) : (
         <>
-          {showStore && <RulesStoreList />}
+          {section === "rules" && <RulesStoreList showStore={showStore}
+            spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space }; })}
+            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
+            toolIds={rulesSetup?.tools?.map((tool) => tool.id)} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
           {ownSkills && heldRows.length + localLeft.length > 0 && <SkillsList held={heldRows} local={localLeft} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} />}
           {folderCards.length > 0 && (
@@ -440,32 +443,11 @@ export function SectionListPage({
               </ul>
             </>
           )}
-          {spaceRulePages.length > 0 && (
-            <>
-              <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.store.oneSpace", { count: spaceRulePages.length })}</h2>
-              <ul className="section-list-pages rules-space-pages" aria-labelledby={`${id}-spaces`}>
-                {spaceRulePages.map((page) => {
-                  const space = ruleSpace(page);
-                  const label = (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space;
-                  return (
-                    <li key={page.id} data-page-id={page.id} data-page-status={page.status} data-folder-path={pageFolderPath(page) ?? ""}>
-                      <button type="button" className="section-list-page" aria-label={t("pages.overview.openPage", { title: label })} title={label}
-                        onClick={() => openRow(page)}
-                        onContextMenu={(event) => { event.preventDefault(); openMenuAt(page, event.currentTarget, event.clientX, event.clientY); }}>
-                        <span className="section-list-page-title">{label}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-          {shownPageRows.length > 0 && (
+          {section !== "rules" && shownPageRows.length > 0 && (
             <>
               {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
               {section === "skills" && heldRows.length > 0 && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.skillList.pages", { count: shownPageRows.length })}</h2>}
-              {section === "rules" && (storeHasRules || spaceRulePages.length > 0) && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.store.pageRules", { count: pageRows.length })}</h2>}
-              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) || (section === "rules" && (storeHasRules || spaceRulePages.length > 0)) ? `${id}-pages` : `${id}-title`}>
+              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
                 {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
                   const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);

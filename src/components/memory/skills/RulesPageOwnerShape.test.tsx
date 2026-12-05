@@ -14,7 +14,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
-import { createOwnerRulesFixture, OWNER_GROUPS, OWNER_PLAN, OWNER_SKILLS, OWNER_SPACES } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, OWNER_SPACES } from "../../../../preview/rulesOwnerFixture";
 
 vi.mock("../IdentityCard", () => ({ default: () => null }));
 
@@ -49,6 +49,15 @@ async function skillList() {
   const list = await screen.findByRole("region", { name: "To review" });
   await waitFor(() => expect(rowTitles(list)).toContain("New skill: Ship"));
   return list;
+}
+
+async function rulesTileSection() {
+  const list = await screen.findByTestId("section-list");
+  return waitFor(() => {
+    const section = list.querySelector<HTMLElement>(".rules-tiles");
+    if (!section?.querySelector(".skills-list-tile:not([data-page-id]) .rules-tile-count")) throw new Error("Rules tiles are not loaded yet");
+    return section;
+  });
 }
 
 const row = (list: HTMLElement, title: string) => {
@@ -281,36 +290,70 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(await within(spaces).findByRole("alert")).toHaveTextContent("Accepted 3 of 20 Spaces. Couldn’t save the rest.");
   });
 
-  it("UX-SKILL-19: lists the shared rules in closed groups, the tool-only rules, one line per Space, and no skills", async () => {
+  it("UX-SKILL-19: lists shared and tool-only rules as tagged tiles, one line per Space, and no skills", async () => {
     const handlers = mount();
-    const store = await screen.findByRole("region", { name: "Rules every tool gets · 55" });
-    const groups = [...store.querySelectorAll<HTMLDetailsElement>(":scope > details")];
-    // General holds no text at all, so it is not listed; every group starts closed.
-    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(OWNER_GROUPS.map(([name, count]) => `${name}${count} rules`));
-    expect(groups.every((group) => !group.open)).toBe(true);
-    const oneTool = within(store).getByRole("group", { name: "Only in one tool · 32" });
-    expect([...oneTool.querySelectorAll("summary")].map((summary) => summary.textContent)).toEqual(["Claude Code12 rules", "Codex5 rules", "Gemini CLI9 rules", "Muse Code6 rules"]);
-    const spaces = await screen.findByRole("list", { name: "Only in one Space · 3" });
-    expect(within(spaces).getAllByRole("button").map((button) => button.textContent).sort()).toEqual(["Wenlan", "research", "teaching"]);
-    await userEvent.click(within(spaces).getByRole("button", { name: "Open research" }));
+    const store = await rulesTileSection();
+    const all = within(store).getByRole("button", { name: /^All · \d+$/ });
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    const allCount = Number(/(\d+)$/.exec(all.textContent ?? "")![1]);
+    expect(within(store).getAllByRole("listitem")).toHaveLength(allCount);
+    // General has no text, so it has no tile. A shared tile shows its count,
+    // a short excerpt and where the rules go; pressing it opens and closes them.
+    const working = within(store).getByRole("button", { name: /^Working together/ });
+    expect(working).toHaveTextContent("6 rules");
+    expect(working).toHaveTextContent("Every tool");
+    expect(working).toHaveTextContent("Working together: rule 1.");
+    await userEvent.click(working);
+    expect(working).toHaveAttribute("aria-expanded", "true");
+    expect(within(store).getByRole("region", { name: "Working together" })).toHaveTextContent("Working together: rule 2.");
+    await userEvent.click(working);
+    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
+
+    const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
+    const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
+    await userEvent.click(claude);
+    expect(claude).toHaveAttribute("aria-pressed", "true");
+    expect(within(store).getAllByRole("listitem")).toHaveLength(claudeCount);
+    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
+    await userEvent.click(all);
+    expect(within(store).getAllByRole("listitem")).toHaveLength(allCount);
+
+    const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
+    expect(research).toHaveTextContent("Space");
+    await userEvent.click(within(research).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
     expect(screen.queryByText("orca-cli")).toBeNull();
     expect(screen.queryByText("harness-retro")).toBeNull();
   });
 
-  it("UX-SKILL-19: the page's section totals add up to the sidebar's Rules count", async () => {
+  it("UX-SKILL-19: the Rules tiles preserve shared and tool-only rule totals", async () => {
     mount(true, createOwnerRulesFixture(), true);
-    const page = await screen.findByTestId("section-list");
-    await screen.findByRole("list", { name: /^Rules on pages · / });
-    const rulesButton = screen.getByRole("button", { name: "Rules" });
-    await waitFor(() => expect(rulesButton.textContent).toMatch(/\d+$/));
-    const sidebar = Number(/(\d+)$/.exec(rulesButton.textContent ?? "")![1]);
-    const totals = [...page.querySelectorAll("h2.section-list-label")]
-      .map((heading) => /· (\d+)$/.exec(heading.textContent ?? "")?.[1]).filter(Boolean).map(Number);
-    // Each Space's rules are one page, so "Only in one Space" counts its lines, as the sidebar does.
-    expect(totals).toEqual([55, 32, 3, 1]);
-    expect(totals.reduce((sum, value) => sum + value, 0)).toBe(sidebar);
+    const tiles = await rulesTileSection();
+    expect(within(tiles).getByRole("button", { name: "All · 15", pressed: true })).toBeInTheDocument();
+    expect(within(tiles).getAllByRole("listitem")).toHaveLength(15);
+    const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
+      .filter((tile) => tile.textContent?.includes("Every tool"));
+    const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
+    expect(sharedRules).toBe(55);
+    const toolTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
+      .filter((tile) => tile.textContent?.includes("Only in "));
+    const toolRules = toolTiles.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
+    expect(toolRules).toBe(32);
+    const pageTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile[data-page-id]")];
+    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-tag")?.textContent === "Space").length;
+    const pageTileCount = pageTiles.length;
+    const tileRuleTotal = sharedRules + toolRules + pageTileCount;
+    const sidebarRules = screen.getByRole("button", { name: /^Rules/ });
+    await waitFor(() => expect(sidebarRules.textContent).toMatch(/\d+$/));
+    const sidebarRuleTotal = Number(/(\d+)$/.exec(sidebarRules.textContent ?? "")![1]);
+    expect(spacePageCount).toBe(3);
+    expect(pageTileCount).toBe(4);
+    expect(tileRuleTotal).toBe(55 + 32 + pageTileCount);
+    expect(sidebarRuleTotal).toBe(91);
+    expect(tileRuleTotal).toBe(sidebarRuleTotal);
   });
 
   it("UX-SKILL-32: with the saved rules unreadable, the Spaces waiting from pages still show as a row", async () => {
@@ -330,7 +373,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-19: with nothing waiting the list and the pill are gone and the line names who uses the rules", async () => {
     mount(true);
     expect(await screen.findByRole("button", { name: "Used by 8 tools" })).toBeInTheDocument();
-    await screen.findByRole("region", { name: "Rules every tool gets · 55" });
+    await rulesTileSection();
     expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByText(/need you|needs you/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
@@ -377,7 +420,7 @@ describe("UX-SKILL-19: busy is never empty", () => {
     await waitFor(() => expect(mock.mock.calls.slice(calls).some(([command]) => command === "rules_setup_review_list")).toBe(true));
     expect(rowTitles(screen.getByRole("region", { name: "To review" }))).toEqual(before);
     expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+    expect(await rulesTileSection()).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
   });
@@ -711,7 +754,7 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
     expect(screen.queryByRole("button", { name: /^Used by/ })).toBeNull();
     release();
     await needList();
-    expect(screen.getByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+    expect(await rulesTileSection()).toBeInTheDocument();
     expect(screen.queryByText("Loading rules…")).toBeNull();
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
@@ -723,7 +766,7 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
     expect(screen.getByText("Loading rules…")).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
     release();
-    expect(await screen.findByRole("region", { name: "Rules every tool gets · 55" })).toBeInTheDocument();
+    expect(await rulesTileSection()).toBeInTheDocument();
   });
 
   it("UX-SKILL-19: No rules yet shows only once the read has answered with nothing", async () => {

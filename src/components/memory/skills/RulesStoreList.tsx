@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { getPersonalRulesOverview, type PersonalRulesOverview } from "../../../lib/tauri";
+import { getPersonalRulesOverview, type PersonalRulesOverview, type Page } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
+import { ToolFilterChips } from "./ToolFilterChips";
+import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
 
@@ -73,74 +76,112 @@ export function overviewHasRules(overview: PersonalRulesOverview | undefined): b
   return ruleGroups(overview.shared).length > 0 || overview.tools.some((tool) => ruleGroups(tool.text).length > 0);
 }
 
-export function RulesStoreList() {
-  const { t, i18n } = useTranslation();
-  const overview = useRulesOverview();
-  // Busy is never empty: say so while it tries again; a busy refresh keeps the
-  // last list. A read that failed otherwise shows its error, not an old list.
-  const health = readHealth(overview);
-  // The first read is on its way: a quiet line, never an empty list.
-  if (health === "ok" && overview.data === undefined && !overview.isError) return <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>;
-  if (health !== "ok" || overview.data === undefined) return <RulesReadState health={health} retry={() => void overview.refetch()}
-    className="section-list-state" failed={t("rulesSetup.store.loadFailed")} />;
-  // A group with no text at all (an empty General) is not listed; one with
-  // prose and no list item still is, so no written rule goes unseen.
-  const shared = ruleGroups(overview.data.shared);
-  const tools = overview.data.tools
-    .map((tool) => ({ name: toolDisplayName(tool.tool), groups: ruleGroups(tool.text) }))
-    .map((tool) => ({ ...tool, rules: tool.groups.reduce((sum, group) => sum + group.rules, 0) }))
-    .filter((tool) => tool.groups.length > 0);
-  const readWhenNeeded = overview.data.read_when_needed ?? [];
-  if (shared.length + tools.length + readWhenNeeded.length === 0) return null;
-  // Each heading carries its total; with the page's "Only in one Space" and
-  // "Rules on pages" counts they add up to the sidebar's Rules count.
-  const sharedTotal = shared.reduce((sum, group) => sum + group.rules, 0);
-  const toolTotal = tools.reduce((sum, tool) => sum + tool.rules, 0);
-  return (
-    <section className="rules-store" aria-labelledby={shared.length ? "rules-store-title" : tools.length ? "rules-store-one-tool" : "rules-store-read-when-needed"}>
-      {shared.length > 0 && <>
-        <h2 className="section-list-label" id="rules-store-title">{t("rulesSetup.store.everyTool", { count: sharedTotal })}</h2>
-        <p className="rules-store-hint">{t("rulesSetup.store.hint")}</p>
-        {shared.map((group, index) => <RuleGroupView key={`shared-${index}`} group={group} label={group.heading ?? t("rulesSetup.store.general")} />)}
-      </>}
-      {tools.length > 0 && (
-        <div className="rules-store-section" role="group" aria-labelledby="rules-store-one-tool">
-          <h2 className="section-list-label rules-store-subhead" id="rules-store-one-tool">{t("rulesSetup.store.oneTool", { count: toolTotal })}</h2>
-          {tools.map((tool) => (
-            <RuleGroupView key={tool.name} label={tool.name}
-              group={{ heading: null, body: tool.groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), rules: tool.rules }} />
-          ))}
-        </div>
-      )}
-      {readWhenNeeded.length > 0 && (
-        <div className="rules-store-section" role="group" aria-labelledby="rules-store-read-when-needed">
-          <h2 className="section-list-label rules-store-subhead" id="rules-store-read-when-needed">{t("rulesSetup.store.readWhenNeededCount", { count: readWhenNeeded.length })}</h2>
-          <p className="rules-store-hint">{t("rulesSetup.store.readWhenNeededHint")}</p>
-          {readWhenNeeded.map((item) => (
-            <RuleGroupView key={item.name} label={item.when} group={{ heading: null, body: item.body, rules: 0 }}
-              note={item.only.length ? t("rulesSetup.store.onlyFor", { tool: toolList(i18n.resolvedLanguage, item.only.map(targetDisplayName)) }) : undefined} />
-          ))}
-        </div>
-      )}
-    </section>
-  );
+/** A short, path-free plain-text excerpt for a tile. */
+export function rulePreview(text: string): string {
+  const lines = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
+  const prose: string[] = [];
+  let fence: string | null = null;
+  for (const line of lines) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      continue;
+    }
+    if (marker) { fence = marker; continue; }
+    prose.push(line);
+  }
+  const line = prose.find((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item)) ?? prose.find((item) => item.trim()) ?? "";
+  return line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
+    .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/<(?:(?:https?:\/\/|mailto:)[^>]*|[^>\s]+@[^>\s]+)>/gi, "")
+    .replace(/<\/?[A-Za-z][^>]*>/g, "")
+    .replace(/\b(?:https?:\/\/|www\.)[^\s<>]+/gi, "")
+    .replace(/`([^`]*)`/g, (_, code: string) => /[\\/]/.test(code) ? "" : code)
+    .replace(/(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s)\]]+|\b[^\s/\\]+(?:[\\/][^\s/\\]+)+/g, "")
+    .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, "")
+    .replace(/^\[[ xX]\]\s*/, "")
+    .replace(/^\s*(?:>\s*)+/, "")
+    .replace(/\s*\|\s*/g, " ")
+    .replace(/[*_~`]/g, "").replace(/\s+/g, " ").trim();
 }
 
-function RuleGroupView({ group, label, note }: { readonly group: RuleGroup; readonly label: string; readonly note?: string }) {
+type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page };
+
+export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], openPage, openMenu }: {
+  readonly showStore: boolean; readonly spacePages: readonly { page: Page; label: string }[];
+  readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
+  readonly openPage: (page: Page) => void;
+  readonly openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const overview = useRulesOverview(showStore);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const health = readHealth(overview);
+  const data = showStore && health !== "failed" ? overview.data : undefined;
+  const entries: RuleTile[] = [];
+  const tools = new Map<string, string>();
+  for (const id of toolIds) tools.set(targetDisplayName(id), id);
+  if (data) {
+    for (const [index, group] of ruleGroups(data.shared).entries()) entries.push({ key: `shared-${index}`, title: group.heading ?? t("rulesSetup.store.general"), body: group.body, tag: t("rulesSetup.store.tileEvery"), tools: null, rules: group.rules });
+    for (const tool of data.tools) {
+      const name = toolDisplayName(tool.tool);
+      const groups = ruleGroups(tool.text);
+      if (!groups.length) continue;
+      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0) });
+    }
+    for (const item of data.read_when_needed ?? []) {
+      const names = item.only.map(targetDisplayName);
+      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
+    }
+  }
+  for (const { page, label } of spacePages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], rules: ruleGroups(page.content).reduce((sum, group) => sum + group.rules, 0), page });
+  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], rules: ruleGroups(page.content).reduce((sum, group) => sum + group.rules, 0), page });
+  const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
+  const visible = filter ? entries.filter((entry) => matches(entry, filter)) : entries;
+  const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
+    ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
+    : showStore && (health !== "ok" || overview.data === undefined)
+      ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
+  return <>
+    {status}
+    {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
+      <ToolFilterChips all={entries.length} active={filter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.store.filterLabel")}
+        tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: entries.filter((entry) => matches(entry, name)).length }))} />
+      <ul className="skills-list-tiles">
+        {visible.map((entry) => {
+          const expanded = open === entry.key;
+          const preview = rulePreview(entry.body);
+          const title = rulePreview(entry.title);
+          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded}
+            toggle={() => setOpen(expanded ? null : entry.key)} openPage={openPage} openMenu={openMenu} />;
+        })}
+      </ul>
+    </section>}
+  </>;
+}
+
+function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openMenu }: {
+  entry: RuleTile; title: string; preview: string; expanded: boolean; toggle: () => void;
+  openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
+}) {
   const { t } = useTranslation();
-  return (
-    <details className="rules-store-group">
-      <summary>
-        <span className="rules-store-group-title">{label}</span>
-        {note ? <span className="rules-store-group-count rules-store-group-note">{note}</span>
-          : group.rules > 0 && <span className="rules-store-group-count">{t("rulesSetup.store.count", { count: group.rules })}</span>}
-      </summary>
-      <div className="rules-store-body">
-        {/* Read-only text: links show where they point but never navigate the app. */}
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>
-          {group.body}
-        </ReactMarkdown>
-      </div>
-    </details>
-  );
+  const detailId = useId();
+  return <>
+    <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id}>
+      <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page ? detailId : undefined}
+        onClick={() => entry.page ? openPage(entry.page) : toggle()}
+        onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}
+        onKeyDown={(event) => { if (!entry.page || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return; event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); openMenu(entry.page, event.currentTarget, bounds.left, bounds.bottom); }}>
+        <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
+          {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
+        {preview && <span className="skills-tile-description">{preview}</span>}
+        <span className="skills-tile-tag">{entry.tag}</span>
+      </button>
+    </li>
+    {!entry.page && <li role="none" className="skills-list-expanded" hidden={!expanded}><div id={detailId} className="skills-detail" role="region" aria-label={title}>
+      <strong className="skills-detail-title">{title}</strong>
+      <div className="rules-store-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>{entry.body}</ReactMarkdown></div>
+    </div></li>}
+  </>;
 }
