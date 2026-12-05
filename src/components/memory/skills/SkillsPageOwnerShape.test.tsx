@@ -32,6 +32,8 @@ function mount(fixture: Fixture = createOwnerRulesFixture(), section: "skills" |
 
 const titles = (list: HTMLElement) => [...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent);
 const calls = (command: string) => mock.mock.calls.filter(([name]) => name === command);
+const skillTiles = () => within(screen.getByRole("region", { name: "Skills" }));
+const openSkill = (name: string) => skillTiles().getByRole("button", { name: `Open ${name}` });
 
 async function needList() {
   const list = await screen.findByRole("region", { name: i18n.t("rulesSetup.reviewAction") });
@@ -60,7 +62,7 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-42: the Skills page", () => {
-  it("UX-SKILL-42: the header counts every skill, the pill counts only skill rows, and the groups add up to the header", async () => {
+  it("UX-SKILL-42: the header and All count every skill while the pill counts only the review rows", async () => {
     mount();
     const list = await needList();
     expect(titles(list)).toEqual([
@@ -72,23 +74,42 @@ describe("UX-SKILL-42: the Skills page", () => {
     // Nothing from Rules: no plan, no Spaces, no deleted rules file, no tool rows.
     expect(list).not.toHaveTextContent(/proposes new rules|Spaces|rules file|Needs review/);
     expect(screen.queryByText(/changes are waiting for you/)).toBeNull();
-    // Grouped by where each skill is on disk: orca-cli and orchestration are
-    // kept for every tool but reached only two tools and one.
-    const every = screen.getByRole("heading", { name: "Every AI tool · 29" });
-    const one = screen.getByRole("heading", { name: "Only in one tool · 8" });
-    const some = screen.getByRole("heading", { name: "In some tools · 2" });
-    expect(29 + 8 + 2).toBe(39);
-    expect(every.nextElementSibling).not.toHaveTextContent(/orca-cli|orchestration/);
-    const groups = [...one.parentElement!.querySelectorAll<HTMLDetailsElement>("details")];
-    expect(groups.map((group) => group.querySelector("summary")?.textContent)).toEqual(["Claude Code5 skills", "Codex2 skills", "Gemini CLI1 skill"]);
-    expect(groups.every((group) => !group.open)).toBe(true);
-    expect(groups[1]).toHaveTextContent("orchestration");
-    // A skill in two tools is never filed under one of them: its line names both.
-    expect([...some.nextElementSibling!.querySelectorAll("li")].map((item) => item.textContent))
-      .toEqual(["orca-cliClaude Code and Codex", "verify-agent-handoffsClaude Code and Codex"]);
-    expect(within(one.parentElement!).queryByText("verify-agent-handoffs")).toBeNull();
+    expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
+    expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
+    // The tags reflect where the skills reached on disk.
+    expect(openSkill("acpx")).toHaveTextContent("Every tool");
+    expect(openSkill("harness-retro")).toHaveTextContent("Only in Claude Code");
+    expect(openSkill("orca-cli")).toHaveTextContent("Claude Code and Codex");
+    expect(openSkill("orchestration")).toHaveTextContent("Only in Codex");
     // A skill that also has a page is listed once and counted once.
     expect(screen.getAllByText("handoff")).toHaveLength(1);
+  });
+
+  it("UX-SKILL-42: choosing a tool shows its local, shared and delivered skills without changing the total", async () => {
+    mount();
+    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    const all = skillTiles().getByRole("button", { name: "All · 39", pressed: true });
+    const codex = skillTiles().getByRole("button", { name: /^Codex · \d+$/, pressed: false });
+    await userEvent.click(codex);
+    expect(codex).toHaveAttribute("aria-pressed", "true");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    for (const name of ["acpx", "orca-cli", "orchestration"]) {
+      expect(openSkill(name)).toBeVisible();
+    }
+    expect(skillTiles().queryByRole("button", { name: "Open harness-retro" })).toBeNull();
+    expect(skillTiles().queryByText("last30days")).toBeNull();
+    const claude = skillTiles().getByRole("button", { name: /^Claude Code · \d+$/, pressed: false });
+    await userEvent.click(claude);
+    expect(codex).toHaveAttribute("aria-pressed", "false");
+    expect(claude).toHaveAttribute("aria-pressed", "true");
+    expect(openSkill("orca-cli")).toBeVisible();
+    expect(skillTiles().getByText("last30days")).toBeVisible();
+    expect(skillTiles().queryByRole("button", { name: "Open orchestration" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    await userEvent.click(all);
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
   });
 
   it("UX-SKILL-42: a command the tool deleted says so, and its answers are remove or put back", async () => {
@@ -127,10 +148,11 @@ describe("UX-SKILL-42: the Skills page", () => {
   it("UX-SKILL-42: the list is sorted by name and never reorders after an answer", async () => {
     mount();
     await needList();
-    const names = () => [...document.querySelectorAll(".skills-list-items > li")].map((item) => item.getAttribute("data-skill"));
-    await waitFor(() => expect(names().length).toBeGreaterThan(20));
+    await screen.findByRole("button", { name: "All · 39", pressed: true });
+    const names = () => skillTiles().getAllByRole("listitem").map((item) => item.getAttribute("data-skill"));
     const before = names();
     expect(before.slice(0, 4)).toEqual(["acpx", "brainstorming", "changelog", "code-review"]);
+    expect(before).toEqual([...before].sort((a, b) => (a ?? "").localeCompare(b ?? "")));
     const row = await updates();
     await userEvent.click(within(row).getByRole("button", { name: "Skip this version of acpx" }));
     await waitFor(() => expect(line(row, "acpx")).toBeNull());
@@ -381,10 +403,10 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     });
   };
 
-  it("UX-SKILL-42: a skill only one tool has is listed under that tool, asks nothing, and one press gives it to every tool", async () => {
+  it("UX-SKILL-42: a local skill names its tool, asks nothing, and one press gives it to every tool", async () => {
     mount();
     const row = await localLine("last30days");
-    expect(row.closest("details")?.querySelector("summary")).toHaveTextContent("Claude Code");
+    expect(row).toHaveTextContent("Only in Claude Code");
     expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
@@ -392,7 +414,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await screen.findByText("last30days is now in every AI tool.")).toBeInTheDocument();
     expect(document.querySelector('li[data-local][data-skill="last30days"]')).toBeNull();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
-    expect(screen.getByRole("heading", { name: "Every AI tool · 30" })).toBeInTheDocument();
+    expect(openSkill("last30days")).toHaveTextContent("Every tool");
+    expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: the press says which tools got the skill when not every tool did, and is not offered while Wenlan can't deliver", async () => {
@@ -442,7 +465,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       return command === "skills_scan_local" ? (answer as { name: string }[]).map((skill) => skill.name === "last30days" ? { ...skill, tooLarge: true } : skill) : answer;
     });
     const row = await localLine("last30days");
-    expect(row).toHaveTextContent("Too large for Wenlan, so it stays here");
+    expect(row).toHaveTextContent(/Only in Claude Code · too large|Too large for Wenlan/);
     expect(within(row).queryByRole("button")).toBeNull();
     expect(within(await localLine("remotion-best-practices")).getByRole("button")).toBeInTheDocument();
   });
@@ -479,8 +502,11 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
   it("UX-SKILL-42: pressing a skill opens it in place with what it does, where it came from and its text", async () => {
     mount();
     await needList();
-    await userEvent.click(await screen.findByRole("button", { name: "Open orca-cli" }));
+    const toggle = await screen.findByRole("button", { name: "Open orca-cli", expanded: false });
+    await userEvent.click(toggle);
     const detail = await screen.findByRole("region", { name: "orca-cli" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", detail.id);
     expect(detail).toHaveTextContent("Use when the work calls for orca cli.");
     expect(detail).toHaveTextContent("Taken in from your AI tools.");
     expect(await within(detail).findByText(/1\. Read what the person asked\./)).toBeInTheDocument();

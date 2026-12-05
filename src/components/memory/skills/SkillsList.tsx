@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The skills Wenlan holds, on the Skills page (UX-SKILL-42): "Every AI tool",
-// "Only in one tool" (one closed line per tool) and "In some tools" (each
-// line names its tools), with counts that add up to the page's count. Pressing a skill opens it in place: its text, where it
-// came from, the person's additions and Remove. A skill a tool has that
-// Wenlan doesn't hold yet is listed under its tool with "Use in all tools";
-// it asks nothing of the person. The list is sorted by name and never
-// reorders after it loads.
+// The skills Wenlan holds, on the Skills page (UX-SKILL-42): one grid of
+// tiles sorted by name, each with its name, a short description and one tag
+// saying where it is, under filter chips ("All · N" and one per tool).
+// Pressing a tile opens the skill in place. A skill a tool has that Wenlan
+// doesn't hold yet is a tile too, with "Use in all tools".
 import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -17,13 +15,11 @@ import {
 import { confirmAction } from "../../../lib/confirmAction";
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
-import { targetDisplayName } from "./RulesToolsHeader";
+import { targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, refreshRulesSetup } from "./useRulesSetup";
 import "./findSkills.css";
-
-const byName = (a: HeldSkill, b: HeldSkill) => a.name.localeCompare(b.name);
 
 /** Where a skill is listed: the tools that hold it on disk when the daemon
  *  says so, otherwise where it is kept. */
@@ -34,63 +30,40 @@ const toolNames = (skill: HeldSkill) => {
   return where.kind === "tools" ? [...new Set(where.tools.map(targetDisplayName))] : [];
 };
 
-/** The held skills in their groups, each sorted by name: a skill in one tool
- *  is in that tool's line, one in several (not all) is under "In some
- *  tools", and one in no tool's folder says so. A skill a tool has that
- *  Wenlan doesn't hold (`local`) follows the held ones in its tool's line. */
-export function skillGroups(held: readonly HeldSkill[], local: readonly LocalSkill[] = []) {
-  const every: HeldSkill[] = [];
-  const some: HeldSkill[] = [];
-  const none: HeldSkill[] = [];
-  const tools = new Map<string, HeldSkill[]>();
-  const spaces = new Map<string, HeldSkill[]>();
-  for (const skill of held) {
-    const where = placed(skill);
-    if (where.kind === "every") every.push(skill);
-    else if (where.kind === "space") spaces.set(where.name, [...spaces.get(where.name) ?? [], skill]);
-    else {
-      const names = toolNames(skill);
-      if (names.length === 0) none.push(skill);
-      else if (names.length > 1) some.push(skill);
-      else tools.set(names[0], [...tools.get(names[0]) ?? [], skill]);
-    }
-  }
-  // A skill only a tool has: under that tool, after the ones Wenlan holds.
-  const localByTool = new Map<string, LocalSkill[]>();
-  const localElsewhere: LocalSkill[] = [];
-  for (const skill of local) {
-    if (!skill.tool) { localElsewhere.push(skill); continue; }
-    const label = targetDisplayName(skill.tool);
-    localByTool.set(label, [...localByTool.get(label) ?? [], skill]);
-    if (!tools.has(label)) tools.set(label, []);
-  }
-  const byLocalName = (a: LocalSkill, b: LocalSkill) => a.name.localeCompare(b.name);
-  const sorted = (groups: Map<string, HeldSkill[]>) => [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([label, skills]) => ({ label, skills: skills.sort(byName) }));
-  return {
-    every: every.sort(byName), some: some.sort(byName), none: none.sort(byName), spaces: sorted(spaces),
-    tools: sorted(tools).map((group) => ({ ...group, local: (localByTool.get(group.label) ?? []).sort(byLocalName) })),
-    localElsewhere: localElsewhere.sort(byLocalName),
-  };
-}
-
-export function SkillsList({ held, local = [], canUse = true, after }: {
+export function SkillsList({ held, local = [], canUse = true, toolIds: knownTools = [], after }: {
   readonly held: readonly HeldSkill[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
   readonly local?: readonly LocalSkill[];
   /** Whether Wenlan can give such a skill to the other tools right now. */
   readonly canUse?: boolean;
+  readonly toolIds?: readonly string[];
   /** The skill pages Wenlan holds as pages, listed under the held skills. */
   readonly after?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
-  const id = useId();
   const [open, setOpen] = useState<string | null>(null);
-  const { every, some, none, tools, spaces, localElsewhere } = skillGroups(held, local);
-  // What each press of Use in all tools did, said once the skill is held.
+  const [filter, setFilter] = useState<string | null>(null);
   const [used, setUsed] = useState<readonly string[]>([]);
-  const localItems = (skills: readonly LocalSkill[]) => skills.length > 0 && <ul className="section-list-pages skills-list-items">
-    {skills.map((skill) => <LocalSkillItem key={skill.name} skill={skill} canUse={canUse} onUsed={() => setUsed((names) => [...names, skill.name])} />)}
-  </ul>;
+  const toolIds = new Map<string, string>();
+  for (const skill of held) {
+    const where = placed(skill);
+    if (where.kind === "tools") for (const tool of where.tools) toolIds.set(targetDisplayName(tool), tool);
+  }
+  for (const skill of held) if (placed(skill).kind === "every") for (const tool of skill.delivered ?? []) toolIds.set(targetDisplayName(tool), tool);
+  if (held.some((skill) => placed(skill).kind === "every")) for (const tool of knownTools) toolIds.set(targetDisplayName(tool), tool);
+  for (const skill of local) if (skill.tool) toolIds.set(targetDisplayName(skill.tool), skill.tool);
+  const tools = [...toolIds].sort(([a], [b]) => a.localeCompare(b));
+  const entries = [
+    ...held.map((skill) => ({ kind: "held" as const, skill })),
+    ...local.map((skill) => ({ kind: "local" as const, skill })),
+  ].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
+  // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
+  const has = (tool: string) => (entry: typeof entries[number]) => {
+    if (entry.kind === "local") return !!entry.skill.tool && targetDisplayName(entry.skill.tool) === tool;
+    const where = placed(entry.skill);
+    return where.kind === "every" || (where.kind === "tools" && toolNames(entry.skill).includes(tool));
+  };
+  const visible = filter ? entries.filter(has(filter)) : entries;
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     if (!skill) return [];
@@ -103,73 +76,51 @@ export function SkillsList({ held, local = [], canUse = true, after }: {
     return [<p key={name} className="find-skills-muted skills-list-used" role="status">{text}</p>];
   });
   const toggle = (name: string) => setOpen((current) => current === name ? null : name);
-  const items = (skills: readonly HeldSkill[], withTools = false) => <ul className="section-list-pages skills-list-items">
-    {skills.map((skill) => <SkillItem key={skill.name} skill={skill} open={open === skill.name} onToggle={() => toggle(skill.name)}
-      where={withTools ? toolList(i18n.resolvedLanguage, toolNames(skill)) : undefined} />)}
-  </ul>;
-  const oneTool = tools.reduce((sum, group) => sum + group.skills.length + group.local.length, 0) + localElsewhere.length;
-  const oneSpace = spaces.reduce((sum, group) => sum + group.skills.length, 0);
   return (
     <section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
-      {every.length > 0 && <>
-        <h2 className="section-list-label" id={`${id}-every`}>{t("rulesSetup.skillList.everyTool", { count: every.length })}</h2>
-        {items(every)}
-      </>}
-      {oneTool > 0 && <div role="group" aria-labelledby={`${id}-tools`}>
-        <h2 className="section-list-label" id={`${id}-tools`}>{t("rulesSetup.skillList.oneTool", { count: oneTool })}</h2>
-        {tools.map((group) => <SkillGroup key={group.label} label={group.label} count={group.skills.length + group.local.length}>
-          {group.skills.length > 0 && items(group.skills)}{localItems(group.local)}
-        </SkillGroup>)}
-        {localItems(localElsewhere)}
-      </div>}
-      {some.length > 0 && <>
-        <h2 className="section-list-label" id={`${id}-some`}>{t("rulesSetup.skillList.someTools", { count: some.length })}</h2>
-        {items(some, true)}
-      </>}
-      {none.length > 0 && <>
-        <h2 className="section-list-label" id={`${id}-none`}>{t("rulesSetup.skillList.noTool", { count: none.length })}</h2>
-        {items(none)}
-      </>}
-      {spaces.length > 0 && <div role="group" aria-labelledby={`${id}-spaces`}>
-        <h2 className="section-list-label" id={`${id}-spaces`}>{t("rulesSetup.skillList.oneSpace", { count: oneSpace })}</h2>
-        {spaces.map((group) => <SkillGroup key={group.label} label={group.label} count={group.skills.length}>{items(group.skills)}</SkillGroup>)}
-      </div>}
+      <div className="skills-list-filters" role="group" aria-label={t("rulesSetup.skillList.filterLabel")}>
+        <button type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>{t("rulesSetup.skillList.all", { count: entries.length })}</button>
+        {tools.map(([name, id]) => <button key={name} type="button" aria-pressed={filter === name} onClick={() => setFilter(name)}>
+          <ToolMark id={targetAgentId(id)} badge={name.slice(0, 1)} />{t("rulesSetup.skillList.toolChip", { name, count: entries.filter(has(name)).length })}
+        </button>)}
+      </div>
+      <ul className="skills-list-tiles">
+        {visible.map((entry) => entry.kind === "held"
+          ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} open={open === entry.skill.name} onToggle={() => toggle(entry.skill.name)} />
+          : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
+      </ul>
       {after}
     </section>
   );
 }
 
-/** One tool's (or Space's) skills: a closed line with its count, like the rule groups. */
-function SkillGroup({ label, count, children }: { readonly label: string; readonly count: number; readonly children: ReactNode }) {
-  const { t } = useTranslation();
-  return (
-    <details className="rules-store-group skills-list-group">
-      <summary>
-        <span className="rules-store-group-title">{label}</span>
-        <span className="rules-store-group-count">{t("rulesSetup.skills", { count })}</span>
-      </summary>
-      <div className="skills-list-group-body">{children}</div>
-    </details>
-  );
-}
-
-function SkillItem({ skill, open, onToggle, where }: {
+function SkillItem({ skill, open, onToggle }: {
   readonly skill: HeldSkill; readonly open: boolean; readonly onToggle: () => void;
-  /** The tools it is kept for, on a line under "In some tools". */
-  readonly where?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const detailId = useId();
+  const where = placed(skill);
+  const names = toolNames(skill);
+  const tag = where.kind === "every" ? t("rulesSetup.skillList.tagEvery")
+    : where.kind === "space" ? t("rulesSetup.skillList.tagSpace", { name: where.name })
+    : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })
+    : names.length === 2 ? toolList(i18n.resolvedLanguage, names)
+    // More than two names would wrap the tag: say how many, and name them on hover.
+    : names.length > 2 ? t("rulesSetup.skillList.tagSome", { count: names.length })
+    : t("rulesSetup.skillList.tagNone");
   return (
-    <li data-skill={skill.name} data-open={open || undefined}>
-      <button type="button" className="section-list-page skills-list-item" aria-expanded={open} aria-controls={open ? detailId : undefined}
-        aria-label={t("rulesSetup.skillList.open", { name: skill.name })} onClick={onToggle}>
-        <span className="section-list-page-title">{skill.name}</span>
-        {where && <span className="skills-list-where">{where}</span>}
+    <>
+    <li className="skills-list-tile" data-skill={skill.name} data-open={open || undefined}>
+      <button type="button" className="skills-tile-button" aria-expanded={open} aria-controls={open ? detailId : undefined}
+        aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onToggle}>
+        <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
+        {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
+        <span id={`${detailId}-tag`} className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>
       </button>
-      {open && <SkillDetail id={detailId} skill={skill} />}
     </li>
+    {open && <li role="none" className="skills-list-expanded"><SkillDetail id={detailId} skill={skill} /></li>}
+    </>
   );
 }
 
@@ -197,13 +148,14 @@ function LocalSkillItem({ skill, canUse, onUsed }: { readonly skill: LocalSkill;
   const refusedForSize = refused !== undefined && /(is too large to take in|is too long to show in full|exceeds the size limit|has too many files)/u.test(refused[1]);
   // Nor does one that holds a key.
   const refusedForKey = refused !== undefined && /looks like a key/u.test(refused[1]);
-  const tooLarge = skill.tooLarge === true || refusedForSize || refusedForKey;
+  const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
-    <li data-skill={skill.name} data-local>
-      <div className="section-list-page skills-list-item skills-list-local" title={skill.description ?? undefined}>
-        <span className="section-list-page-title">{skill.name}</span>
-        {skill.tooLarge && <span className="skills-list-where">{t("rulesSetup.skillList.tooLarge")}</span>}
-        {canUse && !tooLarge && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
+    <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local>
+      <div className="skills-tile-content">
+        <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
+        {skill.description && <span className="skills-tile-description" title={skill.description}>{skill.description}</span>}
+        <span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : skill.tool ? t("rulesSetup.skillList.tagOnly", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagNone")}</span>
+        {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
           aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
           {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       </div>
@@ -234,6 +186,7 @@ function SkillDetail({ id, skill }: { readonly id: string; readonly skill: HeldS
   const more = (read.data?.files.length ?? 1) - 1;
   return (
     <div id={id} className="skills-detail" role="region" aria-label={skill.name}>
+      <strong className="skills-detail-title">{skill.name}</strong>
       {description && <p className="skills-detail-what">{description}</p>}
       <p className="skills-detail-from">{skillOrigin(t, skill, installed)}</p>
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
