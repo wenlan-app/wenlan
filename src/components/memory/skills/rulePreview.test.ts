@@ -21,4 +21,14 @@ describe("rulePreview", () => {
     expect(rulePreview("> Ask before release")).toBe("Ask before release");
     expect(rulePreview("| Name | Description |" )).toBe("Name Description");
   });
+
+  it("keeps underscores inside names and drops only emphasis marks", () => {
+    expect(rulePreview("- On `spawn_agent`, set fork_turns: \"none\" and **always** _check_ it."))
+      .toBe("On spawn_agent, set fork_turns: \"none\" and always check it.");
+  });
+
+  it("reads a hard-wrapped rule to its end, stopping at the next item", () => {
+    expect(rulePreview("- Run the verification skills. If a\n  check fails, say so.\n- Next rule"))
+      .toBe("Run the verification skills. If a check fails, say so.");
+  });
 });

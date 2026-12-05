@@ -90,7 +90,15 @@ export function rulePreview(text: string): string {
     if (marker) { fence = marker; continue; }
     prose.push(line);
   }
-  const line = prose.find((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item)) ?? prose.find((item) => item.trim()) ?? "";
+  let start = prose.findIndex((item) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(item));
+  if (start < 0) start = prose.findIndex((item) => item.trim());
+  // A hard-wrapped rule goes on in the next lines until a blank line or the next item.
+  let line = start < 0 ? "" : prose[start];
+  for (let next = start + 1; start >= 0 && next < prose.length; next++) {
+    const item = prose[next];
+    if (!item.trim() || /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/.test(item)) break;
+    line += ` ${item.trim()}`;
+  }
   return line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/<(?:(?:https?:\/\/|mailto:)[^>]*|[^>\s]+@[^>\s]+)>/gi, "")
@@ -102,7 +110,10 @@ export function rulePreview(text: string): string {
     .replace(/^\[[ xX]\]\s*/, "")
     .replace(/^\s*(?:>\s*)+/, "")
     .replace(/\s*\|\s*/g, " ")
-    .replace(/[*_~`]/g, "").replace(/\s+/g, " ").trim();
+    // Emphasis marks go; underscores inside names like spawn_agent stay.
+    .replace(/(\*\*|__|~~)(\S(?:.*?\S)?)\1/g, "$2")
+    .replace(/(^|[^\w*])[*_](\S(?:.*?\S)?)[*_](?![\w*])/g, "$1$2")
+    .replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
 }
 
 type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page };
@@ -135,9 +146,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], ope
       entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
     }
   }
-  for (const { page, label } of spacePages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], rules: ruleGroups(page.content).reduce((sum, group) => sum + group.rules, 0), page });
-  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], rules: ruleGroups(page.content).reduce((sum, group) => sum + group.rules, 0), page });
+  for (const { page, label } of spacePages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], page });
+  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], page });
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
+  // Chips count rules, as the title and the sidebar do; a rules page counts as one.
+  const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
   const visible = filter ? entries.filter((entry) => matches(entry, filter)) : entries;
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
@@ -146,8 +159,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], ope
   return <>
     {status}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
-      <ToolFilterChips all={entries.length} active={filter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.store.filterLabel")}
-        tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: entries.filter((entry) => matches(entry, name)).length }))} />
+      <ToolFilterChips all={ruleTotal(entries)} active={filter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.store.filterLabel")}
+        tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const expanded = open === entry.key;

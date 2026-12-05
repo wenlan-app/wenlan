@@ -12,6 +12,12 @@ import { readPinnedPages } from "../navigation/pinnedPages";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
+/** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
+function tileRuleSum(store: HTMLElement): number {
+  return [...store.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")].reduce((sum, tile) =>
+    sum + (tile.hasAttribute("data-page-id") ? 1 : Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0)), 0);
+}
+
 const { active, drafts } = vi.hoisted(() => ({ active: vi.fn(), drafts: vi.fn() }));
 vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: active, listAllDraftPages: drafts, listAllActivePagesExplicitBrowse: active, listAllDraftPagesExplicitBrowse: drafts, ARCHIVED_PAGES_QUERY_KEY: ["archived-pages"], listAllArchivedPagesExplicitBrowse: vi.fn().mockResolvedValue([]), isKnowledgePage: () => true }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
@@ -632,8 +638,9 @@ describe("rules every tool gets on the Rules page", () => {
     mockRules(overview, [], { ...synced, tools: [...knownTools, { ...(knownTools[0] ?? {}), id: "claude-code", name: "Claude Code" }] });
     setup({ section: "rules" });
     const store = await rulesTileSection();
-    const all = within(store).getByRole("button", { name: "All · 3", pressed: true });
-    expect(within(store).getAllByRole("listitem")).toHaveLength(3);
+    const all = within(store).getByRole("button", { name: /^All · \d+$/, pressed: true });
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
+    expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("2 rules");
     expect(working).toHaveTextContent("Every tool");
@@ -652,10 +659,10 @@ describe("rules every tool gets on the Rules page", () => {
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
-    expect(within(store).getAllByRole("listitem")).toHaveLength(3);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).toHaveTextContent("Only in Claude Code");
     await userEvent.click(all);
-    expect(within(store).getAllByRole("listitem")).toHaveLength(3);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(store.querySelector("[data-page-id]")).toBeNull();
   });
@@ -687,7 +694,7 @@ describe("rules every tool gets on the Rules page", () => {
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
-    expect(within(store).getAllByRole("listitem")).toHaveLength(claudeCount);
+    expect(tileRuleSum(store)).toBe(claudeCount);
     // Unrestricted rules stay visible; Codex and Cursor rules and page tiles do not.
     expect(within(store).getByRole("button", { name: /^Before opening a pull request/ })).toHaveTextContent("Read when needed");
     expect(within(store).queryByRole("button", { name: /^Before editing Codex config/ })).toBeNull();

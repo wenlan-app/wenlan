@@ -99,3 +99,9 @@
 .skills-tile-local:hover .skills-list-use, .skills-tile-local:focus-within .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-tile-local .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-tile-local .skills-list-use { opacity: 1; } }
+/* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */
+@media (max-width: 640px) {
+  .skills-list-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .skills-list-filters::-webkit-scrollbar { display: none; }
+  .skills-list-filters button { flex: none; }
+}

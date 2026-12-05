@@ -126,9 +126,12 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await spaces.getByRole("button", { name: "Review" }).click();
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   const directory = page.getByTestId("section-list");
-  const ruleTiles = directory.getByRole("region", { name: "Rules" });
-  await expect(ruleTiles.getByRole("button", { name: "All · 15" })).toBeVisible();
-  await expect(ruleTiles.getByRole("listitem")).toHaveCount(15);
+  const ruleTiles = directory.locator(".rules-tiles");
+  await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);
+  // The All chip counts rules, the same number the title shows.
+  const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
+  const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
   await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Every tool");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();

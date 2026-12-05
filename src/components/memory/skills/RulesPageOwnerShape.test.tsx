@@ -16,6 +16,12 @@ import { RulesReadState } from "./RulesReadState";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, OWNER_SPACES } from "../../../../preview/rulesOwnerFixture";
 
+/** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
+function tileRuleSum(store: HTMLElement): number {
+  return [...store.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")].reduce((sum, tile) =>
+    sum + (tile.hasAttribute("data-page-id") ? 1 : Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0)), 0);
+}
+
 vi.mock("../IdentityCard", () => ({ default: () => null }));
 
 const mock = vi.mocked(invoke);
@@ -296,7 +302,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const all = within(store).getByRole("button", { name: /^All · \d+$/ });
     expect(all).toHaveAttribute("aria-pressed", "true");
     const allCount = Number(/(\d+)$/.exec(all.textContent ?? "")![1]);
-    expect(within(store).getAllByRole("listitem")).toHaveLength(allCount);
+    expect(tileRuleSum(store)).toBe(allCount);
     // General has no text, so it has no tile. A shared tile shows its count,
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
@@ -314,11 +320,11 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
-    expect(within(store).getAllByRole("listitem")).toHaveLength(claudeCount);
+    expect(tileRuleSum(store)).toBe(claudeCount);
     expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
     await userEvent.click(all);
-    expect(within(store).getAllByRole("listitem")).toHaveLength(allCount);
+    expect(tileRuleSum(store)).toBe(allCount);
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
     expect(research).toHaveTextContent("Space");
@@ -332,8 +338,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-19: the Rules tiles preserve shared and tool-only rule totals", async () => {
     mount(true, createOwnerRulesFixture(), true);
     const tiles = await rulesTileSection();
-    expect(within(tiles).getByRole("button", { name: "All · 15", pressed: true })).toBeInTheDocument();
-    expect(within(tiles).getAllByRole("listitem")).toHaveLength(15);
+    expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
+    expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
     const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
       .filter((tile) => tile.textContent?.includes("Every tool"));
     const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
