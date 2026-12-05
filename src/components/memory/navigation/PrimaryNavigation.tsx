@@ -126,7 +126,8 @@ export function PrimaryNavigation({
   // area. Graph appears only where it can open (not for a team member on
   // the web); topics have no row.
   const destinations = NAVIGATION_DESTINATION_ORDER
-    .filter((key) => key !== "entities")
+    // No Home row where there is no home (UX-HOME-8).
+    .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
     .map((key) => ({ key, label: labels[key], ...options[key] }));
   const recent = compact ? [] : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   const sectionLabel: Record<PageSection, string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules };

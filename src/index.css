@@ -4020,6 +4020,13 @@ p.entity-error {
    work gently fades; waiting remains still. Real blocked work uses a distinct
    warning shape as well as amber, without extra badges. */
 .mem-activity-status-icon { flex-shrink: 0; transition: color 150ms ease; }
+/* What home held, at the top of Activity where there is no home (UX-HOME-8). */
+.mem-activity-asks { display: flex; flex-direction: column; gap: 12px; margin: 4px 0 8px; }
+.mem-activity-asks:empty { display: none; }
+/* Something on Activity waits for the person (UX-HOME-8). */
+.mem-activity-needs-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--mem-accent-amber); }
+.mem-activity-status--compact { position: relative; }
+.mem-activity-status--compact .mem-activity-needs-dot { position: absolute; top: 9px; right: 9px; margin: 0; }
 .mem-activity-status-icon[data-icon-state="organizing"],
 .mem-activity-status-icon[data-icon-state="waiting_for_idle"] { color: var(--mem-accent-indigo); }
 .mem-activity-status-icon[data-icon-state="blocked"] { color: var(--mem-accent-amber); }
@@ -4307,3 +4314,5 @@ html[data-theme-bg="window"] body::after {
   outline-offset: 2px;
   border-radius: var(--mem-r-8);
 }
+/* Home's night lines pull the next block up; on Activity they sit in the flow. */
+.mem-activity-asks .home-night { margin-bottom: 0; }

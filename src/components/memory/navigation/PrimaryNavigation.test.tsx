@@ -159,4 +159,10 @@ describe("PrimaryNavigation", () => {
     rerender(navigation(true));
     expect(screen.queryByRole("group", { name: "Recent" })).not.toBeInTheDocument();
   });
+
+  it("UX-HOME-8 has no Home row where there is no home", () => {
+    render(<PrimaryNavigation active={null} labels={labels} {...SECTIONS} onNavigateSpaces={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Docs" })).toBeInTheDocument();
+  });
 });

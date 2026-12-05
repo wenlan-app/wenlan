@@ -13,7 +13,7 @@ import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
 const { active, drafts } = vi.hoisted(() => ({ active: vi.fn(), drafts: vi.fn() }));
-vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: active, listAllDraftPages: drafts, listAllActivePagesExplicitBrowse: active, listAllDraftPagesExplicitBrowse: drafts }));
+vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: active, listAllDraftPages: drafts, listAllActivePagesExplicitBrowse: active, listAllDraftPagesExplicitBrowse: drafts, ARCHIVED_PAGES_QUERY_KEY: ["archived-pages"], listAllArchivedPagesExplicitBrowse: vi.fn().mockResolvedValue([]), isKnowledgePage: () => true }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 vi.mock("../../../lib/tauri", async (original) => ({
   ...await original<typeof import("../../../lib/tauri")>(),

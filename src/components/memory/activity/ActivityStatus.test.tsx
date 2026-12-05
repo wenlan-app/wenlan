@@ -210,4 +210,17 @@ describe("ActivityStatus", () => {
     expect(listRegisteredSourcesMock).not.toHaveBeenCalled();
   });
 
+
+  it("UX-HOME-8 shows a small dot and says so when something on Activity needs the person", async () => {
+    getActivityMock.mockResolvedValue(activity());
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onOpenActivity = vi.fn();
+    render(<QueryClientProvider client={queryClient}><ActivityStatus onOpenActivity={onOpenActivity} needsYou /></QueryClientProvider>);
+    const row = await screen.findByRole("button", { name: "Activity: something needs you" });
+    expect(screen.getByTestId("activity-needs-you")).toBeInTheDocument();
+    // It goes straight to the view where the thing waits, not to the summary card.
+    fireEvent.click(row);
+    expect(onOpenActivity).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
 });

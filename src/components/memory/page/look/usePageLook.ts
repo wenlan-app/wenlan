@@ -86,5 +86,10 @@ export function usePageLook({ pageId, supported, version }: {
     [pageId, queryClient],
   );
 
-  return { look, hasLook: look !== null, mode, shown, failed, choose, markFailed, refresh };
+  return {
+    look, hasLook: look !== null, mode, shown, failed, choose, markFailed, refresh,
+    /** Whether `hasLook` is an answer yet: off, read, or the read failed. A
+     * getter, so only a caller that reads it re-renders on the query's status. */
+    get settled() { return !enabled || !query.isPending; },
+  };
 }

@@ -9,6 +9,8 @@ import { i18n } from "../../i18n";
 import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairingLink";
 
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
+// These walk the Home row of a library that keeps its home (UX-HOME-8).
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => false }));
 vi.mock("sonner", async original => {
   const actual = await original<typeof import("sonner")>();
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast) };

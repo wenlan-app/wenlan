@@ -73,6 +73,7 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "sourceLibrary.document": "documents in the source library",
     // The Docs kind next to Skills and Rules (UX-WORDS-1, decided 2026-11-27).
     "sidebar.pages": "the Docs kind label next to Skills and Rules",
+    "settings.backToDocs": "names the Docs kind, as its sidebar row does (UX-HOME-8)",
     "pages.overview.title": "reuses the Docs kind label",
     "aboutWenlan.description": "names the Docs kind beside skills and rules",
   },

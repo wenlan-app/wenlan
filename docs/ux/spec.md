@@ -230,6 +230,21 @@ and wait for evidence that people need them.
   is set aside.
   原文：首頁「還沒寫成頁」那一行拿掉，移到活動頁（Qi-Xuan 2026-11-24 18:51Z 選「拿掉，移到活動頁」；18:55Z 對草圖說「可以」）。取代 2026-11-10「yes」的首頁那一行設計。
 
+- **UX-HOME-8** `shipped` Your own library has no home once it is past
+  getting started: the app opens on the page you read last, beside the Docs
+  folder tree, or on Docs when there is none; afterwards (Back, the last tab
+  closed) it goes to Docs, never reopening a page you just left. The sidebar
+  has no Home row and the tab strip no home button. Home stays where it still
+  has a job: a library with fewer than ten pages or its getting-started card
+  open, a team's side, the example wiki, the "What you're working on"
+  experiment, and a view an AI tool drew for home (UX-LOOK-10); there
+  UX-HOME-1 to 7 still hold. What home held moves to the top of Activity:
+  last night's steep with Replay, an AI's suggested note edit, the linked-vault
+  question, the writing-pages line and the "how I work" line; when one of them
+  waits for you, Activity's sidebar row carries a small amber dot. The way
+  back to archived pages sits at the foot of Docs.
+  原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。
+
 ## Sorting conversations into things
 
 - **UX-THING-1** `shipped` Every conversation belongs to at least one thing.

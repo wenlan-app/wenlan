@@ -35,6 +35,8 @@ interface SidebarProps {
  /** Opens a source Activity reports as unreachable. */
  onOpenSource?: (source: RegisteredSource | null) => void;
   readonly activityCurrent?: boolean;
+  /** Something on Activity waits for the person (UX-HOME-8). */
+  readonly activityNeedsYou?: boolean;
   /** Opens the connect flow from "What your AI can do" when no tool is connected. */
   readonly onConnectTool?: () => void;
   readonly onNavigateHome?: () => void;
@@ -86,6 +88,7 @@ export default function Sidebar({
   onNavigateActivity,
   onOpenSource,
   activityCurrent = false,
+  activityNeedsYou = false,
   onConnectTool,
   onNavigateHome,
   onNavigatePages,
@@ -246,11 +249,23 @@ export default function Sidebar({
                 <ActivityStatus
                   compact={compact}
                   current={activityCurrent}
+                  needsYou={activityNeedsYou}
                   onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
                   onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
                 />
               )}
             </ServiceStatus>
+          )}
+          {/* With no home (UX-HOME-8) what home held is on Activity, so the
+              browser gets its row too; it has no service to speak for it. */}
+          {sidebarVisible && web && !onNavigateHome && onNavigateActivity && (
+            <ActivityStatus
+              compact={compact}
+              current={activityCurrent}
+              needsYou={activityNeedsYou}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
           )}
           <ReviewEnvironmentBadge compact />
           {web && onNavigateSettings && (

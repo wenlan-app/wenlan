@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -26,6 +26,8 @@ interface ActivityFeedProps {
   onOpenPage?: (id: string) => void;
   /** Navigates to Settings, Intelligence from the Now section's models line. */
   onOpenIntelligence?: () => void;
+  /** What home held, where there is no home (UX-HOME-8). */
+  lead?: ReactNode;
 }
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
@@ -376,6 +378,7 @@ export default function ActivityFeed({
   onOpenReview,
   onOpenPage,
   onOpenIntelligence,
+  lead,
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
@@ -496,7 +499,7 @@ export default function ActivityFeed({
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   );
-  const pageHeader = <header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>;
+  const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
   const background = <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
   const eventsError = activityQuery.isError ? (
