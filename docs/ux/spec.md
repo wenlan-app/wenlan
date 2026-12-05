@@ -2178,16 +2178,20 @@ and wait for evidence that people need them.
   waiting for an answer can take the write. A held file (a linked file can
   stay so for good) or a review waiting for the person (a tool's card, a
   scope or shared-rule proposal, a skill review, a settings change) alone
-  never shows it; its own row says what to do. Under the list, "Rules every tool gets ·
-  55", "Only in one tool · 32" (one closed row per tool), "Only in one
-  Space · 3" (one rules page per Space) and "Rules on pages · 1" carry their
-  totals, which add up to the sidebar's Rules count (rules plus rules pages).
-  The Space lines look like the rule groups above them. A rule is a
-  list item: "-", "*" or "+" bullets or numbered lines. Groups start closed
-  with their counts; only a group with no text at all (an empty General) is
-  left out, so prose with no list item still shows. "Only in one Space"
-  lists one line per Space with accepted rules, with a chevron like the
-  group rows, opening that Space's "How I work" page. Skills never show on the Rules page,
+  never shows it; its own row says what to do. Under the list, one tile grid
+  shows shared rule groups in file order, then each tool's own rules,
+  read-when-needed items, Space rules pages and other rules pages. Tiles show
+  a plain-text preview, rule count when nonzero, and a tag identifying Every
+  tool, Only in a tool, Read when needed, Space or Page. Filter chips show All
+  and each managed tool with tile counts. Shared and unrestricted
+  read-when-needed tiles appear for every tool; restricted items appear only
+  for their tools, and Space and page tiles appear only under All. A store
+  tile opens its rules in place and closes on a second press; a Space or page
+  tile opens its page. The header stays as before; the sidebar retains its
+  rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
+  "-", "*" or "+" bullets or numbered lines. Only a group with no text at
+  all (an empty General) is left out, so prose with no list item still shows.
+  Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of
   a skill, command or agent, a new version): they are rows on Skills
   (UX-SKILL-42); a tool's edit of a rules file stays on Rules. When an
