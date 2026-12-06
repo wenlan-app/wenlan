@@ -3017,9 +3017,8 @@ and wait for evidence that people need them.
   ("acpx · 0.23.0") with See changes, Update and Skip, and Update all under
   them when more than one can update. Nothing is downloaded until See
   changes or Update is pressed: Update first asks "Update orca-cli from
-  v1.4.0 to v1.6.0 in 8 tools?" ("Update orchestration to 9c41e07 in 8
-  tools?" when the version in use is unknown; a commit shows as seven
-  characters) and which files can run, See changes shows each file with what
+  v1.4.0 to v1.6.0 in 8 tools?" ("Update orchestration to its newest version in 8
+  tools?" when the new version is a commit, whose id is never shown) and which files can run, See changes shows each file with what
   happens to it, and the next Update takes exactly that plan. A refused
   update says Wenlan's sentence and keeps its line. A skill Wenlan can't
   download says "Wenlan can't download this one yet. Update it where it came
