@@ -31,4 +31,8 @@ describe("rulePreview", () => {
     expect(rulePreview("- Run the verification skills. If a\n  check fails, say so.\n- Next rule"))
       .toBe("Run the verification skills. If a check fails, say so.");
   });
+  it("reads page links as their words", () => {
+    expect(rulePreview("Secrets are managed through [[dotenvx]], with [[Encrypted env|an encrypted file]]."))
+      .toBe("Secrets are managed through dotenvx, with an encrypted file.");
+  });
 });

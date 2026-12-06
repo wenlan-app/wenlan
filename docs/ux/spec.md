@@ -1151,20 +1151,14 @@ and wait for evidence that people need them.
   has lines, with no further ask; No stops asking everywhere and stops looking
   for candidates; the ask leaves every Space's page at once. Cleared, the
   answer is for this Space only and other Spaces still ask. On the Rules page
-  every Space still asking is one row of the list (UX-SKILL-25), closed until
-  opened. Opened, every Space shows all its rules with its Accept and No beside
-  its name, so nothing is accepted unseen; each answer is for that Space only,
-  and Accept all, after the last Space's rules, runs that Accept for each
-  listed Space. Under each Space's name one line names the pages its rules
-  come from ("from “Writing notes”, “Style guide”", then "and N more
-  pages"), and its rules follow bare: no Space prefix, no repeated "from",
-  no Decision or Pitfall badge. A rule used in every Space (UX-SKILL-5)
-  carries a short "Every Space" tag, and the row's line says so ("Each set
-  applies only in its own Space, except rules marked Every Space."). While Accept all runs it says which
-  Space it is on ("Accepting 3 of 19…") and the rest of the page stays
-  usable. If it stops partway it says how many Spaces were accepted; when
-  Wenlan got busy, "Accepted 3 of 20. Wenlan got busy; try the rest in a
-  minute."
+  every Space still asking is one decision on the Rules page (UX-SKILL-25):
+  its title counts the Spaces, explains that each set applies only in its own
+  Space, and offers Accept all or Go through them. Rules marked Every Space
+  apply across Spaces; the row says so and marks them in the review. The latter shows one tile
+  per Space with its name, rule and source-page counts, and a plain-text first
+  rule. Accept or Skip answers only that Space; See rules renders its full
+  sentences. Accept all accepts each listed Space, reporting progress and any
+  partial failure.
   One Settings switch changes the answer later. Suggested edits to the person's own skills are still
   asked one by one. The ask, a No and the switch are about what Wenlan takes
   from pages; a rule the person wrote themselves needs none of them
@@ -3070,11 +3064,9 @@ and wait for evidence that people need them.
 - **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
-  list names it under what Wenlan did, not under what needs the person:
-  "Wenlan updated acpx to 0.23.0 in 8 tools", with Undo; a version that is
-  only a commit id is not named on the page ("Wenlan updated web-research in
-  1 tool"), since the id means nothing to a person (the terminal also
-  names the version it replaced, when the source names one). Undo puts back every
+  list records what Wenlan did. The skill tile shows when it was updated
+  and offers Undo, without a version or commit id. One quiet line counts
+  updated skills above the list; neither counts as a question. Undo puts back every
   file that version replaced, in every tool, and leaves that version out
   like Skip; only the person undoes (one press on the page;
   `wenlan rules review <id>` asks one question), and an AI tool's read of
@@ -3085,9 +3077,7 @@ and wait for evidence that people need them.
   reading it, or hooks or tool permissions in a
   changed skill header. It also stays a question when it could not be
   downloaded or written whole (a tool edited its copy, a file is in the way,
-  a file holds a key, the person saved their own version). The Skills page
-  shows the line with Undo under its rows that need the person, and never
-  counts it among them. Wenlan takes a
+  a file holds a key, the person saved their own version). Wenlan takes a
   version when the review list is read, so a new one is in use within the
   hour of the first look that finds it.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
@@ -3095,8 +3085,8 @@ and wait for evidence that people need them.
   Tests named `ux_skill_43_*`.
 - **UX-SKILL-44** `shipped` A plain edit of a command or subagent made in
   one tool goes to the other tools that hold it, without a question. The
-  review list names it under what Wenlan did: "Your Claude Code change to
-  standup is now in 7 other tools", with Undo. Undo gives the other tools
+  review list records what Wenlan did, and the skill tile shows when with
+  Undo. Undo gives the other tools
   the copy they had; the edit stays in the tool it was made in, and nothing
   asks about it afterwards. Only the person undoes (one press on the page;
   `wenlan rules review <id>` asks one question), and an AI tool's read of

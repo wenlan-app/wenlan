@@ -14,7 +14,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
-import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, OWNER_SPACES } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
 function tileRuleSum(store: HTMLElement): number {
@@ -87,7 +87,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // and the move of page rules. The skill answers (harness-retro, ship) are on Skills.
     expect(rows.map((item) => item.querySelector(".rules-need-title")?.textContent)).toEqual([
       "Claude Code proposes new rules", "Put back Muse Code’s deleted rules file",
-      "20 Spaces have rules from your pages", "Move 2 rules from pages to every tool",
+      "New rules from your pages, in 20 Spaces", "Move 2 rules from pages to every tool",
     ]);
     expect(screen.getByRole("button", { name: `Used by 8 tools · ${rows.length} need you` })).toBeInTheDocument();
     expect(screen.queryByText(/is waiting for you|are waiting for you/)).toBeNull();
@@ -108,19 +108,19 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     ["en", [
       ["Claude Code proposes new rules", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
       ["Put back Muse Code’s deleted rules file", "If you leave it, Muse Code gets no rules."],
-      ["20 Spaces have rules from your pages", "Each set applies only in its own Space, except rules marked Every Space."],
+      ["New rules from your pages, in 20 Spaces", "Each set applies only in its own Space, except rules marked Every Space."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
       ["Claude Code 提议了新规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 被删掉的规则文件", "不放回的话，Muse Code 就收不到规则。"],
-      ["20 个空间有来自页面的规则", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
+      ["你的页面有新规则，涉及 20 个空间", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
       ["Claude Code 提議了新規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 被刪掉的規則檔", "不放回的話，Muse Code 就收不到規則。"],
-      ["20 個空間有來自頁面的規則", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
+      ["你的頁面有新規則，涉及 20 個空間", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
     ]],
   ] as const)("UX-SKILL-25: every closed row says what yes does and, in one line, its outcome or where it came from, in %s", async (locale, expected) => {
@@ -254,29 +254,30 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
   });
 
-  it("UX-SKILL-1, UX-SKILL-25: no Accept is reachable before that Space's rules are on screen, and Accept all comes after all of them", async () => {
+  it("UX-SKILL-1, UX-SKILL-25: a closed Space review gives one Accept all or Go through them decision", async () => {
     mount();
     const user = userEvent.setup();
-    const spaces = row(await needList(), "20 Spaces have rules from your pages");
-    // Closed: no Space, no Accept.
-    expect(within(spaces).queryAllByRole("button", { name: /^Accept/ })).toHaveLength(0);
-    await user.click(within(spaces).getByRole("button", { name: "Review" }));
-    const accepts = within(spaces).getAllByRole("button", { name: /^Accept the rules for / });
-    expect(accepts).toHaveLength(20);
-    for (const accept of accepts) {
-      const space = OWNER_SPACES.find(({ space_name }) => accept.getAttribute("aria-label") === `Accept the rules for ${space_name}`)!;
-      const item = accept.closest("li")!;
-      // Every rule of that Space is rendered beside its Accept.
-      for (const line of space.lines) expect(within(item).getByText(line.text)).toBeInTheDocument();
-    }
-    expect(within(spaces).getByRole("listitem", { name: "writing · 18 rules" })).toBeInTheDocument();
-    const acceptAll = within(spaces).getByRole("button", { name: "Accept all" });
-    const last = OWNER_SPACES[OWNER_SPACES.length - 1];
-    const lastLine = within(within(spaces).getByRole("listitem", { name: `${last.space_name} · ${last.lines.length} rules` }))
-      .getByText(last.lines[last.lines.length - 1].text);
-    expect(lastLine.compareDocumentPosition(acceptAll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Accept all is the per-Space accept, once per Space, for that Space only.
-    await user.click(acceptAll);
+    const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
+    expect(within(spaces).getByText("Each set applies only in its own Space, except rules marked Every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
+    expect(within(spaces).getByRole("button", { name: "Go through them" })).toBeInTheDocument();
+    expect(within(spaces).queryByRole("list")).toBeNull();
+    await user.click(within(spaces).getByRole("button", { name: "Go through them" }));
+    const tiles = within(spaces).getAllByRole("listitem");
+    expect(tiles).toHaveLength(20);
+    const writing = tiles.find((tile) => within(tile).queryByText("writing"))!;
+    expect(writing).toHaveTextContent("18 rules from 2 pages");
+    expect(writing).toHaveTextContent("Keep each answer short and plain.");
+    expect(within(writing).getByRole("button", { name: "Accept the rules for writing" })).toBeInTheDocument();
+    expect(within(writing).getByRole("button", { name: "No to the rules for writing" })).toHaveTextContent("Skip");
+    expect(within(writing).getByRole("button", { name: "See the rules for writing" })).toHaveTextContent("See rules");
+    expect(within(writing).getByText("Read it aloud once.").closest(".skills-list-expanded")).toHaveAttribute("hidden");
+    await user.click(within(writing).getByRole("button", { name: "See the rules for writing" }));
+    expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
+    expect(within(writing).queryByText(/\*\*/u)).toBeNull();
+    await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true }));
+    await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "accept_space_rules")).toHaveLength(20));
     expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
   });
@@ -290,8 +291,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     };
     mount(false, fixture);
     const user = userEvent.setup();
-    const spaces = row(await needList(), "20 Spaces have rules from your pages");
-    await user.click(within(spaces).getByRole("button", { name: "Review" }));
+    const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     expect(await within(spaces).findByRole("alert")).toHaveTextContent("Accepted 3 of 20 Spaces. Couldn’t save the rest.");
   });
@@ -328,7 +328,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
     expect(research).toHaveTextContent("Space");
-    await userEvent.click(within(research).getByRole("button"));
+    await userEvent.click(within(research).getByRole("button", { name: /How I work — research/ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
     expect(screen.queryByText("orca-cli")).toBeNull();
@@ -373,7 +373,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount(false, fixture);
     expect(await screen.findByRole("alert")).toHaveTextContent("/data/wenlan/rulesync");
     const list = await needList();
-    expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent)).toEqual(["20 Spaces have rules from your pages"]);
+    expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent)).toEqual(["New rules from your pages, in 20 Spaces"]);
   });
 
   it("UX-SKILL-19: with nothing waiting the list and the pill are gone and the line names who uses the rules", async () => {
@@ -401,7 +401,7 @@ describe("UX-SKILL-19: busy is never empty", () => {
     expect(screen.queryByRole("button", { name: /^Used by/ })).toBeNull();
     const list = await screen.findByRole("region", { name: "To review" }, { timeout: 10_000 });
     // Each read tries again on its own clock; the Spaces row loads in place until its read answers.
-    await waitFor(() => expect(rowTitles(list)).toContain("20 Spaces have rules from your pages"), { timeout: 10_000 });
+    await waitFor(() => expect(rowTitles(list)).toContain("New rules from your pages, in 20 Spaces"), { timeout: 10_000 });
     expect(rowTitles(list)).toHaveLength(4);
     expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
     expect(screen.queryByText("Wenlan is busy. Trying again…")).toBeNull();
@@ -601,27 +601,26 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.objectContaining({ planId: "owner-move" })));
   });
 
-  it("UX-SKILL-1: an opened Space names itself and its source once, then its bare rules", async () => {
-    mount();
+  it("UX-SKILL-1: each Space tile previews its first rule and See rules renders complete Markdown rules", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "list_space_rules_suggestions") return answer;
+      return (answer as import("../../../lib/tauri").SpaceRulesSuggestion[]).map((space) => space.space_name === "writing"
+        ? { ...space, lines: space.lines.map((line, index) => index === 0 ? { ...line, text: "Keep **each answer** short and plain." } : line) } : space);
+    });
     const user = userEvent.setup();
-    const spaces = row(await needList(), "20 Spaces have rules from your pages");
-    await user.click(within(spaces).getByRole("button", { name: "Review" }));
-    const writing = within(spaces).getByRole("listitem", { name: "writing · 18 rules" });
-    // Its two source pages, named once under its name; then its rules, bare.
-    expect(writing.querySelectorAll(".rules-need-space-sources")).toHaveLength(1);
-    expect(writing.querySelector(".rules-need-space-sources")).toHaveTextContent("from “Writing notes”, “Style guide”");
-    expect(writing.querySelectorAll(".rules-need-rules")).toHaveLength(1);
-    const rules = [...writing.querySelectorAll(".rules-need-rules > li")];
-    expect(rules).toHaveLength(18);
-    expect(writing).not.toHaveTextContent("writing:");
-    // No Decision or Pitfall badges here; a rule for every Space has a short tag that matches the row's line.
-    expect(writing.querySelector(".how-i-work-chip")).toBeNull();
-    expect(writing).not.toHaveTextContent(/Decision|Pitfall/u);
-    expect(rules.map((rule) => rule.querySelector(".rules-need-every")?.textContent ?? null).slice(0, 3)).toEqual(["Every Space", "Every Space", null]);
-    expect(spaces).toHaveTextContent("except rules marked Every Space");
-    const work = within(spaces).getByRole("listitem", { name: /^work-notes · / });
-    expect(work).toHaveTextContent("from “Work notes”");
-    expect(work).not.toHaveTextContent("work-notes notes");
+    const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
+    await user.click(within(spaces).getByRole("button", { name: "Go through them" }));
+    const writing = within(spaces).getByText("writing", { selector: ".skills-tile-title" }).closest("li")!;
+    expect(writing).toHaveTextContent("18 rules from 2 pages");
+    expect(writing).toHaveTextContent("Keep each answer short and plain.");
+    expect(within(writing).getAllByText("Every Space").length).toBeGreaterThan(0);
+    expect(within(writing).getByText("Read it aloud once.").closest(".skills-list-expanded")).toHaveAttribute("hidden");
+    await user.click(within(writing).getByRole("button", { name: "See the rules for writing" }));
+    expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
+    expect(within(writing).getByText("each answer").tagName).toBe("STRONG");
+    expect(writing).not.toHaveTextContent("**");
   });
 
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
@@ -634,8 +633,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
       return owner(command, args as Record<string, unknown> | undefined, false);
     });
     const user = userEvent.setup();
-    const spaces = row(await needList(), "20 Spaces have rules from your pages");
-    await user.click(within(spaces).getByRole("button", { name: "Review" }));
+    const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     expect(await within(spaces).findByText("Accepting 1 of 20…")).toBeInTheDocument();
     release();
@@ -698,7 +696,7 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     await client.invalidateQueries({ queryKey: ["rules-setup-review"] });
     expect(await screen.findByText("Could not load changes to review.")).toBeInTheDocument();
     // What doesn't come from that list still shows.
-    expect(rowTitles(screen.getByRole("region", { name: "To review" }))).toEqual(["20 Spaces have rules from your pages"]);
+    expect(rowTitles(screen.getByRole("region", { name: "To review" }))).toEqual(["New rules from your pages, in 20 Spaces"]);
   });
 
   it("UX-SKILL-19: busy retries stop after about two minutes", () => {
@@ -731,8 +729,7 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     };
     mount(false, fixture);
     const user = userEvent.setup();
-    const spaces = row(await needList(), "20 Spaces have rules from your pages");
-    await user.click(within(spaces).getByRole("button", { name: "Review" }));
+    const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     expect(await within(spaces).findByRole("alert")).toHaveTextContent("Accepted 3 of 20. Wenlan got busy; try the rest in a minute.");
   });

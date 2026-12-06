@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 import { getPersonalRulesOverview, type PersonalRulesOverview, type Page } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
-import { targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
+import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ToolFilterChips } from "./ToolFilterChips";
@@ -76,6 +76,11 @@ export function overviewHasRules(overview: PersonalRulesOverview | undefined): b
   return ruleGroups(overview.shared).length > 0 || overview.tools.some((tool) => ruleGroups(tool.text).length > 0);
 }
 
+/** Page links written as [[target]] or [[target|label]] read as their words. */
+export function plainWikiLinks(text: string): string {
+  return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, label?: string) => (label ?? target).trim());
+}
+
 /** A short, path-free plain-text excerpt for a tile. */
 export function rulePreview(text: string): string {
   const lines = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
@@ -99,7 +104,7 @@ export function rulePreview(text: string): string {
     if (!item.trim() || /^\s*(?:[-*+]|\d+[.)]|#{1,6}|>|\|)\s/.test(item)) break;
     line += ` ${item.trim()}`;
   }
-  return line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
+  return plainWikiLinks(line).replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label: string) => /[\\/]/.test(label) ? "" : label)
     .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
     .replace(/<(?:(?:https?:\/\/|mailto:)[^>]*|[^>\s]+@[^>\s]+)>/gi, "")
     .replace(/<\/?[A-Za-z][^>]*>/g, "")
@@ -116,11 +121,13 @@ export function rulePreview(text: string): string {
     .replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
 }
 
-type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page };
+type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
-export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], openPage, openMenu }: {
+export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
   readonly showStore: boolean; readonly spacePages: readonly { page: Page; label: string }[];
   readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
+  readonly waitingReviewKeys?: ReadonlyMap<string, string>;
+  readonly waitingSpaceIds?: ReadonlyMap<string, string>;
   readonly openPage: (page: Page) => void;
   readonly openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
@@ -139,14 +146,18 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], ope
       const name = toolDisplayName(tool.tool);
       const groups = ruleGroups(tool.text);
       if (!groups.length) continue;
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0) });
+      const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
+      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
     }
     for (const item of data.read_when_needed ?? []) {
       const names = item.only.map(targetDisplayName);
       entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
     }
   }
-  for (const { page, label } of spacePages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], page });
+  for (const { page, label } of spacePages) {
+    const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], page, waitingSpaceId });
+  }
   for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], page });
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
@@ -191,6 +202,8 @@ function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openM
         {preview && <span className="skills-tile-description">{preview}</span>}
         <span className="skills-tile-tag">{entry.tag}</span>
       </button>
+      {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
+        onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>
     {!entry.page && <li role="none" className="skills-list-expanded" hidden={!expanded}><div id={detailId} className="skills-detail" role="region" aria-label={title}>
       <strong className="skills-detail-title">{title}</strong>

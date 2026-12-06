@@ -81,6 +81,12 @@
 .skills-list-filters button[aria-pressed="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-list-filters button:focus-visible, .skills-tile-button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-list-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); grid-auto-flow: row dense; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.skills-other-updates { margin-top: 12px; }
+.space-rules-tiles .skills-tile-content > .rules-need-actions { margin-top: auto; padding-top: 4px; }
+.space-rules-tiles .skills-tile-content > .skills-tile-tag { margin-top: auto; }
+.space-rules-tiles .skills-tile-content > .skills-tile-tag + .rules-need-actions { margin-top: 0; }
+.space-rules-tiles .skills-list-expanded .skills-detail { padding: 0 16px 16px; }
+.space-rules-tiles .rules-store-body { padding: 0; }
 .skills-list-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--mem-control-border); border-radius: var(--mem-r-10); background: var(--mem-card-surface); overflow-wrap: anywhere; }
 .skills-tile-button, .skills-tile-content { flex: 1 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; padding: 16px; color: var(--mem-text); font: inherit; text-align: left; }
 .skills-tile-button { border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
@@ -91,6 +97,10 @@
 .skills-tile-local .skills-list-use { margin: 0; }
 /* The tag sits at the tile's foot, so tags line up across a row. */
 .skills-tile-tag { margin-top: auto; }
+.skills-tile-state { align-self: flex-start; margin: 0 16px 16px; padding: 3px 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font: 12px/1.4 var(--mem-font-body); }
+button.skills-tile-state { cursor: pointer; }
+.skills-tile-attention { color: var(--mem-status-warning-text); }
+.skills-tile-state:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-tile-local > .find-skills-note { padding: 0 16px 16px; }
 
 .skills-list-expanded { grid-column: 1 / -1; min-width: 0; border-radius: var(--mem-r-10); background: var(--mem-card-surface); }

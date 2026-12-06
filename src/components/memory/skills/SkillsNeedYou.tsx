@@ -290,59 +290,41 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-type DoneLine = { readonly id: string; readonly name: string; readonly texts: readonly string[]; readonly undo: string; readonly undone: string };
+export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string };
+
+function daysSince(at: number): number {
+  const now = new Date();
+  const then = new Date(at * 1000);
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.max(0, Math.floor((day(now) - day(then)) / 86400000));
+}
 
 /** What Wenlan did by itself (UX-SKILL-43, UX-SKILL-44): one line each, with Undo, never counted with what needs the person. */
 export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly SkillUpdatedLine[]; readonly sent?: readonly ToolChangeSentLine[] }) {
   const { t } = useTranslation();
+  const count = new Set([...lines, ...sent].filter((line) => daysSince(line.at) === 0).map((line) => line.name)).size;
+  return count ? <p className="find-skills-muted">{t("rulesSetup.skillList.updatedSummary", { count })}</p> : null;
+}
+
+export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
+  const { t } = useTranslation();
   const client = useQueryClient();
-  const [busy, setBusy] = useState<string>();
-  const [note, setNote] = useState<ReviewNote>();
-  const rows: DoneLine[] = [
-    ...lines.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoUpdateNamed", { name: line.name }), undone: t("rulesSetup.need.undoneUpdate", { name: line.name }), texts: [
-      // A commit id means nothing to a person, so a line that needs nothing
-      // from them names the version only when it is a release number.
-      ...(isCommit(line.to) ? [
-        t("rulesSetup.need.updatedBySelfAny", { name: line.name, count: line.tools.length }),
-        t("rulesSetup.need.updatedBySelfAnyShort", { name: line.name }),
-      ] : [
-        t("rulesSetup.need.updatedBySelf", { name: line.name, to: shortVersion(line.to), count: line.tools.length }),
-        t("rulesSetup.need.updatedBySelfShort", { name: line.name, to: shortVersion(line.to) }),
-      ]),
-      t("rulesSetup.need.updatedBySelfShortest", { name: line.name }),
-    ] })),
-    ...sent.map((line) => ({ id: line.id, name: line.name, undo: t("rulesSetup.need.undoSentNamed", { name: line.name }), undone: t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }), texts: [
-      t("rulesSetup.need.sentBySelf", { name: line.name, tool: line.tool, count: line.tools.length }),
-      t("rulesSetup.need.sentBySelfShort", { name: line.name, count: line.tools.length }),
-      t("rulesSetup.need.sentBySelfShortest", { name: line.name }),
-    ] })),
-  ];
-  async function undo(line: DoneLine) {
-    setBusy(line.id);
+  const [busy, setBusy] = useState(false);
+  async function undo() {
+    setBusy(true);
     try {
       await undoRulesSkillUpdate(line.id);
-      setNote({ failed: false, message: line.undone });
+      onNote({ failed: false, message: line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
       await refreshRulesSetup(client, true);
     } catch (error) {
-      setNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
+      onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
     } finally {
-      setBusy(undefined);
+      setBusy(false);
     }
   }
-  if (!rows.length && !note) return null;
-  return (
-    <div className="rules-updated">
-      {rows.length > 0 && <ul className="rules-updated-lines">
-        {rows.map((line) => (
-          <li key={line.id} data-updated={line.name}>
-            <FitText as="span" className="rules-updated-text" texts={line.texts} />
-            <button type="button" className="rules-need-link" disabled={busy !== undefined}
-              aria-label={line.undo} onClick={() => void undo(line)}>
-              {t("rulesSetup.need.undoUpdate")}</button>
-          </li>
-        ))}
-      </ul>}
-      {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
-    </div>
-  );
+  const days = daysSince(line.at);
+  return <div className="skills-tile-state" data-updated={line.name}>
+      <span>{days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days })} · </span>
+      <button type="button" className="rules-need-link" disabled={busy} aria-label={t(line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
+    </div>;
 }
