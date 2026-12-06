@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 const VIEW_KEY = "wenlan.rules-setup-diff-view";
 type View = "plain" | "exact";
-type Row = { readonly text: string; readonly change: "added" | "removed"; readonly file?: string; readonly hunk: number };
+type Row = { readonly text: string; readonly change: "added" | "removed"; readonly file?: string; readonly hunk: number;
+  /** Part of the file's front matter (the block that opens on line 1 with ---). */
+  readonly meta?: boolean };
 export type PlainRow = { readonly text: string; readonly change: "added" | "removed" | "changed"; readonly before?: string; readonly after?: string; readonly file?: string;
   /** A whole file going away: its name is what is struck through, its description stays readable. */
   readonly name?: string };
@@ -14,13 +17,21 @@ type ViewContextValue = { readonly view: View; readonly setView: (view: View) =>
 const ViewContext = createContext<ViewContextValue | null>(null);
 
 /** Parse the changed lines and their source-file labels once for every diff view. */
-export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: string[]; newlineHunks: number[] } {
+export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: string[]; newlineHunks: number[]; deletedFiles: string[] } {
   const lines = diff.split("\n");
   const rows: Row[] = [];
   const fileLabels: string[] = [];
   const newlineHunks: number[] = [];
+  const deletedFiles: string[] = [];
   let file: string | undefined;
   let hunkId = 0;
+  // Front matter per side: "in" from a --- on line 1 until the next ---, then "done".
+  let front: Record<"old" | "new", "unknown" | "in" | "done"> = { old: "unknown", new: "unknown" };
+  const step = (side: "old" | "new", line: number, text: string): boolean => {
+    if (front[side] === "unknown") front[side] = line === 1 && text.trim() === "---" ? "in" : "done";
+    else if (front[side] === "in" && text.trim() === "---") { front[side] = "done"; return true; }
+    return front[side] === "in";
+  };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ")) {
@@ -28,25 +39,32 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
       const newPath = lines[index + 1].slice(4).replace(/^b\//u, "");
       file = newPath === "/dev/null" ? oldPath : newPath;
       if (!fileLabels.includes(file)) fileLabels.push(file);
+      if (newPath === "/dev/null" && !deletedFiles.includes(file)) deletedFiles.push(file);
+      front = { old: "unknown", new: "unknown" };
       index++;
       continue;
     }
     if (file === undefined) continue;
-    const hunk = /^@@ -\d+,(\d+) \+\d+,(\d+) @@$/u.exec(line);
+    const hunk = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/u.exec(line);
     if (!hunk) continue;
     hunkId++;
-    let remaining = Number(hunk[1]) + Number(hunk[2]);
+    let remaining = Number(hunk[2]) + Number(hunk[4]);
+    // An empty side's start is the line before it: the first line it gains is line 1.
+    let oldLine = Math.max(Number(hunk[1]), 1);
+    let newLine = Math.max(Number(hunk[3]), 1);
     while (index + 1 < lines.length && remaining > 0) {
       const next = lines[index + 1];
       if (next === "\\ No newline at end of file") { newlineHunks.push(hunkId); index++; continue; }
-      if (next.startsWith(" ")) { remaining -= 2; index++; continue; }
+      if (next.startsWith(" ")) { step("old", oldLine++, next.slice(1)); step("new", newLine++, next.slice(1)); remaining -= 2; index++; continue; }
       if (!next.startsWith("+") && !next.startsWith("-")) break;
       remaining--;
-      rows.push({ text: next.slice(1), change: next.startsWith("+") ? "added" : "removed", file, hunk: hunkId });
+      const added = next.startsWith("+");
+      const meta = added ? step("new", newLine++, next.slice(1)) : step("old", oldLine++, next.slice(1));
+      rows.push({ text: next.slice(1), change: added ? "added" : "removed", file, hunk: hunkId, ...(meta ? { meta } : {}) });
       index++;
     }
   }
-  return { rows, fileLabels, newlineHunks };
+  return { rows, fileLabels, newlineHunks, deletedFiles };
 }
 
 function cleanPlainLine(line: string): string {
@@ -58,11 +76,12 @@ function cleanPlainLine(line: string): string {
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/gu, "$2")
     .replace(/\[\[([^\]]+)\]\]/gu, "$1")
     .replace(/`([^`]+)`/gu, "$1")
-    .replace(/\*\*([^*]+)\*\*/gu, "$1")
-    .replace(/__([^_]+)__/gu, "$1")
-    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/gu, "$1")
-    .replace(/(?<!_)_([^_]+)_(?!_)/gu, "$1")
-    .replace(/<[^>]+>/gu, "")
+    .replace(/(?<![\w*])\*\*(?=\S)([^*]+?)(?<=\S)\*\*(?![\w*])/gu, "$1")
+    .replace(/(?<![\w_])__(?=\S)([^_]+?)(?<=\S)__(?![\w_])/gu, "$1")
+    .replace(/(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])/gu, "$1")
+    .replace(/(?<![\w_])_(?=\S)([^_]+?)(?<=\S)_(?![\w_])/gu, "$1")
+    .replace(/<!--.*?-->/gu, "")
+    .replace(/<\/?(?:a|b|i|u|s|em|strong|code|kbd|span|div|p|br|hr|sup|sub|small|mark|details|summary|img)\b[^>]*>/giu, "")
     .trim();
 }
 
@@ -103,36 +122,38 @@ export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], 
   return false;
 }
 
-/** Readable Plain rows: front matter is omitted, Markdown is cleaned, and nearby edits pair. */
-export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): { rows: PlainRow[]; fileLabels: string[]; description?: string } {
+/** Readable Plain rows: front matter is omitted, Markdown is cleaned, and edited lines pair.
+ *  Code is left to the Exact view, but Plain says how many code lines it left out. */
+export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): {
+  rows: PlainRow[]; fileLabels: string[]; description?: string; code: Record<"added" | "removed", number> } {
   const parsed = parseRulesSetupDiff(diff);
   const all = filteredRows ?? parsed.rows;
   let description: string | undefined;
   let oldDescription: string | undefined;
   const rows: PlainRow[] = [];
+  const code: Record<"added" | "removed", number> = { added: 0, removed: 0 };
   // A whole skill file going away reads as its name and what it did, not every line it held.
   const removedFiles = new Set<string>();
-  for (const file of parsed.fileLabels) {
+  for (const file of parsed.deletedFiles) {
     const fileRows = all.filter((row) => row.file === file);
-    const first = fileRows.find((row) => row.text.trim());
-    if (!fileRows.length || fileRows.some((row) => row.change === "added") || first?.text.trim() !== "---") continue;
+    if (!fileRows.length || fileRows.some((row) => row.change === "added")) continue;
     removedFiles.add(file);
-    const field = (key: string) => fileRows.map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
+    const field = (key: string) => fileRows.filter((row) => row.meta)
+      .map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
     const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
     const what = field("description");
     const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
     rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
   }
-  const inFrontMatter: Record<"added" | "removed", boolean> = { added: false, removed: false };
   const inFence: Record<"added" | "removed", boolean> = { added: false, removed: false };
-  const source: (Row & { readonly joins: boolean })[] = [];
+  // Logical lines: a hard-wrapped sentence goes on in the next line of the same change.
+  const source: (Row & { text: string })[] = [];
   let previous: Row | undefined;
   for (const row of all) {
     if (row.file !== undefined && removedFiles.has(row.file)) continue;
     const raw = row.text.trim();
-    const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
-    if (raw === "---") { inFrontMatter[row.change] = !inFrontMatter[row.change]; previous = undefined; continue; }
-    if (inFrontMatter[row.change] || /^(?:name|description):\s*/iu.test(raw)) {
+    if (row.meta) {
+      const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
       if (descriptionLine?.[1]) {
         if (row.change === "added") description = descriptionLine[1].trim();
         else oldDescription = descriptionLine[1].trim();
@@ -140,40 +161,61 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
       previous = undefined;
       continue;
     }
-    // Code is for the Exact view: Plain keeps only the sentences.
     if (/^(?:```|~~~)/u.test(raw)) { inFence[row.change] = !inFence[row.change]; previous = undefined; continue; }
-    if (inFence[row.change] || /^(?: {4,}|\t)/u.test(row.text) || /^\s*(?:[-*+] |\d+[.)] )?`[^`]*`\s*$/u.test(row.text)
-      || /^#{1,6}\s/u.test(raw) || !raw) { previous = undefined; continue; }
-    // A hard-wrapped sentence goes on in the next line of the same change.
-    const joins = !!previous && previous.change === row.change && previous.hunk === row.hunk
-      && !/^\s*(?:[-*+] |\d+[.)] |>|\|)/u.test(row.text);
-    source.push({ ...row, joins });
-    previous = row;
-  }
-  for (let index = 0; index < source.length;) {
-    const current = source[index];
-    const next = source[index + 1];
-    if (current.change === "removed" && next?.change === "added" && current.hunk === next.hunk && !next.joins
-      && similarity(cleanPlainLine(current.text), cleanPlainLine(next.text)) >= 0.25) {
-      const before = tidy(cleanPlainLine(removePlainPaths(current.text)));
-      const after = tidy(cleanPlainLine(removePlainPaths(next.text)));
-      if ((before || after) && before !== after) rows.push({ text: `${before} → ${after}`.trim(), change: "changed", before, after, file: current.file });
-      index += 2;
+    if (inFence[row.change] || /^(?: {4,}|\t)/u.test(row.text) || /^\s*(?:[-*+] |\d+[.)] )?`[^`]*`\s*$/u.test(row.text)) {
+      if (raw) code[row.change]++;
+      previous = undefined;
       continue;
     }
-    const text = tidy(cleanPlainLine(removePlainPaths(current.text)));
-    const last = rows[rows.length - 1];
-    if (text && current.joins && last?.change === current.change && last.file === current.file) {
-      rows[rows.length - 1] = { ...last, text: tidy(`${last.text} ${text}`) };
-    } else if (text) rows.push({ text, change: current.change, file: current.file });
-    index++;
+    if (/^#{1,6}\s/u.test(raw) || /^(?:-{3,}|\*{3,}|_{3,})$/u.test(raw) || !raw) { previous = undefined; continue; }
+    const last = source[source.length - 1];
+    if (previous && last && previous.change === row.change && previous.hunk === row.hunk && previous.file === row.file
+      && !/^\s*(?:[-*+] |\d+[.)] |>|\|)/u.test(row.text)) {
+      source[source.length - 1] = { ...last, text: `${last.text} ${raw}` };
+    } else source.push({ ...row });
+    previous = row;
+  }
+  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(text)));
+  // A run of removed lines then a run of added lines in one hunk is an edit: pair each
+  // removed line with the added line most like it, never two unrelated lines.
+  for (let index = 0; index < source.length;) {
+    const removed: typeof source = [];
+    const added: typeof source = [];
+    const { hunk, file } = source[index];
+    while (index < source.length && source[index].change === "removed" && source[index].hunk === hunk && source[index].file === file) removed.push(source[index++]);
+    while (index < source.length && source[index].change === "added" && source[index].hunk === hunk && source[index].file === file) added.push(source[index++]);
+    const pairs = new Map<number, number>();
+    const scores = removed.flatMap((before, at) => added.map((after, to) => ({ at, to, score: similarity(cleanPlainLine(before.text), cleanPlainLine(after.text)) })))
+      .filter(({ score }) => score >= 0.25).sort((a, b) => b.score - a.score || a.at - b.at || a.to - b.to);
+    const used = new Set<number>();
+    for (const { at, to } of scores) if (!pairs.has(at) && !used.has(to)) { pairs.set(at, to); used.add(to); }
+    removed.forEach((row, at) => {
+      const to = pairs.get(at);
+      const before = plainText(row.text);
+      if (to === undefined) { if (before) rows.push({ text: before, change: "removed", file: row.file }); return; }
+      const after = plainText(added[to].text);
+      if ((before || after) && before !== after) rows.push({ text: `${before} → ${after}`.trim(), change: "changed", before, after, file: row.file });
+    });
+    added.forEach((row, to) => {
+      if (used.has(to)) return;
+      const text = plainText(row.text);
+      if (text) rows.push({ text, change: "added", file: row.file });
+    });
   }
   const priority: Record<PlainRow["change"], number> = { added: 0, removed: 1, changed: 2 };
   rows.sort((a, b) => priority[a.change] - priority[b.change]);
   // A description that changed reads "old → new"; one that only appears reads as itself.
   if (description && oldDescription && oldDescription !== description) description = `${oldDescription} → ${description}`;
   else if (description && oldDescription === description) description = undefined;
-  return { rows, fileLabels: parsed.fileLabels, ...(description ? { description } : {}) };
+  return { rows, fileLabels: parsed.fileLabels, code, ...(description ? { description } : {}) };
+}
+
+/** What Plain left out because it is code, so a script is never approved unseen. */
+function codeLines(t: TFunction, code: Record<"added" | "removed", number>): string[] {
+  return [
+    ...(code.added ? [t("rulesSetup.diffCodeAdded", { count: code.added })] : []),
+    ...(code.removed ? [t("rulesSetup.diffCodeRemoved", { count: code.removed })] : []),
+  ];
 }
 
 /** Spaces a dropped path or mark leaves behind. */
@@ -181,11 +223,11 @@ function tidy(text: string): string {
   return text.replace(/\s{2,}/gu, " ").replace(/\s+([,.;:!?])/gu, "$1").replace(/^[,;:]\s*/u, "").trim();
 }
 
-export function plainSkillText(text: string): { rows: string[]; description?: string } {
+export function plainSkillText(text: string): { rows: string[]; description?: string; code: Record<"added" | "removed", number> } {
   // A new skill reads like a file that is all added lines: the same Plain rules apply.
   const lines = text.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").replace(/\n$/u, "").split("\n");
   const plain = plainRulesSetupDiff(`--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n`);
-  return { rows: plain.rows.map((row) => row.text), ...(plain.description ? { description: plain.description } : {}) };
+  return { rows: plain.rows.map((row) => row.text), code: plain.code, ...(plain.description ? { description: plain.description } : {}) };
 }
 
 export function RulesSetupSkillText({ text }: { readonly text: string }) {
@@ -195,8 +237,9 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
   const plain = view === "plain" ? plainSkillText(text) : undefined;
   return <div className="rules-setup-skill-view" dir="auto">
     {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+    {plain && codeLines(t, plain.code).map((note) => <p key={note} className="rules-setup-diff-note" dir="auto">{note}</p>)}
     {plain && !plain.rows.length && !plain.description
-      ? <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
+      ? !plain.code.added && <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
       : view === "exact"
         ? <div className="rules-setup-exact-skill">{exactSkillSegments(text).map((segment, index) => segment.code
           ? <pre className="rules-setup-skill-code" key={index}>{shortenHome(segment.text)}</pre>
@@ -299,7 +342,8 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
   if (!rows.length && !notes.length && newlineOnly) notes.push(rulesSetupMessage(t, newlineCode));
   else if (!rows.length && !notes.length && diff.trim()) notes.push(rulesSetupMessage(t));
   const plain = inherited?.view === "plain" ? plainRulesSetupDiff(diff, rows) : undefined;
-  if (inherited?.view === "plain" && !plain?.rows.length && !plain?.description && !notes.length && diff.trim()) notes.push(rulesSetupMessage(t));
+  const codeNotes = plain ? codeLines(t, plain.code) : [];
+  if (inherited?.view === "plain" && !plain?.rows.length && !plain?.description && !codeNotes.length && !notes.length && diff.trim()) notes.push(rulesSetupMessage(t));
   if (!rows.length && !notes.length && !plain?.description && !plain?.rows.length) return null;
   const visibleFiles = inherited ? (parsed.fileLabels.length ? parsed.fileLabels : [""]) : [""];
   const displayRows: readonly (Row | PlainRow)[] = plain?.rows ?? rows;
@@ -335,6 +379,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
             ))}
           </section>;
         })}
+        {codeNotes.map((note) => <p key={note} className="rules-setup-diff-note" dir="auto">{note}</p>)}
         {notes.map((note, index) => <div key={index} dir="auto">{note}</div>)}
       </div>
     </div>

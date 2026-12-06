@@ -875,6 +875,10 @@ const en = {
     diffRemovals: "Will be removed",
     diffChanges: "Will change",
     diffNoReadableText: "No readable text in this change.",
+    diffCodeAdded_one: "Also adds {{count}} line of code. Exact shows it.",
+    diffCodeAdded_other: "Also adds {{count}} lines of code. Exact shows them.",
+    diffCodeRemoved_one: "Also removes {{count}} line of code. Exact shows it.",
+    diffCodeRemoved_other: "Also removes {{count}} lines of code. Exact shows them.",
     sharedSource: "Shared setup",
     previewFile: "Changed file",
     pointedReasons: {
@@ -4984,6 +4988,10 @@ const zhHans = {
     diffRemovals: "会移除",
     diffChanges: "会改动",
     diffNoReadableText: "这项改动没有可读文字。",
+    diffCodeAdded_one: "另外加入 {{count}} 行代码，完整差异里看得到。",
+    diffCodeAdded_other: "另外加入 {{count}} 行代码，完整差异里看得到。",
+    diffCodeRemoved_one: "另外删除 {{count}} 行代码，完整差异里看得到。",
+    diffCodeRemoved_other: "另外删除 {{count}} 行代码，完整差异里看得到。",
     sharedSource: "共享设置",
     previewFile: "改动的文件",
     pointedReasons: {
@@ -9048,6 +9056,10 @@ const zhHant = {
     diffRemovals: "會移除",
     diffChanges: "會改動",
     diffNoReadableText: "這項改動沒有可讀文字。",
+    diffCodeAdded_one: "另外加入 {{count}} 行程式碼，完整差異裡看得到。",
+    diffCodeAdded_other: "另外加入 {{count}} 行程式碼，完整差異裡看得到。",
+    diffCodeRemoved_one: "另外刪除 {{count}} 行程式碼，完整差異裡看得到。",
+    diffCodeRemoved_other: "另外刪除 {{count}} 行程式碼，完整差異裡看得到。",
     sharedSource: "共用設定",
     previewFile: "改動的檔案",
     pointedReasons: {
