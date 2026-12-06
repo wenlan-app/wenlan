@@ -270,9 +270,9 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(writing).toHaveTextContent("Keep each answer short and plain.");
     expect(within(writing).getByRole("button", { name: "Accept the rules for writing" })).toBeInTheDocument();
     expect(within(writing).getByRole("button", { name: "No to the rules for writing" })).toHaveTextContent("Skip");
-    expect(within(writing).getByRole("button", { name: "See rules" })).toBeInTheDocument();
+    expect(within(writing).getByRole("button", { name: "See the rules for writing" })).toHaveTextContent("See rules");
     expect(within(writing).getByText("Read it aloud once.").closest(".skills-list-expanded")).toHaveAttribute("hidden");
-    await user.click(within(writing).getByRole("button", { name: "See rules" }));
+    await user.click(within(writing).getByRole("button", { name: "See the rules for writing" }));
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).queryByText(/\*\*/u)).toBeNull();
     await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
@@ -617,7 +617,7 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(writing).toHaveTextContent("Keep each answer short and plain.");
     expect(within(writing).getAllByText("Every Space").length).toBeGreaterThan(0);
     expect(within(writing).getByText("Read it aloud once.").closest(".skills-list-expanded")).toHaveAttribute("hidden");
-    await user.click(within(writing).getByRole("button", { name: "See rules" }));
+    await user.click(within(writing).getByRole("button", { name: "See the rules for writing" }));
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).getByText("each answer").tagName).toBe("STRONG");
     expect(writing).not.toHaveTextContent("**");

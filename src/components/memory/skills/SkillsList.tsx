@@ -33,7 +33,7 @@ const toolNames = (skill: HeldSkill) => {
   return where.kind === "tools" ? [...new Set(where.tools.map(targetDisplayName))] : [];
 };
 
-export function SkillsList({ held, local = [], canUse = true, toolIds: knownTools = [], after }: {
+export function SkillsList({ held, local = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true }: {
   readonly held: readonly HeldSkill[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
   readonly local?: readonly LocalSkill[];
@@ -42,13 +42,15 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
   readonly toolIds?: readonly string[];
   /** The skill pages Wenlan holds as pages, listed under the held skills. */
   readonly after?: ReactNode;
+  /** Whether to read the review list (only when rules setup exists). */
+  readonly reviewEnabled?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [used, setUsed] = useState<readonly string[]>([]);
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
-  const review = useRulesSetupReview(true);
+  const review = useRulesSetupReview(reviewEnabled);
   const data = readHealth(review) === "failed" ? undefined : review.data;
   const waiting = (name: string) => data?.items.find((item) => {
     if (!isSkillItem(item)) return false;

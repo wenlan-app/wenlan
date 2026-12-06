@@ -1073,7 +1073,7 @@ const en = {
       hide: "Hide",
     },
     need: {
-      skipSpaceRules: "Skip", seeSpaceRules: "See rules", spacesReviewTitle_one: "New rules from your pages, in {{count}} Space", spacesReviewTitle_other: "New rules from your pages, in {{count}} Spaces", spacesReviewLine: "Each one applies only inside its own Space.", goThroughSpaces: "Go through them", hideSpaceRules: "Hide Spaces", spaceRuleCount_onePage: "{{rules}} rule from {{pages}} page", spaceRuleCount_otherPages: "{{rules}} rule from {{pages}} pages", spaceRulesCount_onePage: "{{rules}} rules from {{pages}} page", spaceRulesCount_otherPages: "{{rules}} rules from {{pages}} pages",
+      skipSpaceRules: "Skip", seeSpaceRules: "See rules", seeSpaceRulesFor: "See the rules for {{space}}", hideSpaceRulesFor: "Hide the rules for {{space}}", spacesReviewTitle_one: "New rules from your pages, in {{count}} Space", spacesReviewTitle_other: "New rules from your pages, in {{count}} Spaces", spacesReviewLine: "Each one applies only inside its own Space.", goThroughSpaces: "Go through them", hideSpaceRules: "Hide Spaces", spaceRuleCount_onePage: "{{rules}} rule from {{pages}} page", spaceRuleCount_otherPages: "{{rules}} rule from {{pages}} pages", spaceRulesCount_onePage: "{{rules}} rules from {{pages}} page", spaceRulesCount_otherPages: "{{rules}} rules from {{pages}} pages",
       putBackTitle: "Put back {{tool}}’s deleted rules file",
       putBackTitleShort: "Put back {{tool}}’s rules file",
       skipsUntilThis: "Rule changes skip {{tool}} until you answer this.",
@@ -5174,7 +5174,7 @@ const zhHans = {
       hide: "收起",
     },
     need: {
-      skipSpaceRules: "跳过", seeSpaceRules: "查看规则", spacesReviewTitle_one: "你的页面有新规则，涉及 {{count}} 个空间", spacesReviewTitle_other: "你的页面有新规则，涉及 {{count}} 个空间", spacesReviewLine: "每条规则只在所属空间内生效。", goThroughSpaces: "逐个查看", hideSpaceRules: "收起空间", spaceRuleCount_onePage: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRuleCount_otherPages: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRulesCount_onePage: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRulesCount_otherPages: "来自 {{pages}} 个页面的 {{rules}} 条规则",
+      skipSpaceRules: "跳过", seeSpaceRules: "查看规则", seeSpaceRulesFor: "查看{{space}}的规则", hideSpaceRulesFor: "收起{{space}}的规则", spacesReviewTitle_one: "你的页面有新规则，涉及 {{count}} 个空间", spacesReviewTitle_other: "你的页面有新规则，涉及 {{count}} 个空间", spacesReviewLine: "每条规则只在所属空间内生效。", goThroughSpaces: "逐个查看", hideSpaceRules: "收起空间", spaceRuleCount_onePage: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRuleCount_otherPages: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRulesCount_onePage: "来自 {{pages}} 个页面的 {{rules}} 条规则", spaceRulesCount_otherPages: "来自 {{pages}} 个页面的 {{rules}} 条规则",
       putBackTitle: "放回 {{tool}} 被删掉的规则文件",
       putBackTitleShort: "放回 {{tool}} 的规则文件",
       skipsUntilThis: "回答这项之前，规则改动会先跳过 {{tool}}。",
@@ -9230,7 +9230,7 @@ const zhHant = {
       hide: "收起",
     },
     need: {
-      skipSpaceRules: "略過", seeSpaceRules: "查看規則", spacesReviewTitle_one: "你的頁面有新規則，涉及 {{count}} 個空間", spacesReviewTitle_other: "你的頁面有新規則，涉及 {{count}} 個空間", spacesReviewLine: "每條規則只在所屬空間內生效。", goThroughSpaces: "逐一查看", hideSpaceRules: "收合空間", spaceRuleCount_onePage: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRuleCount_otherPages: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRulesCount_onePage: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRulesCount_otherPages: "來自 {{pages}} 個頁面的 {{rules}} 條規則",
+      skipSpaceRules: "略過", seeSpaceRules: "查看規則", seeSpaceRulesFor: "查看{{space}}的規則", hideSpaceRulesFor: "收合{{space}}的規則", spacesReviewTitle_one: "你的頁面有新規則，涉及 {{count}} 個空間", spacesReviewTitle_other: "你的頁面有新規則，涉及 {{count}} 個空間", spacesReviewLine: "每條規則只在所屬空間內生效。", goThroughSpaces: "逐一查看", hideSpaceRules: "收合空間", spaceRuleCount_onePage: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRuleCount_otherPages: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRulesCount_onePage: "來自 {{pages}} 個頁面的 {{rules}} 條規則", spaceRulesCount_otherPages: "來自 {{pages}} 個頁面的 {{rules}} 條規則",
       putBackTitle: "放回 {{tool}} 被刪掉的規則檔",
       putBackTitleShort: "放回 {{tool}} 的規則檔",
       skipsUntilThis: "回答這項之前，規則改動會先跳過 {{tool}}。",

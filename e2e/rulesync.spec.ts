@@ -128,7 +128,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");
   await expect(spaceTiles).toHaveCount(20);
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("18 rules from 2 pages");
-  await spaceTiles.filter({ hasText: "writing" }).getByRole("button", { name: "See rules" }).click();
+  await spaceTiles.filter({ hasText: "writing" }).getByRole("button", { name: "See the rules for writing" }).click();
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("Read it aloud once.");
   const directory = page.getByTestId("section-list");
   const ruleTiles = directory.locator(".rules-tiles");
