@@ -126,7 +126,13 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await spaces.getByRole("button", { name: "Review" }).click();
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   const directory = page.getByTestId("section-list");
-  await expect(directory.getByRole("region", { name: "Rules every tool gets · 55" })).toBeVisible();
+  const ruleTiles = directory.locator(".rules-tiles");
+  await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);
+  // The All chip counts rules, the same number the title shows.
+  const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
+  const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
+  await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Every tool");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();
   await expect(rows).toHaveCount(3);
@@ -138,7 +144,6 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await openSetup(page, "ownerskills");
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
-  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
   await expect(page.getByRole("complementary", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }))
     .toHaveAttribute("aria-description", "Skills, 39 pages");
   const list = setup.getByRole("region", { name: "To review" });
@@ -165,9 +170,21 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   const all = tiles.getByRole("button", { name: "All · 39" });
   await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
+  // A tile carries where the skill is held and opens its preview in place.
+  const orchestration = tiles.getByRole("button", { name: "Open orchestration" });
+  await expect(orchestration).toContainText("Only in Codex");
+  await orchestration.click();
+  await expect(orchestration).toHaveAttribute("aria-expanded", "true");
+  await expect(tiles.getByRole("region", { name: "orchestration" })).toContainText("Use when the work calls for orchestration.");
+  await orchestration.click();
+  await expect(tiles.getByRole("region", { name: "orchestration" })).toHaveCount(0);
+
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
+  const claudeCount = Number((await claude.innerText()).match(/\d+$/)?.[0]);
+  expect(claudeCount).toBeGreaterThan(0);
   await claude.click();
   await expect(claude).toHaveAttribute("aria-pressed", "true");
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(claudeCount);
   await expect(tiles.getByRole("button", { name: "Open orchestration" })).toHaveCount(0);
   // One press gives the local skill to every tool and updates its tile in place.
   for (const name of ["last30days", "remotion-best-practices"]) {
@@ -175,8 +192,8 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
     await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Every tool");
   }
-  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
   await all.click();
+  await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
   await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
 
@@ -190,7 +207,9 @@ test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skil
   const line = setup.locator(".rules-need-skills");
   await expect(line).toContainText("Waiting on 1 skill answer");
   await line.getByRole("button", { name: "Open Skills" }).click();
-  await expect(page.getByTestId("section-list").getByRole("heading", { level: 1 })).toHaveText("Skills · 39");
+  const tiles = page.getByTestId("section-list").getByRole("region", { name: "Skills" });
+  await expect(tiles.getByRole("button", { name: "All · 39" })).toBeVisible();
+  await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
 });
 
 test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {

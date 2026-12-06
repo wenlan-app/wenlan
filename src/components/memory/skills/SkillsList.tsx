@@ -15,7 +15,8 @@ import {
 import { confirmAction } from "../../../lib/confirmAction";
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
-import { targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
+import { targetDisplayName } from "./RulesToolsHeader";
+import { ToolFilterChips } from "./ToolFilterChips";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, refreshRulesSetup } from "./useRulesSetup";
@@ -79,12 +80,8 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
   return (
     <section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
-      <div className="skills-list-filters" role="group" aria-label={t("rulesSetup.skillList.filterLabel")}>
-        <button type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>{t("rulesSetup.skillList.all", { count: entries.length })}</button>
-        {tools.map(([name, id]) => <button key={name} type="button" aria-pressed={filter === name} onClick={() => setFilter(name)}>
-          <ToolMark id={targetAgentId(id)} badge={name.slice(0, 1)} />{t("rulesSetup.skillList.toolChip", { name, count: entries.filter(has(name)).length })}
-        </button>)}
-      </div>
+      <ToolFilterChips all={entries.length} active={filter} onChange={setFilter} label={t("rulesSetup.skillList.filterLabel")}
+        tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => entry.kind === "held"
           ? <SkillItem key={`held-${entry.skill.name}`} skill={entry.skill} open={open === entry.skill.name} onToggle={() => toggle(entry.skill.name)} />
