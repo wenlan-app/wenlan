@@ -2262,9 +2262,9 @@ and wait for evidence that people need them.
 - **UX-SKILL-23** `shipped` Rules setup renders daemon messages from
   localized codes. A missing or unknown code shows a generic message.
   Cards, previews, adoption details and feedback hide paths and file names
-  in labels. Rules use the tool name alone and omit the label when the card title
+  in labels, except for Exact in review-row See changes. Rules use the tool name alone and omit the label when the card title
   already names the tool. Skills, commands and subagents add the item name to
-  the tool or shared setup label. Previews show removed
+  the tool or shared setup label. Outside review-row See changes, previews show removed
   and added lines with a minus or plus and a red or green tint, and mask
   paths in the changed text, except that the Bring in preview shows a Markdown file's name and the rule's Wenlan path (UX-SKILL-29). Localized notes explain other changes. The
   final newline note appears only for a newline-only change.
@@ -2306,7 +2306,13 @@ and wait for evidence that people need them.
   Apply · No): closed, one line names the tools it updates ("Updates Claude
   Code, Codex, …"), short lines say what it changes, such as "Changes 3
   groups of the rules every tool gets", one line per "Also does" step and
-  one line per reason for the tools it skips; See changes shows the exact
+  one line per reason for the tools it skips; See changes defaults to readable
+  plain text, grouped into additions, removals and changes. A remembered
+  Plain / Exact switch applies to the whole opened area; Exact shows each file
+  under its tool and base file name, with home paths shortened. Plain omits
+  front matter, headings, markup and paths, and shows description changes as
+  a sentence. If no readable text remains, localized notes explain the change.
+  See changes also shows the
   text, each part under where it goes ("Shared rules", "Claude Code only",
   "Read when needed", with each read-when-needed rule named once by its short
   name, "Add “UI verification”", and its When line under it, at most two

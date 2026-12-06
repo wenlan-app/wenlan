@@ -13,7 +13,7 @@ import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
 import { ReviewToggle, Row } from "./NeedRow";
 import type { ReviewNote } from "./RulesSetupReviews";
-import { RulesSetupDiff } from "./RulesSetupDiff";
+import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel } from "./RulesSetupDiff";
 import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
 
 export type SkillUpdateItem = RulesReviewItem & { kind: "skill_update" };
@@ -279,12 +279,12 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
  *  changed text file shows its lines. */
 function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
   const { t } = useTranslation();
-  return <div className="rules-need-update-files">
+  return <RulesSetupDiffArea><div className="rules-need-update-files">
     {plan.files.map((file) => <section key={file.path} className="rules-need-change">
-      <h3>{t(`rulesSetup.need.updateFile_${file.change}`, { file: file.path })}{file.runs && file.change !== "removed" ? ` · ${t("rulesSetup.need.updateFileRuns")}` : ""}</h3>
+      {(() => { const label = t(`rulesSetup.need.updateFile_${file.change}`, { file: "__PATH__" }); const [before, after = ""] = label.split("__PATH__"); return <h3>{before}<RulesSetupFileLabel path={file.path} />{after}{file.runs && file.change !== "removed" ? ` · ${t("rulesSetup.need.updateFileRuns")}` : ""}</h3>; })()}
       {file.diff && <RulesSetupDiff diff={file.diff} exact />}
     </section>)}
-  </div>;
+  </div></RulesSetupDiffArea>;
 }
 
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line

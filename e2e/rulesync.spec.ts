@@ -75,9 +75,19 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await setup.locator(".rules-setup-line-toggle").click();
   await setup.getByRole("button", { name: "Cursor needs review" }).click();
   await expect(setup.getByRole("article")).toHaveCount(1);
+  const diffView = setup.getByRole("group", { name: "How to show changes" });
+  await expect(diffView.getByRole("button", { name: "Plain" })).toHaveAttribute("aria-pressed", "true");
+  await expect(setup.locator('[data-change="changed"]').first()).toBeVisible();
+  await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
+  await diffView.getByRole("button", { name: "Exact" }).click();
+  await expect(diffView.getByRole("button", { name: "Exact" })).toHaveAttribute("aria-pressed", "true");
   await expect(setup.locator('[data-change="removed"]').first()).toBeVisible();
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
-  await expect(setup).not.toContainText(/AGENTS\.md|SKILL\.md|config\.toml/);
+  await expect(setup.locator(".rules-setup-hidden-path")).toHaveCount(0);
+  // Exact names the tool and the file, never a home path.
+  await expect(setup).toContainText("Cursor · AGENTS.md");
+  await expect(setup).not.toContainText(/~\/|\/Users\//);
+  await diffView.getByRole("button", { name: "Plain" }).click();
 
   // Skills: the tool's edit of a command, the new skill, the new version and the skills on this computer, with no banner.
   const skills = await openSkills(page);

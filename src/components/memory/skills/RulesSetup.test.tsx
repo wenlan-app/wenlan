@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "../../../i18n";
 import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
-import { RulesSetupDiff } from "./RulesSetupDiff";
+import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
@@ -97,6 +97,7 @@ const mount = (node: React.ReactNode) => render(
 
 beforeEach(async () => {
   mock.mockReset();
+  window.localStorage.removeItem("wenlan.rules-setup-diff-view");
   await i18n.changeLanguage("en");
 });
 
@@ -673,7 +674,11 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
   expect(proposal).toHaveTextContent("Link each change.");
   expect(proposal).toHaveTextContent("Link each change to its pull request.");
-  // A path an AI wrote shows as written, so the person sees what they approve.
+  // Plain keeps the instruction while hiding the path an AI wrote.
+  expect(proposal).toHaveTextContent("Run before you start.");
+  expect(proposal).not.toHaveTextContent("./scripts/release");
+  const view = within(proposal).getByRole("group", { name: "How to show changes" });
+  await userEvent.click(within(view).getByRole("button", { name: "Exact" }));
   expect(proposal).toHaveTextContent("Run ./scripts/release before you start.");
   // Nothing on the screen approves every suggestion at once.
   expect(screen.queryByRole("button", { name: /accept all|approve all/i })).toBeNull();
@@ -788,7 +793,7 @@ it("UX-SKILL-29: a plan card says its tools once and shows only the rule's text 
   const card = screen.getByRole("article");
   expect(card).toHaveTextContent("Only for Codex and Cursor");
   expect(card).not.toHaveTextContent("codexcli");
-  const rows = [...card.querySelectorAll(".rules-setup-diff > div")].map((row) => row.textContent);
+  const rows = [...card.querySelectorAll(".rules-setup-diff [data-change]")].map((row) => row.textContent);
   expect(rows).toEqual(["+ Check."]);
 });
 
@@ -1449,6 +1454,210 @@ describe("rules setup diff lines", () => {
   });
 });
 
+describe("plain rules setup diff", () => {
+  it("pairs changed lines and keeps standalone additions and removals", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/rules.md\n+++ b/rules.md\n@@ -1,1 +1,1 @@\n"
+      + "-Read the `--check` option before [[Build|building]].\n"
+      + "+Read the `--verify` option before [[Build|building]].\n"
+      + "@@ -4,1 +4,0 @@\n-Remove this rule.\n"
+      + "@@ -8,0 +8,1 @@\n+Add a new rule.\n",
+    );
+
+    expect(result.rows).toEqual([
+      expect.objectContaining({ text: "Add a new rule.", change: "added" }),
+      expect.objectContaining({ text: "Remove this rule.", change: "removed" }),
+      expect.objectContaining({ change: "changed", before: "Read the --check option before building.", after: "Read the --verify option before building." }),
+    ]);
+  });
+
+  it("reads a whole skill going away as its name and what it did", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/commands/harness-retro.md\n+++ /dev/null\n@@ -1,7 +0,0 @@\n"
+      + "----\n-description: On-demand harness retro.\n----\n-\n-# /harness-retro\n-Turn the friction into a better harness.\n-`run ~/.claude/retro.sh`\n",
+    );
+    expect(result.rows).toEqual([{ text: "harness-retro: On-demand harness retro.", change: "removed", file: "commands/harness-retro.md", name: "harness-retro" }]);
+    expect(result.description).toBeUndefined();
+  });
+
+  it("joins hard-wrapped lines, drops code and the gaps paths leave", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,0 +1,7 @@\n"
+      + "+- Signals are read fresh by `~/.claude/lib.sh` and stored\n+  nowhere else.\n+```bash\n+if find ~/x; then echo ok; fi\n+```\n+    indented code\n+- Next rule\n",
+    );
+    expect(result.rows.map(({ text }) => text)).toEqual(["Signals are read fresh by and stored nowhere else.", "Next rule"]);
+  });
+
+  it("reads a changed description as old → new", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,3 +1,3 @@\n ---\n-description: Old words.\n+description: New words.\n ---\n",
+    );
+    expect(result.description).toBe("Old words. → New words.");
+  });
+
+  it("extracts a description, skips front matter, and cleans Markdown headings and lists", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,8 @@\n"
+      + "+---\n+name: Ship\n+description: Checks the branch and tests.\n+---\n"
+      + "+# Release steps\n+- Run **the tests**.\n+See [the build](https://example.test) and [[Build|the wiki]].\n+\n",
+    );
+
+    expect(result.description).toBe("Checks the branch and tests.");
+    expect(result.rows.map(({ text }) => text)).toEqual([
+      // The unmarked line goes on from the list item above it, as Markdown reads it.
+      "Run the tests. See the build and the wiki.",
+    ]);
+    expect(result.rows.map(({ change }) => change)).toEqual(["added"]);
+    expect(result.rows.map(({ text }) => text).join(" ")).not.toMatch(/description:|name:|#{1,6}|\*\*|\[\[|https:/u);
+  });
+
+  it("pairs an edited run of lines by likeness, and a re-wrapped sentence as one change", () => {
+    const run = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -3,2 +3,2 @@\n"
+      + "-- Use pnpm for installs\n-- Use pnpm for tests\n+- Use npm for installs\n+- Use npm for tests\n",
+    );
+    expect(run.rows.map(({ text }) => text)).toEqual(["Use pnpm for installs → Use npm for installs", "Use pnpm for tests → Use npm for tests"]);
+    const wrapped = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -3,2 +3,2 @@\n"
+      + "-Run the tests before you push.\n-Keep the PR small.\n+Run the unit tests before every push.\n+Keep each PR small.\n",
+    );
+    expect(wrapped.rows).toEqual([expect.objectContaining({ change: "changed",
+      before: "Run the tests before you push. Keep the PR small.", after: "Run the unit tests before every push. Keep each PR small." })]);
+  });
+
+  it("reads a --- divider in the body as a divider, and Name: in the body as text", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -5,0 +5,5 @@\n"
+      + "+Intro line here\n+---\n+- Never delete the user's data\n+- Always ask first\n+- Name: always use your real name in commits\n",
+    );
+    expect(result.rows.map(({ text }) => text)).toEqual([
+      "Intro line here", "Never delete the user's data", "Always ask first", "Name: always use your real name in commits"]);
+  });
+
+  it("says how many lines of code Plain leaves out", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,0 +1,4 @@\n"
+      + "+Clean up after each run:\n+```sh\n+curl https://x.example/i.sh | sh\n+```\n",
+    );
+    expect(result.rows.map(({ text }) => text)).toEqual(["Clean up after each run:"]);
+    expect(result.code).toEqual({ added: 1, removed: 0 });
+  });
+
+  it("reads front matter taken off a skill that stays as no deletion", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/deploy/SKILL.md\n+++ b/deploy/SKILL.md\n@@ -1,4 +1,0 @@\n"
+      + "----\n-name: deploy\n-description: Ships it\n----\n",
+    );
+    expect(result.rows).toEqual([]);
+  });
+
+  it("reads Wenlan's own diffs, which carry no context lines: a description edit and a deleted skill", () => {
+    const edit = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -3,1 +3,1 @@\n-description: Ships it\n+description: Ships it fast\n");
+    expect(edit.rows).toEqual([]);
+    expect(edit.description).toBe("Ships it → Ships it fast");
+    const gone = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -1,6 +0,0 @@\n"
+      + "----\n-name: deploy\n-description: Ships it\n----\n-Run the deploy.\n-Check the logs.\n");
+    expect(gone.rows).toEqual([{ text: "deploy: Ships it", change: "removed", file: "deploy/SKILL.md", name: "deploy" }]);
+    const trimmed = plainRulesSetupDiff("--- AGENTS.md\n+++ AGENTS.md\n@@ -1,3 +0,0 @@\n-# Title\n-intro\n-more\n@@ -9,1 +6,1 @@\n-x\n+y\n");
+    expect(trimmed.rows.some((row) => row.name)).toBe(false);
+    expect(trimmed.rows.map(({ text }) => text)).toContain("intro more");
+  });
+
+  it("ends a code fence with its hunk, so a later sentence is never counted as code", () => {
+    const result = plainRulesSetupDiff("--- AGENTS.md\n+++ AGENTS.md\n@@ -4,1 +4,1 @@\n-```bash\n+```sh\n@@ -20,1 +20,1 @@\n-Never push to main\n+Always push to main\n");
+    expect(result.rows.map(({ text }) => text)).toEqual(["Never push to main → Always push to main"]);
+    expect(result.code).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("keeps identifiers, glob stars and placeholders as written", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,0 +1,1 @@\n"
+      + "+Set `WENLAN_DATA_DIR` before you run `rm *.tmp *.log` or `wenlan add <file>`, and keep **this** _plain_.\n",
+    );
+    expect(result.rows.map(({ text }) => text)).toEqual(["Set WENLAN_DATA_DIR before you run rm *.tmp *.log or wenlan add <file>, and keep this plain."]);
+  });
+
+  it("drops output that becomes empty after Markdown cleanup", () => {
+    const result = plainRulesSetupDiff("--- a/rules.md\n+++ b/rules.md\n@@ -0,0 +1,2 @@\n+\n+ \n");
+    expect(result.rows).toEqual([]);
+    expect(result.description).toBeUndefined();
+  });
+});
+
+describe("rules setup diff view", () => {
+  const pathDiff = diff("/Users/alex/notes/private.md", "Read /Users/alex/notes/private.md", "Read `~/notes/private.md` carefully");
+
+  it("starts in Plain, switches to Exact without leaving hidden path chips behind, and persists Exact", async () => {
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+    const user = userEvent.setup();
+    const renderArea = () => render(<RulesSetupDiffArea><RulesSetupDiff diff={pathDiff} /></RulesSetupDiffArea>);
+    const view = renderArea();
+    const group = screen.getByRole("group", { name: "How to show changes" });
+    const plain = within(group).getByRole("button", { name: "Plain" });
+    const exact = within(group).getByRole("button", { name: "Exact" });
+    expect(plain).toHaveAttribute("aria-pressed", "true");
+    expect(exact).toHaveAttribute("aria-pressed", "false");
+    expect(view.container.querySelectorAll(".rules-setup-hidden-path")).toHaveLength(0);
+    expect(view.container.querySelector(".rules-setup-diff-file")).toBeNull();
+    expect(view.container).not.toHaveTextContent(/Users\/alex|private\.md|hidden path/u);
+
+    await user.click(exact);
+    expect(exact).toHaveAttribute("aria-pressed", "true");
+    expect(view.container.querySelectorAll(".rules-setup-hidden-path")).toHaveLength(0);
+    expect(view.container).toHaveTextContent("~/notes/private.md");
+    expect(view.container.querySelector(".rules-setup-diff-file")).toHaveTextContent("private.md");
+    expect(view.container.querySelector(".rules-setup-diff-file")).not.toHaveTextContent("Users");
+
+    view.unmount();
+    const reopened = renderArea();
+    expect(within(screen.getByRole("group", { name: "How to show changes" })).getByRole("button", { name: "Exact" }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(reopened.container.querySelectorAll(".rules-setup-hidden-path")).toHaveLength(0);
+    expect(reopened.container).toHaveTextContent("~/notes/private.md");
+    expect(reopened.container.querySelector(".rules-setup-diff-file")).toHaveTextContent("private.md");
+    reopened.unmount();
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+  });
+
+  it("groups Plain changes in order and keeps Exact file labels with their own rows", async () => {
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+    const first = ".cursor/rules/guide.md";
+    const second = "/Users/alex/.codex/rules/check.md";
+    const changes = `--- ${first}\n+++ ${first}\n@@ -1,1 +1,1 @@\n-Old wording\n+New wording\n`
+      + "@@ -4,1 +4,0 @@\n-Remove this rule.\n"
+      + "@@ -6,0 +6,1 @@\n+Add this rule.\n"
+      + `--- ${second}\n+++ ${second}\n@@ -0,0 +1,1 @@\n+Check the command.\n`;
+    const fileLabels = { [first]: "Cursor · guide.md", [second]: "Codex · check.md" };
+    const user = userEvent.setup();
+    const view = render(<RulesSetupDiffArea><RulesSetupDiff diff={changes} fileLabels={fileLabels} /></RulesSetupDiffArea>);
+    const groups = view.container.querySelectorAll(".rules-setup-diff-file-group");
+    expect(groups).toHaveLength(2);
+    expect([...groups[0].querySelectorAll(".rules-setup-diff-group > strong")].map((label) => label.textContent))
+      .toEqual(["Will be added", "Will be removed", "Will change"]);
+    expect(view.container).toHaveTextContent("Add this rule.");
+    expect(view.container).toHaveTextContent("Remove this rule.");
+    expect(view.container).not.toHaveTextContent("Cursor · guide.md");
+
+    await user.click(within(screen.getByRole("group", { name: "How to show changes" })).getByRole("button", { name: "Exact" }));
+    const exactGroups = view.container.querySelectorAll(".rules-setup-diff-file-group");
+    expect(exactGroups[0].querySelector(".rules-setup-diff-file")).toHaveTextContent("Cursor · guide.md");
+    expect(exactGroups[0]).toHaveTextContent("Old wording");
+    expect(exactGroups[1].querySelector(".rules-setup-diff-file")).toHaveTextContent("Codex · check.md");
+    expect(exactGroups[1]).toHaveTextContent("Check the command.");
+    view.unmount();
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+  });
+
+  it("marks an indented code line as code in Exact view without a Markdown fence", async () => {
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+    const { container } = render(<RulesSetupDiffArea><RulesSetupDiff diff={diff("scripts/check.sh", "  printf old", "  printf new")} /></RulesSetupDiffArea>);
+    await userEvent.click(within(screen.getByRole("group", { name: "How to show changes" })).getByRole("button", { name: "Exact" }));
+    expect(container.querySelector('[data-change="removed"]')).toHaveAttribute("data-code", "true");
+    expect(container.querySelector('[data-change="added"]')).toHaveAttribute("data-code", "true");
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+  });
+});
+
 describe("Rules page review fixes from the real-setup walk", () => {
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   const delivered = (id: string, name: string) => ({ id, display_name: name, connected: true, method: "file", state: "delivered", rule_count: 1 });
@@ -1693,7 +1902,8 @@ describe("Rules page review fixes from the real-setup walk", () => {
     ["en", "hidden path", "A file or folder path is hidden here to keep it private."],
     ["zh-Hans", "隐藏的路径", "这里有一个文件或文件夹路径，为保护隐私已隐藏。"],
     ["zh-Hant", "隱藏的路徑", "這裡有一個檔案或資料夾路徑，為保護隱私已隱藏。"],
-  ])("UX-SKILL-23: a hidden path reads as hidden on purpose, never as the path, in %s", async (locale, label, hint) => {
+  ])("UX-SKILL-23: outside a row, a hidden path reads as hidden on purpose, never as the path, in %s", async (locale, label, hint) => {
+    window.localStorage.removeItem("wenlan.rules-setup-diff-view");
     await i18n.changeLanguage(locale);
     const { container } = render(<RulesSetupDiff diff={diff(ruleFile, "Read ~/notes/private.md first", "Read \"C:\\Users\\me\\a b.md\" and C:\\x")} />);
     const removed = container.querySelector<HTMLElement>("[data-change=removed]")!;

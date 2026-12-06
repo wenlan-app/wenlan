@@ -475,8 +475,9 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(replaces.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // See changes shows the skill's own text, readable, with no diff marks or front matter.
     await user.click(within(skill).getByRole("button", { name: "See changes" }));
-    const text = skill.querySelector(".rules-need-skill-text")!;
-    expect(text).toHaveTextContent("1. Check the branch is up to date.");
+    const text = skill.querySelector(".rules-setup-plain-text")!;
+    expect(text).toHaveTextContent("Check the branch is up to date.");
+    expect(text).not.toHaveTextContent("1. Check the branch is up to date.");
     expect(text.textContent).not.toMatch(/^\+|---|description:/m);
     await user.click(all);
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
