@@ -46,7 +46,7 @@ export function updateQuestion(t: TFunction, plan: SkillUpdatePlan): string[] {
     t("rulesSetup.need.updateNewestShort", { name: plan.name }),
   ];
   const tail = count > 0 ? [
-    ...(plan.from ? [t("rulesSetup.need.updateFromTo", { name: plan.name, from: shortVersion(plan.from), to, count })] : []),
+    ...(plan.from && !isCommit(plan.from) ? [t("rulesSetup.need.updateFromTo", { name: plan.name, from: shortVersion(plan.from), to, count })] : []),
     t("rulesSetup.need.updateTo", { name: plan.name, to, count }),
   ] : [];
   return [...tail, t("rulesSetup.need.updateToShort", { name: plan.name, to })];
@@ -68,7 +68,7 @@ type AllPlans = { shown: { item: SkillUpdateItem; plan: SkillUpdatePlan }[]; lef
 function versionLine(t: TFunction, plan: SkillUpdatePlan): string {
   const to = shortVersion(plan.to);
   if (isCommit(plan.to)) return t("rulesSetup.need.updateNewestLine", { name: plan.name });
-  return plan.from ? t("rulesSetup.need.updateFromToLine", { name: plan.name, from: shortVersion(plan.from), to })
+  return plan.from && !isCommit(plan.from) ? t("rulesSetup.need.updateFromToLine", { name: plan.name, from: shortVersion(plan.from), to })
     : t("rulesSetup.need.updateToLine", { name: plan.name, to });
 }
 
