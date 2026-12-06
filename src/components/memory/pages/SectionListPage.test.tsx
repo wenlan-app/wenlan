@@ -581,7 +581,7 @@ describe("section list page", () => {
     expect(tile).toHaveTextContent("Thank the customer first");
     expect(within(tile).getByRole("button", { name: "Accept the rules for Wenlan" })).toBeInTheDocument();
     expect(within(tile).getByRole("button", { name: "No to the rules for Wenlan" })).toHaveTextContent("Skip");
-    await user.click(within(tile).getByRole("button", { name: "See rules" }));
+    await user.click(within(tile).getByRole("button", { name: "See the rules for Wenlan" }));
     // Open, the rule shows once, in full: the one-line preview steps aside.
     expect(within(tile).getAllByText("Thank the customer first")).toHaveLength(1);
     expect(within(tile).getByText("Thank the customer first").closest(".skills-list-expanded")).not.toBeNull();

@@ -46,8 +46,8 @@ export interface SpacesRead { readonly health: Exclude<ReadHealth, "ok">; readon
 
 /** One thing the person must answer, as one row of the Rules page's list. */
 export type NeedRow =
-  | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[] }
-  | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" }; readonly tools: string[] }
+  | { readonly key: string; readonly kind: "plan"; readonly plan: PersonalRulePlan; readonly tools: string[]; readonly answers?: readonly string[] }
+  | { readonly key: string; readonly kind: "move"; readonly item: RulesReviewItem & { kind: "personal_plan" }; readonly tools: string[]; readonly answers?: readonly string[] }
   | { readonly key: string; readonly kind: "item"; readonly item: RulesReviewItem; readonly tools: string[] }
   | { readonly key: string; readonly kind: "spaces"; readonly spaces: readonly SpaceRulesSuggestion[] }
   | { readonly key: string; readonly kind: "spacesRead"; readonly read: SpacesRead }
@@ -206,7 +206,9 @@ export function needRows(
   }
   const stepTools = (plan: PersonalRulePlan) => [...planAlsoTools(plan),
     ...items.filter((item) => folded.get(item.id) === plan.id).flatMap((item) => review ? reviewItemTools(item, review) : [])];
-  const rows: NeedRow[] = plans.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan) }));
+  // The removed-file items a plan answers, so a tile pointing at one opens the plan.
+  const answers = (planId: string) => items.filter((item) => folded.get(item.id) === planId).map((item) => `item:${item.id}`);
+  const rows: NeedRow[] = plans.map(({ id, plan }) => ({ key: `plan:${id}`, kind: "plan", plan, tools: stepTools(plan), answers: answers(plan.id) }));
   for (const item of items) {
     // A skill's item is answered on Skills, so Rules never counts it (UX-SKILL-42).
     if (item.kind === "personal_plan" || folded.has(item.id) || !review || isSkillItem(item)) continue;
@@ -214,7 +216,7 @@ export function needRows(
   }
   if (spacesRead) rows.push({ key: "spaces", kind: "spacesRead", read: spacesRead });
   else if (spaces.length) rows.push({ key: "spaces", kind: "spaces", spaces });
-  for (const item of moves) rows.push({ key: `move:${item.id}`, kind: "move", item, tools: stepTools(item.plan) });
+  for (const item of moves) rows.push({ key: `move:${item.id}`, kind: "move", item, tools: stepTools(item.plan), answers: answers(item.plan.id) });
   // A held file is its own step even while another file of that tool has a card.
   for (const tool of tools) rows.push({ key: `tool:${tool.id}`, kind: "tool", tool });
   return rows;
@@ -241,6 +243,8 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }:
       const detail = (event as CustomEvent<string | { space_id?: string; rowKey?: string }>).detail;
       const key = typeof detail === "string" && rows.some((candidate) => candidate.key === detail)
         ? detail
+        : typeof detail === "string" && detail.startsWith("item:")
+          ? rows.find((candidate) => (candidate.kind === "plan" || candidate.kind === "move") && candidate.answers?.includes(detail))?.key
         : typeof detail === "string" || detail?.space_id
           ? rows.find((candidate) => candidate.kind === "spaces" && candidate.spaces.some((space) => space.space_id === (typeof detail === "string" ? detail : detail.space_id)))?.key
           : detail?.rowKey;
@@ -755,13 +759,14 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
               <span className="skills-tile-title">{space.space_name}</span>
               <span className="skills-tile-description">{t(`rulesSetup.need.${space.lines.length === 1 ? "spaceRuleCount" : "spaceRulesCount"}_${pageCount === 1 ? "onePage" : "otherPages"}`, { rules: space.lines.length, pages: pageCount })}</span>
               {firstRule && !expanded && <span className="skills-tile-description">{firstRule}</span>}
-              {space.lines[0]?.general && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
+              {space.lines.some((line) => line.general) && <span className="skills-tile-tag">{t("rulesSetup.need.everySpace")}</span>}
               <div className="rules-need-actions">
                 <Button type="button" size="sm" disabled={busy} aria-label={t("rulesSetup.need.acceptSpace", { space: space.space_name })}
                   onClick={() => void answer(space, true)}>{t("rulesSetup.need.accept")}</Button>
                 <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={t("rulesSetup.need.declineSpace", { space: space.space_name })}
                   onClick={() => void answer(space, false)}>{t("rulesSetup.need.skipSpaceRules")}</Button>
                 <Button type="button" size="sm" variant="ghost" aria-expanded={expanded} aria-controls={detailId}
+                  aria-label={t(expanded ? "rulesSetup.need.hideSpaceRulesFor" : "rulesSetup.need.seeSpaceRulesFor", { space: space.space_name })}
                   onClick={() => setExpandedSpace(expanded ? null : space.space_id)}>{t(expanded ? "rulesSetup.need.hideRules" : "rulesSetup.need.seeSpaceRules")}</Button>
               </div>
             </div>

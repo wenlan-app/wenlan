@@ -165,7 +165,8 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     mount();
     const row = await updates();
     expect(line(row, "orca-cli")).toHaveTextContent("orca-cliv1.6.0");
-    expect(line(row, "orchestration")).toHaveTextContent(`orchestration${shortVersion("9c41e07d2b5a8f31")}`);
+    // A commit id is never shown: the line is the name alone.
+    expect(line(row, "orchestration")).not.toHaveTextContent("9c41e07");
     expect(shortVersion("9c41e07d2b5a8f31")).toBe("9c41e07");
     expect(within(line(row, "acpx")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Skip"]);
     // A Skip-only line says why, and Update all says how many it covers: acpx is not one of them.
@@ -268,12 +269,13 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(row).toHaveTextContent("2 skills have new versions");
   });
 
-  it("UX-SKILL-42: a version with no known start reads Update name to version, and See changes names each file and what can run", async () => {
+  it("UX-SKILL-42: a version that is a commit id reads Update name to its newest version, never the id, and See changes names each file and what can run", async () => {
     mount();
     const row = await updates();
     const orchestration = line(row, "orchestration")!;
     await userEvent.click(within(orchestration).getByRole("button", { name: "See changes in orchestration" }));
-    expect(await within(orchestration).findByText("Update orchestration to 9c41e07 in 8 tools?")).toBeInTheDocument();
+    expect(await within(orchestration).findByText("Update orchestration to its newest version in 8 tools?")).toBeInTheDocument();
+    expect(orchestration).not.toHaveTextContent("9c41e07");
     expect(within(orchestration).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent?.trim()))
       .toEqual(["Changes", "Adds"]);
     const view = within(orchestration).getByRole("group", { name: "How to show changes" });
@@ -339,7 +341,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     const asked = await within(row).findByRole("group", { name: "Update all" });
     expect(within(asked).getByText("Update 2 skills in 8 tools?")).toBeInTheDocument();
     expect([...asked.querySelectorAll(".rules-need-update-line")].map((item) => item.textContent)).toEqual([
-      "Update 2 skills in 8 tools?", "orca-cli · v1.4.0 → v1.6.0", "orchestration → 9c41e07",
+      "Update 2 skills in 8 tools?", "orca-cli · v1.4.0 → v1.6.0", "orchestration → newest version",
     ]);
     expect(asked).toHaveTextContent("orca-batch.sh can run on your computer.");
     expect(calls("rules_setup_update_plan").map(([, args]) => args)).toEqual([{ id: "owner-update-orca" }, { id: "owner-update-orchestration" }]);
