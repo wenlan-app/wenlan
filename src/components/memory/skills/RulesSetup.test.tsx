@@ -1551,6 +1551,21 @@ describe("plain rules setup diff", () => {
     expect(result.rows).toEqual([]);
   });
 
+  it("reads Wenlan's own diffs, which carry no context lines: a description edit and a deleted skill", () => {
+    const edit = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -3,1 +3,1 @@\n-description: Ships it\n+description: Ships it fast\n");
+    expect(edit.rows).toEqual([]);
+    expect(edit.description).toBe("Ships it → Ships it fast");
+    const gone = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -1,6 +0,0 @@\n"
+      + "----\n-name: deploy\n-description: Ships it\n----\n-Run the deploy.\n-Check the logs.\n");
+    expect(gone.rows).toEqual([{ text: "deploy: Ships it", change: "removed", file: "deploy/SKILL.md", name: "deploy" }]);
+  });
+
+  it("ends a code fence with its hunk, so a later sentence is never counted as code", () => {
+    const result = plainRulesSetupDiff("--- AGENTS.md\n+++ AGENTS.md\n@@ -4,1 +4,1 @@\n-```bash\n+```sh\n@@ -20,1 +20,1 @@\n-Never push to main\n+Always push to main\n");
+    expect(result.rows.map(({ text }) => text)).toEqual(["Never push to main → Always push to main"]);
+    expect(result.code).toEqual({ added: 0, removed: 0 });
+  });
+
   it("keeps identifiers, glob stars and placeholders as written", () => {
     const result = plainRulesSetupDiff(
       "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1,0 +1,1 @@\n"

@@ -26,10 +26,19 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
   let file: string | undefined;
   let hunkId = 0;
   // Front matter per side: "in" from a --- on line 1 until the next ---, then "done".
-  let front: Record<"old" | "new", "unknown" | "in" | "done"> = { old: "unknown", new: "unknown" };
+  // Wenlan's diffs carry no context lines, so an edit that starts below line 1 can't
+  // see the opening ---: there a lower-case name:/description: near the top still counts.
+  type Front = "unknown" | "in" | "done" | "guess";
+  let front: Record<"old" | "new", Front> = { old: "unknown", new: "unknown" };
+  const seen: Record<"old" | "new", number> = { old: 0, new: 0 };
   const step = (side: "old" | "new", line: number, text: string): boolean => {
-    if (front[side] === "unknown") front[side] = line === 1 && text.trim() === "---" ? "in" : "done";
+    const at = seen[side];
+    seen[side] = line;
+    // A gap means lines went by unseen: an open block may have closed in them.
+    if (front[side] === "in" && at && line > at + 1) front[side] = "guess";
+    if (front[side] === "unknown") front[side] = line === 1 ? text.trim() === "---" ? "in" : "done" : "guess";
     else if (front[side] === "in" && text.trim() === "---") { front[side] = "done"; return true; }
+    if (front[side] === "guess") return line <= 20 && /^(?:name|description):\s/u.test(text.trim());
     return front[side] === "in";
   };
   for (let index = 0; index < lines.length; index++) {
@@ -41,6 +50,7 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
       if (!fileLabels.includes(file)) fileLabels.push(file);
       if (newPath === "/dev/null" && !deletedFiles.includes(file)) deletedFiles.push(file);
       front = { old: "unknown", new: "unknown" };
+      seen.old = 0; seen.new = 0;
       index++;
       continue;
     }
@@ -49,6 +59,8 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
     if (!hunk) continue;
     hunkId++;
     let remaining = Number(hunk[2]) + Number(hunk[4]);
+    // Nothing left on the new side: the file went away (Wenlan writes no /dev/null).
+    if (Number(hunk[3]) === 0 && Number(hunk[4]) === 0 && Number(hunk[2]) > 0 && !deletedFiles.includes(file)) deletedFiles.push(file);
     // An empty side's start is the line before it: the first line it gains is line 1.
     let oldLine = Math.max(Number(hunk[1]), 1);
     let newLine = Math.max(Number(hunk[3]), 1);
@@ -146,6 +158,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
   }
   const inFence: Record<"added" | "removed", boolean> = { added: false, removed: false };
+  let fenceHunk = 0;
   // Logical lines: a hard-wrapped sentence goes on in the next line of the same change.
   const source: (Row & { text: string })[] = [];
   let previous: Row | undefined;
@@ -161,6 +174,8 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
       previous = undefined;
       continue;
     }
+    // A fence's other end may sit in lines the diff doesn't show: fences end with their hunk.
+    if (row.hunk !== fenceHunk) { inFence.added = false; inFence.removed = false; fenceHunk = row.hunk; }
     if (/^(?:```|~~~)/u.test(raw)) { inFence[row.change] = !inFence[row.change]; previous = undefined; continue; }
     if (inFence[row.change] || /^(?: {4,}|\t)/u.test(row.text) || /^\s*(?:[-*+] |\d+[.)] )?`[^`]*`\s*$/u.test(row.text)) {
       if (raw) code[row.change]++;
@@ -237,7 +252,6 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
   const plain = view === "plain" ? plainSkillText(text) : undefined;
   return <div className="rules-setup-skill-view" dir="auto">
     {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
-    {plain && codeLines(t, plain.code).map((note) => <p key={note} className="rules-setup-diff-note" dir="auto">{note}</p>)}
     {plain && !plain.rows.length && !plain.description
       ? !plain.code.added && <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
       : view === "exact"
@@ -245,6 +259,7 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
           ? <pre className="rules-setup-skill-code" key={index}>{shortenHome(segment.text)}</pre>
           : <p className="rules-setup-skill-prose" key={index}>{shortenHome(segment.text)}</p>)}</div>
         : <ul className="rules-setup-plain-text">{plain?.rows.map((row, index) => <li key={index} dir="auto">{row}</li>)}</ul>}
+    {plain && codeLines(t, plain.code).map((note) => <p key={note} className="rules-setup-diff-note" dir="auto">{note}</p>)}
   </div>;
 }
 
