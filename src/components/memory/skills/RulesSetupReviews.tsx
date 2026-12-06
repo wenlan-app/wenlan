@@ -17,6 +17,7 @@ import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, toolItemKind, toolList } from "./rulesSetupText";
 import { useRulesOverview } from "./RulesStoreList";
+import { isCommit } from "./SkillsNeedYou";
 import "./rulesSetup.css";
 
 /** The daemon's refusal when the skipped tools changed after the preview; it is shown in the person's language. */
@@ -731,7 +732,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>}
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
-      {item.kind === "skill_update" && item.update.status.state === "available" && <><p>{item.update.status.revision}</p><p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
+      {item.kind === "skill_update" && item.update.status.state === "available" && <>{!isCommit(item.update.status.revision) && <p>{item.update.status.revision}</p>}<p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
       {proposal?.origin.kind === "agent" && <p>{t("rulesSetup.proposedBy", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
       {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}

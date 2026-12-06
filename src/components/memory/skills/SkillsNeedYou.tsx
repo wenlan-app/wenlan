@@ -34,13 +34,17 @@ export function isCommit(revision: string): boolean {
 }
 
 function offeredVersion(item: SkillUpdateItem): string {
-  return item.update.status.state === "available" ? shortVersion(item.update.status.revision) : "";
+  return item.update.status.state === "available" && !isCommit(item.update.status.revision) ? shortVersion(item.update.status.revision) : "";
 }
 
 /** The plan's one question, then shorter wordings for a narrow line (UX-SKILL-41). */
 export function updateQuestion(t: TFunction, plan: SkillUpdatePlan): string[] {
   const to = shortVersion(plan.to);
   const count = plan.tools.length;
+  if (isCommit(plan.to)) return [
+    ...(count > 0 ? [t("rulesSetup.need.updateNewest", { name: plan.name, count })] : []),
+    t("rulesSetup.need.updateNewestShort", { name: plan.name }),
+  ];
   const tail = count > 0 ? [
     ...(plan.from ? [t("rulesSetup.need.updateFromTo", { name: plan.name, from: shortVersion(plan.from), to, count })] : []),
     t("rulesSetup.need.updateTo", { name: plan.name, to, count }),
@@ -63,6 +67,7 @@ type AllPlans = { shown: { item: SkillUpdateItem; plan: SkillUpdatePlan }[]; lef
 /** One skill's line under Update all's question: its versions, then what can run. */
 function versionLine(t: TFunction, plan: SkillUpdatePlan): string {
   const to = shortVersion(plan.to);
+  if (isCommit(plan.to)) return t("rulesSetup.need.updateNewestLine", { name: plan.name });
   return plan.from ? t("rulesSetup.need.updateFromToLine", { name: plan.name, from: shortVersion(plan.from), to })
     : t("rulesSetup.need.updateToLine", { name: plan.name, to });
 }
