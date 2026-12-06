@@ -23,6 +23,7 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
   const fileLabels: string[] = [];
   const newlineHunks: number[] = [];
   const deletedFiles: string[] = [];
+  const fileHunks = new Map<string, { count: number; emptied: boolean }>();
   let file: string | undefined;
   let hunkId = 0;
   // Front matter per side: "in" from a --- on line 1 until the next ---, then "done".
@@ -59,8 +60,11 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
     if (!hunk) continue;
     hunkId++;
     let remaining = Number(hunk[2]) + Number(hunk[4]);
-    // Nothing left on the new side: the file went away (Wenlan writes no /dev/null).
-    if (Number(hunk[3]) === 0 && Number(hunk[4]) === 0 && Number(hunk[2]) > 0 && !deletedFiles.includes(file)) deletedFiles.push(file);
+    // Wenlan writes no /dev/null: a file whose only hunk removes from line 1 and leaves
+    // nothing went away (an emptied file reads the same, and is treated the same).
+    const emptied = Number(hunk[1]) === 1 && Number(hunk[3]) === 0 && Number(hunk[4]) === 0 && Number(hunk[2]) > 0;
+    const counted = fileHunks.get(file) ?? { count: 0, emptied: false };
+    fileHunks.set(file, { count: counted.count + 1, emptied: counted.count === 0 && emptied });
     // An empty side's start is the line before it: the first line it gains is line 1.
     let oldLine = Math.max(Number(hunk[1]), 1);
     let newLine = Math.max(Number(hunk[3]), 1);
@@ -76,6 +80,7 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
       index++;
     }
   }
+  for (const [path, { count, emptied }] of fileHunks) if (count === 1 && emptied && !deletedFiles.includes(path)) deletedFiles.push(path);
   return { rows, fileLabels, newlineHunks, deletedFiles };
 }
 

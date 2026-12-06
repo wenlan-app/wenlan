@@ -1558,6 +1558,9 @@ describe("plain rules setup diff", () => {
     const gone = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -1,6 +0,0 @@\n"
       + "----\n-name: deploy\n-description: Ships it\n----\n-Run the deploy.\n-Check the logs.\n");
     expect(gone.rows).toEqual([{ text: "deploy: Ships it", change: "removed", file: "deploy/SKILL.md", name: "deploy" }]);
+    const trimmed = plainRulesSetupDiff("--- AGENTS.md\n+++ AGENTS.md\n@@ -1,3 +0,0 @@\n-# Title\n-intro\n-more\n@@ -9,1 +6,1 @@\n-x\n+y\n");
+    expect(trimmed.rows.some((row) => row.name)).toBe(false);
+    expect(trimmed.rows.map(({ text }) => text)).toContain("intro more");
   });
 
   it("ends a code fence with its hunk, so a later sentence is never counted as code", () => {
