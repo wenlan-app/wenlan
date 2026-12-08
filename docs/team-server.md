@@ -15,8 +15,8 @@ Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
   up later. This is the old writable-copy workflow.
 - **Team-library members** read published pages live from the team server. They
   see those pages in their app right after joining; they do not wait for a sync
-  loop or keep a writable copy locally. The library is read-only for pages;
-  Rules proposals still go through their separate route.
+  loop or keep a writable copy locally. The library is read-only for pages.
+  Members cannot propose team rules from the CLI or app yet; the owner adds them.
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").

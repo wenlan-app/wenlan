@@ -2,7 +2,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
+import { blockScalarText, isBlockScalarMarker, rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
 
 const newlineCode = "no_final_newline";
 const VIEW_KEY = "wenlan.rules-setup-diff-view";
@@ -139,6 +139,14 @@ export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], 
   return false;
 }
 
+/** A description's text: the line's own value, or for a block scalar (`>-`) the indented
+ *  lines after it. `rows` starts at the `description:` row (or holds the whole front matter). */
+function descriptionOf(rows: readonly Row[], value: string | undefined): string | undefined {
+  if (!value || !isBlockScalarMarker(value)) return value;
+  const start = rows.findIndex((row) => /^description:/iu.test(row.text.trim()));
+  return blockScalarText(rows.slice(start + 1).map((row) => row.text)) || undefined;
+}
+
 /** Readable Plain rows: front matter is omitted, Markdown is cleaned, and edited lines pair.
  *  Code is left to the Exact view, but Plain says how many code lines it left out. */
 export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): {
@@ -158,7 +166,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     const field = (key: string) => fileRows.filter((row) => row.meta)
       .map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
     const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
-    const what = field("description");
+    const what = descriptionOf(fileRows.filter((row) => row.meta), field("description"));
     const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
     rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
   }
@@ -167,14 +175,15 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   // Logical lines: a hard-wrapped sentence goes on in the next line of the same change.
   const source: (Row & { text: string })[] = [];
   let previous: Row | undefined;
-  for (const row of all) {
+  for (const [at, row] of all.entries()) {
     if (row.file !== undefined && removedFiles.has(row.file)) continue;
     const raw = row.text.trim();
     if (row.meta) {
       const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
-      if (descriptionLine?.[1]) {
-        if (row.change === "added") description = descriptionLine[1].trim();
-        else oldDescription = descriptionLine[1].trim();
+      const value = descriptionLine?.[1] && descriptionOf(all.slice(at).filter((next) => next.meta && next.change === row.change && next.file === row.file), descriptionLine[1]);
+      if (value) {
+        if (row.change === "added") description = value.trim();
+        else oldDescription = value.trim();
       }
       previous = undefined;
       continue;

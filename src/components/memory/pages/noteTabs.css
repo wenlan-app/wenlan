@@ -95,9 +95,11 @@
   display: flex;
   flex: 0 0 auto;
   align-items: flex-start;
+  --note-tab-max: 220px;
+  --note-tab-close: 32px;
   /* A split reading lane can be narrower than a normal tab. Keep its title
      start and close button inside the strip; only the title gets ellipsized. */
-  max-width: min(220px, 100%);
+  max-width: min(var(--note-tab-max), 100%);
   border-radius: var(--mem-r-10) var(--mem-r-10) 0 0;
   transition: background-color 140ms ease;
 }
@@ -153,7 +155,12 @@
   border-radius: var(--mem-r-10) 0 0 0;
 }
 
+/* The cap above has a percentage, which the browser ignores while it works out
+   how wide the list wants to be. Without a fixed cap on the title itself a long
+   title reserves its full width there and pushes the + away from the last tab.
+   16px is the tab button's own side padding. */
 .note-tab > [role="tab"] > span {
+  max-width: calc(var(--note-tab-max) - 16px - var(--note-tab-close));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -218,6 +225,7 @@ body.note-tab-dragging *::after {
 @media (pointer: coarse) {
   .note-tabs { padding-top: 4px; }
   .note-tab > button { height: 44px; }
+  .note-tab { --note-tab-close: 44px; }
   .note-tab-close { flex-basis: 44px; width: 44px; }
   .note-tab-home,
   .note-tab-create { flex-basis: 44px; width: 44px; height: 44px; margin-top: 0; }
@@ -225,7 +233,7 @@ body.note-tab-dragging *::after {
 
 @container wiki-header-main (max-width: 700px) {
   .note-tabs { padding-inline: 12px; }
-  .note-tab { max-width: 180px; }
+  .note-tab { --note-tab-max: 180px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -298,4 +306,9 @@ body.note-tab-dragging *::after {
 .note-group-frame:has(.page-info-drawer-group-overlay) .note-tab,
 .note-group-frame:has(.page-info-drawer-expanded-group) .note-tab {
   max-width: 100%;
+}
+
+.note-group-frame:has(.page-info-drawer-group-overlay) .note-tab > [role="tab"] > span,
+.note-group-frame:has(.page-info-drawer-expanded-group) .note-tab > [role="tab"] > span {
+  max-width: none;
 }

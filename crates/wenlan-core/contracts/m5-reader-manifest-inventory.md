@@ -780,7 +780,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/skills/registry/preview` | main | no | not_applicable | `none` | — | SkillPreview: another author's skill files fetched from GitHub; no library text |
 | `GET` | `/api/skills/registry/installed` | main | no | not_applicable | `none` | — | InstalledSkillsResponse: SKILL.md folders Wenlan holds and the person's own additions; no Page prose |
 | `GET` | `/api/skills/registry/local` | main | no | not_applicable | `none` | — | LocalSkillsResponse: names, folders and descriptions of skills in AI tool folders; no Page prose |
-| `POST` | `/api/skills/registry/import` | main | no | not_applicable | `none` | — | SkillImportResult: skill names and refusal reasons only |
+| `POST` | `/api/skills/registry/import` | main | no | not_applicable | `none` | — | SkillImportResult: skill names, the names of the tools that hold them and refusal reasons only |
 | `POST` | `/api/skills/registry/install` | main | no | not_applicable | `none` | — | SkillInstallResult: the installed skill's record and the folders it was copied to |
 | `POST` | `/api/skills/registry/remove` | main | no | not_applicable | `none` | — | SkillRemoveResponse: the removed skill's name only |
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |

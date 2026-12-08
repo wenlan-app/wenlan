@@ -85,7 +85,10 @@ pub async fn run(
     match command {
         TeamRulesCmd::Propose { space, file } => {
             let markdown = std::fs::read_to_string(file)?;
-            let id = client.team_rules_propose(&space, markdown).await?;
+            let id = client
+                .team_rules_propose(&space, markdown)
+                .await
+                .map_err(plain_propose_refusal)?;
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&id)?,
@@ -162,6 +165,20 @@ pub async fn run(
     }
 }
 
+/// The daemon's refusal for a person who is not the team's owner on this
+/// computer is one generic sentence for every Rules action. Proposing is
+/// only open to the owner for now, so say that.
+fn plain_propose_refusal(error: anyhow::Error) -> anyhow::Error {
+    let generic = wenlan_core::rulesync_team::ReviewError::Forbidden.to_string();
+    if error.to_string().contains(&generic) {
+        anyhow::anyhow!(
+            "Members cannot propose team rules yet. Ask the team owner to add the rule."
+        )
+    } else {
+        error
+    }
+}
+
 /// The Space, who proposed it and when, then the whole text.
 fn describe(proposal: &TeamRulesHostProposal) -> String {
     let mut out = format!(
@@ -186,6 +203,18 @@ fn describe(proposal: &TeamRulesHostProposal) -> String {
 mod tests {
     use super::*;
     use wenlan_types::team::TeamRulesProposal;
+
+    #[test]
+    fn a_refused_proposal_says_members_cannot_propose_yet() {
+        let generic = wenlan_core::rulesync_team::ReviewError::Forbidden.to_string();
+        let said = plain_propose_refusal(anyhow::anyhow!("{generic}")).to_string();
+        assert_eq!(
+            said,
+            "Members cannot propose team rules yet. Ask the team owner to add the rule."
+        );
+        let other = plain_propose_refusal(anyhow::anyhow!("no such Space")).to_string();
+        assert_eq!(other, "no such Space");
+    }
 
     #[test]
     fn a_proposal_without_a_recorded_person_shows_unknown() {

@@ -210,6 +210,10 @@ pub struct SkillImportResult {
     pub imported: Vec<String>,
     /// Name and reason for each skill that could not be taken in.
     pub failed: Vec<(String, String)>,
+    /// For each skill taken in, the AI tools whose folder holds it now, by
+    /// the name a person knows the tool by. Empty when that was not read.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub now_in: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

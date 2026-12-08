@@ -120,12 +120,17 @@ case "\$1" in
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
+      --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
     esac ;;
   checkout)
     ref=\$last
     case "\$ref" in refs/dev-channel/*) ref=\$(cat "$st/pr_sha") ;; esac
     echo "\$ref" >"\$dir/.git/HEAD" ;;
-  worktree) wt=\${args[\$((n - 2))]}; mkdir -p "\$wt/.git"; cat "$st/pr_sha" >"\$wt/.git/HEAD" ;;
+  worktree)
+    case "\$2" in
+      add) wt=\${args[\$((n - 2))]}; mkdir -p "\$wt/.git"; cat "$st/pr_sha" >"\$wt/.git/HEAD" ;;
+      remove) rm -rf "\$last" ;;
+    esac ;;
   log) echo "change \$last" ;;
   cat-file) exit 0 ;;
 esac
@@ -164,6 +169,8 @@ BIN
 cat >"\$out/wenlan-server" <<BIN
 #!/usr/bin/env bash
 echo "\\\$HOME|\\\$WENLAN_DATA_DIR" >"$st/server-env"
+echo started >>"$st/\\\$WENLAN_PORT.starts"
+[ -f "\\\$WENLAN_DATA_DIR/person.key" ] || echo "copy key" >"\\\$WENLAN_DATA_DIR/person.key"
 serve \\\$WENLAN_PORT \$v "\\\$0"
 echo "\\\$WENLAN_DATA_DIR" >"$st/\\\$WENLAN_PORT.root"
 BIN
@@ -172,6 +179,10 @@ chmod +x "\$out"/*
 EOF
   cat >"$fb/curl" <<EOF
 #!/usr/bin/env bash
+case "\$*" in *api.github.com*)
+  [ -f "$st/prs.json" ] || exit 22
+  cat "$st/prs.json"; exit 0 ;;
+esac
 port=\$(printf '%s\n' "\$@" | sed -n 's|.*127.0.0.1:\([0-9]*\)/.*|\1|p')
 v=\$(cat "$st/\$port" 2>/dev/null || true)
 [ -n "\$v" ] || exit 7
@@ -187,6 +198,7 @@ run() {
   shift
   env -i PATH="$root/fake-bin:/usr/bin:/bin" HOME="$root/home" \
     WENLAN_DEV_ROOT="$root/home/.wenlan-dev" \
+    WENLAN_DEV_GH_DIRS= \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -345,7 +357,7 @@ check "PR copy points at copied pages" 'grep -q "$pr/home/Library/Application Su
 check "PR copy reads and watches no real folder" '! grep -q "$root/vault" "$copy_cfg"'
 check "PR copy does not get the real shared folders" '[ ! -e "$pr/home/Library/Application Support/wenlan/shared-spaces.json" ] && grep -q "Google Drive" "$root/home/Library/Application Support/wenlan/shared-spaces.json"'
 check "PR copy does not get the real repo wiki" '[ ! -e "$pr/home/Library/Application Support/wenlan/repo-wiki.json" ] && grep -q "/real/repo" "$root/home/Library/Application Support/wenlan/repo-wiki.json"'
-check "PR copy does not get the real person key" '[ ! -e "$pr/home/Library/Application Support/wenlan/person.key" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
+check "PR copy does not get the real person key" '! grep -q "real key" "$pr/home/Library/Application Support/wenlan/person.key" && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
 check "real config still points at real pages" \
   'grep -q "\"$root/home/.wenlan/pages\"" "$root/home/Library/Application Support/wenlan/config.json"'
 check "real service untouched by try" '[ "$(served_by "$root")" = "$STABLE_EXE" ]'
@@ -361,6 +373,119 @@ run "$root" try 43 >/dev/null 2>&1 || true
 copied="$(dev "$root")/pr/43/home/Library/Application Support/wenlan/pages"
 check "links inside the copied pages are left out" '[ ! -e "$copied/inner" ] && [ -f "$root/elsewhere-pages/inner-target" ]'
 check "a symlinked pages folder is copied as files" '[ -d "$copied" ] && [ ! -L "$copied" ] && [ -f "$copied/one.md" ]'
+
+# 14. previews: one copy per open PR from this repository, the same key for
+# all of them, nothing for a fork, a draft or the release PR, and a closed
+# PR's copy is stopped and removed.
+root=$(make_fixture previews)
+today=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+pr_json() { # number sha repo ref draft
+  printf '{"number":%s,"draft":%s,"updated_at":"%s","head":{"sha":"%s","ref":"%s","repo":{"full_name":"%s"}}}' \
+    "$1" "$5" "$today" "$2" "$4" "$3"
+}
+echo abcdabcd77 >"$root/state/pr_sha"
+printf '[%s,%s,%s,%s,%s,%s]\n' \
+  "$(pr_json 56 abcdabcd77 gone feat/e false | sed 's|{"full_name":"gone"}|null|')" \
+  "$(pr_json 51 abcdabcd77 wenlan-app/wenlan feat/a false)" \
+  "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b false)" \
+  "$(pr_json 53 abcdabcd77 stranger/wenlan feat/c false)" \
+  "$(pr_json 54 abcdabcd77 wenlan-app/wenlan feat/d true)" \
+  "$(pr_json 55 abcdabcd77 wenlan-app/wenlan release-please--branches--main false)" \
+  >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+pr="$(dev "$root")/pr"
+check "one PR is built per round" '[ -s "$root/state/7951" ] && [ ! -s "$root/state/7952" ]'
+out=$(run "$root" previews 2>/dev/null || true)
+check "previews start each open PR of this repository" \
+  '[ -s "$root/state/7951" ] && [ -s "$root/state/7952" ]'
+check "previews print each address" 'printf "%s\n" "$out" | grep -q "PR #51  http://127.0.0.1:7951/  abcdabcd  running"'
+check "previews skip a fork, a draft and the release PR" \
+  '[ ! -e "$pr/53" ] && [ ! -e "$pr/54" ] && [ ! -e "$pr/55" ] && [ ! -e "$pr/56" ]'
+check "tried PRs share a key that is not the real one" \
+  'cmp -s "$pr/51/home/Library/Application Support/wenlan/person.key" "$pr/52/home/Library/Application Support/wenlan/person.key" && ! grep -q "real key" "$pr/52/home/Library/Application Support/wenlan/person.key"'
+run "$root" previews >/dev/null 2>&1 || true
+check "each PR builds in a folder of its own" '[ -x "$pr/51/target/release/wenlan-server" ] && [ -x "$pr/52/target/release/wenlan-server" ]'
+check "an unchanged running preview is left alone" '[ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 1 ]'
+PATH="$root/fake-bin:$PATH" serve 7951
+run "$root" previews >/dev/null 2>&1 || true
+check "a preview that stopped is started again on the copy it has" \
+  '[ -s "$root/state/7951" ] && [ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 2 ]'
+mv "$root/state/prs.json" "$root/state/prs.keep"
+run "$root" previews >/dev/null 2>&1 || true
+check "previews stay when GitHub cannot be asked" '[ -d "$pr/51" ] && [ -d "$pr/52" ]'
+PATH="$root/fake-bin:$PATH" serve 7952
+run "$root" previews >/dev/null 2>&1 || true
+check "a stopped preview comes back even when GitHub cannot be asked" '[ -s "$root/state/7952" ]'
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/gh.log"\ncat "%s/state/prs.keep"\n' "$root" "$root" >"$root/fake-bin/gh"
+chmod +x "$root/fake-bin/gh"
+PATH="$root/fake-bin:$PATH" serve 7951
+: >"$(dev "$root")/dev-channel.log"
+run "$root" previews >/dev/null 2>&1 || true
+check "the open PRs are asked through gh when it is there" 'grep -q "repos/wenlan-app/wenlan/pulls" "$root/state/gh.log"'
+check "gh's answer is used" '! grep -q "could not ask GitHub" "$(dev "$root")/dev-channel.log" && [ -s "$root/state/7951" ]'
+printf '#!/usr/bin/env bash\nexit 4\n' >"$root/fake-bin/gh"
+cp "$root/state/prs.keep" "$root/state/prs.json"
+: >"$(dev "$root")/dev-channel.log"
+run "$root" previews >/dev/null 2>&1 || true
+check "a failing gh falls back to the unsigned call" '! grep -q "could not ask GitHub" "$(dev "$root")/dev-channel.log"'
+rm "$root/fake-bin/gh" "$root/state/prs.json"
+printf '[%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b false)" >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a closed PR's copy stays while its server still answers" '[ -d "$pr/51" ]'
+PATH="$root/fake-bin:$PATH" serve 7951
+run "$root" previews >/dev/null 2>&1 || true
+check "a closed PR's preview is removed" '[ ! -e "$pr/51" ] && [ -d "$pr/52" ]'
+mkdir -p "$pr/57"
+printf '[%s,%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b true)" \
+  "$(pr_json 57 abcdabcd77 wenlan-app/wenlan feat/f true)" >"$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7952
+run "$root" previews >/dev/null 2>&1 || true
+check "a PR turned draft loses its preview" '[ ! -e "$pr/52" ]'
+check "a draft tried by hand keeps its copy" '[ -d "$pr/57" ]'
+check "the real library is untouched by previews" \
+  '[ "$(db "$root")" = "real db" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key" && [ "$(served_by "$root")" = "$STABLE_EXE" ]'
+
+# 15. A PR that does not build is not built again until it gets a new commit.
+root=$(make_fixture previews_fail)
+echo deadbeef88 >"$root/state/pr_sha"
+printf '[%s]\n' "$(pr_json 61 deadbeef88 wenlan-app/wenlan feat/x false)" >"$root/state/prs.json"
+printf '#!/usr/bin/env bash\necho build >>"%s/state/cargo.log"\nexit 1\n' "$root" >"$root/fake-bin/cargo"
+run "$root" previews >/dev/null 2>&1 || true
+run "$root" previews >/dev/null 2>&1 || true
+check "a failed PR build is not tried again at once" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 1 ]'
+touch -t 202001010000 "$(dev "$root")/pr/61/failed-sha"
+run "$root" previews >/dev/null 2>&1 || true
+check "a failed PR build is tried again after an hour" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 2 ]'
+
+# 15b. A source folder another session made by hand is neither used nor removed.
+root=$(make_fixture previews_foreign)
+echo abcdabcd77 >"$root/state/pr_sha"
+mkdir -p "$(dev "$root")/pr/62/src"
+touch "$(dev "$root")/pr/62/src/.foreign"
+printf '[%s]\n' "$(pr_json 62 abcdabcd77 wenlan-app/wenlan feat/y false)" >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a hand-made source folder costs no notification" '! grep -q "PR #62" "$root/state/osascript.log" 2>/dev/null'
+check "a hand-made source folder is not built in" '[ ! -s "$root/state/7962" ] && [ -f "$(dev "$root")/pr/62/src/.foreign" ]'
+echo '[]' >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a hand-made source folder is not removed when the PR closes" '[ -f "$(dev "$root")/pr/62/src/.foreign" ]'
+
+# 16. The watcher's `update` also keeps the previews, unless they are off.
+root=$(make_fixture update_previews)
+echo aaaaaaaa11 >"$root/state/main_sha"
+echo abcdabcd77 >"$root/state/pr_sha"
+run "$root" install >/dev/null 2>&1 || true
+printf '[%s]\n' "$(pr_json 71 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
+mkdir -p "$(dev "$root")/src/target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/src/target/release/.fingerprint/serde-1"
+touch "$(dev "$root")/previews.off"
+run "$root" update >/dev/null 2>&1 || true
+check "update starts no preview while previews are off" '[ ! -e "$(dev "$root")/pr/71" ]'
+rm "$(dev "$root")/previews.off"
+run "$root" update >/dev/null 2>&1 || true
+check "update keeps the previews" '[ -s "$root/state/7971" ]'
+check "a PR's build folder starts from main's, without Wenlan's own crates" \
+  '[ -d "$(dev "$root")/pr/71/target/release/.fingerprint/serde-1" ] && [ ! -e "$(dev "$root")/pr/71/target/release/.fingerprint/wenlan-core-1" ]'
+check "main stays live next to a preview" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

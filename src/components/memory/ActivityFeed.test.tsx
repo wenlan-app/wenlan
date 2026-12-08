@@ -189,6 +189,24 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(/detect_contradiction/)).not.toBeInTheDocument();
   });
 
+  it("shows a rule borrow in plain words, never the JSON it is stored as", async () => {
+    const detail = JSON.stringify({
+      space_id: "spc_0f4c2b7e-1111-2222-3333-444455556666",
+      rule_id: "rule_1",
+      page_title: "How I work",
+      self_report: null,
+    });
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "skill_read", detail }),
+      activity({ id: 2, action: "unknown_kind", detail: "{\"a\":1}" }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("使用了「How I work」中的一條規則")).toBeInTheDocument();
+    expect(screen.queryByText(/spc_|rule_id|skill_read|\{/)).not.toBeInTheDocument();
+  });
+
   it.each([
     {
       language: "zh-Hant",

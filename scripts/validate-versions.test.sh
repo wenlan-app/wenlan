@@ -46,6 +46,10 @@ name = "wenlan-server"
 version = "0.5.0"
 
 [[package]]
+name = "wenlan-remote-link"
+version = "0.5.0"
+
+[[package]]
 name = "wenlan-types"
 version = "0.5.0"
 EOF

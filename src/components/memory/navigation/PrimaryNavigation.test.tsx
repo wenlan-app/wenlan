@@ -160,6 +160,27 @@ describe("PrimaryNavigation", () => {
     expect(screen.queryByRole("group", { name: "Recent" })).not.toBeInTheDocument();
   });
 
+  it("UX-FIND-4: Recent lists Spaces, skills and rules too, and opens each where it lives", async () => {
+    const user = userEvent.setup();
+    const openPage = vi.fn();
+    const openRecent = vi.fn();
+    const recent = [
+      { id: "s1", title: "Wenlan", section: "spaces", kind: "space" }, { id: "release", title: "release", section: "skills", kind: "skill" },
+      { id: "shared-Git", title: "Git", section: "rules", kind: "rule" }, { id: "p1", title: "Pricing", section: "docs" },
+    ] as const;
+    render(<PrimaryNavigation active={null} labels={{ ...labels, recent: "Recent" }} {...SECTIONS} onNavigateSpaces={vi.fn()}
+      recentPages={recent} onOpenPinnedPage={openPage} onOpenRecent={openRecent} activePinnedPageId="s1" />);
+    const group = screen.getByRole("group", { name: "Recent" });
+    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["WenlanSpaces", "releaseSkills", "GitRules", "PricingDocs"]);
+    // A Space never reads as the open page, even when an id matches.
+    expect(screen.getByRole("button", { name: "Wenlan" })).not.toHaveAttribute("aria-current");
+    await user.click(screen.getByRole("button", { name: "release" }));
+    expect(openRecent).toHaveBeenCalledWith(recent[1]);
+    await user.click(screen.getByRole("button", { name: "Pricing" }));
+    expect(openPage).toHaveBeenCalledWith("p1");
+    expect(openRecent).toHaveBeenCalledTimes(1);
+  });
+
   it("UX-HOME-8 has no Home row where there is no home", () => {
     render(<PrimaryNavigation active={null} labels={labels} {...SECTIONS} onNavigateSpaces={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();

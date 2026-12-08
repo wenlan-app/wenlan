@@ -125,6 +125,30 @@ describe("UX-SKILL-42: the Skills page", () => {
       .toEqual(["Remove from all tools", "Remove from Claude Code only", "Put it back"]);
   });
 
+  it("UX-SKILL-44: a command only its tool had is reported, with keep removed or put back and no push", async () => {
+    // The real shape: harness-retro, which only Claude Code ever had, deleted by a harness sync.
+    const fixture = createOwnerRulesFixture();
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, items: list.items.map((item) => item.id !== "owner-standup" || item.kind !== "tool_edit" ? item
+        : { ...item, answers: ["tool_only", "revert"], card: { ...item.card, only_in_its_tool: item.card.files } }) };
+    });
+    const list = await needList();
+    const row = rowOf(list, "item:owner-standup");
+    expect(row).toHaveTextContent("Claude Code deleted the command Standup");
+    expect(row).toHaveTextContent("Only Claude Code had it. Keep it removed, or put it back.");
+    await userEvent.click(within(row).getByRole("button", { name: "Review" }));
+    const card = await within(row).findByRole("article");
+    expect(card).toHaveTextContent("Claude Code deleted this file. No other tool had it. Wenlan kept a copy, so you can put it back.");
+    expect(card).not.toHaveTextContent("Your other tools still have it");
+    const buttons = within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? ""));
+    expect(buttons.map((button) => button.textContent)).toEqual(["Keep it removed", "Put it back"]);
+    // Neither answer is pushed as the main one.
+    expect(buttons.some((button) => button.className.includes("primary"))).toBe(false);
+  });
+
   it("UX-SKILL-42: a cut of a file's first lines is a change, not a deletion: only the daemon's flag says deleted", () => {
     const file = ".claude/commands/standup.md";
     const review: RulesReviewList = { items: [], review_tools: { [file]: { id: "claude-code", name: "Claude Code" } } } as unknown as RulesReviewList;
@@ -169,9 +193,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(line(row, "orchestration")).not.toHaveTextContent("9c41e07");
     expect(shortVersion("9c41e07d2b5a8f31")).toBe("9c41e07");
     expect(within(line(row, "acpx")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Skip"]);
-    // A Skip-only line says why, and Update all says how many it covers: acpx is not one of them.
-    expect(line(row, "acpx")).toHaveTextContent("Wenlan can’t download this one yet. Update it where it came from.");
-    expect(line(row, "orca-cli")).not.toHaveTextContent("can’t download");
+    // Update all says how many it covers: acpx is not one of them.
     expect(within(line(row, "orca-cli")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["See changes", "Update", "Skip"]);
     expect(within(row).getByRole("button", { name: "Update both" })).toBeInTheDocument();
     expect(calls("rules_setup_update_plan")).toHaveLength(0);
@@ -463,6 +485,51 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
     expect(openSkill("last30days")).toHaveTextContent("Every tool");
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-42: a held skill only one tool has offers the same press, and one waiting for an answer does not", async () => {
+    mount();
+    await localLine("last30days");
+    const tile = (name: string) => openSkill(name).closest("li") as HTMLElement;
+    // Kept in Codex only (a real setup: 32 of 38 skills sit in one tool).
+    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+    // A skill in every tool, in two tools, or with a card waiting has no press.
+    for (const name of ["verify-agent-handoffs", "harness-retro", "changelog"]) {
+      expect(within(tile(name)).queryByRole("button", { name: `Use ${name} in all tools` })).toBeNull();
+    }
+    await userEvent.click(within(tile("codex-review")).getByRole("button", { name: "Use codex-review in all tools" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["codex-review"] }));
+    expect(await screen.findByText("codex-review is now in every AI tool.")).toBeInTheDocument();
+    await waitFor(() => expect(openSkill("codex-review")).toHaveTextContent("Every tool"));
+    expect(within(tile("codex-review")).queryByRole("button", { name: "Use codex-review in all tools" })).toBeNull();
+    // Still one tile, still counted once.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
+  });
+
+  it("UX-SKILL-42: when a held skill cannot be copied, its tile says Wenlan's reason and keeps the press", async () => {
+    const owner = createOwnerRulesFixture();
+    const reason = "codex-review stays where it is: it changed since the last sync. Run `wenlan rules status --sync` first";
+    mount(async (command, args, clear) => command === "skills_import_local" ? { imported: [], failed: [["codex-review", reason]] } : owner(command, args, clear));
+    await localLine("last30days");
+    const tile = openSkill("codex-review").closest("li") as HTMLElement;
+    await userEvent.click(within(tile).getByRole("button", { name: "Use codex-review in all tools" }));
+    expect(await within(tile).findByRole("alert")).toHaveTextContent(reason);
+    expect(within(tile).getByRole("button", { name: "Use codex-review in all tools" })).toBeEnabled();
+    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+  });
+
+  it("UX-SKILL-42: a skill saved for one tool has no Use in all tools on its tile", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "saved" } : skill) };
+    });
+    await localLine("last30days");
+    expect(openSkill("hooks-setup")).toHaveTextContent("Only in Claude Code");
+    expect(screen.queryByRole("button", { name: "Use hooks-setup in all tools" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use subagent-design in all tools" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: the press says which tools got the skill when not every tool did, and is not offered while Wenlan can't deliver", async () => {

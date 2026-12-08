@@ -1697,7 +1697,8 @@ fn review_target(
                 .collect::<Vec<_>>()
                 .join(", ")
         },
-        removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved),
+        removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+            || !card.files.is_empty() && card.files.iter().all(|file| card.removed.contains(file)),
         leaving: leaving_file(card, chosen).map(str::to_owned),
     }
 }
@@ -3298,6 +3299,7 @@ mod tests {
                     leaves_shared: Vec::new(),
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
+                    only_in_its_tool: Vec::new(),
                     removed: Vec::new(),
                 },
             },
@@ -3336,6 +3338,7 @@ mod tests {
             leaves_shared: vec![".claude/CLAUDE.md".into()],
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         };
         let item = RulesReviewItem {
@@ -4053,6 +4056,7 @@ mod tests {
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         };
         let target = review_target(&card, None, &tools);
@@ -4105,6 +4109,7 @@ mod tests {
                     leaves_shared: Vec::new(),
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
+                    only_in_its_tool: Vec::new(),
                     removed: Vec::new(),
                 },
             },

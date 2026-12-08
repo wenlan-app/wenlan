@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Brain, LinkSimple, Shapes } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
 import { Button } from "../settings/primitives";
@@ -11,6 +12,21 @@ import { useReviewItemSummary } from "../ReviewDialog";
 import { REVIEW_QUEUE_LIMIT, type ReviewItem } from "../useReviewQueue";
 import { reviewSuppressKey, useSuppressedReviewItems } from "../reviewSuppression";
 import "./activityDiscoveries.css";
+
+const UUID_LABEL = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+
+const PATH_LIKE = /^(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/u;
+
+/// A topic label the engine took from a file path or an id reads as the file's
+/// short name, or "Topic without a name" when nothing readable is left.
+export function topicName(label: string, t: TFunction): string {
+  // Only a label that starts like a path is one: "CI/CD" is a topic. A source
+  // chunk id ("vault::/Users/me/notes/a.md::1") carries its path in the middle.
+  const trimmed = label.trim();
+  const path = PATH_LIKE.test(trimmed) ? trimmed : trimmed.split("::").map(part => part.trim()).find(part => PATH_LIKE.test(part));
+  const name = path ? path.split(/[\\/]/u).filter(Boolean).pop() ?? "" : trimmed;
+  return name && !UUID_LABEL.test(name) ? name : t("activityDiscoveries.untitledTopic");
+}
 
 function Finding({ item, onDismiss, dismissPending }: {
   item: ReviewItem & { kind: "refinement" };
@@ -111,13 +127,13 @@ export default function ActivityDiscoveries() {
       </section>}
       {findings.length > 0 && <section className="mem-activity-discovery-group">{groupHeading(Brain, t("activityDiscoveries.proposals"), findings.length)}<ul>{findings.map(item => <Finding key={item.id} item={item} onDismiss={dismiss.mutate} dismissPending={dismiss.isPending} />)}</ul></section>}
       {topics.length > 0 && <section className="mem-activity-discovery-group">{groupHeading(Shapes, t("activityDiscoveries.topics"), topics.length)}<ul>{topics.map(topic => <li className="mem-activity-discovery-row" key={topic.label}>
-        <div className="mem-activity-discovery-row-copy"><h4>{topic.label}</h4><p className="mem-activity-discovery-hint">{t("activityDiscoveries.topicCount", { count: topic.count })}</p></div>
+        <div className="mem-activity-discovery-row-copy"><h4>{topicName(topic.label, t)}</h4><p className="mem-activity-discovery-hint">{t("activityDiscoveries.topicCount", { count: topic.count })}</p></div>
         <button className="mem-activity-discovery-action" type="button" onClick={() => hide(topic)}>{t("review.hide")}</button>
       </li>)}</ul></section>}
       {activityHiddenEntries.length > 0 && <details className="mem-activity-hidden-results">
         <summary>{t("review.hiddenSectionTitle")}</summary>
         <ul>{activityHiddenEntries.map((entry) => <li key={entry.key}>
-          <span>{entry.label}</span> <button className="mem-activity-discovery-action" type="button" onClick={() => restore(entry.key)}>{t("review.restore")}</button>
+          <span>{topicName(entry.label, t)}</span> <button className="mem-activity-discovery-action" type="button" onClick={() => restore(entry.key)}>{t("review.restore")}</button>
         </li>)}</ul>
       </details>}
     </div>

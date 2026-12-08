@@ -1,6 +1,6 @@
 [package]
 name = "wenlan-remote-link"
-version = "0.22.10" # x-release-please-version
+version.workspace = true
 edition = "2021"
 license.workspace = true
 publish = false

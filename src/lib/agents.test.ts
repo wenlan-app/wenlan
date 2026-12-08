@@ -10,6 +10,10 @@ import {
 import type { AgentConnection } from "./tauri";
 
 describe("resolveAgentDisplayName", () => {
+  it("drops a session id glued to a tool name instead of showing it", () => {
+    expect(resolveAgentDisplayName("codex:01a10ab0-f674-7092-b309-71f62926e293")).toBe("ChatGPT / Codex");
+  });
+
   it("uses the built-in registry for known IDs", () => {
     expect(resolveAgentDisplayName("claude-code")).toBe("Claude Code");
     expect(resolveAgentDisplayName("codex")).toBe("ChatGPT / Codex");

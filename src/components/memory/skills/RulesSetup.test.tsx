@@ -9,10 +9,13 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { rulesSetupDiffParts, toolList } from "./rulesSetupText";
+import { rulesSetupDiffParts, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
+
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock("../../../web/runtime", () => ({ isWebBuild: () => web.on }));
 
 const file = ".cursor/commands/release.md";
 const other = ".codex/prompts/check.md";
@@ -97,6 +100,7 @@ const mount = (node: React.ReactNode) => render(
 
 beforeEach(async () => {
   mock.mockReset();
+  web.on = false;
   window.localStorage.removeItem("wenlan.rules-setup-diff-view");
   await i18n.changeLanguage("en");
 });
@@ -992,6 +996,23 @@ describe("setup settings", () => {
     expect(adopted.getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([restore]);
   });
 
+  it.each([
+    ["en", "Bringing in needs the Wenlan app, or run wenlan rules adopt in a terminal."],
+    ["zh-Hant", "搬進來需要用文瀾應用程式，或在終端機執行 wenlan rules adopt。"],
+    ["zh-Hans", "搬进来需要用文澜应用，或在终端运行 wenlan rules adopt。"],
+  ])("in the browser, Bring in is a pointer to the app or the CLI, never a button that fails, in %s", async (locale, pointer) => {
+    await i18n.changeLanguage(locale);
+    web.on = true;
+    answers({ ...status, adopted: false, can_restore: false });
+    mount(<RulesSetupSettings />);
+    const note = await screen.findByTestId("rules-adopt-web-pointer");
+    expect(note).toHaveTextContent(pointer);
+    expect(note.textContent).not.toContain("`");
+    expect(note.querySelector("code")?.textContent).toBe("wenlan rules adopt");
+    expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.adoptOpen") })).toBeNull();
+    expect(mock).not.toHaveBeenCalledWith("rules_setup_preview_adoption", expect.anything());
+  });
+
   it("UX-SKILL-25: offers Bring in from the menu while a tool is still not managed", async () => {
     answers({ ...status, tools: [...(status.tools ?? []), { id: "opencode", name: "OpenCode", state: "not_managed", counts: { rules: 0, skills: 0, commands: 0, subagents: 0, mcp: 0 } }] });
     const base = mock.getMockImplementation()!;
@@ -1451,6 +1472,28 @@ describe("rules setup diff lines", () => {
     render(<RulesSetupDiff diff={"--- shared rules\n+++ shared rules\n@@ -6,1 +6,1 @@\n-- Old rule\n+- Ask before deleting files.\n"} />);
     expect(screen.getByText("+ Ask before deleting files.")).toHaveAttribute("data-change", "added");
     expect(screen.getByText("− Old rule")).toHaveAttribute("data-change", "removed");
+  });
+});
+
+describe("a skill's description written as a YAML block", () => {
+  it("shows the folded text, not the >- marker", () => {
+    const skill = "---\nname: eli5\ndescription: >-\n  Explain something in very plain words\n  with a small diagram.\nallowed-tools: Read\n---\n# Eli5\n";
+    expect(skillSummary(skill)).toBe("Explain something in very plain words with a small diagram.");
+    expect(skillSummary("---\nname: x\ndescription: |\n  Literal text.\n---\n")).toBe("Literal text.");
+    expect(skillSummary("---\nname: x\ndescription: \"Quoted one.\"\n---\n")).toBe("Quoted one.");
+  });
+
+  it("reads the same in the plain diff of a new skill and of a removed one", () => {
+    const added = plainRulesSetupDiff(
+      "--- a/eli5/SKILL.md\n+++ b/eli5/SKILL.md\n@@ -0,0 +1,7 @@\n"
+      + "+---\n+name: eli5\n+description: >-\n+  Explain something in very\n+  plain words.\n+---\n+Say it simply.\n",
+    );
+    expect(added.description).toBe("Explain something in very plain words.");
+    const removed = plainRulesSetupDiff(
+      "--- a/eli5/SKILL.md\n+++ /dev/null\n@@ -1,6 +0,0 @@\n"
+      + "----\n-name: eli5\n-description: >-\n-  Explain something in very\n-  plain words.\n----\n",
+    );
+    expect(removed.rows[0].text).toBe("eli5: Explain something in very plain words.");
   });
 });
 

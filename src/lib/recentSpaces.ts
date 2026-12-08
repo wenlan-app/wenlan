@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Space } from "./tauri";
+import { RECENT_PAGES_CHANGED_EVENT } from "./recentPages";
 
 export const RECENT_SPACES_STORAGE_KEY = "wenlan:recent-spaces:v1";
 
@@ -131,6 +132,10 @@ function writeHistory(
     storage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify(history));
   } catch {
     return;
+  }
+  // The left side's Recent lists Spaces too.
+  if (runtime?.storage === undefined && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(RECENT_PAGES_CHANGED_EVENT));
   }
 }
 

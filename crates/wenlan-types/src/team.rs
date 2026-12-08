@@ -348,6 +348,11 @@ pub struct TeamMe {
     /// when there are none (and by an older server).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<TeamSpaceAccess>,
+    /// Set when this member may use the whole team library, not only the
+    /// Spaces listed: their AI tool connects to it even while no Space is
+    /// listed yet. Left out otherwise (and by an older server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_access: Option<TeamAccess>,
     /// The team. Left out by an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<TeamInfo>,

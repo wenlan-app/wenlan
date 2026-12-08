@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=85e5f331256b587d97b6d690d587343f2a0311cc77088af6105ab543c5125ab5 -->
+<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
 
 <p align="center">
   <picture>
@@ -97,7 +97,7 @@ Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.a
 
 3. Tu IA ordena lo decidido en documentos y reglas, cada uno con su fuente. Con el [plugin](docs/setup-with-ai.md), Claude Code empieza la próxima vez que lo abres; si no, pídele a tu IA que escriba tus páginas. Con un modelo local o una clave de API, Wenlan puede hacerlo en segundo plano.
 
-   Una regla que pides guardar cuenta al momento. Una que sugiere tu IA espera tu OK en la página de reglas de la app o en `wenlan rules review`. Después Claude Code, Codex y las demás herramientas que gestiona Wenlan la leen en sus propios archivos de reglas.
+   Una regla que pides guardar en un Space cuenta al momento. Una regla personal (para todos los Spaces) espera un sí tuyo, en la app o en `wenlan rules review`. Una que sugiere tu IA espera tu OK en la página de reglas de la app o en `wenlan rules review`. Después Claude Code, Codex y las demás herramientas que gestiona Wenlan la leen en sus propios archivos de reglas.
 
 4. Lee y edita tus páginas en el navegador: `wenlan open`.
 
@@ -106,12 +106,12 @@ Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/l
 **En equipo.** Un servidor de Wenlan para todos. [Guía del servidor de equipo](docs/team-server.md).
 
 - Cada persona se conecta con su propia clave, con acceso de lectura o edición en cada Space.
-- Los miembros entran con un enlace de invitación y su propia IA.
+- Los miembros entran con un enlace de invitación y su propia IA, que solo puede leer: buscar y leer páginas, no cambiarlas.
 - Comparte una página o Space desde la app; los miembros la ven en su propia app.
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md).
+Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md). `wenlan connect` no tiene opción para GitHub Copilot CLI; la app lo configura. Para Copilot en VS Code, usa `wenlan connect vscode`.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -186,7 +186,7 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 - **Dos formas:** tu IA mientras trabaja (por defecto) o un modelo en segundo plano. [Guía de Steep](docs/steep.md).
 - **Skills:** Trae las que ya tienes o busca nuevas. Wenlan sugiere cambios; tú decides.
 - **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
-- **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA.
+- **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA. En el navegador, añade carpetas y archivos desde la app o con `wenlan sources add`.
 
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 

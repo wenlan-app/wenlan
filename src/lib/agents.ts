@@ -83,6 +83,8 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
+const SESSION_ID_TAIL = /[:\s_-]*[0-9a-f]{8}(?:[-_ ][0-9a-f]{4}){3}[-_ ][0-9a-f]{12}$/iu;
+
 /**
  * Resolve a canonical agent ID to a friendly display name.
  *
@@ -112,6 +114,10 @@ export function resolveAgentDisplayName(
   // 2. Built-in registry.
   const known = KNOWN_CLIENT_NAMES[normalized];
   if (known) return known.display;
+
+  // A session id glued to a tool name ("codex:01a1...-...") is not a name.
+  const withoutId = trimmed.replace(SESSION_ID_TAIL, "").trim();
+  if (withoutId && withoutId !== trimmed) return resolveAgentDisplayName(withoutId, connections);
 
   // Some older call sites can already hold a human-readable display value.
   // Preserve that explicit casing; only canonical slug IDs need prettifying.

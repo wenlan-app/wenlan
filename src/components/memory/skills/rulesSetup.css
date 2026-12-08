@@ -275,6 +275,8 @@
 .rules-setup-row-action { padding: 0; color: var(--mem-accent-indigo, var(--mem-text)); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .rules-setup-row-action:disabled { opacity: .5; }
 .rules-setup-start p { display: grid; gap: 2px; }
+/* The web pointer is one sentence with the command inline, not stacked rows. */
+.rules-setup-start p.web-command { display: block; }
 /* A path Wenlan keeps private, drawn as a quiet token rather than bracketed text. */
 .rules-setup-hidden-path {
   display: inline-block;

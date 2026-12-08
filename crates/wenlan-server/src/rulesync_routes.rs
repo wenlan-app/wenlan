@@ -738,6 +738,24 @@ enum Operation {
     Review(PullbackDecision),
 }
 
+#[derive(Default)]
+pub(crate) struct PlainEditsSent {
+    pub(crate) answered: bool,
+    pub(crate) written: Vec<String>,
+}
+
+impl PlainEditsSent {
+    pub(crate) fn dedupe_written(&mut self) {
+        let mut seen = std::collections::BTreeSet::new();
+        self.written.retain(|path| seen.insert(path.clone()));
+    }
+
+    pub(crate) fn merge_written(&mut self, mut later: Vec<String>) {
+        self.written.append(&mut later);
+        self.dedupe_written();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SyncCaller {
     Person,
@@ -851,18 +869,12 @@ async fn execute(
                 } else {
                     SyncCaller::Person
                 };
-                let mut report = setup.sync_for_caller(&generated, caller)?;
-                // A plain edit a tool made is sent on without a question
-                // (UX-SKILL-44, UX-SKILL-45), also when no page reads the
-                // review list: the sync then reports what is left.
-                if !report.blocked.is_empty() && setup.send_plain_edits() {
-                    // The first pass already happened: a second that fails
-                    // leaves its report standing, and one that works keeps
-                    // what the first wrote and said.
-                    if let Ok(after) = setup.sync_for_caller(&generated, caller) {
-                        report = after_sending(report, after);
-                    }
-                }
+                let first = setup.sync_for_caller(&generated, caller)?;
+                let report = sync_then_send(
+                    first,
+                    || setup.send_plain_edits(),
+                    || setup.sync_for_caller(&generated, caller),
+                );
                 if empty_page_rules {
                     setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
                 }
@@ -881,19 +893,64 @@ async fn execute(
     result.map(Json).map_err(personal_rules::server_error)
 }
 
-/// The report of a sync that sent plain edits on and synced once more: the
-/// second pass's state, with what the first wrote and said.
-fn after_sending(first: RulesSyncReport, mut after: RulesSyncReport) -> RulesSyncReport {
-    let mut written = first.written;
-    written.retain(|path| !after.written.contains(path));
-    written.append(&mut after.written);
-    after.written = written;
+/// A plain edit a tool made is sent on without a question (UX-SKILL-44,
+/// UX-SKILL-45), also when no page reads the review list: the sync then
+/// reports what is left. The first pass already happened: a second that
+/// fails leaves its report standing, and one that works keeps what the first
+/// wrote and said. Either way the report names the files the send wrote.
+fn sync_then_send(
+    mut report: RulesSyncReport,
+    send: impl FnOnce() -> PlainEditsSent,
+    again: impl FnOnce() -> Result<RulesSyncReport>,
+) -> RulesSyncReport {
+    if report.blocked.is_empty() {
+        return report;
+    }
+    let sent = send();
+    if sent.answered {
+        match again() {
+            Ok(after) => report = after_sending(report, sent.written, after),
+            Err(_) => {
+                report.written = merge_written_paths(report.written, sent.written, Vec::new());
+            }
+        }
+    }
+    report
+}
+
+/// The report after sending plain edits: the second pass's state, with the
+/// first pass and sent paths in front unless the second pass owns that path.
+fn after_sending(
+    first: RulesSyncReport,
+    sent: Vec<String>,
+    mut after: RulesSyncReport,
+) -> RulesSyncReport {
+    after.written = merge_written_paths(first.written, sent, after.written);
     if first.message.contains(&after.message) {
         after.message = first.message;
     } else if !after.message.contains(&first.message) {
         after.message = format!("{}\n{}", first.message, after.message);
     }
     after
+}
+
+/// Keep first-pass paths before sent paths, except paths the final pass owns.
+/// Deduplicate each pass in order, with the final pass taking precedence.
+fn merge_written_paths(first: Vec<String>, sent: Vec<String>, after: Vec<String>) -> Vec<String> {
+    let after_paths: std::collections::BTreeSet<_> = after.iter().cloned().collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut written = first
+        .into_iter()
+        .chain(sent)
+        .filter(|path| !after_paths.contains(path))
+        .filter(|path| seen.insert(path.clone()))
+        .collect::<Vec<_>>();
+    for path in after {
+        if seen.insert(path.clone()) {
+            written.push(path);
+        }
+    }
+    written
 }
 
 /// What a sync's last step says when it fails after the tool files were
@@ -1607,10 +1664,36 @@ pub(crate) fn share_tool_skills_now(
     }
     sync_registry_now()?;
     let session = RenderSession::new(&setup.binary);
-    let result = rulesync_registry::share_tool_skills(&setup, names, |renderer, skills| {
-        setup.render_skills(&session, renderer, skills)
-    });
-    Ok(Some(result))
+    let render =
+        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
+    let (result, elsewhere) = rulesync_registry::share_tool_skills(&setup, names, render);
+    Ok(Some(share_held_skills(&setup, result, elsewhere, &render)))
+}
+
+/// The names "Use in all tools" found no new-skill folder for. One the
+/// setup already holds for some tools is copied to the rest (it stays one
+/// skill, so later edits flow); one saved for a single tool is refused, since
+/// taking it in again would hold it twice. Any other name is the caller's.
+fn share_held_skills(
+    setup: &Setup,
+    mut result: wenlan_types::skill_registry::SkillImportResult,
+    names: Vec<String>,
+    render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> (wenlan_types::skill_registry::SkillImportResult, Vec<String>) {
+    let kept = rulesync_registry::kept_skill_names(&setup.data).unwrap_or_default();
+    let mut elsewhere = Vec::new();
+    for name in names {
+        match setup.share_one_skill(&name, render) {
+            Ok(true) => result.imported.push(name),
+            Ok(false) if kept.contains(&name) => result.failed.push((
+                name.clone(),
+                format!("{name} stays where it is: it is a skill saved in Wenlan, and a saved skill can't be given to more tools from here yet"),
+            )),
+            Ok(false) => elsewhere.push(name),
+            Err(error) => result.failed.push((name, format!("{error:#}"))),
+        }
+    }
+    (result, elsewhere)
 }
 
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
@@ -1640,6 +1723,59 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
         |renderer, skills| setup.render_skills(&session, renderer, skills),
     )?;
     Ok(result)
+}
+
+/// The managed AI tools whose folder holds each named skill now, by the name
+/// a person knows the tool by. Only reads; a name that is not one plain
+/// folder name, or a setup that cannot be read, gives nothing.
+pub(crate) fn skill_holders(names: &[String]) -> BTreeMap<String, Vec<String>> {
+    let Ok(setup) = Setup::system_read_only() else {
+        return BTreeMap::new();
+    };
+    let Ok(Some(manifest)) = setup.load_if_present() else {
+        return BTreeMap::new();
+    };
+    skill_holders_in(&setup.home, &manifest, names)
+}
+
+fn skill_holders_in(
+    home: &Path,
+    manifest: &Manifest,
+    names: &[String],
+) -> BTreeMap<String, Vec<String>> {
+    let plain = |name: &str| {
+        let mut parts = Path::new(name).components();
+        matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        )
+    };
+    names
+        .iter()
+        .filter(|name| plain(name))
+        .map(|name| {
+            let adopted = manifest
+                .master
+                .skills
+                .iter()
+                .find(|held| &held.name == name);
+            let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
+            let tools = PERSONAL_TARGETS
+                .iter()
+                .filter(|target| manifest.master.enrolls_target(target.id))
+                .filter(|target| {
+                    target
+                        .skill_roots()
+                        .any(|root| holds(&Path::new(root).join(name)))
+                        || adopted
+                            .and_then(|held| held.locations.get(target.id))
+                            .is_some_and(|folders| folders.iter().any(|folder| holds(folder)))
+                })
+                .map(|target| target.tool.display_name().to_owned())
+                .collect();
+            (name.clone(), tools)
+        })
+        .collect()
 }
 
 pub(crate) fn registry_delivery_status(name: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
@@ -5808,10 +5944,18 @@ impl Setup {
             for spec in paths {
                 let delivery = &manifest.delivered[&spec.installed];
                 let seen = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
-                let desired = outputs[&spec.index]
-                    .files
-                    .get(&spec.relative)
-                    .map_or(Snapshot::Absent, |bytes| with_bytes(seen, bytes.clone()));
+                let desired = outputs[&spec.index].files.get(&spec.relative).map_or(
+                    Snapshot::Absent,
+                    |bytes| {
+                        let bytes = match seen {
+                            Snapshot::File { bytes: current, .. } => {
+                                keep_tool_blank_lines(&spec.relative, bytes, current)
+                            }
+                            _ => bytes.clone(),
+                        };
+                        with_bytes(seen, bytes)
+                    },
+                );
                 if desired == *seen && delivery.observed.is_none() {
                     continue;
                 }
@@ -6572,9 +6716,15 @@ fn plan_registry_entries(
         } else {
             peer_mode.or(source_mode)
         };
+        let bytes = match &seen {
+            Snapshot::File { bytes: current, .. } => {
+                keep_tool_blank_lines(relative, bytes, current)
+            }
+            _ => bytes.clone(),
+        };
         let desired = match mode {
-            Some(mode) => Snapshot::file_with_permissions(bytes.clone(), mode),
-            None => Snapshot::file(bytes.clone()),
+            Some(mode) => Snapshot::file_with_permissions(bytes, mode),
+            None => Snapshot::file(bytes),
         };
         entry(
             path,
@@ -6815,7 +6965,13 @@ fn plan_skill_deliveries(
                     let file = adoption.files.get_mut(&path).with_context(|| {
                         format!("missing planned skill file {}", path.display())
                     })?;
-                    file.after = AdoptionEntry::File(bytes.clone());
+                    let bytes = match &file.before {
+                        AdoptionEntry::File(current) => {
+                            keep_tool_blank_lines(relative, bytes, current)
+                        }
+                        _ => bytes.clone(),
+                    };
+                    file.after = AdoptionEntry::File(bytes);
                 }
             }
         }
@@ -6943,29 +7099,104 @@ fn rendered_personal_skill(
         let file = files
             .get_mut(relative)
             .with_context(|| format!("rulesync added {}", relative.display()))?;
-        if relative == entry && only_blank_lines_after_front_matter_differ(file, bytes) {
-            continue;
+        if relative == entry {
+            if let Some(preserved) = preserve_rendered_frontmatter_and_source_body(file, bytes) {
+                *file = preserved;
+                continue;
+            }
         }
         file.clone_from(bytes);
     }
     Ok(files)
 }
 
-/// Staging and rulesync write the front matter again and drop the blank lines
-/// after it.
-/// When that is the whole difference, the tool gets the source bytes, so a
-/// copy is the same file as the original.
-fn only_blank_lines_after_front_matter_differ(source: &[u8], rendered: &[u8]) -> bool {
-    fn parts(text: &[u8]) -> Option<(&[u8], &[u8])> {
-        let close = text
-            .starts_with(b"---\n")
-            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
-            + 5;
-        let body = &text[close..];
-        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
-        Some((&text[..close], &body[blank..]))
+/// Staging can rewrite equivalent front matter and drop the blank lines after
+/// it. Keep the rendered metadata while preserving the source body layout when
+/// the body text is unchanged.
+fn preserve_rendered_frontmatter_and_source_body(
+    source: &[u8],
+    rendered: &[u8],
+) -> Option<Vec<u8>> {
+    if crlf_frontmatter(source) != crlf_frontmatter(rendered) {
+        return None;
     }
-    source != rendered && parts(source).is_some_and(|source| Some(source) == parts(rendered))
+    let (_, source_blank, source_body) = split_skill_frontmatter(source)?;
+    let (rendered_front, _, rendered_body) = split_skill_frontmatter(rendered)?;
+    (source_body == rendered_body).then(|| [rendered_front, source_blank, source_body].concat())
+}
+
+fn crlf_frontmatter(text: &[u8]) -> bool {
+    text.starts_with(b"---\r\n")
+}
+
+/// SKILL.md as its front matter, the blank lines after it, and the rest.
+/// LF and CRLF front matter are both read.
+pub(crate) fn split_skill_frontmatter(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let closing: &[u8] = if text.starts_with(b"---\r\n") {
+        b"\r\n---\r\n"
+    } else if text.starts_with(b"---\n") {
+        b"\n---\n"
+    } else {
+        return None;
+    };
+    // The closing line may follow the opening one directly, sharing its newline.
+    let from = 3;
+    let close = from
+        + text[from..]
+            .windows(closing.len())
+            .position(|window| window == closing)?
+        + closing.len();
+    let mut end = close;
+    while end < text.len() {
+        if text[end..].starts_with(b"\r\n") {
+            end += 2;
+        } else if text[end] == b'\n' {
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    Some((&text[..close], &text[close..end], &text[end..]))
+}
+
+/// Whether two copies of a skill differ at most in the blank lines after
+/// SKILL.md's front matter.
+pub(crate) fn skill_files_equal_ignoring_blank_lines(
+    first: &BTreeMap<PathBuf, Vec<u8>>,
+    second: &BTreeMap<PathBuf, Vec<u8>>,
+) -> bool {
+    first.len() == second.len()
+        && first.iter().all(|(path, bytes)| {
+            second.get(path).is_some_and(|other| {
+                if bytes == other {
+                    return true;
+                }
+                if path != Path::new("SKILL.md") {
+                    return false;
+                }
+                matches!((split_skill_frontmatter(bytes), split_skill_frontmatter(other)),
+                (Some((front, _, body)), Some((other_front, _, other_body)))
+                    if front == other_front && body == other_body)
+            })
+        })
+}
+
+/// A tool's existing SKILL.md keeps its own blank lines after the front
+/// matter: staging and the renderer drop them and the source may differ, so
+/// without this every copy would churn on its first sync. A new copy follows
+/// the source, and every other difference is still written.
+fn keep_tool_blank_lines(relative: &Path, desired: &[u8], current: &[u8]) -> Vec<u8> {
+    // Copies with different line endings are not mixed.
+    if relative != Path::new("SKILL.md") || crlf_frontmatter(desired) != crlf_frontmatter(current) {
+        return desired.to_vec();
+    }
+    match (
+        split_skill_frontmatter(desired),
+        split_skill_frontmatter(current),
+    ) {
+        (Some((front, _, body)), Some((_, blank, _))) => [front, blank, body].concat(),
+        _ => desired.to_vec(),
+    }
 }
 
 pub(crate) fn write_skill_files(
@@ -7895,6 +8126,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                only_in_its_tool: Vec::new(),
                 // A file the tool deleted: gone, not emptied or cut.
                 removed: entries
                     .iter()
@@ -7905,6 +8137,17 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
             paths,
             share_plans,
         });
+        {
+            let card = cards.last_mut().expect("just pushed");
+            // Several tools changing one file is never "only its tool".
+            let one_file = card.paths.len() == 1;
+            card.wire.only_in_its_tool = card
+                .share_plans
+                .iter()
+                .filter(|(_, plan)| one_file && plan.stays_with_its_tool())
+                .map(|(path, _)| path.display().to_string())
+                .collect();
+        }
         if reason_code != Code::RuleFileRemoved {
             let card = cards.last_mut().expect("just pushed");
             for path in &card.paths {
@@ -8168,6 +8411,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                only_in_its_tool: Vec::new(),
                 removed: Vec::new(),
             },
         });
@@ -8680,10 +8924,49 @@ mod tests {
         // Any other difference is the renderer's to make.
         let changed = rendered.replace("two short lines", "three short lines");
         assert_eq!(render(&changed), changed.as_bytes());
-        assert!(!only_blank_lines_after_front_matter_differ(
-            b"No front matter.\n\nBody.\n",
-            b"No front matter.\nBody.\n"
-        ));
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(
+                b"No front matter.\n\nBody.\n",
+                b"No front matter.\nBody.\n"
+            ),
+            None
+        );
+    }
+
+    /// The walk on a real setup: an edit made in Claude Code (folded
+    /// description, no blank line) went to Cursor, whose copy has a flat
+    /// description and a blank line after the front matter. Cursor keeps its
+    /// blank line and gets the edit; an unchanged copy without a blank line is
+    /// not rewritten to gain one.
+    #[test]
+    fn ux_skill_42_a_tool_copy_keeps_its_own_blank_lines_after_the_front_matter() {
+        let entry = Path::new("SKILL.md");
+        let rendered = b"---\nname: walk-note\ndescription: Write a note.\n---\nWrite two lines.\nWalk check.\n";
+        let cursor = b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, rendered, cursor),
+            b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\nWalk check.\n"
+        );
+        let with_blank =
+            b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\n";
+        let without_blank =
+            b"---\nname: walk-note\ndescription: Write a note.\n---\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, with_blank, without_blank),
+            without_blank
+        );
+        // Front matter changes still reach the copy.
+        let renamed = b"---\nname: walk-note\ndescription: A new note.\n---\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, renamed, cursor),
+            b"---\nname: walk-note\ndescription: A new note.\n---\n\nWrite two lines.\n"
+        );
+        // Only SKILL.md, and only text with front matter.
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("notes.md"), rendered, cursor),
+            rendered
+        );
+        assert_eq!(keep_tool_blank_lines(entry, b"Body.\n", cursor), b"Body.\n");
     }
 
     #[test]
@@ -9398,17 +9681,96 @@ mod tests {
         let mut first = report("Undid an interrupted change.\nChecked the local tool setup");
         first.written = vec!["a".into(), "b".into()];
         first.blocked = vec!["x: needs approval".into()];
+        let sent = PlainEditsSent {
+            answered: true,
+            written: vec!["b".into(), "c".into()],
+        };
         let mut second = report("Checked the local tool setup");
-        second.written = vec!["b".into(), "c".into()];
-        let merged = after_sending(first, second);
-        assert_eq!(merged.written, ["a", "b", "c"]);
+        second.written = vec!["b".into(), "d".into()];
+        let merged = after_sending(first, sent.written, second);
+        assert_eq!(merged.written, ["a", "c", "b", "d"]);
         assert!(merged.blocked.is_empty());
         assert_eq!(
             merged.message,
             "Undid an interrupted change.\nChecked the local tool setup"
         );
-        let same = after_sending(report("Checked"), report("Checked"));
+        let same = after_sending(report("Checked"), Vec::new(), report("Checked"));
         assert_eq!(same.message, "Checked");
+    }
+
+    #[test]
+    fn ux_skill_45_a_sync_names_the_files_a_send_wrote() {
+        let mut first = report("First");
+        first.written = vec!["first-only".into(), "shared".into(), "first-only".into()];
+        let mut after = report("After");
+        after.written = vec!["shared".into(), "after-only".into(), "after-only".into()];
+        let written = after_sending(
+            first,
+            vec!["sent-only".into(), "shared".into(), "sent-only".into()],
+            after,
+        );
+        assert_eq!(
+            written.written,
+            ["first-only", "sent-only", "shared", "after-only"]
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_blank_lines_do_not_make_a_skill_clash() {
+        let first = BTreeMap::from([(
+            PathBuf::from("SKILL.md"),
+            b"---\nname: example\n---\n\nBody\n".to_vec(),
+        )]);
+        let mut second = first.clone();
+        second.insert(
+            PathBuf::from("SKILL.md"),
+            b"---\nname: example\n---\nBody\n".to_vec(),
+        );
+        assert!(skill_files_equal_ignoring_blank_lines(&first, &second));
+        second.insert(PathBuf::from("notes.md"), b"different".to_vec());
+        assert!(!skill_files_equal_ignoring_blank_lines(&first, &second));
+    }
+
+    #[test]
+    fn ux_skill_45_crlf_blank_lines_are_kept() {
+        let desired = b"---\r\nname: example\r\n---\r\nBody\r\n";
+        let current = b"---\r\nname: example\r\n---\r\n\r\n\nBody\r\n";
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("SKILL.md"), desired, current),
+            current
+        );
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(current, desired).unwrap(),
+            current
+        );
+        // A copy with the other line ending is written as rendered.
+        let lf = b"---\nname: example\n---\nBody\n";
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("SKILL.md"), lf, current),
+            lf
+        );
+        assert!(preserve_rendered_frontmatter_and_source_body(current, lf).is_none());
+    }
+
+    #[test]
+    fn rendered_skill_keeps_rendered_frontmatter_and_source_body_layout() {
+        let source =
+            b"---\nname: example\ndescription: >-\n  Keep this skill\n---\n\n\nBody text.\n";
+        let rendered = b"---\nname: example\ndescription: Keep this skill\n---\nBody text.\n";
+        let kept = preserve_rendered_frontmatter_and_source_body(source, rendered).unwrap();
+        assert!(kept.starts_with(b"---\nname: example\ndescription: Keep this skill\n---\n"));
+        assert!(kept.ends_with(b"\n\n\nBody text.\n"));
+
+        let no_frontmatter = b"Body text.\n";
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(no_frontmatter, rendered),
+            None
+        );
+        let different_body = b"---\nname: example\n---\nDifferent.\n";
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(source, different_body),
+            None
+        );
     }
 
     pub(super) fn fixture_skill_renderer(
@@ -11260,14 +11622,17 @@ mod tests {
                 )
                 .unwrap();
                 let rendered = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
-                let expected = if only_blank_lines_after_front_matter_differ(original, rendered) {
-                    original
-                } else {
-                    rendered
-                };
+                assert!(rendered.ends_with(b"Body.\n"));
+                let frontmatter_end = rendered
+                    .windows(5)
+                    .position(|window| window == b"\n---\n")
+                    .unwrap()
+                    + 5;
+                let mut expected = rendered[..frontmatter_end].to_vec();
+                expected.extend_from_slice(b"\nBody.\n");
                 assert_eq!(
                     fs::read(f.setup.home.join(&installed)).unwrap(),
-                    *expected,
+                    expected,
                     "{}",
                     target.id
                 );
@@ -11279,7 +11644,7 @@ mod tests {
                 let (_, _, diff) = describe_change(
                     &shown.path,
                     std::str::from_utf8(original).unwrap(),
-                    std::str::from_utf8(expected).unwrap(),
+                    std::str::from_utf8(&expected).unwrap(),
                 );
                 assert_eq!(shown.diff, diff, "{}", target.id);
             }
@@ -11817,6 +12182,98 @@ mod tests {
             assert_eq!(f.text(path), "Only in the original tool.\n");
         }
         assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn ux_skill_44_a_deleted_command_only_its_tool_had_offers_keep_removed_or_put_back() {
+        // The real shape: a Claude Code command with argument placeholders,
+        // which Wenlan never gave another tool, deleted by a harness sync.
+        let f = Fixture::new();
+        for dir in [".claude/commands", ".config/opencode", ".cursor/agents"] {
+            fs::create_dir_all(f.setup.home.join(dir)).unwrap();
+        }
+        let command = ".claude/commands/harness-retro.md";
+        let shared = ".claude/commands/standup.md";
+        f.write(command, "Harvest friction since $1.\n");
+        f.write(shared, "Summarize yesterday.\n");
+        fs::create_dir_all(f.setup.home.join(".cursor/commands")).unwrap();
+        f.write(".cursor/commands/standup.md", "Summarize yesterday.\n");
+        f.adopt_from_plan();
+        f.sync_with("");
+        assert!(!f
+            .setup
+            .home
+            .join(".cursor/commands/harness-retro.md")
+            .exists());
+        assert!(f.setup.home.join(".cursor/commands/standup.md").exists());
+        fs::remove_file(f.setup.home.join(command)).unwrap();
+        fs::remove_file(f.setup.home.join(shared)).unwrap();
+        let synced = f.sync_with("");
+        let card = pullback_file(&synced, command);
+        assert_eq!(card.removed, [command]);
+        assert_eq!(card.only_in_its_tool, [command]);
+        let other = pullback_file(&synced, shared);
+        assert!(other.only_in_its_tool.is_empty(), "{other:?}");
+        let queue = review_list::local_queue(&f.setup).unwrap();
+        let answers = |id: &str| {
+            queue
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .expect("listed")
+                .answers
+                .clone()
+        };
+        assert_eq!(
+            answers(&card.id),
+            [PullbackAction::ToolOnly, PullbackAction::Revert]
+        );
+        // A command other tools hold still offers removing it everywhere.
+        assert!(answers(&other.id).contains(&PullbackAction::AllTools));
+        // Two tools deleting the same command is not "only its tool".
+        fs::remove_file(f.setup.home.join(".cursor/commands/standup.md")).unwrap();
+        let both = pullback_file(&f.sync_with(""), shared);
+        assert!(both.only_in_its_tool.is_empty(), "{both:?}");
+    }
+
+    /// UX-SKILL-42: after a take-in, Wenlan names the tools whose folder
+    /// holds the skill, read back from disk: an adopted skill only Claude
+    /// Code has, then also in Codex's folder.
+    #[test]
+    fn ux_skill_42_a_take_in_names_the_tools_that_hold_the_skill_now() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Solo.\n---\nBody.\n",
+        );
+        f.adopt_from_plan();
+        let manifest = f.setup.load().unwrap().unwrap();
+        let names = [
+            "solo".to_string(),
+            "../solo".to_string(),
+            "absent".to_string(),
+        ];
+        let holders = skill_holders_in(&f.setup.home, &manifest, &names);
+        assert_eq!(holders["solo"], ["Claude Code"]);
+        assert!(holders["absent"].is_empty());
+        assert!(!holders.contains_key("../solo"));
+
+        fs::create_dir_all(f.setup.home.join(".agents/skills/solo")).unwrap();
+        f.write(
+            ".agents/skills/solo/SKILL.md",
+            "---\nname: solo\n---\nBody.\n",
+        );
+        let holders = skill_holders_in(&f.setup.home, &manifest, &names);
+        assert!(
+            holders["solo"].contains(&"Codex".to_string()),
+            "{holders:?}"
+        );
+        assert!(
+            holders["solo"].contains(&"Claude Code".to_string()),
+            "{holders:?}"
+        );
     }
 
     #[test]
@@ -17685,7 +18142,12 @@ mod tests {
         f.setup
             .adopt_using(&plan.token, fixture_rule_renderer, preview)
             .unwrap();
-        assert_eq!(f.text(file).as_bytes(), rendered);
+        // The tool's front matter as rendered; the blank line before the
+        // body stays where the person put it.
+        let adopted = String::from_utf8(rendered.to_vec())
+            .unwrap()
+            .replace("---\nBody.", "---\n\nBody.");
+        assert_eq!(f.text(file), adopted);
         let root = FileRoot::open_home(&f.setup.home).unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
         let sync = f

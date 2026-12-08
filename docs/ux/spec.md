@@ -956,12 +956,15 @@ and wait for evidence that people need them.
   outside every Space's folder, making it if needed; when that cannot be
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Below the rows come the
-  pinned pages (UX-FIND-6) and then Recent (最近): the last four pages opened
-  on this computer, from all three sections, each marked with its section.
+  pinned pages (UX-FIND-6) and then Recent (最近): the last four things opened
+  on this computer, each marked with where it lives: pages from all three
+  sections, Spaces, and the skills and rules opened on the Skills and Rules
+  lists, which have no page of their own. Picking a skill or rule opens its
+  list with that tile open.
   With the left side shrunk to icons the same rows stay and Recent is left
   out. There is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
-  Docs list and on a Docs page, and never on Home, Rules or Skills. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
+  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title is the Docs count the left side shows. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   lists, as in Obsidian; search finds them, and an archived page opens read
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
@@ -3046,7 +3049,20 @@ and wait for evidence that people need them.
   the person wrote it. The page then says what the press did: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
-  Wenlan yet, the tile has no button.
+  Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
+  in one tool only ("Only in Codex") carries the same Use in all tools, with
+  the same press and the same sentence after it; a tile whose skill waits for
+  an answer, sits in two or more tools, or was saved for one tool, has no such
+  button. That press copies the skill to the tools that lack it as the same
+  skill (Wenlan holds it once, the original folder is only read, and a later
+  edit of the original reaches the others, UX-SKILL-45); a tool that has its
+  own skill under the name keeps it, and when nothing can be copied the press
+  says why ("solo stays where it is: it changed since the last sync…"). In the
+  terminal, `wenlan skills import <name>` says "Copying to your AI tools.
+  This can take up to half a minute…" as soon as the person says yes, and
+  ends by naming the tools whose folder holds the skill now ("eli5 is now in
+  Claude Code, Codex."; "eli5 is still only in Claude Code. Run `wenlan rules
+  status` to see why." when no copy was made), read back from the folders.
   One too large for Wenlan has no button; its tag says "Only in Codex · too large"
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
@@ -3082,8 +3098,11 @@ and wait for evidence that people need them.
   name, its first bytes or its permission to run), a new or changed file whose text has the tool run a command while
   reading it, or hooks or tool permissions in a
   changed skill header. It also stays a question when it could not be
-  downloaded or written whole (a tool edited its copy, a file is in the way,
-  a file holds a key, the person saved their own version). Wenlan takes a
+  written whole (a tool edited its copy, a file is in the way,
+  a file holds a key, the person saved their own version). A version Wenlan
+  cannot download itself (the skill lives in the person's own Git checkout,
+  or the download failed) is not listed at all: the person updates it where
+  it came from, and a failed download is tried again later. Wenlan takes a
   version when the review list is read, so a new one is in use within the
   hour of the first look that finds it.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
@@ -3106,7 +3125,11 @@ and wait for evidence that people need them.
   in a Git checkout, or it adds or changes something that can run (as in
   UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
   an edit when the review list is read or a sync is run (`wenlan rules
-  status --sync`), so the terminal alone is enough.
+  status --sync`), so the terminal alone is enough. A deleted command or
+  subagent that no other tool holds or could take (its text does not suit
+  them) is only reported: "Only <tool> had it. Keep it removed, or put it
+  back.", with neither answer pushed as the main one, and never "your other
+  tools still have it".
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_44_*`.
@@ -3123,7 +3146,10 @@ and wait for evidence that people need them.
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run.
+  edit when the review list is read or a sync is run. Each tool keeps its own
+  blank lines after the front matter: an edit of only those is taken without a
+  line, and any other edit that would change no other tool's copy stays a
+  question. A sync names the files a send wrote.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_45_*`.
@@ -3135,7 +3161,10 @@ and wait for evidence that people need them.
   question (UX-SKILL-42) when the skill came from an author (keeping the
   edit stops that skill's updates), when Wenlan has the skill saved for all
   tools, or when Wenlan cannot tell that another connected tool lacks it
-  (its folder is missing or has something else under that name). Wenlan
+  (its folder is missing or has something else under that name). A tool
+  whose skills folder Wenlan may not write (it sits in a Git checkout)
+  lacks the skill when that folder can be read and holds nothing under the
+  skill's name. Wenlan
   writes nothing when it keeps such an edit: the files stay byte for byte
   as the person wrote them. A skill the person
   left in its tool (dismissed, or removed from Wenlan) says nothing on

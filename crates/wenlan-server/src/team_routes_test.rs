@@ -1833,6 +1833,17 @@ fn join_codes_need_a_key_and_a_safe_address() {
     );
     assert!(join_parts(&format!("http://team.example.com#{key}"), None).is_err());
     assert!(join_parts("https://team.example.com", None).is_err());
+    // A link that ends in a key-shaped but wrong key asks for a new link;
+    // only input that is not a link at all says "not an invite link".
+    let wrong = format!("https://team.example.com/join#wlt_{}", "z".repeat(64));
+    let said = |code: &str| match join_parts(code, None).unwrap_err() {
+        ServerError::ValidationError(text) => text,
+        other => panic!("{other:?}"),
+    };
+    assert!(said(&wrong).contains("not valid"), "{}", said(&wrong));
+    assert!(said(&wrong).contains("new link"));
+    assert!(said("https://team.example.com").contains("not an invite link"));
+    assert!(said("https://team.example.com/join#hello").contains("not an invite link"));
     assert_eq!(
         join_parts("http://100.70.1.2:7879", Some(&key)).unwrap().0,
         "http://100.70.1.2:7879"
@@ -3157,6 +3168,23 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
             id: Some(roadmap.id.clone()),
         }]
     );
+    // "Connect your AI tool" on the invite page is built from this same
+    // answer. It must read both lists: reading `spaces` alone told Bo, a
+    // valid new member, "This link no longer works".
+    let page = response_text(join_page_response(&f.state, None).await).await;
+    assert!(
+        page.contains("me.library_spaces") && page.contains("me.library_access"),
+        "the invite page ignores team library Spaces"
+    );
+    assert_eq!(me.library_access, None, "Bo was invited to one Space");
+    // The default invite names no Space: that member may use the whole
+    // library, and the page must be told so, or it has nothing to connect
+    // while the library lists no Space for them.
+    let (_, cy) = team::invite_with_key(&f.state.team_path, "Cy", &[]).unwrap();
+    let (status, cy_body) = call(&f.state, Method::GET, "/team/v1/me", Some(&cy), vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let cy_me: wenlan_types::team::TeamMe = serde_json::from_slice(&cy_body).unwrap();
+    assert!(cy_me.library_access.is_some(), "{cy_me:?}");
     let me_now = || async {
         let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
         assert_eq!(status, StatusCode::OK);

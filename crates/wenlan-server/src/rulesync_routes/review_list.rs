@@ -290,10 +290,13 @@ pub(super) async fn list(
         // (UX-SKILL-44); the list is read again without it.
         if wenlan_core::rulesync_personal::enabled()
             && queue.items.iter().any(super::tool_change::may_send)
-            && setup.send_tool_changes().unwrap_or_else(|error| {
-                tracing::debug!(%error, "Tool edits stay questions");
-                false
-            })
+            && setup
+                .send_tool_changes()
+                .unwrap_or_else(|error| {
+                    tracing::debug!(%error, "Tool edits stay questions");
+                    super::PlainEditsSent::default()
+                })
+                .answered
         {
             queue = local_queue(&setup)?;
         }
@@ -303,10 +306,12 @@ pub(super) async fn list(
                 matches!(&item.content, RulesReviewContent::SkillProposal { proposal }
                     if rulesync_registry::may_send_edit(proposal))
             })
-            && super::skill_update::send_skill_edits(&setup).unwrap_or_else(|error| {
-                tracing::debug!(%error, "Skill edits stay questions");
-                false
-            })
+            && super::skill_update::send_skill_edits(&setup)
+                .unwrap_or_else(|error| {
+                    tracing::debug!(%error, "Skill edits stay questions");
+                    super::PlainEditsSent::default()
+                })
+                .answered
         {
             queue = local_queue(&setup)?;
         }
@@ -348,11 +353,15 @@ pub(super) async fn list(
         }
     }
     // A version Wenlan can take is taken without a question (UX-SKILL-43);
-    // it is listed as a question only once that did not happen.
+    // it is listed as a question only once that did not happen. One Wenlan
+    // cannot download is updated where it came from, so it asks nothing.
     let mut flowing = Vec::new();
     for update in visible_updates(rows, &dismissed).map_err(conflict)? {
+        if !can_update(&update) {
+            continue;
+        }
         if let Some((_, id)) = update_offer(&update).map_err(conflict)? {
-            if can_update(&update) && !super::skill_update::asked(&id).await {
+            if !super::skill_update::asked(&id).await {
                 flowing.push((id, update));
             } else {
                 queue.items.push(skill_update_item(id, update));
@@ -381,8 +390,15 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             // A read-when-needed rule has one text for every tool.
             let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
                 vec![PullbackAction::AllTools]
-            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved) {
+            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+                || !card.files.is_empty()
+                    && card.files.iter().all(|file| {
+                        card.removed.contains(file) && card.only_in_its_tool.contains(file)
+                    })
+            {
                 // Keep it removed for this tool; `revert` below puts it back.
+                // A command or subagent only its own tool had: removing it
+                // from all tools would mean the same, so only that is offered.
                 vec![PullbackAction::ToolOnly]
             } else if !card.changes_own_lines.is_empty()
                 || !card.files.is_empty()
@@ -472,7 +488,8 @@ fn skill_update_item(id: String, update: AdoptedSkillUpdate) -> RulesReviewItem 
         id,
         answers: vec![PullbackAction::Dismiss],
         content: RulesReviewContent::SkillUpdate {
-            can_update: can_update(&update),
+            // Only a version Wenlan can take is listed.
+            can_update: true,
             update,
         },
     }
@@ -852,6 +869,46 @@ mod tests {
         });
         assert_eq!(settings.id, "settings:t1");
         assert_eq!(settings.answers, [PullbackAction::AllTools]);
+    }
+
+    #[test]
+    fn ux_skill_43_a_version_wenlan_cannot_download_asks_nothing() {
+        // The real shape: a skill from the person's own private repository,
+        // tracked through their checkout at ~/.agents.
+        let checkout = AdoptedSkillUpdate {
+            name: "verify-agent-harness".into(),
+            upstream: SkillUpstream::GitHub {
+                repository: "someone/agents-harness".into(),
+                directory: "skills/verify-agent-harness".into(),
+                revision: Some("45ba96f".into()),
+                checkout: Some(".agents".into()),
+            },
+            status: SkillUpdateStatus::Available {
+                revision: "a9407c2".into(),
+                content: Some("files".into()),
+            },
+        };
+        assert!(!can_update(&checkout));
+        // A public package whose download did not come through yet.
+        let not_downloaded = AdoptedSkillUpdate {
+            name: "notes".into(),
+            upstream: SkillUpstream::Npm {
+                package: "notes".into(),
+                version: "1.0.0".into(),
+                directory: String::new(),
+            },
+            status: SkillUpdateStatus::Available {
+                revision: "2.0.0".into(),
+                content: None,
+            },
+        };
+        assert!(!can_update(&not_downloaded));
+        let mut downloaded = not_downloaded.clone();
+        downloaded.status = SkillUpdateStatus::Available {
+            revision: "2.0.0".into(),
+            content: Some("files".into()),
+        };
+        assert!(can_update(&downloaded));
     }
 
     #[test]

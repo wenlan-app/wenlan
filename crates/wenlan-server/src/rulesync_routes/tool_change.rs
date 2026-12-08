@@ -181,12 +181,13 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> 
 }
 
 impl Setup {
-    /// Send every plain tool edit on. `true`: at least one card was answered.
-    pub(super) fn send_tool_changes(&self) -> Result<bool> {
+    /// Send every plain tool edit on. The result says whether a card was
+    /// answered and names the files that were written.
+    pub(super) fn send_tool_changes(&self) -> Result<super::PlainEditsSent> {
         let found = {
             let _lock = self.lock_quick()?;
             let Some(manifest) = self.load_if_present()?.filter(|manifest| manifest.adopted) else {
-                return Ok(false);
+                return Ok(super::PlainEditsSent::default());
             };
             let root = self.home_files()?;
             let Pullback { drafts, cards, .. } = inspect(&self.home, &self.data, &root, &manifest)?;
@@ -195,13 +196,16 @@ impl Setup {
                 .map(|card| (card.wire.id.clone(), sendable(card, &drafts, &manifest)))
                 .collect::<Vec<_>>()
         };
-        let mut answered = false;
-        for (card, sent) in found {
-            let taken = sent
+        let mut result = super::PlainEditsSent::default();
+        for (card, proposal) in found {
+            let taken = proposal
                 .context("not a plain change")
-                .and_then(|sent| self.send(&card, sent));
+                .and_then(|proposal| self.send(&card, proposal));
             match taken {
-                Ok(()) => answered = true,
+                Ok(written) => {
+                    result.answered = true;
+                    result.written.extend(written);
+                }
                 Err(error) => {
                     tracing::debug!(%error, "A tool's edit stays a question");
                     if let Ok(mut refused) = REFUSED.lock() {
@@ -213,13 +217,14 @@ impl Setup {
                 }
             }
         }
-        Ok(answered)
+        result.dedupe_written();
+        Ok(result)
     }
 
     /// Answer `card` for all tools. The record for Undo is saved first: one
     /// without its send is never listed, a send without its record could
     /// not be undone.
-    fn send(&self, card: &str, sent: Sent) -> Result<()> {
+    fn send(&self, card: &str, sent: Sent) -> Result<Vec<String>> {
         let (id, paths) = (
             sent.id.clone(),
             sent.copies
@@ -243,7 +248,7 @@ impl Setup {
             |_, _| bail!("a command or subagent is written without a sync"),
         );
         let landed = reviewed.is_ok();
-        self.change_sent(|manifest| {
+        let updated = self.change_sent(|manifest| {
             let holds = |record: &Sent| {
                 record.copies.iter().all(|(path, wrote, _)| {
                     manifest
@@ -270,8 +275,21 @@ impl Setup {
             manifest
                 .sent_tool_changes
                 .retain(|_| keep.next().unwrap_or(true));
-        })?;
-        reviewed.map(|_| ())
+        });
+        match reviewed {
+            Ok(report) => {
+                if let Err(error) = updated {
+                    tracing::warn!(%error, "could not update sent changes");
+                }
+                Ok(report.written)
+            }
+            Err(error) => {
+                if let Err(error) = updated {
+                    tracing::warn!(%error, "could not update sent changes");
+                }
+                Err(error)
+            }
+        }
     }
 
     fn change_sent(&self, change: impl FnOnce(&mut Manifest)) -> Result<()> {
@@ -358,7 +376,11 @@ mod tests {
             f.write(&skill(tool), first);
         }
         f.adopt_from_plan();
-        let send = || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        let send = || {
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        };
         let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
@@ -430,6 +452,477 @@ mod tests {
         assert_eq!(pending().len(), 1);
     }
 
+    /// Each tool keeps its own blank lines after the front matter, so an
+    /// edit of only those lines changes no other copy: it is taken without a
+    /// question, and a plain edit names the files it wrote.
+    #[test]
+    fn ux_skill_45_an_edit_of_only_the_blank_line_after_the_front_matter_asks_nothing() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\n\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+
+        let tight = first.replace("---\n\n", "---\n");
+        f.write(&skill(".claude"), &tight);
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(sent.answered);
+        assert!(sent.written.is_empty(), "{:?}", sent.written);
+        assert_eq!(f.text(&skill(".claude")), tight);
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(f.text(&skill(".cursor")), first);
+        assert!(pending().is_empty());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(synced.written.is_empty(), "{synced:?}");
+
+        // A real edit still reaches the others, each keeping its blank line,
+        // and the send names what it wrote.
+        f.write(&skill(".claude"), &tight.replace("Review ", "Compare "));
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(sent.answered);
+        let second = first.replace("Review ", "Compare ");
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(f.text(&skill(".cursor")), second);
+        for tool in [".codex", ".cursor"] {
+            assert!(sent.written.contains(&skill(tool)), "{:?}", sent.written);
+        }
+
+        // A sync that sends the edit names those files too.
+        f.write(&skill(".claude"), &tight.replace("Review ", "Check "));
+        let blocked = f.sync_with("");
+        assert!(!blocked.blocked.is_empty(), "{blocked:?}");
+        let synced = super::super::sync_then_send(
+            blocked,
+            || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap(),
+            || Ok(f.sync_with("")),
+        );
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        for tool in [".codex", ".cursor"] {
+            assert!(synced.written.contains(&skill(tool)), "{synced:?}");
+        }
+    }
+
+    /// A blank-line edit in a tool the edit was sent to is taken as the
+    /// shared copy; the sent edit stays listed and can still be undone.
+    #[test]
+    fn ux_skill_45_a_sent_edit_can_be_undone_after_a_blank_line_edit_in_a_receiving_tool() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let send = || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
+
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        f.sync_with("");
+        assert!(send().answered);
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(lines().len(), 1);
+
+        // Codex gets a blank line after its front matter: nothing is asked.
+        let loose = second.replace("---\nCompare", "---\n\nCompare");
+        f.write(&skill(".codex"), &loose);
+        f.sync_with("");
+        let taken = send();
+        assert!(taken.answered);
+        assert!(taken.written.is_empty(), "{:?}", taken.written);
+        let listed = lines();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+
+        // Undo gives the earlier text back; Codex keeps its blank line.
+        let undone =
+            skills::undo_sent_edit(&f.setup, &listed[0].id, fixture_skill_renderer).unwrap();
+        assert_eq!(undone.tools, ["Codex", "Cursor"]);
+        assert_eq!(f.text(&skill(".claude")), second);
+        assert_eq!(
+            f.text(&skill(".codex")),
+            first.replace("---\nReview", "---\n\nReview")
+        );
+        assert_eq!(f.text(&skill(".cursor")), first);
+        assert!(lines().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(synced.written.is_empty(), "{synced:?}");
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            .unwrap()
+            .is_empty());
+    }
+
+    fn folding_skill_renderer(
+        renderer: &str,
+        skills: &crate::rulesync_routes::SkillPackages,
+    ) -> Result<wenlan_core::rulesync_skill::SkillFiles> {
+        let mut out = fixture_skill_renderer(renderer, skills)?;
+        for (path, bytes) in out.iter_mut() {
+            if path.ends_with("SKILL.md") {
+                let text = String::from_utf8(bytes.clone()).unwrap();
+                let plain = text.replace("description: >-\n  Fixture\n", "description: Fixture\n");
+                let text = if renderer == "cursor" {
+                    plain.replace("description: Fixture\n", "description: >-\n  Fixture\n")
+                } else {
+                    plain
+                };
+                *bytes = text.into_bytes();
+            }
+        }
+        Ok(out)
+    }
+
+    fn sync_folding(f: &Fixture) -> wenlan_types::rulesync::RulesSyncReport {
+        let root = f.setup.home_files().unwrap();
+        let _lock = f.setup.lock().unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        f.setup
+            .sync_locked(
+                &root,
+                &mut manifest,
+                &crate::skill_grow::tfl(&[]),
+                fixture_rule_renderer,
+                folding_skill_renderer,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn ux_skill_45_a_blank_line_edit_in_a_tool_with_its_own_front_matter_layout_asks_nothing() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\n\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        // Cursor's copy gets its own front matter layout.
+        let laid_out = sync_folding(&f);
+        assert!(laid_out.written.contains(&skill(".cursor")), "{laid_out:?}");
+        let cursor = f.text(&skill(".cursor"));
+        assert_eq!(
+            cursor,
+            "---\nname: example\ndescription: >-\n  Fixture\n---\n\nReview the changes.\n"
+        );
+
+        // Only the blank line after the front matter is edited in Cursor.
+        let tight = cursor.replace("---\n\n", "---\n");
+        f.write(&skill(".cursor"), &tight);
+        sync_folding(&f);
+        let sent = skills::send_tool_edits(&f.setup, folding_skill_renderer).unwrap();
+        assert!(sent.answered, "a blank-line edit must not stay a question");
+        assert!(sent.written.is_empty(), "{:?}", sent.written);
+        assert_eq!(f.text(&skill(".cursor")), tight);
+        assert_eq!(f.text(&skill(".claude")), first);
+        assert_eq!(f.text(&skill(".codex")), first);
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            .unwrap()
+            .is_empty());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+
+        // Later syncs are quiet.
+        for _ in 0..2 {
+            let synced = sync_folding(&f);
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+            assert!(synced.written.is_empty(), "{synced:?}");
+        }
+        assert_eq!(f.text(&skill(".cursor")), tight);
+    }
+
+    #[test]
+    fn ux_skill_45_a_trailing_body_edit_stays_a_question() {
+        use crate::rulesync_registry as skills;
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nBody.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        f.write(&skill(".claude"), &format!("{first}\n"));
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(!sent.answered, "edit must remain a question");
+        assert!(sent.written.is_empty());
+        assert!(!skills::pending_skill_reviews(
+            &f.setup.data,
+            &f.setup.enrolled_target_ids().unwrap()
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    /// The real shape: most held skills came in at setup from one tool's
+    /// folder. "Use in all tools" on such a skill copies it to the other
+    /// tools as the same skill: the original is left byte for byte, nothing
+    /// is held twice, and a later edit of the original reaches the others.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_on_a_held_one_tool_skill_keeps_it_one_skill() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/solo/SKILL.md");
+        let first = "---\nname: solo\ndescription: Fixture\n---\nReview the changes.\n";
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        f.write(&skill(".claude"), first);
+        f.adopt_from_plan();
+        let held = |f: &Fixture| {
+            let manifest = f.setup.load().unwrap().unwrap();
+            let found: Vec<_> = manifest
+                .master
+                .skills
+                .iter()
+                .filter(|skill| skill.name == "solo")
+                .cloned()
+                .collect();
+            assert_eq!(found.len(), 1, "one skill of the name: {found:?}");
+            found[0].targets.clone()
+        };
+        assert_eq!(held(&f).len(), 1);
+
+        // A name the setup does not hold is not this path's.
+        assert!(!f
+            .setup
+            .share_one_skill("absent", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert_eq!(
+            f.text(&skill(".claude")),
+            first,
+            "the original is only read"
+        );
+        assert!(f.setup.home.join(".agents/skills/solo/SKILL.md").is_file());
+        assert!(f.setup.home.join(".cursor/skills/solo/SKILL.md").is_file());
+        let targets = held(&f);
+        assert!(
+            targets.contains("codexcli") && targets.contains("cursor"),
+            "{targets:?}"
+        );
+        assert!(skills::kept_skill_names(&f.setup.data).unwrap().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        // A second press has nothing left to do and says so by succeeding.
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+
+        // A plain edit of the original now reaches the other tools.
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        f.sync_with("");
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
+        assert!(f
+            .text(".agents/skills/solo/SKILL.md")
+            .contains("Compare the changes."));
+        assert!(f
+            .text(".cursor/skills/solo/SKILL.md")
+            .contains("Compare the changes."));
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+    }
+
+    /// A tool that already has its own skill under the name keeps it, and
+    /// the press says why in plain words instead of copying nothing quietly.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_says_why_a_held_skill_stays() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        f.adopt_from_plan();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills/solo")).unwrap();
+        f.write(".cursor/skills/solo/SKILL.md", "Mine, different.\n");
+        let before = f.text(".cursor/skills/solo/SKILL.md");
+        // The other tools get it; Cursor keeps its own and is not recorded.
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert_eq!(f.text(".cursor/skills/solo/SKILL.md"), before);
+        let manifest = f.setup.load().unwrap().unwrap();
+        let solo = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        assert!(!solo.targets.contains("cursor"), "{:?}", solo.targets);
+        assert!(solo.targets.len() > 1, "{:?}", solo.targets);
+
+        // An original edited since the last sync is not copied anywhere.
+        let g = Fixture::new();
+        fs::create_dir_all(g.setup.home.join(".claude/skills/draft")).unwrap();
+        fs::create_dir_all(g.setup.home.join(".cursor")).unwrap();
+        g.write(
+            ".claude/skills/draft/SKILL.md",
+            "---\nname: draft\ndescription: Fixture\n---\nOne.\n",
+        );
+        g.adopt_from_plan();
+        g.write(
+            ".claude/skills/draft/SKILL.md",
+            "---\nname: draft\ndescription: Fixture\n---\nTwo.\n",
+        );
+        let refused = g
+            .setup
+            .share_one_skill("draft", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}")
+                .contains("draft stays where it is: it changed since the last sync"),
+            "{refused:#}"
+        );
+        assert!(!g.setup.home.join(".cursor/skills/draft").exists());
+    }
+
+    /// Another tool's own identical copy is left alone, and the press says
+    /// so instead of reporting a copy it did not make.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_leaves_a_tools_own_identical_copy() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        let text = "---\nname: solo\ndescription: Fixture\n---\nReview.\n";
+        f.write(".claude/skills/solo/SKILL.md", text);
+        f.adopt_from_plan();
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        let mut copies = 0;
+        for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id) && target.id != "claudecode")
+        {
+            let folder = f.setup.home.join(target.skills.destination).join("solo");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("SKILL.md"), text).unwrap();
+            copies += 1;
+        }
+        assert!(copies > 0);
+        let refused = f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("already have their own copy"),
+            "{refused:#}"
+        );
+    }
+
+    /// Tools whose skills folder sits in a Git checkout get no copy from one
+    /// press (no plan was shown): the press says so and writes nothing.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_never_writes_into_a_git_checkout() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id) && target.id != "claudecode")
+        {
+            let top = std::path::Path::new(target.skills.destination)
+                .components()
+                .next()
+                .unwrap();
+            fs::create_dir_all(f.setup.home.join(top).join(".git")).unwrap();
+        }
+        let refused = f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("inside a Git checkout"),
+            "{refused:#}"
+        );
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
+    }
+
+    /// The names "Use in all tools" hands on: a held one-tool skill is
+    /// shared, a skill saved in Wenlan is refused rather than held twice,
+    /// and a name Wenlan holds nothing for is left to the caller.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_sorts_held_saved_and_unknown_names() {
+        use crate::rulesync_registry as skills;
+        use wenlan_types::rulesync_skill::{SavedSkillScope, SavedSkillTool};
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        skills::keep_for_test(
+            &f.setup,
+            "kept",
+            SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            [(
+                std::path::PathBuf::from("SKILL.md"),
+                b"---\nname: kept\ndescription: Fixture\n---\nKept.\n".to_vec(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let none = wenlan_types::skill_registry::SkillImportResult {
+            imported: Vec::new(),
+            failed: Vec::new(),
+            now_in: Default::default(),
+        };
+        let (result, elsewhere) = crate::rulesync_routes::share_held_skills(
+            &f.setup,
+            none,
+            vec!["solo".into(), "kept".into(), "fresh".into()],
+            &fixture_skill_renderer,
+        );
+        assert_eq!(result.imported, ["solo"]);
+        assert_eq!(elsewhere, ["fresh"]);
+        assert_eq!(result.failed.len(), 1, "{:?}", result.failed);
+        assert_eq!(result.failed[0].0, "kept");
+        assert!(result.failed[0].1.starts_with("kept stays where it is: "));
+    }
+
     #[test]
     fn ux_skill_45_an_edit_never_gives_the_skill_to_a_tool_without_it() {
         use crate::rulesync_registry as skills;
@@ -458,7 +951,11 @@ mod tests {
         let second = first.replace("Look ", "Stare ");
         f.write(&skill(".claude"), &second);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(&skill(".codex")), second);
         quiet();
         let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
@@ -468,7 +965,11 @@ mod tests {
         let third = second.replace("Stare ", "Glance ");
         f.write(&skill(".claude"), &third);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(&skill(".codex")), third);
         quiet();
         let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
@@ -528,7 +1029,11 @@ mod tests {
         let edited = text.replace("two", "three");
         f.write(original, &edited);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(copy), edited);
         assert_eq!(skills::sent_edit_lines(&f.setup.data).unwrap().len(), 1);
         let synced = f.sync_with("");
@@ -538,7 +1043,11 @@ mod tests {
         let again = edited.replace("three", "four");
         f.write(copy, &again);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(original), again);
         let edited = again;
 
@@ -593,6 +1102,65 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_46_an_edit_asks_nothing_when_codex_skills_sit_in_a_git_checkout() {
+        use crate::rulesync_registry as skills;
+
+        // The real shape: ~/.agents is the person's own Git checkout, so
+        // Codex's skills folder is off limits, and a harness reinstalls
+        // Claude Code's copy of "ship".
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".agents/.git")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".agents/skills/own")).unwrap();
+        f.write(
+            ".agents/skills/own/SKILL.md",
+            "---\nname: own\ndescription: Fixture\n---\nTheirs.\n",
+        );
+        let skill = ".claude/skills/ship/SKILL.md";
+        let first = "---\nname: ship\ndescription: Fixture\n---\nFinish the branch.\n";
+        fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+        f.write(skill, first);
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+        let edited = first.replace("Finish", "Ship");
+        f.write(skill, &edited);
+        f.sync_with("");
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
+        assert!(pending().is_empty(), "{:?}", pending());
+        assert_eq!(f.text(skill), edited);
+        assert!(!f.setup.home.join(".agents/skills/ship").exists());
+
+        // Something else under that name in a tool Wenlan can write to:
+        // Wenlan cannot tell that tool lacks the skill, so it still asks.
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".agents/skills")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+        f.write(skill, first);
+        f.adopt_from_plan();
+        f.write(".agents/skills/ship", "Not a skill folder.\n");
+        f.write(skill, &edited);
+        f.sync_with("");
+        assert!(
+            !skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert_eq!(
+            skills::pending_skill_reviews(&f.setup.data, &enrolled)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn ux_skill_46_an_edit_of_a_skill_only_one_tool_has_asks_nothing() {
         use crate::rulesync_registry as skills;
 
@@ -624,7 +1192,11 @@ mod tests {
             }
             f.sync_with("");
             assert_eq!(pending().len(), 1);
-            assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+            assert!(
+                skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                    .unwrap()
+                    .answered
+            );
             assert!(pending().is_empty());
             let synced = f.sync_with("");
             assert!(synced.blocked.is_empty(), "{synced:?}");
@@ -642,7 +1214,7 @@ mod tests {
                 files
             })
         };
-        assert!(skills::send_tool_edits(&f.setup, relaid).unwrap());
+        assert!(skills::send_tool_edits(&f.setup, relaid).unwrap().answered);
         assert_eq!(f.text(skill), third);
         assert!(f.sync_with("").blocked.is_empty());
         assert!(pending().is_empty());
@@ -678,7 +1250,11 @@ mod tests {
             synced.blocked.is_empty() && synced.proposals.is_empty(),
             "{synced:?}"
         );
-        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            !skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert!(pending().is_empty());
         assert!(!skills::has_pending_skill_reviews(&f.setup.data).unwrap());
         assert!(!f.setup.home.join(".agents/skills/fresh").exists());
@@ -745,7 +1321,7 @@ mod tests {
         // Giving the command to tools that do not have it is still a question.
         let second = first.replace("Review ", "Compare ");
         f.write(CLAUDE, &second);
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert!(!f.setup.home.join(CODEX).exists());
         let card = pullback_file(&f.sync_with(""), CLAUDE);
         assert!(card.reason.contains("Skip Gemini CLI"), "{}", card.reason);
@@ -755,21 +1331,21 @@ mod tests {
 
         // An edit that adds a command the tool runs is one too.
         f.write(CLAUDE, &format!("{second}Now: !`date`\n"));
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
         // So is one that would leave a tool behind: Codex does not take `$`.
         f.write(CLAUDE, &format!("{second}Focus on $ARGUMENTS.\n"));
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
         // So is a deleted command.
         fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
 
         // A plain edit goes to every tool that has the command.
         let third = second.replace("Compare ", "Compare and list ");
         f.write(CLAUDE, &third);
-        assert!(f.setup.send_tool_changes().unwrap());
+        assert!(f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), third);
         assert_eq!(f.text(CURSOR), third);
         assert!(f.sync_with("").proposals.is_empty());
@@ -817,7 +1393,7 @@ mod tests {
         // A tool with its own version is not written over.
         let fourth = third.replace("list ", "sort ");
         f.write(CLAUDE, &fourth);
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
     }
 }

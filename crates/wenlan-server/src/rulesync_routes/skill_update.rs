@@ -458,21 +458,23 @@ impl Setup {
     /// Send every plain edit a tool made to a command, subagent or skill on
     /// to the other tools. Whether anything was sent; a refusal leaves the
     /// edit a question.
-    pub(super) fn send_plain_edits(&self) -> bool {
-        let commands = self.send_tool_changes().unwrap_or_else(|error| {
+    pub(super) fn send_plain_edits(&self) -> super::PlainEditsSent {
+        let mut sent = self.send_tool_changes().unwrap_or_else(|error| {
             tracing::debug!(%error, "Tool edits stay questions");
-            false
+            super::PlainEditsSent::default()
         });
         let skills = send_skill_edits(self).unwrap_or_else(|error| {
             tracing::debug!(%error, "Skill edits stay questions");
-            false
+            super::PlainEditsSent::default()
         });
-        commands || skills
+        sent.answered |= skills.answered;
+        sent.merge_written(skills.written);
+        sent
     }
 }
 
 /// Send every plain skill edit a tool made on to the other tools.
-pub(super) fn send_skill_edits(setup: &Setup) -> Result<bool> {
+pub(super) fn send_skill_edits(setup: &Setup) -> Result<super::PlainEditsSent> {
     let session = RenderSession::new(&setup.binary);
     rulesync_registry::send_tool_edits(setup, |target, skills| {
         setup.render_skills(&session, target, skills)

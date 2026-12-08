@@ -758,6 +758,23 @@ fn startup_reveal_fallback_needed(ready: bool, visible: bool) -> bool {
 }
 
 #[cfg(not(feature = "review-fixtures"))]
+/// The file log's background writer; dropping it flushes queued lines.
+static LOG_FILE_GUARD: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(not(feature = "review-fixtures"))]
+/// Flush the file log before the process ends. Lines logged after this still
+/// reach stderr but not the file.
+fn flush_log_file() {
+    drop(
+        LOG_FILE_GUARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
+}
+
+#[cfg(not(feature = "review-fixtures"))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(debug_assertions)]
@@ -778,10 +795,12 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&log_dir);
     let file_appender = tracing_appender::rolling::never(&log_dir, app_log_file_name());
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
-    // The guard flushes the background worker on drop. The app lives for
-    // the full process, so leaking it is correct — we never want the
-    // writer to stop flushing before exit.
-    std::mem::forget(guard);
+    // The guard flushes the background worker on drop. It lives for the whole
+    // process; `RunEvent::Exit` drops it after the last line, so the exit line
+    // reaches the file before the process ends.
+    *LOG_FILE_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
 
     let env_filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -814,6 +833,16 @@ pub fn run() {
         "wenlan app starting; logs tee'd to file"
     );
 
+    // A panic's message goes to stderr, which a Finder or Dock launch sends
+    // nowhere. Put it in the log file too, so an exit by panic says why.
+    let default_panic_hook = std::panic::take_hook();
+    // Written straight to the file: the logger's worker may never run again.
+    lifecycle::set_log_file_path(log_dir.join(app_log_file_name()));
+    std::panic::set_hook(Box::new(move |info| {
+        lifecycle::write_log_line_now(&format!("ERROR [app] panic: {info}"));
+        default_panic_hook(info);
+    }));
+
     let app_state = AppState::new();
 
     let builder =
@@ -824,7 +853,7 @@ pub fn run() {
             {
                 let running = app.package_info().version.clone();
                 if let Some(newer) = handover::newer_bundle_from_launch(&argv, &running) {
-                    log::info!(
+                    log::warn!(
                         "[handover] Wenlan {} was launched while {running} is running; quitting so {} can take over",
                         newer.version,
                         newer.bundle.display()
@@ -1481,12 +1510,14 @@ pub fn run() {
                     match signal(SignalKind::terminate()) {
                         Ok(mut sigterm) => {
                             sigterm.recv().await;
-                            log::info!("[app] SIGTERM received; stopping the sidecar and exiting");
+                            crate::lifecycle::record_exit_reason("SIGTERM");
+                            log::warn!("[app] SIGTERM received; stopping the sidecar and exiting");
                             tauri::async_runtime::spawn(async move {
                                 sigterm.recv().await;
                                 log::warn!(
                                     "[app] second SIGTERM; exiting without waiting for the sidecar"
                                 );
+                                crate::flush_log_file();
                                 std::process::exit(1);
                             });
                             // Three-way, not fire-and-forget: a SIGTERM'd app
@@ -2148,6 +2179,14 @@ pub fn run() {
                         force_full_quit(app.clone());
                     }
                 }
+            }
+            // Orderly exits end here: tray Quit, AppKit `terminate:` (logout,
+            // an installer's quit), SIGTERM, the macOS update handover. Paths
+            // that end the process directly (`app.restart()`, a second
+            // SIGTERM) write their own line before exiting.
+            tauri::RunEvent::Exit => {
+                lifecycle::log_process_exit();
+                flush_log_file();
             }
             tauri::RunEvent::WindowEvent {
                 label,

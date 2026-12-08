@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page } from "../../../lib/tauri";
 
@@ -70,5 +72,15 @@ describe("Home how-I-work line", () => {
     renderLine([page("rules-old", 30)]);
     await waitFor(() => expect(api.records).toHaveBeenCalled());
     expect(screen.queryByTestId("skill-home-line")).not.toBeInTheDocument();
+  });
+
+  // Home pulls the block under the line up by a negative bottom margin. On
+  // Activity the line sits in a plain column, so the same pull drags the
+  // "Steeping" heading over it unless Activity takes the pull back.
+  it("keeps its Home pull-up out of Activity, where it would overlap the next heading", () => {
+    const line = readFileSync(resolve("src/components/memory/skills/howIWork.css"), "utf8");
+    const shell = readFileSync(resolve("src/index.css"), "utf8");
+    expect(line).toMatch(/\.skill-home-line\s*\{[^}]*margin:\s*0 0 -\d+px/s);
+    expect(shell).toMatch(/\.mem-activity-asks \.skill-home-line\s*[,{][^}]*margin-bottom:\s*0\s*;/s);
   });
 });

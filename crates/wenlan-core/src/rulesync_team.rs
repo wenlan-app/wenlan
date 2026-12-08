@@ -1410,6 +1410,7 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
 
 pub const UNBOUND_SPACE_NOTE: &str =
     "accepted; not in any repository's tool files yet — bind a repository to this Space";
+pub const NO_ORIGIN_NOTE: &str = "accepted; the repository bound to this Space has no git origin remote, so team Rules cannot be written there yet — add a remote, then run `wenlan repo rules-checkout`";
 pub const UNBOUND_TEAM_NOTE: &str = "accepted; not in any repository's tool files yet — the team-wide Rules reach a repository together with a Space bound to it";
 
 /// Call only after authenticating the person on the team host's loopback daemon.
@@ -1458,8 +1459,17 @@ pub fn host_decide(
         true
     });
     let note = (accept && !delivered).then(|| {
-        if hosted.project.is_some() {
-            UNBOUND_SPACE_NOTE
+        if let Some(project) = &hosted.project {
+            let bound_without_origin = project.repo_id.is_none()
+                && repo_wiki::binding_at(&settings_path.with_file_name("repo-wiki.json"), &space)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|binding| binding.remote_url.as_deref().is_none_or(str::is_empty));
+            if bound_without_origin {
+                NO_ORIGIN_NOTE
+            } else {
+                UNBOUND_SPACE_NOTE
+            }
         } else {
             UNBOUND_TEAM_NOTE
         }

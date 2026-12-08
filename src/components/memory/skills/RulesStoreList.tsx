@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "../../../lib/recentPlaces";
 import { getPersonalRulesOverview, type PersonalRulesOverview, type Page } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ToolFilterChips } from "./ToolFilterChips";
 import "./findSkills.css";
@@ -60,6 +62,31 @@ export function useRulesOverview(enabled = true) {
     // wiki and a team's library have none to show.
     enabled: enabled && !__WENLAN_REVIEW__ && !example && !team,
   });
+}
+
+/** A shared rule tile is known by its heading, so it keeps its key when
+ *  groups above it come or go; one without a heading, or a repeated one,
+ *  by its place. */
+function sharedRuleKeys(groups: readonly RuleGroup[]): string[] {
+  const seen = new Set<string>();
+  return groups.map((group, index) => {
+    const key = group.heading && !seen.has(group.heading) ? `shared-h:${group.heading}` : `shared-i:${index}`;
+    if (group.heading) seen.add(group.heading);
+    return key;
+  });
+}
+
+/** The rule tiles the shared store makes, by key, each with its heading
+ *  (null for the general group), so Recent can tell whether a rule it lists
+ *  is still there and name it in the current language. */
+export function storeRuleTiles(overview: PersonalRulesOverview | undefined): ReadonlyMap<string, string | null> {
+  const tiles = new Map<string, string | null>();
+  if (!overview) return tiles;
+  const shared = ruleGroups(overview.shared);
+  sharedRuleKeys(shared).forEach((key, index) => tiles.set(key, shared[index].heading));
+  for (const tool of overview.tools) if (ruleGroups(tool.text).length > 0) tiles.set(`tool-${tool.tool}`, toolDisplayName(tool.tool));
+  for (const item of overview.read_when_needed ?? []) tiles.set(`read-${item.name}`, item.when);
+  return tiles;
 }
 
 /** How many rules the shared store hands out, counting each tool's own lines. */
@@ -121,6 +148,13 @@ export function rulePreview(text: string): string {
     .replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
 }
 
+/** A tile's excerpt for a page: a How I work page reads as its first rule, without the
+ *  stored line's tag, its "Source" tail or its hidden marker. */
+export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): string {
+  const first = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page)[0] : undefined;
+  return rulePreview(first ? first.text : page.content ?? "");
+}
+
 type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
 export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
@@ -136,12 +170,37 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const [filter, setFilter] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const health = readHealth(overview);
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  // Once the tile is drawn (the rules may still be loading when Recent asks),
+  // bring it to the top so the rules it opens show below it.
+  useEffect(() => {
+    if (!scrollTo) return;
+    const tile = document.querySelector(`.rules-tiles [data-rule-key="${CSS.escape(scrollTo)}"]`);
+    if (!tile) return;
+    tile.scrollIntoView?.({ block: "start" });
+    setScrollTo(null);
+  });
+  // Recent opens the rule it lists, here or on the next visit.
+  useEffect(() => {
+    const take = () => {
+      const key = takeRequestedPlace("rule");
+      if (!key) return;
+      setFilter(null);
+      setOpen(key);
+      setScrollTo(key);
+    };
+    take();
+    window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);
+    return () => window.removeEventListener(OPEN_RECENT_PLACE_EVENT, take);
+  }, []);
   const data = showStore && health !== "failed" ? overview.data : undefined;
   const entries: RuleTile[] = [];
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   if (data) {
-    for (const [index, group] of ruleGroups(data.shared).entries()) entries.push({ key: `shared-${index}`, title: group.heading ?? t("rulesSetup.store.general"), body: group.body, tag: t("rulesSetup.store.tileEvery"), tools: null, rules: group.rules });
+    const shared = ruleGroups(data.shared);
+    const sharedKeys = sharedRuleKeys(shared);
+    for (const [index, group] of shared.entries()) entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, tag: t("rulesSetup.store.tileEvery"), tools: null, rules: group.rules });
     for (const tool of data.tools) {
       const name = toolDisplayName(tool.tool);
       const groups = ruleGroups(tool.text);
@@ -175,10 +234,13 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const expanded = open === entry.key;
-          const preview = rulePreview(entry.body);
+          const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
           return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded}
-            toggle={() => setOpen(expanded ? null : entry.key)} openPage={openPage} openMenu={openMenu} />;
+            toggle={() => {
+              if (!expanded) recordRecentPlace({ kind: "rule", id: entry.key, title });
+              setOpen(expanded ? null : entry.key);
+            }} openPage={openPage} openMenu={openMenu} />;
         })}
       </ul>
     </section>}
@@ -192,7 +254,7 @@ function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openM
   const { t } = useTranslation();
   const detailId = useId();
   return <>
-    <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id}>
+    <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
       <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page ? detailId : undefined}
         onClick={() => entry.page ? openPage(entry.page) : toggle()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}

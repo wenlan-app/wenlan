@@ -584,6 +584,7 @@ fn proposal(
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         },
         observed: observed.cloned(),

@@ -245,8 +245,9 @@ pub enum SaveScope {
 }
 
 pub const RULE_NEEDS_A_SPACE: &str =
-    "say which Space this rule is for, or ask for every Space (every_space, `--every-space`); \
-     nothing was saved";
+    "this rule was not saved because it does not say which Space it is for. Ask the person \
+     which Space it belongs to, or whether it holds in every Space, then save it again for \
+     that answer (in a terminal: `wenlan rules add \"<rule>\" --every-space` for every Space)";
 
 /// Decide a save's Space. `locked` is the Space the connection is limited
 /// to (the `x-wenlan-space` header), `asked` the Space the request names.

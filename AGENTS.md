@@ -45,18 +45,60 @@ selected explicitly with `-p wenlan-app`.
 - Live testing is in the browser by default, for agents and for the maintainer. Walk
   screens in the web build, and when asking the maintainer to try something, send him
   a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
-  opened with `wenlan open`, so it is connected as him); before merge, the address
-  `dev-channel.sh try <PR>` prints. No
+  opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
+  address (next rule). No
   shortcut apps. Use the desktop app only when the change is native (window, tray,
   menus, installer, updater, file pickers) or the web build cannot show it, and say why.
   Agents walk screens in their own browser (headless, on a copy), never in the
   maintainer's connected browser: a page there is him and can answer his own confirms.
+- Every open PR gets a preview by itself on the maintainer's Mac, on a copy of his
+  library: `http://127.0.0.1:<7900 + PR number % 90>/`, usually within fifteen minutes
+  of a push and longer when several PRs move (one is built per round). Drafts, forks,
+  the Release PR, PRs untouched for two weeks and those past the newest six get none.
+  `dev-channel.sh status` lists them. A report on a change a person sees leads with
+  that link, then the before and after screenshots, and the change is on the Director
+  desk with the same link. Before sending the link, check that the list shows it
+  running on the PR's latest commit; a preview that did not build is said so, never
+  linked. Previews stop and are removed by themselves when the PR merges or closes.
 - Work that changes rules, skills, sync or delivery is not done on sample data alone:
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
   writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
+
+## Helper sessions
+
+A lead that hands work to a helper session (on the maintainer's Mac through Remote
+Control, or another agent) makes sure the helper's answer reaches the lead's thread.
+
+- The helper writes its final report to a file first, then sends it to the lead. On
+  the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
+  send tool is missing or fails, it says so on its last line and stops.
+- The lead closes the helper's connection only after reading the final report. A
+  closed helper cannot be messaged, so if no report arrived the lead starts a new
+  helper to read the report file back, and tells the maintainer the report is missing
+  rather than saying nothing.
+- The helper's brief says it does not answer the maintainer's messages; the lead does.
+  After the connection is closed, the maintainer's messages in the thread reach only
+  the lead. If the maintainer types into a finished helper's own window, the helper
+  acts on nothing: it copies the message into its report file and replies only that
+  the project thread will answer.
+- A helper whose step is refused by a safety check does not retry it or proceed on
+  another agent's approval: it reports the step as one question, the lead asks the
+  maintainer once, and restarts the helper only with the maintainer's own answer.
+- Before it ends, a helper stops every server it started (scratch daemons, dev
+  servers, preview builds) by the PID it recorded at start, checks the ports are free,
+  and removes the worktrees it created, after the only-copy check under "Git and
+  release". It never stops a server or removes a worktree it did not start, and its
+  report lists what it stopped, removed and left.
+- A session puts an untracked `IN-USE` file (its thread or session name, and the
+  date) at the top of each worktree and data copy it creates, never commits it, and
+  removes only folders whose `IN-USE` file names itself. The maintainer's Mac removes
+  merged-looking worktrees by itself and spares one with an untracked file. A folder with another name in it, or with no marker,
+  is someone else's: leave it and list it in the report. Never build by hand inside
+  `~/.wenlan-dev/pr/`, which `scripts/dev-channel.sh` owns and cleans; use
+  `dev-channel.sh try <PR>` or a folder of your own.
 
 ## CI time budget
 

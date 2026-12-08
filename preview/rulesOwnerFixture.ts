@@ -198,6 +198,11 @@ const OWNER_INSTALLED: InstalledSkill[] = [
   installed("frontend-design", "anthropics/skills", "Builds distinctive, production-grade web pages."),
   installed("webapp-testing", "anthropics/skills", "Tests a local web app in a real browser."),
 ];
+/** The skills kept in one tool: their folders are still the tool's own, so
+ *  the scan of the tools' folders lists them too (a real setup: 32 of 38). */
+const HELD_IN_ONE_TOOL: LocalSkill[] = TOOL_SKILLS.map(([tool, name]) => ({
+  name, path: `~/.${tool === "claude-code" ? "claude" : tool === "codex" ? "agents" : "gemini"}/skills/${name}`, tool: TARGET[tool], description: describe(name),
+}));
 /** Skill folders in the tools that Wenlan does not hold yet. */
 const OWNER_LOCAL: LocalSkill[] = [
   { name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Summarizes what changed in the last 30 days." },
@@ -273,6 +278,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
   const sent = [{ id: "sent:owner-review", name: "weekly-report", tool: "Codex", tools: TOOLS.filter(([id]) => id !== "codex").map(([, name]) => name), at: 1795266000 }];
   const undone = new Set<string>();
   const takenIn: InstalledSkill[] = [];
+  const sharedHeld = new Set<string>();
   const removedSkills = new Set<string>();
   const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
@@ -312,15 +318,17 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "rules_setup_skill_updates": return [];
       // A copy: the app adds the installed skills to the list it gets.
       // A skill taken in reaches every managed tool, as the daemon's list then says.
-      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS, ...takenIn.map((skill): HeldSkill => ({
+      case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS.map((skill) => sharedHeld.has(skill.name) ? { ...skill, delivered: MANAGED } : skill), ...takenIn.map((skill): HeldSkill => ({
         name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, delivered: MANAGED }))], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
       case "skills_remove":
         removedSkills.add(String(args?.name));
         return null;
-      case "skills_scan_local": return OWNER_LOCAL;
+      case "skills_scan_local": return [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL];
       case "skills_import_local": {
         const names = (args?.names as string[] | undefined) ?? [];
+        // A held skill one tool has is copied to the others and stays held.
+        for (const skill of HELD_IN_ONE_TOOL.filter((local) => names.includes(local.name))) sharedHeld.add(skill.name);
         for (const skill of OWNER_LOCAL.filter((local) => names.includes(local.name))) {
           takenIn.push({ ...installed(skill.name, "local", skill.description ?? ""), additions: "" });
         }

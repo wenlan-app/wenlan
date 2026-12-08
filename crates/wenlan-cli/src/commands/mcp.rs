@@ -74,8 +74,44 @@ pub async fn run_connect(
     }
     if !dry_run {
         register_connected_tool(client, agent).await;
+        if !quiet {
+            if let Some(step) = rules_next_step(client, agent).await {
+                println!("{step}");
+            }
+        }
     }
     Ok(added)
+}
+
+/// After a connect, say how to send the person's rules to the tool when they
+/// are not there yet. Best effort and silent when the daemon is not running
+/// or the tool already has them.
+async fn rules_next_step(client: &crate::client::WenlanClient, agent: &str) -> Option<String> {
+    let delivery = client.rules_delivery().await.ok()?;
+    let tool = delivery.tools.iter().find(|tool| tool.id == agent)?;
+    rules_not_sent_note(tool)
+}
+
+fn rules_not_sent_note(tool: &wenlan_types::skills::ToolRulesDelivery) -> Option<String> {
+    use wenlan_types::skills::RulesDeliveryState;
+    // "On request" is where a tool with no rules file stays for good, and
+    // where every tool sits while the person has no rules: say the next
+    // step only when there are rules and Wenlan can write this tool's file.
+    let writes_a_file = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .any(|target| target.agent == tool.id);
+    if !tool.connected
+        || tool.state != RulesDeliveryState::OnRequest
+        || !writes_a_file
+        || tool.rule_count + tool.space_rule_count == 0
+    {
+        return None;
+    }
+    Some(format!(
+        "Your rules are not in {} yet. `wenlan rules adopt --dry-run` shows what would be sent; \
+         `wenlan rules adopt` sends it after you say yes.",
+        tool.display_name
+    ))
 }
 
 /// Tell a running daemon the user connected this tool, as connecting it from
@@ -761,6 +797,37 @@ fn native_args(prefix: &str, args: &[&str], server: &ServerCommand) -> Vec<Strin
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_connected_tool_without_the_rules_yet_gets_the_next_step() {
+        use wenlan_types::skills::{RulesDeliveryMethod, RulesDeliveryState, ToolRulesDelivery};
+        let mut tool = ToolRulesDelivery {
+            id: "codex".into(),
+            display_name: "Codex".into(),
+            connected: true,
+            method: RulesDeliveryMethod::File,
+            path: None,
+            state: RulesDeliveryState::OnRequest,
+            blocked_reason: None,
+            delivered_at: None,
+            rule_count: 1,
+            space_rule_count: 0,
+        };
+        let note = rules_not_sent_note(&tool).unwrap();
+        assert!(note.contains("Your rules are not in Codex yet"), "{note}");
+        assert!(note.contains("`wenlan rules adopt --dry-run`"), "{note}");
+        for state in [RulesDeliveryState::Delivered, RulesDeliveryState::OutOfDate] {
+            tool.state = state;
+            assert_eq!(rules_not_sent_note(&tool), None);
+        }
+        // No rules yet, or a tool that never gets a rules file: nothing to send.
+        tool.state = RulesDeliveryState::OnRequest;
+        tool.rule_count = 0;
+        assert_eq!(rules_not_sent_note(&tool), None);
+        tool.rule_count = 1;
+        tool.id = "claude-desktop".into();
+        assert_eq!(rules_not_sent_note(&tool), None);
+    }
     #[test]
     fn a_missing_tool_is_one_plain_line() {
         let error = run_external("codex", "wenlan-no-such-tool-for-test", &[]).unwrap_err();

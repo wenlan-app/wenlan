@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { rulePreview } from "./RulesStoreList";
+import { pageRulePreview, rulePreview } from "./RulesStoreList";
 
 describe("rulePreview", () => {
   it("shows the first rule as plain text without paths", () => {
@@ -34,5 +34,18 @@ describe("rulePreview", () => {
   it("reads page links as their words", () => {
     expect(rulePreview("Secrets are managed through [[dotenvx]], with [[Encrypted env|an encrypted file]]."))
       .toBe("Secrets are managed through dotenvx, with an encrypted file.");
+  });
+});
+
+describe("pageRulePreview", () => {
+  const stored = "- [decision] Keep the weekly review short — Source: Weekly notes (Notes) r3 at 1700000000 — Quote: Keep the weekly review short <!-- wenlan-rule:abc123 -->";
+  it("reads a stored How I work line as its rule, without tag, source or marker", () => {
+    expect(pageRulePreview({ id: "p1", title: "How I work — Team", content: stored })).toBe("Keep the weekly review short");
+  });
+  it("reads a plain bulleted rule on a How I work page without its tag", () => {
+    expect(pageRulePreview({ id: "p2", title: "How I work — Team", content: "These are this Space's approved working rules.\n\n- [pitfall] Never ship on Friday" })).toBe("Never ship on Friday");
+  });
+  it("leaves any other page to the generic excerpt", () => {
+    expect(pageRulePreview({ id: "p3", title: "Notes", content: "- [decision] stays as written" })).toBe("[decision] stays as written");
   });
 });
