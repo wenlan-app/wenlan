@@ -161,6 +161,35 @@ pub(crate) fn log_process_exit() {
     log::warn!("{}", exit_log_line(reason.as_deref()));
 }
 
+static LOG_FILE_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tell the direct writer where the app's log file is. Called once at start.
+pub(crate) fn set_log_file_path(path: PathBuf) {
+    let _ = LOG_FILE_PATH.set(path);
+}
+
+/// Append one line to the log file right now, without the logger's
+/// background worker. For lines written as the process dies (a panic, a
+/// restart that never returns to the run loop), where a queued line can be
+/// lost. Best effort: a failure to write is ignored.
+pub(crate) fn write_log_line_now(line: &str) {
+    if let Some(path) = LOG_FILE_PATH.get() {
+        append_line(path, line);
+    }
+}
+
+fn append_line(path: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+        let _ = file.sync_data();
+    }
+}
+
 /// Spec line 198: set_run_at_login holds a global Mutex for the duration of
 /// the toggle to prevent concurrent install/uninstall races (G2).
 static RUN_AT_LOGIN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -3662,6 +3691,20 @@ mod tests {
         assert_eq!(
             exit_log_line(slot.lock().unwrap().as_deref()),
             "[app] exiting: quit Apple event from Sender(Some(\"com.apple.dock\"))"
+        );
+    }
+
+    #[test]
+    fn a_line_written_now_is_on_disk_when_the_call_returns() {
+        // A panic or a restart can end the process before the logger's
+        // background worker writes; these lines go straight to the file.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "earlier line\n").unwrap();
+        append_line(&path, "ERROR [app] panic: boom");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "earlier line\nERROR [app] panic: boom\n"
         );
     }
 

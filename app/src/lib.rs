@@ -841,8 +841,10 @@ pub fn run() {
     // A panic's message goes to stderr, which a Finder or Dock launch sends
     // nowhere. Put it in the log file too, so an exit by panic says why.
     let default_panic_hook = std::panic::take_hook();
+    // Written straight to the file: the logger's worker may never run again.
+    lifecycle::set_log_file_path(log_dir.join(app_log_file_name()));
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("[app] panic: {info}");
+        lifecycle::write_log_line_now(&format!("ERROR [app] panic: {info}"));
         default_panic_hook(info);
     }));
 
@@ -2204,7 +2206,7 @@ pub fn run() {
             // Orderly exits end here: tray Quit, AppKit `terminate:` (logout,
             // an installer's quit), SIGTERM, the macOS update handover. Paths
             // that end the process directly (`app.restart()`, a second
-            // SIGTERM) log and flush their own line before exiting.
+            // SIGTERM) write their own line before exiting.
             tauri::RunEvent::Exit => {
                 lifecycle::log_process_exit();
                 flush_log_file();

@@ -786,6 +786,10 @@ fn restart_into_installed_bundle(app: &AppHandle) {
         app.exit(0);
         return;
     }
+    // `restart` may end the process without passing the run loop's exit.
+    crate::lifecycle::write_log_line_now(
+        "WARN [app] exiting: restarting into the installed update",
+    );
     app.restart();
 }
 
