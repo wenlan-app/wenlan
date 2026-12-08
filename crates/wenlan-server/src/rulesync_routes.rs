@@ -5853,10 +5853,18 @@ impl Setup {
             for spec in paths {
                 let delivery = &manifest.delivered[&spec.installed];
                 let seen = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
-                let desired = outputs[&spec.index]
-                    .files
-                    .get(&spec.relative)
-                    .map_or(Snapshot::Absent, |bytes| with_bytes(seen, bytes.clone()));
+                let desired = outputs[&spec.index].files.get(&spec.relative).map_or(
+                    Snapshot::Absent,
+                    |bytes| {
+                        let bytes = match seen {
+                            Snapshot::File { bytes: current, .. } => {
+                                keep_tool_blank_lines(&spec.relative, bytes, current)
+                            }
+                            _ => bytes.clone(),
+                        };
+                        with_bytes(seen, bytes)
+                    },
+                );
                 if desired == *seen && delivery.observed.is_none() {
                     continue;
                 }
@@ -6617,9 +6625,15 @@ fn plan_registry_entries(
         } else {
             peer_mode.or(source_mode)
         };
+        let bytes = match &seen {
+            Snapshot::File { bytes: current, .. } => {
+                keep_tool_blank_lines(relative, bytes, current)
+            }
+            _ => bytes.clone(),
+        };
         let desired = match mode {
-            Some(mode) => Snapshot::file_with_permissions(bytes.clone(), mode),
-            None => Snapshot::file(bytes.clone()),
+            Some(mode) => Snapshot::file_with_permissions(bytes, mode),
+            None => Snapshot::file(bytes),
         };
         entry(
             path,
@@ -6860,7 +6874,13 @@ fn plan_skill_deliveries(
                     let file = adoption.files.get_mut(&path).with_context(|| {
                         format!("missing planned skill file {}", path.display())
                     })?;
-                    file.after = AdoptionEntry::File(bytes.clone());
+                    let bytes = match &file.before {
+                        AdoptionEntry::File(current) => {
+                            keep_tool_blank_lines(relative, bytes, current)
+                        }
+                        _ => bytes.clone(),
+                    };
+                    file.after = AdoptionEntry::File(bytes);
                 }
             }
         }
@@ -7025,6 +7045,35 @@ fn preserve_rendered_frontmatter_and_source_body(
         preserved.extend_from_slice(source_body);
         preserved
     })
+}
+
+/// A tool's existing SKILL.md keeps its own blank lines after the front
+/// matter: staging and the renderer drop them and the source may differ, so
+/// without this every copy would churn on its first sync. A new copy follows
+/// the source, and every other difference is still written.
+fn keep_tool_blank_lines(relative: &Path, desired: &[u8], current: &[u8]) -> Vec<u8> {
+    fn split(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+        let close = text
+            .starts_with(b"---\n")
+            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
+            + 5;
+        let blank = text[close..]
+            .iter()
+            .take_while(|byte| **byte == b'\n')
+            .count();
+        Some((
+            &text[..close],
+            &text[close..close + blank],
+            &text[close + blank..],
+        ))
+    }
+    if relative != Path::new("SKILL.md") {
+        return desired.to_vec();
+    }
+    match (split(desired), split(current)) {
+        (Some((front, _, body)), Some((_, blank, _))) => [front, blank, body].concat(),
+        _ => desired.to_vec(),
+    }
 }
 
 pub(crate) fn write_skill_files(
@@ -8746,6 +8795,42 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// The walk on a real setup: an edit made in Claude Code (folded
+    /// description, no blank line) went to Cursor, whose copy has a flat
+    /// description and a blank line after the front matter. Cursor keeps its
+    /// blank line and gets the edit; an unchanged copy without a blank line is
+    /// not rewritten to gain one.
+    #[test]
+    fn ux_skill_42_a_tool_copy_keeps_its_own_blank_lines_after_the_front_matter() {
+        let entry = Path::new("SKILL.md");
+        let rendered = b"---\nname: walk-note\ndescription: Write a note.\n---\nWrite two lines.\nWalk check.\n";
+        let cursor = b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, rendered, cursor),
+            b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\nWalk check.\n"
+        );
+        let with_blank =
+            b"---\nname: walk-note\ndescription: Write a note.\n---\n\nWrite two lines.\n";
+        let without_blank =
+            b"---\nname: walk-note\ndescription: Write a note.\n---\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, with_blank, without_blank),
+            without_blank
+        );
+        // Front matter changes still reach the copy.
+        let renamed = b"---\nname: walk-note\ndescription: A new note.\n---\nWrite two lines.\n";
+        assert_eq!(
+            keep_tool_blank_lines(entry, renamed, cursor),
+            b"---\nname: walk-note\ndescription: A new note.\n---\n\nWrite two lines.\n"
+        );
+        // Only SKILL.md, and only text with front matter.
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("notes.md"), rendered, cursor),
+            rendered
+        );
+        assert_eq!(keep_tool_blank_lines(entry, b"Body.\n", cursor), b"Body.\n");
     }
 
     #[test]
