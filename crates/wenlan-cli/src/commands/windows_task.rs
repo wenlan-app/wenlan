@@ -152,7 +152,7 @@ pub(super) fn task_xml(
     )
 }
 
-pub(super) fn tray_task_xml_with_token(
+pub(in crate::commands) fn tray_task_xml_with_token(
     program: &str,
     root: &str,
     host: &str,
@@ -176,7 +176,10 @@ pub(super) fn tray_task_xml_with_token(
     )
 }
 
-pub(super) fn task_xml_uses_executable(xml: &[u8], executable: &std::path::Path) -> bool {
+pub(in crate::commands) fn task_xml_uses_executable(
+    xml: &[u8],
+    executable: &std::path::Path,
+) -> bool {
     let Ok(xml) = std::str::from_utf8(xml) else {
         return false;
     };
@@ -202,7 +205,7 @@ pub(super) fn task_xml_uses_executable(xml: &[u8], executable: &std::path::Path)
 }
 
 #[cfg(windows)]
-pub(super) fn pending_task_matches(actual: &[u8], expected_xml: &str) -> bool {
+pub(in crate::commands) fn pending_task_matches(actual: &[u8], expected_xml: &str) -> bool {
     let Ok(actual) = std::str::from_utf8(actual) else {
         return false;
     };
@@ -243,7 +246,7 @@ fn normalize_task_xml(xml: &str) -> String {
 
 /// Close the writer before Task Scheduler opens the XML. Keep automatic
 /// cleanup through TempPath until registration has finished.
-pub(super) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::TempPath> {
+pub(in crate::commands) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::TempPath> {
     let mut definition = tempfile::Builder::new().suffix(".xml").tempfile()?;
     std::io::Write::write_all(&mut definition, xml.as_bytes())?;
     Ok(definition.into_temp_path())
