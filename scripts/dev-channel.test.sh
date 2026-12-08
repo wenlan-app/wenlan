@@ -382,23 +382,27 @@ pr_json() { # number sha repo ref draft
     "$1" "$5" "$today" "$2" "$4" "$3"
 }
 echo abcdabcd77 >"$root/state/pr_sha"
-printf '[%s,%s,%s,%s,%s]\n' \
+printf '[%s,%s,%s,%s,%s,%s]\n' \
+  "$(pr_json 56 abcdabcd77 gone feat/e false | sed 's|{"full_name":"gone"}|null|')" \
   "$(pr_json 51 abcdabcd77 wenlan-app/wenlan feat/a false)" \
   "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b false)" \
   "$(pr_json 53 abcdabcd77 stranger/wenlan feat/c false)" \
   "$(pr_json 54 abcdabcd77 wenlan-app/wenlan feat/d true)" \
   "$(pr_json 55 abcdabcd77 wenlan-app/wenlan release-please--branches--main false)" \
   >"$root/state/prs.json"
-out=$(run "$root" previews 2>/dev/null || true)
+run "$root" previews >/dev/null 2>&1 || true
 pr="$(dev "$root")/pr"
+check "one PR is built per round" '[ -s "$root/state/7951" ] && [ ! -s "$root/state/7952" ]'
+out=$(run "$root" previews 2>/dev/null || true)
 check "previews start each open PR of this repository" \
   '[ -s "$root/state/7951" ] && [ -s "$root/state/7952" ]'
 check "previews print each address" 'printf "%s\n" "$out" | grep -q "PR #51  http://127.0.0.1:7951/  abcdabcd  running"'
 check "previews skip a fork, a draft and the release PR" \
-  '[ ! -e "$pr/53" ] && [ ! -e "$pr/54" ] && [ ! -e "$pr/55" ]'
+  '[ ! -e "$pr/53" ] && [ ! -e "$pr/54" ] && [ ! -e "$pr/55" ] && [ ! -e "$pr/56" ]'
 check "tried PRs share a key that is not the real one" \
   'cmp -s "$pr/51/home/Library/Application Support/wenlan/person.key" "$pr/52/home/Library/Application Support/wenlan/person.key" && ! grep -q "real key" "$pr/52/home/Library/Application Support/wenlan/person.key"'
 run "$root" previews >/dev/null 2>&1 || true
+check "each PR builds in a folder of its own" '[ -x "$pr/51/target/release/wenlan-server" ] && [ -x "$pr/52/target/release/wenlan-server" ]'
 check "an unchanged running preview is left alone" '[ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 1 ]'
 PATH="$root/fake-bin:$PATH" serve 7951
 run "$root" previews >/dev/null 2>&1 || true
@@ -423,7 +427,10 @@ printf '[%s]\n' "$(pr_json 61 deadbeef88 wenlan-app/wenlan feat/x false)" >"$roo
 printf '#!/usr/bin/env bash\necho build >>"%s/state/cargo.log"\nexit 1\n' "$root" >"$root/fake-bin/cargo"
 run "$root" previews >/dev/null 2>&1 || true
 run "$root" previews >/dev/null 2>&1 || true
-check "a failed PR build is tried once per commit" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 1 ]'
+check "a failed PR build is not tried again at once" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 1 ]'
+touch -t 202001010000 "$(dev "$root")/pr/61/failed-sha"
+run "$root" previews >/dev/null 2>&1 || true
+check "a failed PR build is tried again after an hour" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 2 ]'
 
 # 16. The watcher's `update` also keeps the previews, unless they are off.
 root=$(make_fixture update_previews)

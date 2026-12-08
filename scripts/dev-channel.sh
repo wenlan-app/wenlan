@@ -55,7 +55,9 @@
 # PR whose branch lives in this repository (so only people who may push here;
 # never a fork), is not a draft or the release PR, and changed in the last
 # $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
-# rebuilt when the PR gets a new commit and started again after a restart. A
+# rebuilt when the PR gets a new commit and started again after a restart.
+# One PR is built per round, so main's own update never waits long; the
+# newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed has its server stopped and its copy, worktree and
 # build removed. When GitHub cannot be asked, nothing is started or removed.
 # All tried PRs share one person key of their own (never the real one), so a
@@ -657,7 +659,14 @@ try_start() {
   try_stop_quiet "$n"
   (
     export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
-    nohup "$base/bin/wenlan-server" >"$base/server.log" 2>&1 &
+    # In a session of its own: launchd ends a job's whole process group
+    # when the watcher's run exits, and the preview must outlive that run.
+    nohup /usr/bin/python3 -c 'import os, sys
+try:
+    os.setsid()
+except OSError:
+    pass
+os.execv(sys.argv[1], sys.argv[1:])' "$base/bin/wenlan-server" >"$base/server.log" 2>&1 &
     echo $! >"$base/server.pid"
   )
   if ! wait_served_by "$base/bin/wenlan-server" "$port"; then
@@ -691,7 +700,9 @@ try_run() {
   local sha
   sha=$(git -C "$base/src" rev-parse HEAD)
   say "building PR #$n (${sha:0:8})"
-  CARGO_TARGET_DIR="$DEV_ROOT/target-pr" build_tree "$base/src" "$base/bin" \
+  # A build folder per PR: in a shared one cargo reuses crates another PR's
+  # tree compiled, so a PR could fail on, or run, another PR's code.
+  CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" \
     || die "PR #$n did not build (log: $LOG)"
 
   try_stop_quiet "$n"
@@ -778,7 +789,9 @@ cmd_try_open() {
 try_stop_quiet() {
   local base="$DEV_ROOT/pr/$1" pid
   pid=$(cat "$base/server.pid" 2>/dev/null || true)
-  if [[ -n $pid ]] && ps -p "$pid" -o comm= 2>/dev/null | grep -q wenlan-server; then
+  # Only this PR's own server: the file outlives a restart of the Mac, and
+  # by then the number may belong to the live service or another preview.
+  if [[ $pid =~ ^[0-9]+$ && $(ps -p "$pid" -o comm= 2>/dev/null) == "$base/bin/wenlan-server" ]]; then
     kill "$pid" 2>/dev/null || true
     for _ in $(seq 1 20); do ps -p "$pid" >/dev/null 2>&1 || break; sleep 0.5; done
   fi
@@ -867,22 +880,33 @@ cmd_previews() {
     say "could not ask GitHub for the open PRs; previews left as they are"
     exit 0
   fi
+  local built=0
   while read -r kind n sha; do
     [[ $kind == want && $n =~ ^[0-9]+$ ]] || continue
     base="$DEV_ROOT/pr/$n"
     if [[ $(cat "$base/live-sha" 2>/dev/null) == "$sha" ]]; then
       if preview_alive "$n"; then continue; fi
       # Same commit, server gone (a restart): start it on the copy it has.
-      # Errors must stop the subshell, which `if ( … )` would not allow.
-      set +e; ( set -e; try_start "$n" ); rc=$?; set -e
+      # Errors must stop the subshell, which `if ( … )` would not allow; and
+      # the subshell must not read the list this loop reads.
+      set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
       if [[ $rc -eq 0 ]]; then say "PR #$n preview started again"; continue; fi
     fi
-    [[ $(cat "$base/failed-sha" 2>/dev/null) != "$sha" ]] || continue
-    set +e; ( set -e; try_run "$n" ); rc=$?; set -e
+    # A commit that failed is left for an hour (the cause may have been the
+    # network, not the commit), and one build per round keeps main's own
+    # updates from waiting behind a row of PR builds.
+    if [[ $(cat "$base/failed-sha" 2>/dev/null) == "$sha" \
+      && -n $(find "$base/failed-sha" -mmin -60 2>/dev/null) ]]; then
+      continue
+    fi
+    [[ $built -eq 0 ]] || continue
+    built=1
+    set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
       rm -f "$base/failed-sha"
       notify "PR #$n preview is ready on port $(pr_port "$n")"
     else
+      say "PR #$n has no preview for ${sha:0:8}; trying again in an hour or on its next commit"
       mkdir -p "$base"
       echo "$sha" >"$base/failed-sha"
     fi
