@@ -14,7 +14,7 @@ $Work = Join-Path $script:GauntletOut "work-nsis"
 $DataDir = Join-Path $env:LOCALAPPDATA "wenlan"
 $SetupName = "Wenlan_${Version}_x64-setup.exe"
 $Setup = Join-Path $Work $SetupName
-$Bundled = @("wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "onnxruntime.dll", "vulkan-1.dll")
+$Bundled = @("wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "wenlan-tray.exe", "onnxruntime.dll", "vulkan-1.dll")
 $UninstallRoots = @(
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",

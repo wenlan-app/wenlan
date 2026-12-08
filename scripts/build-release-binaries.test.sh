@@ -22,8 +22,13 @@ done
 suffix=""
 [[ "$target" == "x86_64-pc-windows-msvc" ]] && suffix=".exe"
 mkdir -p "$CARGO_TARGET_DIR/$target/release"
-for binary in wenlan wenlan-server wenlan-mcp; do
+for binary in wenlan wenlan-server wenlan-mcp wenlan-tray; do
   if [[ "${OMIT_MCP:-0}" == "1" && "$binary" == "wenlan-mcp" ]]; then
+    continue
+  fi
+  if [[ "$binary" == "wenlan-tray" ]]; then
+    printf '#!/usr/bin/env bash\n[[ "${1:-}" == "--version" ]]\n' > "$CARGO_TARGET_DIR/$target/release/$binary$suffix"
+    chmod +x "$CARGO_TARGET_DIR/$target/release/$binary$suffix"
     continue
   fi
   cat > "$CARGO_TARGET_DIR/$target/release/$binary$suffix" <<'BIN'
@@ -51,7 +56,7 @@ export PNPM_LOG="$tmp/pnpm.log"
 export CARGO_TARGET_DIR="$tmp/target"
 
 bash "$repo_root/scripts/build-release-binaries.sh" x86_64-unknown-linux-gnu
-expected="build --release -p wenlan -p wenlan-server -p wenlan-mcp --target x86_64-unknown-linux-gnu"
+expected="build --release -p wenlan -p wenlan-server -p wenlan-mcp -p wenlan-tray --features wenlan-tray/linux-gui --target x86_64-unknown-linux-gnu"
 [[ "$(cat "$CARGO_LOG")" == "$expected" ]]
 [[ "$(cat "$PNPM_LOG")" == "build:web" ]]
 rm "$CARGO_LOG" "$PNPM_LOG"
@@ -62,7 +67,7 @@ cp "$repo_root/scripts/build-release-binaries.sh" \
   "$tmp/release-tools/scripts/"
 WENLAN_REPO_ROOT="$repo_root" \
   bash "$tmp/release-tools/scripts/build-release-binaries.sh" aarch64-apple-darwin
-expected="build --release -p wenlan -p wenlan-server -p wenlan-mcp --target aarch64-apple-darwin"
+expected="build --release -p wenlan -p wenlan-server -p wenlan-mcp -p wenlan-tray --features wenlan-tray/linux-gui --target aarch64-apple-darwin"
 [[ "$(cat "$CARGO_LOG")" == "$expected" ]]
 [[ "$(cat "$PNPM_LOG")" == "build:web" ]]
 rm "$CARGO_LOG" "$PNPM_LOG"

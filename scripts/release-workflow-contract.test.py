@@ -615,7 +615,7 @@ def contract_violations(
     ]
     for marker in [
         'url "https://github.com/wenlan-app/wenlan/releases/download/vVERSION_PLACEHOLDER/wenlan-darwin-arm64.tar.gz"',
-        'bin.install "wenlan", "wenlan-server"',
+        'bin.install "wenlan", "wenlan-server", "wenlan-tray"',
         'assert_match "wenlan-server", shell_output("#{bin}/wenlan-server --help")',
     ]:
         if marker not in active_formula:
@@ -5496,8 +5496,8 @@ def main() -> None:
         # into a comment, or only the URL pointing back at the CLI-only
         # archive, must each be caught on its own.
         (
-            '              bin.install "wenlan", "wenlan-server"',
-            '              # bin.install "wenlan", "wenlan-server"\n              bin.install "wenlan"',
+            '              bin.install "wenlan", "wenlan-server", "wenlan-tray"',
+            '              # bin.install "wenlan", "wenlan-server", "wenlan-tray"\n              bin.install "wenlan"',
             "Homebrew wenlan formula omits 'bin.install",
             "release",
         ),

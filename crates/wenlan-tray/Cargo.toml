@@ -1,0 +1,31 @@
+[package]
+name = "wenlan-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+linux-gui = ["dep:tao", "dep:tray-icon", "tray-icon/gtk", "dep:image", "dep:open", "dep:reqwest"]
+
+[dependencies]
+fs2.workspace = true
+dirs.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tao = "0.35.3"
+tray-icon = { version = "0.24.2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+open = "5"
+reqwest = { workspace = true, features = ["blocking"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tao = { version = "0.35.3", optional = true }
+tray-icon = { version = "0.24.2", default-features = false, optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+open = { version = "5", optional = true }
+reqwest = { workspace = true, features = ["blocking"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -52,7 +52,7 @@ TARGETS = {
         "platform": "linux/arm64",
     },
 }
-ARCHIVE_MEMBERS = ["wenlan", "wenlan-server", "wenlan-mcp"]
+ARCHIVE_MEMBERS = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"]
 REQUIRED_ENV = {
     "WENLAN_BIND_ADDR=0.0.0.0:7878",
     "WENLAN_PORT=7878",

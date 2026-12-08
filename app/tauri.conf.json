@@ -44,10 +44,6 @@
           ]
         }
       }
-    },
-    "trayIcon": {
-      "iconPath": "icons/tray-icon.png",
-      "iconAsTemplate": true
     }
   },
   "bundle": {
@@ -69,7 +65,8 @@
     "externalBin": [
       "binaries/wenlan",
       "binaries/wenlan-server",
-      "binaries/wenlan-mcp"
+      "binaries/wenlan-mcp",
+      "binaries/wenlan-tray"
     ],
     "windows": {
       "nsis": {

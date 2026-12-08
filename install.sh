@@ -140,7 +140,7 @@ ok "Extracted"
 
 # ── Install binaries ─────────────────────────────────────────────────────────
 
-for bin in wenlan wenlan-server wenlan-mcp; do
+for bin in wenlan wenlan-server wenlan-mcp wenlan-tray; do
   if [[ ! -f "${TMP_DIR}/${bin}" ]]; then
     die "Archive ${ASSET} missing expected binary: ${bin}"
   fi
@@ -152,9 +152,10 @@ if [[ "${OS}" == "Darwin" ]]; then
   xattr -cr "${BIN_DIR}/wenlan"        2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-server" 2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-mcp"    2>/dev/null || true
+  xattr -cr "${BIN_DIR}/wenlan-tray"   2>/dev/null || true
 fi
 
-ok "Installed wenlan, wenlan-server, wenlan-mcp to ${BIN_DIR}"
+ok "Installed wenlan, wenlan-server, wenlan-mcp, wenlan-tray to ${BIN_DIR}"
 
 # ── PATH setup ────────────────────────────────────────────────────────────────
 

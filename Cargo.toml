@@ -6,6 +6,7 @@ members = [
     "crates/wenlan-core",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
+    "crates/wenlan-tray",
     "app",
 ]
 # default-members keeps `cargo build`/`test`/`clippy` (no -p/--workspace) on the

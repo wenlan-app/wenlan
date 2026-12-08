@@ -96,6 +96,11 @@ enum Commands {
         #[command(subcommand)]
         command: commands::service::BackgroundCommand,
     },
+    /// Turn the menu bar or system tray icon on or off.
+    Icon {
+        #[command(subcommand)]
+        command: commands::service::IconCommand,
+    },
     /// Restart the Wenlan background process. Required after an update.
     Restart,
     /// Diagnose runtime, model, and API key setup.
@@ -611,6 +616,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             | Commands::Stop
             | Commands::Open
             | Commands::Background { .. }
+            | Commands::Icon { .. }
             | Commands::Restart
             | Commands::Connect(_)
             | Commands::Login(_)
@@ -897,6 +903,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::service::run_background(commands::service::BackgroundCommand::Off).await?
         }
         Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Icon { command } => commands::service::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }
         | Commands::Follow(_)

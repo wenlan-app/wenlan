@@ -2452,7 +2452,7 @@ jobs:
             end
 
             def install
-              bin.install "wenlan", "wenlan-server"
+              bin.install "wenlan", "wenlan-server", "wenlan-tray"
             end
 
             test do

@@ -152,6 +152,23 @@ pub(super) fn task_xml(
     )
 }
 
+pub(super) fn tray_task_xml(program: &str, root: &str, host: &str) -> String {
+    let arguments = ["--data-dir", root, "--host", host]
+        .iter()
+        .map(|arg| quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+<Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>
+</Task>"#,
+        xml(program),
+        xml(&arguments)
+    )
+}
+
 /// Close the writer before Task Scheduler opens the XML. Keep automatic
 /// cleanup through TempPath until registration has finished.
 pub(super) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::TempPath> {

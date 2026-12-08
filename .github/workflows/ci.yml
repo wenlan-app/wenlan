@@ -2835,6 +2835,12 @@ jobs:
           v="$(jq -er '.["."]' .release-please-manifest.json)"
           echo "WENLAN_RELEASE_VERSION=$v" >> "$GITHUB_ENV"
           echo "release candidate $v"
+      - name: Install Linux tray build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libayatana-appindicator3-dev
       - name: Build and smoke shipped release binaries
         shell: bash
         run: bash scripts/build-release-binaries.sh "${{ matrix.target }}"
@@ -3538,6 +3544,7 @@ jobs:
           touch app/binaries/wenlan-aarch64-apple-darwin
           touch app/binaries/wenlan-server-aarch64-apple-darwin
           touch app/binaries/wenlan-mcp-aarch64-apple-darwin
+          touch app/binaries/wenlan-tray-aarch64-apple-darwin
       - name: Rust format (app)
         run: cargo fmt --check -p wenlan-app
       - name: Clippy (app)

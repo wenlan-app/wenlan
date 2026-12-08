@@ -324,7 +324,7 @@ describe("installBinaries on each supported computer", () => {
 
   test("Windows installs the .exe programs and every DLL shipped beside them", async () => {
     const target = targetFor("win32", "x64");
-    assert.deepEqual(target.binaries, ["wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe"]);
+    assert.deepEqual(target.binaries, ["wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "wenlan-tray.exe"]);
     const h = harness({
       extractBody: (into) => {
         for (const name of [...target.binaries, "onnxruntime.dll", "vcruntime140.dll"]) {

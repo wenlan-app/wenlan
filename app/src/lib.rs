@@ -76,6 +76,10 @@ use state::AppState;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+// Tauri owns this guard for the lifetime of the app.
+#[cfg(not(feature = "review-fixtures"))]
+struct AppTrayLock(#[allow(dead_code)] std::fs::File);
+
 #[cfg(target_os = "macos")]
 fn activation_policy_for_main_window_visible(_visible: bool) -> tauri::ActivationPolicy {
     tauri::ActivationPolicy::Regular
@@ -915,6 +919,32 @@ pub fn run() {
         ))
         .manage(tray_panel::TrayPanelState::default())
         .setup(|app| {
+            // Held until the app exits, so the standalone tray can yield to it.
+            // Never unlink the lock: another process may already have it open.
+            let root = wenlan_core::config::data_root();
+            std::fs::create_dir_all(&root)?;
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(root.join("tray-app.lock"))?;
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            app.manage(AppTrayLock(lock));
+            // Wait for the helper to hide before creating the app's own icon.
+            let visible_lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(root.join("tray-visible.lock"))?;
+            fs2::FileExt::lock_exclusive(&visible_lock)?;
+            let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+            tauri::tray::TrayIconBuilder::with_id("main")
+                .icon(icon)
+                .icon_as_template(true)
+                .build(app)?;
+            fs2::FileExt::unlock(&visible_lock)?;
             let handle = app.handle().clone();
 
             #[cfg(target_os = "macos")]

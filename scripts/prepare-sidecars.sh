@@ -57,29 +57,33 @@ esac
 SERVER_SRC="$SOURCE_DIR/wenlan-server$EXE_SUFFIX"
 MCP_SRC="$SOURCE_DIR/wenlan-mcp$EXE_SUFFIX"
 CLI_SRC="$SOURCE_DIR/wenlan$EXE_SUFFIX"
+TRAY_SRC="$SOURCE_DIR/wenlan-tray$EXE_SUFFIX"
 SERVER_DEST="$BIN_DIR/wenlan-server-$TRIPLE$EXE_SUFFIX"
 MCP_DEST="$BIN_DIR/wenlan-mcp-$TRIPLE$EXE_SUFFIX"
 CLI_DEST="$BIN_DIR/wenlan-$TRIPLE$EXE_SUFFIX"
+TRAY_DEST="$BIN_DIR/wenlan-tray-$TRIPLE$EXE_SUFFIX"
 
 if [[ "$PRINT_PATHS" == "true" ]]; then
   printf 'server_src=%s\n' "$SERVER_SRC"
   printf 'mcp_src=%s\n' "$MCP_SRC"
   printf 'cli_src=%s\n' "$CLI_SRC"
+  printf 'tray_src=%s\n' "$TRAY_SRC"
   printf 'server_dest=%s\n' "$SERVER_DEST"
   printf 'mcp_dest=%s\n' "$MCP_DEST"
   printf 'cli_dest=%s\n' "$CLI_DEST"
+  printf 'tray_dest=%s\n' "$TRAY_DEST"
   exit 0
 fi
 
-if [[ "$FORCE_BUILD" == "true" || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" ]]; then
+if [[ "$FORCE_BUILD" == "true" || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" || ! -x "$TRAY_SRC" ]]; then
   if [[ "$USE_TARGET_DIR" == "true" && "$PROFILE" == "release" ]]; then
-    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" --release -p wenlan-server -p wenlan-mcp -p wenlan
+    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   elif [[ "$USE_TARGET_DIR" == "true" ]]; then
-    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" -p wenlan-server -p wenlan-mcp -p wenlan
+    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   elif [[ "$PROFILE" == "release" ]]; then
-    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --release -p wenlan-server -p wenlan-mcp -p wenlan
+    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   else
-    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" -p wenlan-server -p wenlan-mcp -p wenlan
+    cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   fi
 else
   echo "Using existing backend sidecars from $SOURCE_DIR"
@@ -90,6 +94,7 @@ mkdir -p "$BIN_DIR"
 install -m 755 "$SERVER_SRC" "$SERVER_DEST"
 install -m 755 "$MCP_SRC" "$MCP_DEST"
 install -m 755 "$CLI_SRC" "$CLI_DEST"
+install -m 755 "$TRAY_SRC" "$TRAY_DEST"
 
 # Windows needs runtime DLLs beside the sidecars. The daemon loads ONNX Runtime
 # dynamically there (fastembed's ort-load-dynamic feature, selected in

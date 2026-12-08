@@ -32,7 +32,7 @@ function targetFor(platform, arch) {
   }
   return {
     ...found,
-    binaries: ["wenlan", "wenlan-server", "wenlan-mcp"].map((name) => name + found.exe),
+    binaries: ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"].map((name) => name + found.exe),
   };
 }
 
