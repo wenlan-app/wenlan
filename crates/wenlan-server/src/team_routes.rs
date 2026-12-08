@@ -2256,7 +2256,12 @@ pre { max-width:100%; margin:0; padding:12px; overflow:auto; border-radius:8px; 
       });
       if (!response.ok) throw new Error('join refused');
       const me = await response.json();
-      const spaces = Array.isArray(me.spaces) ? me.spaces : [];
+      // A team library lists its own Spaces apart (`library_spaces`); a
+      // member of one has nothing in `spaces` and still has a Space.
+      const spaces = [me.spaces, me.library_spaces]
+        .flatMap((list) => (Array.isArray(list) ? list : []))
+        .filter((entry, index, all) =>
+          all.findIndex((other) => other.space === entry.space) === index);
       if (spaces.length === 0) throw new Error('no Space');
 
       spacesNode.replaceChildren();

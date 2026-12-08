@@ -3157,6 +3157,14 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
             id: Some(roadmap.id.clone()),
         }]
     );
+    // "Connect your AI tool" on the invite page is built from this same
+    // answer. It must read both lists: reading `spaces` alone told Bo, a
+    // valid new member, "This link no longer works".
+    let page = response_text(join_page_response(&f.state, None).await).await;
+    assert!(
+        page.contains("[me.spaces, me.library_spaces]"),
+        "the invite page ignores team library Spaces"
+    );
     let me_now = || async {
         let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
         assert_eq!(status, StatusCode::OK);
