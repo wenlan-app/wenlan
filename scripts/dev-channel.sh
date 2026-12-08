@@ -717,6 +717,9 @@ try_run() {
   mkdir -p "$base"
   git -C "$SRC" fetch --quiet --force origin "pull/$n/head:refs/dev-channel/pr-$n"
   if [[ ! -d $base/src ]]; then
+    # Something else may have removed the folder (a cleanup hook) and left
+    # git's record of it behind.
+    git -C "$SRC" worktree prune >/dev/null 2>&1 || true
     git -C "$SRC" worktree add --quiet --detach "$base/src" "refs/dev-channel/pr-$n"
   else
     git -C "$base/src" checkout --quiet --force --detach "refs/dev-channel/pr-$n"
