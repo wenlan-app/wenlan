@@ -23,6 +23,9 @@ vi.mock("./PageInventoryPanel", () => ({
   },
 }));
 
+const pageLists = vi.hoisted(() => ({ active: vi.fn().mockResolvedValue([]), drafts: vi.fn().mockResolvedValue([]) }));
+vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: pageLists.active, listAllDraftPages: pageLists.drafts, listAllActivePagesExplicitBrowse: pageLists.active, listAllDraftPagesExplicitBrowse: pageLists.drafts }));
+
 vi.mock("./ArchivedNotesPanel", () => ({ ArchivedNotesPanel: ({ onOpenPage }: { onOpenPage: (page: { id: string }) => void }) => <div data-testid="archived-notes"><button type="button" onClick={() => onOpenPage({ id: "archived-one" })}>Open archived note</button></div> }));
 
 describe("WikiWorkspace", () => {
@@ -137,12 +140,17 @@ describe("WikiWorkspace", () => {
     }
   });
 
-  it("shows the page count as a number beside the Folders title", () => {
+  it("UX-FIND-4: the number beside Pages is the Docs count the left side shows, leaving rules and skills pages out", async () => {
+    const at = "2026-07-16T00:00:00Z";
+    const page = (id: string, storage_path: string) => ({ id, title: id, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path });
+    pageLists.active.mockResolvedValue([page("a", "a.md"), page("b", "Work/b.md"), page("git", "Rules/git.md"), page("release", "Skills/release.md")]);
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
-    const count = screen.getByTitle("145 pages");
-    expect(count).toHaveTextContent("145");
+    // The tree itself reported 145 pages of every kind; only the two Docs pages are counted here.
+    const count = await screen.findByTitle("2 pages");
+    expect(count).toHaveTextContent("2");
     expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Pages" }));
-    expect(screen.getByText("145 pages")).toHaveClass("sr-only");
+    expect(screen.getByText("2 pages")).toHaveClass("sr-only");
+    expect(screen.queryByTitle("145 pages")).toBeNull();
   });
 
   it("registers one stable reading root and a shared right-toolbar host", () => {

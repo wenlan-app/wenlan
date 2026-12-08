@@ -9,6 +9,7 @@ import { PageInventoryPanel } from "./PageInventoryPanel";
 import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
 import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
+import { useSectionPages } from "./useSectionPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 
 /** The id of the one directory the shell renders (see Main). */
@@ -88,6 +89,10 @@ export function WikiDirectory({
   }, [creationFolderPath, inventoryMode, onCreationFolderPathChange]);
   const [canCreateFolder, setCanCreateFolder] = useState(false);
   const [noteCount, setNoteCount] = useState<number | null>(null);
+  // The number beside "Pages" is the Docs count, the one the left side shows
+  // on its Docs row: rules and skills pages are counted under Rules and Skills.
+  const sections = useSectionPages(true);
+  const docsCount = noteCount !== null && sections.loaded ? sections.bySection.docs.length : null;
   const createFormRef = useRef<(() => void) | null>(null);
   const reportCanCreateFolder = useCallback((available: boolean) => {
     setCanCreateFolder(current => current === available ? current : available);
@@ -137,10 +142,10 @@ export function WikiDirectory({
         )}
         {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("sidebar.notes")}</h2>}
         {/* The sidebar is narrow: its header keeps only what you act on. */}
-        {!inSidebar && inventoryMode === "folders" && noteCount !== null && (
-          <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: noteCount })}>
-            <span aria-hidden="true">{noteCount}</span>
-            <span className="sr-only">{t("pages.folders.noteCount", { count: noteCount })}</span>
+        {!inSidebar && inventoryMode === "folders" && docsCount !== null && (
+          <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: docsCount })}>
+            <span aria-hidden="true">{docsCount}</span>
+            <span className="sr-only">{t("pages.folders.noteCount", { count: docsCount })}</span>
           </span>
         )}
         {/* One New button at the top of the list, as in Notion's sidebar: a page
