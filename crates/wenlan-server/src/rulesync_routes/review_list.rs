@@ -290,10 +290,13 @@ pub(super) async fn list(
         // (UX-SKILL-44); the list is read again without it.
         if wenlan_core::rulesync_personal::enabled()
             && queue.items.iter().any(super::tool_change::may_send)
-            && setup.send_tool_changes().unwrap_or_else(|error| {
-                tracing::debug!(%error, "Tool edits stay questions");
-                false
-            })
+            && setup
+                .send_tool_changes()
+                .unwrap_or_else(|error| {
+                    tracing::debug!(%error, "Tool edits stay questions");
+                    super::PlainEditsSent::default()
+                })
+                .answered
         {
             queue = local_queue(&setup)?;
         }
@@ -303,10 +306,12 @@ pub(super) async fn list(
                 matches!(&item.content, RulesReviewContent::SkillProposal { proposal }
                     if rulesync_registry::may_send_edit(proposal))
             })
-            && super::skill_update::send_skill_edits(&setup).unwrap_or_else(|error| {
-                tracing::debug!(%error, "Skill edits stay questions");
-                false
-            })
+            && super::skill_update::send_skill_edits(&setup)
+                .unwrap_or_else(|error| {
+                    tracing::debug!(%error, "Skill edits stay questions");
+                    super::PlainEditsSent::default()
+                })
+                .answered
         {
             queue = local_queue(&setup)?;
         }

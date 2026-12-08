@@ -182,11 +182,11 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> 
 
 impl Setup {
     /// Send every plain tool edit on. `true`: at least one card was answered.
-    pub(super) fn send_tool_changes(&self) -> Result<bool> {
+    pub(super) fn send_tool_changes(&self) -> Result<super::PlainEditsSent> {
         let found = {
             let _lock = self.lock_quick()?;
             let Some(manifest) = self.load_if_present()?.filter(|manifest| manifest.adopted) else {
-                return Ok(false);
+                return Ok(super::PlainEditsSent::default());
             };
             let root = self.home_files()?;
             let Pullback { drafts, cards, .. } = inspect(&self.home, &self.data, &root, &manifest)?;
@@ -195,13 +195,16 @@ impl Setup {
                 .map(|card| (card.wire.id.clone(), sendable(card, &drafts, &manifest)))
                 .collect::<Vec<_>>()
         };
-        let mut answered = false;
-        for (card, sent) in found {
-            let taken = sent
+        let mut result = super::PlainEditsSent::default();
+        for (card, proposal) in found {
+            let taken = proposal
                 .context("not a plain change")
-                .and_then(|sent| self.send(&card, sent));
+                .and_then(|proposal| self.send(&card, proposal));
             match taken {
-                Ok(()) => answered = true,
+                Ok(written) => {
+                    result.answered = true;
+                    result.written.extend(written);
+                }
                 Err(error) => {
                     tracing::debug!(%error, "A tool's edit stays a question");
                     if let Ok(mut refused) = REFUSED.lock() {
@@ -213,13 +216,14 @@ impl Setup {
                 }
             }
         }
-        Ok(answered)
+        result.dedupe_written();
+        Ok(result)
     }
 
     /// Answer `card` for all tools. The record for Undo is saved first: one
     /// without its send is never listed, a send without its record could
     /// not be undone.
-    fn send(&self, card: &str, sent: Sent) -> Result<()> {
+    fn send(&self, card: &str, sent: Sent) -> Result<Vec<String>> {
         let (id, paths) = (
             sent.id.clone(),
             sent.copies
@@ -271,7 +275,7 @@ impl Setup {
                 .sent_tool_changes
                 .retain(|_| keep.next().unwrap_or(true));
         })?;
-        reviewed.map(|_| ())
+        reviewed.map(|report| report.written)
     }
 
     fn change_sent(&self, change: impl FnOnce(&mut Manifest)) -> Result<()> {
@@ -358,7 +362,11 @@ mod tests {
             f.write(&skill(tool), first);
         }
         f.adopt_from_plan();
-        let send = || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        let send = || {
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        };
         let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
@@ -458,7 +466,11 @@ mod tests {
         let second = first.replace("Look ", "Stare ");
         f.write(&skill(".claude"), &second);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(&skill(".codex")), second);
         quiet();
         let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
@@ -468,7 +480,11 @@ mod tests {
         let third = second.replace("Stare ", "Glance ");
         f.write(&skill(".claude"), &third);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(&skill(".codex")), third);
         quiet();
         let listed = skills::sent_edit_lines(&f.setup.data).unwrap();
@@ -528,7 +544,11 @@ mod tests {
         let edited = text.replace("two", "three");
         f.write(original, &edited);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(copy), edited);
         assert_eq!(skills::sent_edit_lines(&f.setup.data).unwrap().len(), 1);
         let synced = f.sync_with("");
@@ -538,7 +558,11 @@ mod tests {
         let again = edited.replace("three", "four");
         f.write(copy, &again);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert_eq!(f.text(original), again);
         let edited = again;
 
@@ -624,7 +648,11 @@ mod tests {
             }
             f.sync_with("");
             assert_eq!(pending().len(), 1);
-            assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+            assert!(
+                skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                    .unwrap()
+                    .answered
+            );
             assert!(pending().is_empty());
             let synced = f.sync_with("");
             assert!(synced.blocked.is_empty(), "{synced:?}");
@@ -642,7 +670,7 @@ mod tests {
                 files
             })
         };
-        assert!(skills::send_tool_edits(&f.setup, relaid).unwrap());
+        assert!(skills::send_tool_edits(&f.setup, relaid).unwrap().answered);
         assert_eq!(f.text(skill), third);
         assert!(f.sync_with("").blocked.is_empty());
         assert!(pending().is_empty());
@@ -678,7 +706,11 @@ mod tests {
             synced.blocked.is_empty() && synced.proposals.is_empty(),
             "{synced:?}"
         );
-        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            !skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert!(pending().is_empty());
         assert!(!skills::has_pending_skill_reviews(&f.setup.data).unwrap());
         assert!(!f.setup.home.join(".agents/skills/fresh").exists());
@@ -745,7 +777,7 @@ mod tests {
         // Giving the command to tools that do not have it is still a question.
         let second = first.replace("Review ", "Compare ");
         f.write(CLAUDE, &second);
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert!(!f.setup.home.join(CODEX).exists());
         let card = pullback_file(&f.sync_with(""), CLAUDE);
         assert!(card.reason.contains("Skip Gemini CLI"), "{}", card.reason);
@@ -755,21 +787,21 @@ mod tests {
 
         // An edit that adds a command the tool runs is one too.
         f.write(CLAUDE, &format!("{second}Now: !`date`\n"));
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
         // So is one that would leave a tool behind: Codex does not take `$`.
         f.write(CLAUDE, &format!("{second}Focus on $ARGUMENTS.\n"));
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
         // So is a deleted command.
         fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
 
         // A plain edit goes to every tool that has the command.
         let third = second.replace("Compare ", "Compare and list ");
         f.write(CLAUDE, &third);
-        assert!(f.setup.send_tool_changes().unwrap());
+        assert!(f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), third);
         assert_eq!(f.text(CURSOR), third);
         assert!(f.sync_with("").proposals.is_empty());
@@ -817,7 +849,7 @@ mod tests {
         // A tool with its own version is not written over.
         let fourth = third.replace("list ", "sort ");
         f.write(CLAUDE, &fourth);
-        assert!(!f.setup.send_tool_changes().unwrap());
+        assert!(!f.setup.send_tool_changes().unwrap().answered);
         assert_eq!(f.text(CODEX), second);
     }
 }

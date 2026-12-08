@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 
 use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
+use wenlan_types::rulesync_skill::SaveSkillResult;
 
 use super::*;
 
@@ -107,11 +108,11 @@ fn still_holds<Content: PartialEq>(state: &SkillState<Content>, sent: &SentEdit<
         })
 }
 
-/// Send every plain skill edit on. `true`: at least one card was answered.
+/// Send every plain skill edit on, retaining the files the review wrote.
 pub(crate) fn send_tool_edits(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<bool> {
+) -> Result<crate::rulesync_routes::PlainEditsSent> {
     let cards: Vec<String> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
@@ -123,14 +124,17 @@ pub(crate) fn send_tool_edits(
             .filter(|id| !REFUSED.lock().is_ok_and(|refused| refused.contains(id)))
             .collect()
     };
-    let mut answered = false;
+    let mut sent = crate::rulesync_routes::PlainEditsSent::default();
     for card in cards {
         let taken = send(setup, &card, &render).or_else(|error| {
             tracing::debug!(%error, "A tool's skill edit is not sent on");
             keep_in_its_tool(setup, &card, &render)
         });
         match taken {
-            Ok(()) => answered = true,
+            Ok(written) => {
+                sent.answered = true;
+                sent.merge_written(written);
+            }
             Err(error) => {
                 tracing::debug!(%error, "A tool's skill edit stays a question");
                 if let Ok(mut refused) = REFUSED.lock() {
@@ -142,7 +146,8 @@ pub(crate) fn send_tool_edits(
             }
         }
     }
-    Ok(answered)
+    sent.dedupe_written();
+    Ok(sent)
 }
 
 /// Answer `card` for all tools when it is a plain change: the skill is one
@@ -153,7 +158,7 @@ fn send(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -299,9 +304,14 @@ fn send(
         at,
     });
     let token = prepared.preview.token.clone();
-    accept_skill_review(setup, store, prepared, Some(&token))
+    let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    Ok(())
+    Ok(match result {
+        SaveSkillResult::Saved { delivery, .. } => {
+            delivery.map_or_else(Vec::new, |report| report.written)
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// Answer `card` for its own tool when no other tool has the skill
@@ -311,7 +321,7 @@ fn keep_in_its_tool(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -382,9 +392,14 @@ fn keep_in_its_tool(
         "the tool cannot keep the edit as it is"
     );
     let token = prepared.preview.token.clone();
-    accept_skill_review(setup, store, prepared, Some(&token))
+    let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    Ok(())
+    Ok(match result {
+        SaveSkillResult::Saved { delivery, .. } => {
+            delivery.map_or_else(Vec::new, |report| report.written)
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// `tool` does not have the skill: a plan for all tools would give it the

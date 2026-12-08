@@ -738,6 +738,24 @@ enum Operation {
     Review(PullbackDecision),
 }
 
+#[derive(Default)]
+pub(crate) struct PlainEditsSent {
+    pub(crate) answered: bool,
+    pub(crate) written: Vec<String>,
+}
+
+impl PlainEditsSent {
+    pub(crate) fn dedupe_written(&mut self) {
+        let mut seen = std::collections::BTreeSet::new();
+        self.written.retain(|path| seen.insert(path.clone()));
+    }
+
+    pub(crate) fn merge_written(&mut self, mut later: Vec<String>) {
+        self.written.append(&mut later);
+        self.dedupe_written();
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SyncCaller {
     Person,
@@ -855,12 +873,19 @@ async fn execute(
                 // A plain edit a tool made is sent on without a question
                 // (UX-SKILL-44, UX-SKILL-45), also when no page reads the
                 // review list: the sync then reports what is left.
-                if !report.blocked.is_empty() && setup.send_plain_edits() {
+                if !report.blocked.is_empty() {
+                    let sent = setup.send_plain_edits();
                     // The first pass already happened: a second that fails
                     // leaves its report standing, and one that works keeps
                     // what the first wrote and said.
-                    if let Ok(after) = setup.sync_for_caller(&generated, caller) {
-                        report = after_sending(report, after);
+                    if sent.answered {
+                        match setup.sync_for_caller(&generated, caller) {
+                            Ok(after) => report = after_sending(report, sent.written, after),
+                            Err(_) => {
+                                report.written =
+                                    merge_written_paths(report.written, sent.written, Vec::new());
+                            }
+                        }
                     }
                 }
                 if empty_page_rules {
@@ -881,19 +906,39 @@ async fn execute(
     result.map(Json).map_err(personal_rules::server_error)
 }
 
-/// The report of a sync that sent plain edits on and synced once more: the
-/// second pass's state, with what the first wrote and said.
-fn after_sending(first: RulesSyncReport, mut after: RulesSyncReport) -> RulesSyncReport {
-    let mut written = first.written;
-    written.retain(|path| !after.written.contains(path));
-    written.append(&mut after.written);
-    after.written = written;
+/// The report after sending plain edits: the second pass's state, with the
+/// first pass and sent paths in front unless the second pass owns that path.
+fn after_sending(
+    first: RulesSyncReport,
+    sent: Vec<String>,
+    mut after: RulesSyncReport,
+) -> RulesSyncReport {
+    after.written = merge_written_paths(first.written, sent, after.written);
     if first.message.contains(&after.message) {
         after.message = first.message;
     } else if !after.message.contains(&first.message) {
         after.message = format!("{}\n{}", first.message, after.message);
     }
     after
+}
+
+/// Keep first-pass paths before sent paths, except paths the final pass owns.
+/// Deduplicate each pass in order, with the final pass taking precedence.
+fn merge_written_paths(first: Vec<String>, sent: Vec<String>, after: Vec<String>) -> Vec<String> {
+    let after_paths: std::collections::BTreeSet<_> = after.iter().cloned().collect();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut written = first
+        .into_iter()
+        .chain(sent)
+        .filter(|path| !after_paths.contains(path))
+        .filter(|path| seen.insert(path.clone()))
+        .collect::<Vec<_>>();
+    for path in after {
+        if seen.insert(path.clone()) {
+            written.push(path);
+        }
+    }
+    written
 }
 
 /// What a sync's last step says when it fails after the tool files were
@@ -6943,29 +6988,43 @@ fn rendered_personal_skill(
         let file = files
             .get_mut(relative)
             .with_context(|| format!("rulesync added {}", relative.display()))?;
-        if relative == entry && only_blank_lines_after_front_matter_differ(file, bytes) {
-            continue;
+        if relative == entry {
+            if let Some(preserved) = preserve_rendered_frontmatter_and_source_body(file, bytes) {
+                *file = preserved;
+                continue;
+            }
         }
         file.clone_from(bytes);
     }
     Ok(files)
 }
 
-/// Staging and rulesync write the front matter again and drop the blank lines
-/// after it.
-/// When that is the whole difference, the tool gets the source bytes, so a
-/// copy is the same file as the original.
-fn only_blank_lines_after_front_matter_differ(source: &[u8], rendered: &[u8]) -> bool {
+/// Staging can rewrite equivalent front matter and drop the blank lines after
+/// it. Keep the rendered metadata while preserving the source body layout when
+/// the body text is unchanged.
+fn preserve_rendered_frontmatter_and_source_body(
+    source: &[u8],
+    rendered: &[u8],
+) -> Option<Vec<u8>> {
     fn parts(text: &[u8]) -> Option<(&[u8], &[u8])> {
         let close = text
             .starts_with(b"---\n")
             .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
             + 5;
-        let body = &text[close..];
-        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
-        Some((&text[..close], &body[blank..]))
+        Some((&text[..close], &text[close..]))
     }
-    source != rendered && parts(source).is_some_and(|source| Some(source) == parts(rendered))
+    let (_, source_body) = parts(source)?;
+    let (rendered_front, rendered_body) = parts(rendered)?;
+    fn body_after_blanks(body: &[u8]) -> &[u8] {
+        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
+        &body[blank..]
+    }
+    (body_after_blanks(source_body) == body_after_blanks(rendered_body)).then(|| {
+        let mut preserved = Vec::with_capacity(rendered_front.len() + source_body.len());
+        preserved.extend_from_slice(rendered_front);
+        preserved.extend_from_slice(source_body);
+        preserved
+    })
 }
 
 pub(crate) fn write_skill_files(
@@ -8680,10 +8739,13 @@ mod tests {
         // Any other difference is the renderer's to make.
         let changed = rendered.replace("two short lines", "three short lines");
         assert_eq!(render(&changed), changed.as_bytes());
-        assert!(!only_blank_lines_after_front_matter_differ(
-            b"No front matter.\n\nBody.\n",
-            b"No front matter.\nBody.\n"
-        ));
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(
+                b"No front matter.\n\nBody.\n",
+                b"No front matter.\nBody.\n"
+            ),
+            None
+        );
     }
 
     #[test]
@@ -9398,17 +9460,59 @@ mod tests {
         let mut first = report("Undid an interrupted change.\nChecked the local tool setup");
         first.written = vec!["a".into(), "b".into()];
         first.blocked = vec!["x: needs approval".into()];
+        let sent = PlainEditsSent {
+            answered: true,
+            written: vec!["b".into(), "c".into()],
+        };
         let mut second = report("Checked the local tool setup");
-        second.written = vec!["b".into(), "c".into()];
-        let merged = after_sending(first, second);
-        assert_eq!(merged.written, ["a", "b", "c"]);
+        second.written = vec!["b".into(), "d".into()];
+        let merged = after_sending(first, sent.written, second);
+        assert_eq!(merged.written, ["a", "c", "b", "d"]);
         assert!(merged.blocked.is_empty());
         assert_eq!(
             merged.message,
             "Undid an interrupted change.\nChecked the local tool setup"
         );
-        let same = after_sending(report("Checked"), report("Checked"));
+        let same = after_sending(report("Checked"), Vec::new(), report("Checked"));
         assert_eq!(same.message, "Checked");
+    }
+
+    #[test]
+    fn ux_skill_45_a_sync_names_the_files_a_send_wrote() {
+        let mut first = report("First");
+        first.written = vec!["first-only".into(), "shared".into(), "first-only".into()];
+        let mut after = report("After");
+        after.written = vec!["shared".into(), "after-only".into(), "after-only".into()];
+        let written = after_sending(
+            first,
+            vec!["sent-only".into(), "shared".into(), "sent-only".into()],
+            after,
+        );
+        assert_eq!(
+            written.written,
+            ["first-only", "sent-only", "shared", "after-only"]
+        );
+    }
+
+    #[test]
+    fn rendered_skill_keeps_rendered_frontmatter_and_source_body_layout() {
+        let source =
+            b"---\nname: example\ndescription: >-\n  Keep this skill\n---\n\n\nBody text.\n";
+        let rendered = b"---\nname: example\ndescription: Keep this skill\n---\nBody text.\n";
+        let kept = preserve_rendered_frontmatter_and_source_body(source, rendered).unwrap();
+        assert!(kept.starts_with(b"---\nname: example\ndescription: Keep this skill\n---\n"));
+        assert!(kept.ends_with(b"\n\n\nBody text.\n"));
+
+        let no_frontmatter = b"Body text.\n";
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(no_frontmatter, rendered),
+            None
+        );
+        let different_body = b"---\nname: example\n---\nDifferent.\n";
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(source, different_body),
+            None
+        );
     }
 
     pub(super) fn fixture_skill_renderer(
@@ -11260,14 +11364,17 @@ mod tests {
                 )
                 .unwrap();
                 let rendered = &staged[&Path::new(target.skills.staged).join("example/SKILL.md")];
-                let expected = if only_blank_lines_after_front_matter_differ(original, rendered) {
-                    original
-                } else {
-                    rendered
-                };
+                assert!(rendered.ends_with(b"Body.\n"));
+                let frontmatter_end = rendered
+                    .windows(5)
+                    .position(|window| window == b"\n---\n")
+                    .unwrap()
+                    + 5;
+                let mut expected = rendered[..frontmatter_end].to_vec();
+                expected.extend_from_slice(b"\nBody.\n");
                 assert_eq!(
                     fs::read(f.setup.home.join(&installed)).unwrap(),
-                    *expected,
+                    expected,
                     "{}",
                     target.id
                 );
@@ -11279,7 +11386,7 @@ mod tests {
                 let (_, _, diff) = describe_change(
                     &shown.path,
                     std::str::from_utf8(original).unwrap(),
-                    std::str::from_utf8(expected).unwrap(),
+                    std::str::from_utf8(&expected).unwrap(),
                 );
                 assert_eq!(shown.diff, diff, "{}", target.id);
             }
@@ -17685,7 +17792,12 @@ mod tests {
         f.setup
             .adopt_using(&plan.token, fixture_rule_renderer, preview)
             .unwrap();
-        assert_eq!(f.text(file).as_bytes(), rendered);
+        // The tool's front matter as rendered; the blank line before the
+        // body stays where the person put it.
+        let adopted = String::from_utf8(rendered.to_vec())
+            .unwrap()
+            .replace("---\nBody.", "---\n\nBody.");
+        assert_eq!(f.text(file), adopted);
         let root = FileRoot::open_home(&f.setup.home).unwrap();
         let mut manifest = f.setup.load().unwrap().unwrap();
         let sync = f
