@@ -286,20 +286,19 @@ fn send(
         "no other tool holds this skill"
     );
     // Each tool keeps its own blank lines after the front matter, so an edit
-    // of only those is taken with nothing sent. Any other edit that would
-    // reach no tool stays a question: taking it would leave nothing to undo.
+    // of only those in the tool's own copy is taken with nothing sent. Any
+    // other edit that would reach no tool stays a question: taking it would
+    // leave nothing to undo.
     ensure!(
         !tools.is_empty()
-            || crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &after),
+            || crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&earlier, &after),
         "the edit would reach no other tool"
     );
     // The tools without the skill are not asked about it either.
     if let Some(skill) = store.state.kept.get_mut(&name) {
         skill.shared_reviewed = connected.clone();
     }
-    // An edit of only the blank lines after the front matter changes no
-    // other tool's copy (each keeps its own): it is taken with nothing sent,
-    // so there is nothing to list or undo.
+    // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
         let at = now();
         store

@@ -509,6 +509,87 @@ mod tests {
         }
     }
 
+    fn folding_skill_renderer(
+        renderer: &str,
+        skills: &crate::rulesync_routes::SkillPackages,
+    ) -> Result<wenlan_core::rulesync_skill::SkillFiles> {
+        let mut out = fixture_skill_renderer(renderer, skills)?;
+        for (path, bytes) in out.iter_mut() {
+            if path.ends_with("SKILL.md") {
+                let text = String::from_utf8(bytes.clone()).unwrap();
+                let plain = text.replace("description: >-\n  Fixture\n", "description: Fixture\n");
+                let text = if renderer == "cursor" {
+                    plain.replace("description: Fixture\n", "description: >-\n  Fixture\n")
+                } else {
+                    plain
+                };
+                *bytes = text.into_bytes();
+            }
+        }
+        Ok(out)
+    }
+
+    fn sync_folding(f: &Fixture) -> wenlan_types::rulesync::RulesSyncReport {
+        let root = f.setup.home_files().unwrap();
+        let _lock = f.setup.lock().unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        f.setup
+            .sync_locked(
+                &root,
+                &mut manifest,
+                &crate::skill_grow::tfl(&[]),
+                fixture_rule_renderer,
+                folding_skill_renderer,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn ux_skill_45_a_blank_line_edit_in_a_tool_with_its_own_front_matter_layout_asks_nothing() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\n\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        // Cursor's copy gets its own front matter layout.
+        let laid_out = sync_folding(&f);
+        assert!(laid_out.written.contains(&skill(".cursor")), "{laid_out:?}");
+        let cursor = f.text(&skill(".cursor"));
+        assert_eq!(
+            cursor,
+            "---\nname: example\ndescription: >-\n  Fixture\n---\n\nReview the changes.\n"
+        );
+
+        // Only the blank line after the front matter is edited in Cursor.
+        let tight = cursor.replace("---\n\n", "---\n");
+        f.write(&skill(".cursor"), &tight);
+        sync_folding(&f);
+        let sent = skills::send_tool_edits(&f.setup, folding_skill_renderer).unwrap();
+        assert!(sent.answered, "a blank-line edit must not stay a question");
+        assert!(sent.written.is_empty(), "{:?}", sent.written);
+        assert_eq!(f.text(&skill(".cursor")), tight);
+        assert_eq!(f.text(&skill(".claude")), first);
+        assert_eq!(f.text(&skill(".codex")), first);
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            .unwrap()
+            .is_empty());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+
+        // Later syncs are quiet.
+        for _ in 0..2 {
+            let synced = sync_folding(&f);
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+            assert!(synced.written.is_empty(), "{synced:?}");
+        }
+        assert_eq!(f.text(&skill(".cursor")), tight);
+    }
+
     #[test]
     fn ux_skill_45_a_trailing_body_edit_stays_a_question() {
         use crate::rulesync_registry as skills;

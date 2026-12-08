@@ -7038,9 +7038,16 @@ fn preserve_rendered_frontmatter_and_source_body(
     source: &[u8],
     rendered: &[u8],
 ) -> Option<Vec<u8>> {
+    if crlf_frontmatter(source) != crlf_frontmatter(rendered) {
+        return None;
+    }
     let (_, source_blank, source_body) = split_skill_frontmatter(source)?;
     let (rendered_front, _, rendered_body) = split_skill_frontmatter(rendered)?;
     (source_body == rendered_body).then(|| [rendered_front, source_blank, source_body].concat())
+}
+
+fn crlf_frontmatter(text: &[u8]) -> bool {
+    text.starts_with(b"---\r\n")
 }
 
 /// SKILL.md as its front matter, the blank lines after it, and the rest.
@@ -7100,7 +7107,8 @@ pub(crate) fn skill_files_equal_ignoring_blank_lines(
 /// without this every copy would churn on its first sync. A new copy follows
 /// the source, and every other difference is still written.
 fn keep_tool_blank_lines(relative: &Path, desired: &[u8], current: &[u8]) -> Vec<u8> {
-    if relative != Path::new("SKILL.md") {
+    // Copies with different line endings are not mixed.
+    if relative != Path::new("SKILL.md") || crlf_frontmatter(desired) != crlf_frontmatter(current) {
         return desired.to_vec();
     }
     match (
@@ -9656,6 +9664,13 @@ mod tests {
             preserve_rendered_frontmatter_and_source_body(current, desired).unwrap(),
             current
         );
+        // A copy with the other line ending is written as rendered.
+        let lf = b"---\nname: example\n---\nBody\n";
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("SKILL.md"), lf, current),
+            lf
+        );
+        assert!(preserve_rendered_frontmatter_and_source_body(current, lf).is_none());
     }
 
     #[test]

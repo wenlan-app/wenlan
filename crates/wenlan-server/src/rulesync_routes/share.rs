@@ -764,7 +764,12 @@ impl Setup {
             }
             let existing = root.read(&folder, false)?;
             if existing != Snapshot::Absent {
-                if existing.is_directory() && disk_tree(root, &folder)?.as_ref() == Some(&files) {
+                // The tool's copy keeps its own blank lines after the front matter.
+                if existing.is_directory()
+                    && disk_tree(root, &folder)?.as_ref().is_some_and(|disk| {
+                        super::skill_files_equal_ignoring_blank_lines(disk, &files)
+                    })
+                {
                     listing.already_there += 1;
                 } else {
                     stays_for(
@@ -2765,6 +2770,29 @@ mod tests {
         assert_eq!(
             fs::read_to_string(home.join(".codex/prompts/hello.md")).unwrap(),
             codex_own
+        );
+    }
+
+    #[test]
+    fn rulesync_share_takes_same_named_skills_that_differ_only_in_blank_lines() {
+        let f = Fixture::new();
+        let tight = "---\nname: hello\ndescription: Says hello.\n---\nSay hello.\n";
+        let loose = tight.replace("---\nSay", "---\n\nSay");
+        write(
+            &f,
+            &[
+                (".claude/skills/hello/SKILL.md", tight),
+                (".codex/skills/hello/SKILL.md", &loose),
+            ],
+        );
+        adopt(&f);
+        let plan = f.setup.preview_share_using(fixture_skill_renderer).unwrap();
+        assert!(
+            !plan
+                .stays
+                .iter()
+                .any(|stay| stay.item == "skill hello" && stay.reason.contains("different")),
+            "{plan:?}"
         );
     }
 
