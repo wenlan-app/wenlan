@@ -43,7 +43,7 @@ export function parseRpc(body: Uint8Array | undefined): Rpc | null {
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return null;
     const extra = {
       ...(typeof rpc.params?.protocolVersion === 'string' ? { protocolVersion: rpc.params.protocolVersion } : {}),
-      ...(rpc.params?.cursor !== undefined ? { cursor: true } : {}),
+      ...(typeof rpc.params?.cursor === 'string' ? { cursor: true } : {}),
     };
     if (rpc.id === undefined) return { method: rpc.method, ...extra };
     if (typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))) {
@@ -140,8 +140,8 @@ export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) => rpc.protoco
   && (snapshot.requested === rpc.protocolVersion
     || (snapshot.initialize as { protocolVersion?: unknown } | null)?.protocolVersion === rpc.protocolVersion);
 
-/** The relay's answer for a request on an offline session. Null for a
- * request this layer must not answer (the caller returns a 405). */
+/** The relay's answer to a POST on an offline session (sessions.ts handles
+ * GET, DELETE and the grant check before this). */
 export function offlineAnswer(rpc: Rpc, snapshot: OfflineSnapshot | null): Response {
   if (rpc.id === undefined) return new Response(null, { status: 202, headers: { 'cache-control': 'no-store' } });
   if (rpc.method === 'ping') return json({ jsonrpc: '2.0', id: rpc.id, result: {} });

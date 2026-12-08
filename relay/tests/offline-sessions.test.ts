@@ -245,3 +245,28 @@ test('a client newer than the device still gets the held session it negotiated b
   assert.deepEqual(await held.json(), { jsonrpc: '2.0', id: 3, result: INIT_RESULT });
   assert.ok(held.headers.get('mcp-session-id'));
 });
+
+test('a remembered list keeps only the first page, and a held session pages to nothing', async () => {
+  const store = new MemoryStore();
+  const paged = (async (url: unknown, init?: RequestInit) => {
+    const rpc = JSON.parse(new TextDecoder().decode(init!.body as Uint8Array));
+    if (rpc.method === 'tools/list') return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { ...TOOLS_RESULT, nextCursor: 'p2' } });
+    return onlineFetch(url as string, init);
+  }) as typeof fetch;
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: paged };
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, opts);
+  const session = init.headers.get('mcp-session-id')!;
+  await init.text();
+  await (await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, opts)).text();
+  const key = await snapshotKey(grant);
+  await settle(store, () => (store.data.get(key) as OfflineSnapshot | undefined)?.tools !== undefined);
+  assert.deepEqual((store.data.get(key) as OfflineSnapshot).tools, TOOLS_RESULT);
+
+  const away = { ...opts, fetch: offlineFetch };
+  const held = await forwardSessionQuery(post(initRpc(3)), grant, identity, store, away);
+  const id = held.headers.get('mcp-session-id')!;
+  await held.text();
+  const next = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { cursor: 'p2' } }, id),
+    grant, identity, store, away);
+  assert.deepEqual(await next.json(), { jsonrpc: '2.0', id: 4, result: { tools: [] } });
+});
