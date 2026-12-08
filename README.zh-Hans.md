@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=d8a42fd25dbe87b36799b3e7c792424ddd1ba33521526e01029d76c4abdee840 -->
+<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
 
 <p align="center">
   <picture>
@@ -111,7 +111,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 不会连接 GitHub Copilot，App 可以。
+支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 没有 GitHub Copilot CLI 的选项，由 App 设置。VS Code 里的 Copilot 用 `wenlan connect vscode`。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>

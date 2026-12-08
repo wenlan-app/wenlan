@@ -94,7 +94,17 @@ async fn rules_next_step(client: &crate::client::WenlanClient, agent: &str) -> O
 
 fn rules_not_sent_note(tool: &wenlan_types::skills::ToolRulesDelivery) -> Option<String> {
     use wenlan_types::skills::RulesDeliveryState;
-    if !tool.connected || tool.state != RulesDeliveryState::OnRequest {
+    // "On request" is where a tool with no rules file stays for good, and
+    // where every tool sits while the person has no rules: say the next
+    // step only when there are rules and Wenlan can write this tool's file.
+    let writes_a_file = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .any(|target| target.agent == tool.id);
+    if !tool.connected
+        || tool.state != RulesDeliveryState::OnRequest
+        || !writes_a_file
+        || tool.rule_count + tool.space_rule_count == 0
+    {
         return None;
     }
     Some(format!(
@@ -810,6 +820,13 @@ mod tests {
             tool.state = state;
             assert_eq!(rules_not_sent_note(&tool), None);
         }
+        // No rules yet, or a tool that never gets a rules file: nothing to send.
+        tool.state = RulesDeliveryState::OnRequest;
+        tool.rule_count = 0;
+        assert_eq!(rules_not_sent_note(&tool), None);
+        tool.rule_count = 1;
+        tool.id = "claude-desktop".into();
+        assert_eq!(rules_not_sent_note(&tool), None);
     }
     #[test]
     fn a_missing_tool_is_one_plain_line() {

@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=d8a42fd25dbe87b36799b3e7c792424ddd1ba33521526e01029d76c4abdee840 -->
+<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
 
 <p align="center">
   <picture>
@@ -111,7 +111,7 @@ Opcional: la [app de escritorio](https://github.com/wenlan-app/wenlan/releases/l
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md). `wenlan connect` no conecta Copilot; la app sí.
+Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramientas MCP: [guía](docs/setup-with-ai.md). `wenlan connect` no tiene opción para GitHub Copilot CLI; la app lo configura. Para Copilot en VS Code, usa `wenlan connect vscode`.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>

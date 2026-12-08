@@ -537,12 +537,10 @@ fn output<T: serde::Serialize>(
     Ok(())
 }
 
-fn read_only_key(issued: &TeamMemberKey) -> TeamMemberKey {
-    let mut key = issued.clone();
-    for space in &mut key.member.spaces {
+fn read_only(spaces: &mut [TeamSpaceAccess]) {
+    for space in spaces {
         space.access = TeamAccess::Read;
     }
-    key
 }
 
 fn access_list(spaces: &[TeamSpaceAccess]) -> String {
@@ -723,15 +721,6 @@ fn print_key(
     issued: &TeamMemberKey,
     everyone: Option<&[TeamSpaceAccess]>,
 ) -> Result<()> {
-    // The server records the access that was asked for; a key without a
-    // sign-in can only read, so that is the access shown.
-    let read_only;
-    let issued = if link_only(&issued.member) {
-        read_only = read_only_key(issued);
-        &read_only
-    } else {
-        issued
-    };
     // The link is the point of the command, so --quiet still prints it as
     // the one thing on stdout, never a status line.
     if quiet {
@@ -765,6 +754,11 @@ fn print_key(
                         "No Spaces are open to them yet. Share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>.",
                     );
                 } else {
+                    // The server keeps the access that was asked for; a key
+                    // without a sign-in can only read, so say that here.
+                    if link_only(&issued.member) {
+                        read_only(&mut spaces);
+                    }
                     println!("They can use: {}", access_list(&spaces));
                 }
             }
@@ -1191,9 +1185,11 @@ mod tests {
             "key": "wlt_x",
         }))
         .unwrap();
-        let shown = read_only_key(&issued);
-        assert_eq!(shown.member.spaces[0].access, TeamAccess::Read);
-        assert_eq!(access_list(&shown.member.spaces), "Product (read)");
+        let mut shown = issued.member.spaces.clone();
+        read_only(&mut shown);
+        assert_eq!(access_list(&shown), "Product (read)");
+        // The key itself is printed as the server gave it.
+        assert_eq!(issued.member.spaces[0].access, TeamAccess::Write);
     }
 
     #[test]

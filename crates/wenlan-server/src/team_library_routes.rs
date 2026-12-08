@@ -1334,9 +1334,13 @@ pub(super) async fn terminal_action(
                 |error| match error {
                     // A guest limited to the Spaces in their invite (or the
                     // owner) has fixed access: a refusal, not a storage fault.
-                    wenlan_core::error::WenlanError::Validation(_) => LibraryError::Invalid(
+                    wenlan_core::error::WenlanError::Validation(reason)
+                        if reason.contains("fixed team access") =>
+                    {
+                        LibraryError::Invalid(
                         "Their team access is fixed (the owner, or a guest limited to the Spaces in their invite), so grant cannot change it. To change a guest's Spaces, run `wenlan team update <NAME> --access <SPACE>`.",
-                    ),
+                        )
+                    }
                     error => error.into(),
                 },
             )?;

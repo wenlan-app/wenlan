@@ -18,7 +18,9 @@ const UUID_LABEL = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 /// A topic label the engine took from a file path or an id reads as the file's
 /// short name, or "Untitled topic" when nothing readable is left.
 export function topicName(label: string, t: TFunction): string {
-  const name = /[\\/]/u.test(label) ? label.split(/[\\/]/u).filter(Boolean).pop() ?? "" : label.trim();
+  // Only a label that starts like a path is one: "CI/CD" is a topic.
+  const isPath = /^(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/u.test(label.trim());
+  const name = isPath ? label.split(/[\\/]/u).filter(Boolean).pop() ?? "" : label.trim();
   return name && !UUID_LABEL.test(name) ? name : t("activityDiscoveries.untitledTopic");
 }
 

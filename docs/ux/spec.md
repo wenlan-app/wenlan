@@ -3203,9 +3203,7 @@ and wait for evidence that people need them.
   原文：「background 要改名？感覺像是 restart 就挺直觀的。」（2026-11-15 21:35Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
 - **UX-CLI-4** `shipped` When something fails, the terminal says what happened
   in plain words and names the next command to run. A refusal shows Wenlan's
-  own sentence, not a status code or an address. When the daemon is not
-  running the terminal shows one plain sentence; the technical detail under
-  it appears only with `--verbose`.
+  own sentence, not a status code or an address.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
 - **UX-CLI-5** `shipped` The repository is the Space. Inside a git
   repository, `wenlan init` sets it up in one step: it makes a Space named

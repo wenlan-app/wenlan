@@ -109,7 +109,7 @@ Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md). `wenlan connect` does not set up GitHub Copilot; the app does.
+Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md). `wenlan connect` has no GitHub Copilot CLI option; the app sets it up. For Copilot in VS Code, use `wenlan connect vscode`.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
