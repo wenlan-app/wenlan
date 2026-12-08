@@ -174,7 +174,9 @@ pub(crate) fn set_log_file_path(path: PathBuf) {
 /// lost. Best effort: a failure to write is ignored.
 pub(crate) fn write_log_line_now(line: &str) {
     if let Some(path) = LOG_FILE_PATH.get() {
-        append_line(path, line);
+        // Same leading time as the logger's lines, so it can be placed among them.
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        append_line(path, &format!("{now} {line}"));
     }
 }
 
@@ -3695,7 +3697,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_written_now_is_on_disk_when_the_call_returns() {
+    fn a_line_written_now_is_appended_after_earlier_lines() {
         // A panic or a restart can end the process before the logger's
         // background worker writes; these lines go straight to the file.
         let dir = tempfile::tempdir().unwrap();
