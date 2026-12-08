@@ -1235,6 +1235,9 @@ export interface PullbackCard {
   changes_own_lines?: string[];
   /** Files on this card that their tool deleted: gone, not emptied or cut. */
   removed?: string[];
+  /** Files whose command or subagent no other tool holds or would get: the
+   *  card offers only keeping the deletion or putting it back. */
+  only_in_its_tool?: string[];
 }
 
 export interface PullbackDecision {

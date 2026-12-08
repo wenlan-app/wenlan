@@ -354,10 +354,39 @@ fn keep_in_its_tool(
         &render,
         None,
     )?;
-    let alone = rulesync_personal::PERSONAL_TARGETS
+    let mut worktrees = wenlan_core::rulesync_personal::DeliveryWorktrees::new(&setup.home)?;
+    let mut alone = true;
+    for target in rulesync_personal::PERSONAL_TARGETS
         .iter()
         .filter(|target| enrolled.contains(target.id) && target.tool != tool)
-        .all(|target| lacks_the_skill(&trial.preview.files, target.tool, &name));
+    {
+        if lacks_the_skill(&trial.preview.files, target.tool, &name) {
+            continue;
+        }
+        // A tool whose skills folder sits in a Git checkout gets nothing
+        // from Wenlan. It lacks the skill when its folders can be read and
+        // hold nothing under that name.
+        let destination = Path::new(target.skills.destination).join(&name);
+        let in_checkout = worktrees.at(&destination)?.is_some();
+        let nothing_there = target.skill_roots().all(|root| {
+            let root = setup.home.join(root);
+            let entry = std::fs::symlink_metadata(root.join(&name));
+            match std::fs::symlink_metadata(&root) {
+                Ok(folder) if folder.is_dir() => {
+                    entry.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+                }
+                // A legacy folder that was never there holds nothing.
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    root != setup.home.join(target.skills.destination)
+                }
+                _ => false,
+            }
+        });
+        if !(in_checkout && nothing_there) {
+            alone = false;
+            break;
+        }
+    }
     ensure!(alone, "another tool has this skill");
     let prepared = prepare_skill_review(
         setup,

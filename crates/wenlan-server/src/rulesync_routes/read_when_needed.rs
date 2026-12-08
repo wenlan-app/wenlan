@@ -378,6 +378,7 @@ pub(super) fn edit_card(
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         },
         paths: BTreeSet::from([path.to_path_buf()]),
