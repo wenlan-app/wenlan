@@ -167,7 +167,8 @@ function SkillItem({ skill, open, onToggle, waiting, updated, onNote, source, on
   const names = toolNames(skill);
   // One tool has it and the others could: offer the same press a new skill gets.
   const use = useInAllTools(skill.name, onUsed);
-  const canShare = !!source && !waiting && where.kind === "tools" && names.length === 1 && !use.refused;
+  // Only for a skill brought in from the tools: one saved for a single tool is not shared from here.
+  const canShare = !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refused;
   const tag = where.kind === "every" ? t("rulesSetup.skillList.tagEvery")
     : where.kind === "space" ? t("rulesSetup.skillList.tagSpace", { name: where.name })
     : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })

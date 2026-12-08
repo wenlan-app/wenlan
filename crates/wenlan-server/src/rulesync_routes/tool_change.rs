@@ -430,6 +430,137 @@ mod tests {
         assert_eq!(pending().len(), 1);
     }
 
+    /// The real shape: most held skills came in at setup from one tool's
+    /// folder. "Use in all tools" on such a skill copies it to the other
+    /// tools as the same skill: the original is left byte for byte, nothing
+    /// is held twice, and a later edit of the original reaches the others.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_on_a_held_one_tool_skill_keeps_it_one_skill() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/solo/SKILL.md");
+        let first = "---\nname: solo\ndescription: Fixture\n---\nReview the changes.\n";
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        f.write(&skill(".claude"), first);
+        f.adopt_from_plan();
+        let held = |f: &Fixture| {
+            let manifest = f.setup.load().unwrap().unwrap();
+            let found: Vec<_> = manifest
+                .master
+                .skills
+                .iter()
+                .filter(|skill| skill.name == "solo")
+                .cloned()
+                .collect();
+            assert_eq!(found.len(), 1, "one skill of the name: {found:?}");
+            found[0].targets.clone()
+        };
+        assert_eq!(held(&f).len(), 1);
+
+        // A name the setup does not hold is not this path's.
+        assert!(!f
+            .setup
+            .share_one_skill("absent", &fixture_skill_renderer)
+            .unwrap());
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert_eq!(
+            f.text(&skill(".claude")),
+            first,
+            "the original is only read"
+        );
+        assert!(f.setup.home.join(".agents/skills/solo/SKILL.md").is_file());
+        assert!(f.setup.home.join(".cursor/skills/solo/SKILL.md").is_file());
+        let targets = held(&f);
+        assert!(
+            targets.contains("codexcli") && targets.contains("cursor"),
+            "{targets:?}"
+        );
+        assert!(skills::kept_skill_names(&f.setup.data).unwrap().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        // A second press has nothing left to do and says so by succeeding.
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+
+        // A plain edit of the original now reaches the other tools.
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        f.sync_with("");
+        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(f
+            .text(".agents/skills/solo/SKILL.md")
+            .contains("Compare the changes."));
+        assert!(f
+            .text(".cursor/skills/solo/SKILL.md")
+            .contains("Compare the changes."));
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+    }
+
+    /// A tool that already has its own skill under the name keeps it, and
+    /// the press says why in plain words instead of copying nothing quietly.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_says_why_a_held_skill_stays() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        f.adopt_from_plan();
+        fs::create_dir_all(f.setup.home.join(".cursor/skills/solo")).unwrap();
+        f.write(".cursor/skills/solo/SKILL.md", "Mine, different.\n");
+        let before = f.text(".cursor/skills/solo/SKILL.md");
+        // The other tools get it; Cursor keeps its own and is not recorded.
+        assert!(f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap());
+        assert_eq!(f.text(".cursor/skills/solo/SKILL.md"), before);
+        let manifest = f.setup.load().unwrap().unwrap();
+        let solo = manifest
+            .master
+            .skills
+            .iter()
+            .find(|skill| skill.name == "solo")
+            .unwrap();
+        assert!(!solo.targets.contains("cursor"), "{:?}", solo.targets);
+        assert!(solo.targets.len() > 1, "{:?}", solo.targets);
+
+        // An original edited since the last sync is not copied anywhere.
+        let g = Fixture::new();
+        fs::create_dir_all(g.setup.home.join(".claude/skills/draft")).unwrap();
+        fs::create_dir_all(g.setup.home.join(".cursor")).unwrap();
+        g.write(
+            ".claude/skills/draft/SKILL.md",
+            "---\nname: draft\ndescription: Fixture\n---\nOne.\n",
+        );
+        g.adopt_from_plan();
+        g.write(
+            ".claude/skills/draft/SKILL.md",
+            "---\nname: draft\ndescription: Fixture\n---\nTwo.\n",
+        );
+        let refused = g
+            .setup
+            .share_one_skill("draft", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}")
+                .contains("draft stays where it is: it changed since the last sync"),
+            "{refused:#}"
+        );
+        assert!(!g.setup.home.join(".cursor/skills/draft").exists());
+    }
+
     #[test]
     fn ux_skill_45_an_edit_never_gives_the_skill_to_a_tool_without_it() {
         use crate::rulesync_registry as skills;

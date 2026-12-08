@@ -506,6 +506,20 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
   });
 
+  it("UX-SKILL-42: a skill saved for one tool has no Use in all tools on its tile", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "saved" } : skill) };
+    });
+    await localLine("last30days");
+    expect(openSkill("hooks-setup")).toHaveTextContent("Only in Claude Code");
+    expect(screen.queryByRole("button", { name: "Use hooks-setup in all tools" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use subagent-design in all tools" })).toBeInTheDocument();
+  });
+
   it("UX-SKILL-42: the press says which tools got the skill when not every tool did, and is not offered while Wenlan can't deliver", async () => {
     const owner = createOwnerRulesFixture();
     let taken = false;

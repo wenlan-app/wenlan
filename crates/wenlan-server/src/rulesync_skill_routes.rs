@@ -1886,6 +1886,14 @@ pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
     SkillStore::open(&setup.data)?.state.rows()
 }
 
+/// The names of the skills saved or accepted into Wenlan's skill store.
+pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
+}
+
 /// The skills the person saved and accepted, for `read_skill`: the shared
 /// copy when there is one, otherwise the first tool's copy. Proposals are
 /// never included.

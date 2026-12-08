@@ -888,6 +888,8 @@ fn import_result_for_a_person(result: &SkillImportResult) -> String {
         let tools: Vec<String> = tools.iter().map(|tool| one_line(tool)).collect();
         out.push_str(&match tools.as_slice() {
             [] => format!("{} is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n", one_line(name)),
+            // One tool is the one it came from: nothing was copied.
+            [only] => format!("{} is still only in {only}. Run `wenlan rules status` to see why.\n", one_line(name)),
             tools => format!("{} is now in {}.\n", one_line(name), tools.join(", ")),
         });
     }
@@ -2183,7 +2185,7 @@ mod tests {
              This version is kept. It won't change by itself.\n"
         );
         let imported = SkillImportResult {
-            imported: vec!["a".into(), "b".into()],
+            imported: vec!["a".into(), "b".into(), "d".into()],
             failed: vec![("c".into(), "too large".into())],
             now_in: [
                 (
@@ -2191,14 +2193,16 @@ mod tests {
                     vec!["Claude Code".to_string(), "Codex".to_string()],
                 ),
                 ("b".to_string(), Vec::new()),
+                ("d".to_string(), vec!["Cursor".to_string()]),
             ]
             .into(),
         };
         // UX-SKILL-42: the answer names the tools that hold each skill now.
         assert_eq!(
             import_result_for_a_person(&imported),
-            "Took in 2 skills.\na is now in Claude Code, Codex.\n\
+            "Took in 3 skills.\na is now in Claude Code, Codex.\n\
              b is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n\
+             d is still only in Cursor. Run `wenlan rules status` to see why.\n\
              Couldn't take in c: too large\n"
         );
     }

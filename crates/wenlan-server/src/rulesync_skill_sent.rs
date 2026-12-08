@@ -442,8 +442,11 @@ fn changes_for<'a>(
 }
 
 /// Every planned change puts new text in a file the tool already has and
-/// cannot run.
+/// cannot run. A folder the tool already has may get its usual permissions
+/// back (a copy Wenlan made by sharing starts private): that adds nothing.
 fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
+    let folder =
+        |entry: &Option<SkillDeliveryFile>| entry.as_ref().is_some_and(|entry| entry.directory);
     let plain = |entry: &Option<SkillDeliveryFile>| {
         entry.as_ref().is_some_and(|entry| {
             let runs = cfg!(unix)
@@ -452,9 +455,11 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
             !entry.directory && !runs
         })
     };
-    files
-        .iter()
-        .all(|file| file.renamed_from.is_none() && plain(&file.before) && plain(&file.after))
+    files.iter().all(|file| {
+        file.renamed_from.is_none()
+            && (plain(&file.before) && plain(&file.after)
+                || folder(&file.before) && folder(&file.after))
+    })
 }
 
 /// Give the other tools the earlier skill back. The edit stays in the tool

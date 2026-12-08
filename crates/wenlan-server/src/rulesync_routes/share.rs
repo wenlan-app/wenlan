@@ -478,6 +478,111 @@ impl Setup {
         Ok(result)
     }
 
+    /// "Use in all tools" for one skill the setup holds for some of its
+    /// tools: copy it to the managed tools that lack it, the way sharing the
+    /// whole setup would, and record those copies with the skill. The folder
+    /// it came from is only read. `Ok(false)` when the setup holds no skill
+    /// of this name; an error says in plain words why it stays where it is.
+    pub(crate) fn share_one_skill(
+        &self,
+        name: &str,
+        render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<bool> {
+        let _lock = self.lock()?;
+        let Some(mut manifest) = self
+            .adoptable_manifest()?
+            .filter(|manifest| manifest.adopted && !manifest.settings_only)
+        else {
+            return Ok(false);
+        };
+        if !manifest
+            .master
+            .skills
+            .iter()
+            .any(|skill| skill.name == name)
+        {
+            return Ok(false);
+        }
+        let root = self.home_files()?;
+        let enrolled: Vec<&'static PersonalTarget> = PERSONAL_TARGETS
+            .iter()
+            .filter(|target| {
+                manifest.master.overlays.contains_key(target.id)
+                    && self.home.join(target.folder()).is_dir()
+            })
+            .collect();
+        let mut listing = Listing::default();
+        let mut operations = Vec::new();
+        let skills = self.plan_skill_shares(
+            &root,
+            &manifest,
+            &enrolled,
+            render_skills,
+            (&mut listing, &mut operations),
+            Some(name),
+        )?;
+        if operations.is_empty() {
+            let lacking = manifest
+                .master
+                .skills
+                .iter()
+                .filter(|skill| skill.name == name)
+                .any(|skill| {
+                    enrolled
+                        .iter()
+                        .any(|target| !skill.locations.contains_key(target.id))
+                });
+            if let Some(stay) = listing.stays.first() {
+                bail!("{name} stays where it is: {}", stay.reason);
+            }
+            ensure!(
+                !lacking || listing.already_there > 0,
+                "{name} stays where it is: Wenlan could not copy it to your other tools"
+            );
+            return Ok(true);
+        }
+        // A tool folder inside a Git checkout takes a write only after the
+        // person saw it in a plan; this one press shows none.
+        let mut worktrees = DeliveryWorktrees::new(&self.home)?;
+        operations.retain(|op| !matches!(worktrees.at(&op.path), Ok(Some(_)) | Err(_)));
+        let skills: Vec<_> = skills
+            .into_iter()
+            .filter(|addition| {
+                operations
+                    .iter()
+                    .any(|op| op.path.starts_with(&addition.folder))
+            })
+            .collect();
+        ensure!(
+            !operations.is_empty(),
+            "{name} stays where it is: your other tools keep their skills inside a Git checkout. Run `wenlan rules share` to see and approve those copies"
+        );
+        let outcomes = self
+            .run_batch(&root, &mut manifest, operations, BatchMode::Extend, None)
+            .with_context(|| {
+                format!("Sharing stopped. Run `{SYNC_COMMAND}` to roll back the copies")
+            })?;
+        for (path, status) in outcomes {
+            ensure!(
+                status == ApplyOutcome::Applied,
+                "{} changed while sharing. Run `{SYNC_COMMAND}` to roll back the copies",
+                path.display()
+            );
+        }
+        for addition in skills {
+            let skill = &mut manifest.master.skills[addition.index];
+            skill.targets.insert(addition.target.to_owned());
+            skill
+                .locations
+                .entry(addition.target.to_owned())
+                .or_default()
+                .insert(addition.folder);
+        }
+        manifest.extension_paths.clear();
+        self.save(&manifest)?;
+        Ok(true)
+    }
+
     fn plan_share(
         &self,
         root: &FileRoot,
@@ -506,8 +611,8 @@ impl Setup {
             manifest,
             &enrolled,
             render_skills,
-            &mut listing,
-            &mut operations,
+            (&mut listing, &mut operations),
+            None,
         )?;
         self.plan_file_shares(root, manifest, &enrolled, &mut listing, &mut operations)?;
         let mut settings = self.plan_setting_shares(root, manifest)?;
@@ -593,8 +698,9 @@ impl Setup {
         manifest: &Manifest,
         enrolled: &[&'static PersonalTarget],
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-        listing: &mut Listing,
-        operations: &mut Vec<Pending>,
+        (listing, operations): (&mut Listing, &mut Vec<Pending>),
+        // Only the skill of this name, for "Use in all tools" on one skill.
+        only: Option<&str>,
     ) -> Result<Vec<SkillAddition>> {
         let saved = rulesync_registry::saved_skill_deliveries(&self.data)?;
         let saved_name = |target: &PersonalTarget, name: &str| {
@@ -606,6 +712,9 @@ impl Setup {
         // (target, destination folder) -> candidate source skills
         let mut wanted = BTreeMap::<(&'static str, PathBuf), Vec<(usize, &str, PathBuf)>>::new();
         for (index, skill) in manifest.master.skills.iter().enumerate() {
+            if only.is_some_and(|only| skill.name != only) {
+                continue;
+            }
             let Some((source_target, source)) =
                 skill.locations.iter().find_map(|(target, folders)| {
                     folders

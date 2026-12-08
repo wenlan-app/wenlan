@@ -1607,10 +1607,36 @@ pub(crate) fn share_tool_skills_now(
     }
     sync_registry_now()?;
     let session = RenderSession::new(&setup.binary);
-    let result = rulesync_registry::share_tool_skills(&setup, names, |renderer, skills| {
-        setup.render_skills(&session, renderer, skills)
-    });
-    Ok(Some(result))
+    let render =
+        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
+    let (result, elsewhere) = rulesync_registry::share_tool_skills(&setup, names, render);
+    Ok(Some(share_held_skills(&setup, result, elsewhere, &render)))
+}
+
+/// The names "Use in all tools" found no new-skill folder for. One the
+/// setup already holds for some tools is copied to the rest (it stays one
+/// skill, so later edits flow); one saved for a single tool is refused, since
+/// taking it in again would hold it twice. Any other name is the caller's.
+fn share_held_skills(
+    setup: &Setup,
+    mut result: wenlan_types::skill_registry::SkillImportResult,
+    names: Vec<String>,
+    render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> (wenlan_types::skill_registry::SkillImportResult, Vec<String>) {
+    let kept = rulesync_registry::kept_skill_names(&setup.data).unwrap_or_default();
+    let mut elsewhere = Vec::new();
+    for name in names {
+        match setup.share_one_skill(&name, render) {
+            Ok(true) => result.imported.push(name),
+            Ok(false) if kept.contains(&name) => result.failed.push((
+                name.clone(),
+                format!("{name} is saved for one tool, and Wenlan can't give a saved skill to the other tools yet"),
+            )),
+            Ok(false) => elsewhere.push(name),
+            Err(error) => result.failed.push((name, format!("{error:#}"))),
+        }
+    }
+    (result, elsewhere)
 }
 
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
