@@ -106,8 +106,13 @@ pub async fn run_background(command: BackgroundCommand) -> Result<()> {
             clear_tray_stop(&wenlan_core::config::data_root())?;
             if !icon_off(&wenlan_core::config::data_root()) {
                 match find_icon_executable() {
-                    Ok(_) => register_icon().context("Wenlan started, but icon login registration failed")?,
-                    Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {
+                    Ok(_) => register_icon()
+                        .context("Wenlan started, but icon login registration failed")?,
+                    Err(error)
+                        if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                    {
                         eprintln!("Wenlan started; icon helper not found.");
                         return Ok(());
                     }
@@ -205,7 +210,11 @@ fn find_icon_executable() -> Result<PathBuf> {
             return Ok(installed);
         }
     }
-    Err(std::io::Error::new(std::io::ErrorKind::NotFound, "icon helper not found next to wenlan or in ~/.wenlan/bin").into())
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "icon helper not found next to wenlan or in ~/.wenlan/bin",
+    )
+    .into())
 }
 
 // A root-specific name prevents separate Wenlan stores from replacing each
