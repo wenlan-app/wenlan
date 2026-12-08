@@ -78,8 +78,10 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
-- On cleanup a helper stops every server it started (scratch daemons, dev servers,
-  preview builds), not only its folders.
+- Before it ends, a helper stops every server it started (scratch daemons, dev
+  servers, preview builds) by the PID it recorded at start, checks the ports are free,
+  and removes the worktrees it created. It never stops a server or removes a worktree
+  it did not start, and its report lists what it stopped, removed and left.
 
 ## CI time budget
 
