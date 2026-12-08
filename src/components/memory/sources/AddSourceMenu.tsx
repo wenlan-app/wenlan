@@ -24,6 +24,8 @@ import AiMemoryDialog from "./AiMemoryDialog";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { rememberAddedFolder } from "./FolderImportOrganize";
 import { useTranslation } from "react-i18next";
+import { isWebBuild } from "../../../web/runtime";
+import { CommandText } from "../../../web/CommandText";
 
 const SKIP_REASON_KEY = { format: "sourceAccess.reasonFormat", tooBig: "sourceAccess.reasonTooBig", noText: "sourceAccess.reasonNoText" } as const;
 
@@ -59,6 +61,8 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
   const [failure, setFailure] = useState<string | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof Error ? error.message : String(error));
   const { data: version } = useQuery({ queryKey: ["daemonVersion"], queryFn: getDaemonVersion });
+  // The browser has no file pickers: folders and files come in from the app or the CLI.
+  const web = isWebBuild();
   const ready = version === undefined ? true : daemonMeetsFloor(version);
 
   function refreshSources() {
@@ -161,10 +165,10 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
   // Cancelling it leaves the menu, so the other ways in are still there.
   const pickedOnOpen = useRef(false);
   useEffect(() => {
-    if (start !== "folder" || pickedOnOpen.current) return;
+    if (start !== "folder" || pickedOnOpen.current || web) return;
     pickedOnOpen.current = true;
     connect.mutate("folder");
-  }, [start, connect]);
+  }, [start, connect, web]);
 
   const busy = upload.isPending || connect.isPending || register.isPending;
   if (showWeb) return <AddWebSourceDialog onClose={onClose} />;
@@ -224,12 +228,14 @@ export default function AddSourceMenu({ onClose, start = "menu", onQuickChats, t
     <button type="button" className="source-add-option" disabled={busy} onClick={() => setShowChats(true)}>
       <ChatsCircle aria-hidden="true" size={20} weight="regular" data-resource-icon="chats" /><span className="source-add-option-copy"><strong>{t("sourceAccess.chatHistory")}</strong><span>{t("sourceAccess.chatHistoryHint")}</span></span>
     </button>
+    {web ? <CommandText i18nKey="sourceAccess.webAddPointer" command="wenlan sources add" className="source-add-more" data-testid="source-add-web-pointer" /> : <>
     <button type="button" className="source-add-option" disabled={busy} onClick={() => connect.mutate("folder")}>
       <SourceTypeIcon kind="folder" /><span className="source-add-option-copy"><strong>{t("sourceAccess.folder")}</strong><span>{t("sourceAccess.folderHint")}</span></span>
     </button>
     <button type="button" className="source-add-option" disabled={busy} onClick={() => upload.mutate()}>
       <SourceTypeIcon kind="file" /><span className="source-add-option-copy"><strong>{t(upload.isPending ? "sourceAccess.adding" : "sourceAccess.files")}</strong><span>{t("sourceAccess.filesHint")}</span></span>
     </button>
+    </>}
     <button type="button" className="source-add-option" disabled={busy} onClick={() => setShowZotero(true)}>
       <Books aria-hidden="true" size={20} weight="regular" data-resource-icon="zotero" /><span className="source-add-option-copy"><strong>{t("sourceAccess.zotero")}</strong><span>{t("sourceAccess.zoteroHint")}</span></span>
     </button>

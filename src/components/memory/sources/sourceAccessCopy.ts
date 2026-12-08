@@ -196,7 +196,8 @@ export const enSourceAccess = {
   "askBody": "Every change is kept in the page's history and can be undone.",
   "askNo": "No",
   "askYes": "Yes",
-  "folderPickFailed": "Could not read the selected folder."
+  "folderPickFailed": "Could not read the selected folder.",
+  "webAddPointer": "Add folders and files from the Wenlan app, or with {{command}} in a terminal."
 };
 
 export const hantSourceAccess = {
@@ -396,7 +397,8 @@ export const hantSourceAccess = {
   "askBody": "改過的地方都記在頁面歷史裡，可以還原。",
   "askNo": "先不要",
   "askYes": "好",
-  "folderPickFailed": "無法讀取所選資料夾。"
+  "folderPickFailed": "無法讀取所選資料夾。",
+  "webAddPointer": "請在 Wenlan App 中加入資料夾和檔案，或在終端機使用 {{command}}。"
 };
 
 export const hansSourceAccess = {
@@ -596,5 +598,6 @@ export const hansSourceAccess = {
   "askBody": "改过的地方都记在页面历史里，可以还原。",
   "askNo": "先不要",
   "askYes": "好",
-  "folderPickFailed": "无法读取所选文件夹。"
+  "folderPickFailed": "无法读取所选文件夹。",
+  "webAddPointer": "请在 Wenlan 应用中添加文件夹和文件，或在终端使用 {{command}}。"
 };

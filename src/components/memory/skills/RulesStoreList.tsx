@@ -10,6 +10,7 @@ import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
+import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ToolFilterChips } from "./ToolFilterChips";
 import "./findSkills.css";
@@ -147,6 +148,13 @@ export function rulePreview(text: string): string {
     .replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
 }
 
+/** A tile's excerpt for a page: a How I work page reads as its first rule, without the
+ *  stored line's tag, its "Source" tail or its hidden marker. */
+export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): string {
+  const first = isHowIWorkPage(page) ? parseHowIWorkLines(page.content ?? "", page)[0] : undefined;
+  return rulePreview(first ? first.text : page.content ?? "");
+}
+
 type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
 export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
@@ -226,7 +234,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const expanded = open === entry.key;
-          const preview = rulePreview(entry.body);
+          const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
           return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded}
             toggle={() => {
