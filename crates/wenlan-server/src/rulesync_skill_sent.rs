@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 
 use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
+use wenlan_types::rulesync_skill::SaveSkillResult;
 
 use super::*;
 
@@ -65,7 +66,8 @@ pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
 }
 
 /// The skill edits Wenlan sent on lately and can still undo, newest first.
-/// Reads the saved state only, without any skill's files.
+/// Reads the saved state, and a skill's saved SKILL.md only where it is no
+/// longer the one that was sent.
 pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     if !data.try_exists()? {
         return Ok(Vec::new());
@@ -81,7 +83,18 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
         .iter()
         .rev()
         .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
-        .filter(|sent| still_holds(&state, sent))
+        .filter(|sent| {
+            still_holds(&state, sent, |kept, after| {
+                kept.len() == after.len()
+                    && kept.iter().all(|(path, hash)| {
+                        after.get(path).is_some_and(|other| {
+                            hash == other
+                                || path == Path::new("SKILL.md")
+                                    && same_but_blank_lines(&root, path, hash, other)
+                        })
+                    })
+            })
+        })
         .map(|sent| ToolChangeSentLine {
             id: sent.id.clone(),
             name: sent.name.clone(),
@@ -99,19 +112,45 @@ fn names(tools: &[SavedSkillTool]) -> Vec<String> {
         .collect()
 }
 
-/// Every tool still uses the skill as it was sent.
-fn still_holds<Content: PartialEq>(state: &SkillState<Content>, sent: &SentEdit<Content>) -> bool {
+/// Two saved copies of a SKILL.md differ only in the blank lines after the
+/// front matter. One that cannot be read is a different one.
+fn same_but_blank_lines(
+    root: &FileRoot,
+    path: &Path,
+    first: &SkillBlobHash,
+    second: &SkillBlobHash,
+) -> bool {
+    let read = |hash: &SkillBlobHash| match root.read_private(&hash.path().ok()?, None) {
+        Ok(Snapshot::File { bytes, .. }) => Some(BTreeMap::from([(path.to_owned(), bytes)])),
+        _ => None,
+    };
+    matches!((read(first), read(second)), (Some(first), Some(second))
+        if crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&first, &second))
+}
+
+/// Every tool still uses the skill as it was sent. A tool's own blank lines
+/// after the front matter are not a change (`same` says so): taking an edit
+/// of only those saves that tool's copy as the shared one.
+fn still_holds<Content>(
+    state: &SkillState<Content>,
+    sent: &SentEdit<Content>,
+    same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
+) -> bool {
     !state.review_holds.contains_key(&sent.name)
         && state.kept.get(&sent.name).is_some_and(|skill| {
-            skill.tools.is_empty() && skill.shared.as_ref() == Some(&sent.after)
+            skill.tools.is_empty()
+                && skill
+                    .shared
+                    .as_ref()
+                    .is_some_and(|shared| same(shared, &sent.after))
         })
 }
 
-/// Send every plain skill edit on. `true`: at least one card was answered.
+/// Send every plain skill edit on, retaining the files the review wrote.
 pub(crate) fn send_tool_edits(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<bool> {
+) -> Result<crate::rulesync_routes::PlainEditsSent> {
     let cards: Vec<String> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
@@ -123,14 +162,17 @@ pub(crate) fn send_tool_edits(
             .filter(|id| !REFUSED.lock().is_ok_and(|refused| refused.contains(id)))
             .collect()
     };
-    let mut answered = false;
+    let mut sent = crate::rulesync_routes::PlainEditsSent::default();
     for card in cards {
         let taken = send(setup, &card, &render).or_else(|error| {
             tracing::debug!(%error, "A tool's skill edit is not sent on");
             keep_in_its_tool(setup, &card, &render)
         });
         match taken {
-            Ok(()) => answered = true,
+            Ok(written) => {
+                sent.answered = true;
+                sent.merge_written(written);
+            }
             Err(error) => {
                 tracing::debug!(%error, "A tool's skill edit stays a question");
                 if let Ok(mut refused) = REFUSED.lock() {
@@ -142,7 +184,8 @@ pub(crate) fn send_tool_edits(
             }
         }
     }
-    Ok(answered)
+    sent.dedupe_written();
+    Ok(sent)
 }
 
 /// Answer `card` for all tools when it is a plain change: the skill is one
@@ -153,7 +196,7 @@ fn send(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -276,32 +319,52 @@ fn send(
         .filter(|&other| other != tool)
         .filter(|&other| changes_for(&preview.files, other, &name).next().is_some())
         .collect();
-    ensure!(!tools.is_empty(), "no other tool holds this skill");
+    ensure!(
+        holders.iter().any(|&other| other != tool),
+        "no other tool holds this skill"
+    );
+    // Each tool keeps its own blank lines after the front matter, so an edit
+    // of only those in the tool's own copy is taken with nothing sent. Any
+    // other edit that would reach no tool stays a question: taking it would
+    // leave nothing to undo.
+    ensure!(
+        !tools.is_empty()
+            || crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&earlier, &after),
+        "the edit would reach no other tool"
+    );
     // The tools without the skill are not asked about it either.
     if let Some(skill) = store.state.kept.get_mut(&name) {
         skill.shared_reviewed = connected.clone();
     }
-    let at = now();
-    store
-        .state
-        .sent
-        .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
-    store.state.sent.push(SentEdit {
-        id: format!("{ID}{card}"),
-        name,
-        tool,
-        tools,
-        before,
-        before_modes,
-        reviewed: connected,
-        after,
-        after_modes,
-        at,
-    });
+    // With nothing sent there is nothing to list or undo.
+    if !tools.is_empty() {
+        let at = now();
+        store
+            .state
+            .sent
+            .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
+        store.state.sent.push(SentEdit {
+            id: format!("{ID}{card}"),
+            name,
+            tool,
+            tools,
+            before,
+            before_modes,
+            reviewed: connected,
+            after,
+            after_modes,
+            at,
+        });
+    }
     let token = prepared.preview.token.clone();
-    accept_skill_review(setup, store, prepared, Some(&token))
+    let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    Ok(())
+    Ok(match result {
+        SaveSkillResult::Saved { delivery, .. } => {
+            delivery.map_or_else(Vec::new, |report| report.written)
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// Answer `card` for its own tool when no other tool has the skill
@@ -311,7 +374,7 @@ fn keep_in_its_tool(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -411,9 +474,14 @@ fn keep_in_its_tool(
         "the tool cannot keep the edit as it is"
     );
     let token = prepared.preview.token.clone();
-    accept_skill_review(setup, store, prepared, Some(&token))
+    let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-    Ok(())
+    Ok(match result {
+        SaveSkillResult::Saved { delivery, .. } => {
+            delivery.map_or_else(Vec::new, |report| report.written)
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// `tool` does not have the skill: a plan for all tools would give it the
@@ -479,7 +547,11 @@ pub(crate) fn undo_sent_edit(
         .context(NOT_UNDOABLE)?;
     let sent = store.state.sent.remove(at);
     ensure!(
-        still_holds(&store.state, &sent),
+        still_holds(
+            &store.state,
+            &sent,
+            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines
+        ),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     let own = SavedSkillScope::Tool { tool: sent.tool };
