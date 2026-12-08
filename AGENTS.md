@@ -83,6 +83,13 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   and removes the worktrees it created, after the only-copy check under "Git and
   release". It never stops a server or removes a worktree it did not start, and its
   report lists what it stopped, removed and left.
+- A session puts an untracked `IN-USE` file (its thread or session name, and the
+  date) at the top of each worktree and data copy it creates, never commits it, and
+  removes only folders whose `IN-USE` file names itself. The maintainer's Mac removes
+  merged-looking worktrees by itself and spares one with an untracked file. A folder with another name in it, or with no marker,
+  is someone else's: leave it and list it in the report. Never build by hand inside
+  `~/.wenlan-dev/pr/`, which `scripts/dev-channel.sh` owns and cleans; use
+  `dev-channel.sh try <PR>` or a folder of your own.
 
 ## CI time budget
 
