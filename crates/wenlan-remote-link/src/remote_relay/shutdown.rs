@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-use sysinfo::{Pid, Process, ProcessesToUpdate, System};
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System};
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ProcessIdentity {
@@ -18,7 +18,7 @@ impl ProcessIdentity {
     pub fn capture(pid: u32) -> Option<Self> {
         let pid = Pid::from_u32(pid);
         let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        refresh_identity_process(&mut system, pid);
         Self::from_process(pid.as_u32(), system.process(pid)?)
     }
 
@@ -77,7 +77,7 @@ impl ProcessIdentity {
     pub fn kill_if_same_blocking(&self) -> bool {
         let pid = Pid::from_u32(self.pid);
         let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+        refresh_identity_process(&mut system, pid);
         let Some(process) = system.process(pid) else {
             return true;
         };
@@ -89,7 +89,7 @@ impl ProcessIdentity {
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {
-            system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+            refresh_identity_process(&mut system, pid);
             if system
                 .process(pid)
                 .is_none_or(|current| !self.matches_process(current))
@@ -102,6 +102,14 @@ impl ProcessIdentity {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+fn refresh_identity_process(system: &mut System, pid: Pid) {
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::everything().without_tasks(),
+    );
 }
 
 fn command_fingerprint(pid: u32, process: &Process) -> Option<String> {
@@ -236,7 +244,9 @@ mod tests {
         assert!(identity.is_valid());
         let pid = sysinfo::Pid::from_u32(identity.pid);
         let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-        assert!(identity.matches_process(system.process(pid).unwrap()));
+        super::refresh_identity_process(&mut system, pid);
+        let process = system.process(pid).unwrap();
+        assert!(!process.cmd().is_empty());
+        assert!(identity.matches_process(process));
     }
 }

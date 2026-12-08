@@ -117,6 +117,8 @@ struct Session {
     query: Sidecar,
     write: Option<Sidecar>,
     write_route: WriteRoute,
+    write_retry: RetryBackoff,
+    write_retry_at: Instant,
     reverse: ActiveReverse,
 }
 
@@ -197,19 +199,29 @@ impl RemoteLinkSupervisor {
             *self.shared.status.write().await = RemoteLinkStatus::Off;
             return Ok(());
         }
-        let directory = self.shared.config.store_dir.clone();
-        let lock = match tokio::task::spawn_blocking(move || acquire_owner_lock(&directory)).await {
-            Ok(Ok(lock)) => lock,
-            _ => {
-                *self.shared.status.write().await = RemoteLinkStatus::Error {
-                    error: "Remote link is already active in another daemon".into(),
-                };
-                return Err(SupervisorError::AlreadyRunning);
-            }
-        };
         let (stop_tx, stop_rx) = oneshot::channel();
         let shared = self.shared.clone();
         let task = tokio::spawn(async move {
+            let mut stop_rx = stop_rx;
+            let lock = match acquire_owner_lock_until_stopped(
+                shared.config.store_dir.clone(),
+                &shared,
+                &mut stop_rx,
+            )
+            .await
+            {
+                Ok(Some(lock)) => lock,
+                Ok(None) => {
+                    *shared.status.write().await = RemoteLinkStatus::Off;
+                    return Ok(());
+                }
+                Err(_) => {
+                    *shared.status.write().await = RemoteLinkStatus::Error {
+                        error: "Remote link ownership could not be acquired".into(),
+                    };
+                    return Err(SupervisorError::AlreadyRunning);
+                }
+            };
             let _owner_lock = lock;
             run_supervisor(shared, store, stop_rx).await
         });
@@ -330,6 +342,10 @@ async fn run_supervisor(
             return Err(SupervisorError::Shutdown);
         }
     }
+    if stop_requested(&mut stop) {
+        *shared.status.write().await = RemoteLinkStatus::Off;
+        return Ok(());
+    }
     let mut read_attempt = 0u32;
     let profile = loop {
         tracing::info!("remote link profile read attempt starting");
@@ -414,15 +430,16 @@ async fn run_supervisor(
             attempt = u64::from(retry.attempt) + 1,
             "remote link connection attempt starting"
         );
-        match start_session(
+        let startup_result = start_session(
             &shared.config,
             &shared.relay_origin,
             store.clone(),
             shared.review_child.as_ref(),
             &shared.unowned_child_unconfirmed,
+            &mut stop,
         )
-        .await
-        {
+        .await;
+        match startup_result {
             Ok(mut session) => {
                 retry.connected();
                 tracing::info!("remote link connection established");
@@ -447,6 +464,14 @@ async fn run_supervisor(
                 match ended {
                     SessionEnd::Stopped => break,
                     SessionEnd::Retry(error) => {
+                        if is_shutdown_error(&error) {
+                            *shared.status.write().await = RemoteLinkStatus::Error {
+                                error: SHUTDOWN_UNCONFIRMED.into(),
+                            };
+                            queue_notice(&shared, RemoteLinkNotice::Stopped).await;
+                            terminal_error = Some(SupervisorError::Shutdown);
+                            break;
+                        }
                         if let Some(notice) = notice_for(&error, Some(&failed_profile)) {
                             queue_notice(&shared, notice).await;
                         }
@@ -460,17 +485,19 @@ async fn run_supervisor(
                 }
             }
             Err(error) => {
-                if let Some(notice) = notice_for(&error, profile.as_ref()) {
-                    queue_notice(&shared, notice).await;
-                }
-                if matches!(&error, RenewalError::Profile(message) if message.contains("shutdown is not confirmed"))
-                {
+                if is_shutdown_error(&error) {
                     *shared.status.write().await = RemoteLinkStatus::Error {
                         error: SHUTDOWN_UNCONFIRMED.into(),
                     };
                     queue_notice(&shared, RemoteLinkNotice::Stopped).await;
                     terminal_error = Some(SupervisorError::Shutdown);
                     break;
+                }
+                if stop_requested(&mut stop) {
+                    break;
+                }
+                if let Some(notice) = notice_for(&error, profile.as_ref()) {
+                    queue_notice(&shared, notice).await;
                 }
                 if matches!(&error, RenewalError::Profile(message) if message == "MCP sidecar is unavailable")
                 {
@@ -504,12 +531,23 @@ fn stop_requested(stop: &mut oneshot::Receiver<()>) -> bool {
     )
 }
 
+async fn await_or_stop<F: std::future::Future>(
+    stop: &mut oneshot::Receiver<()>,
+    future: F,
+) -> Option<F::Output> {
+    tokio::select! {
+        result = future => Some(result),
+        _ = &mut *stop => None,
+    }
+}
+
 async fn start_session(
     config: &RemoteLinkConfig,
     relay_origin: &str,
     store: Store,
     review_child: Option<&ReviewChild>,
     unowned_child_unconfirmed: &AtomicBool,
+    stop: &mut oneshot::Receiver<()>,
 ) -> Result<Session, RenewalError> {
     let profile = load_profile(store.clone())
         .await
@@ -522,6 +560,9 @@ async fn start_session(
     let client = relay_client(relay_origin)?;
     cleanup_orphan(config, "query-owner.json").await?;
     cleanup_orphan(config, "write-owner.json").await?;
+    if stop_requested(stop) {
+        return Err(RenewalError::Relay(RelayError::Unavailable));
+    }
     let query = spawn_sidecar(
         config,
         McpKind::Query,
@@ -533,16 +574,38 @@ async fn start_session(
     .inspect_err(|_| {
         tracing::warn!("remote link could not start query helper");
     })?;
-    if let Err(error) =
-        wait_for_backend(|| runtime::verify_backend_as(McpKind::Query, query.port, &profile)).await
-    {
-        tracing::warn!("remote link query helper did not become ready");
-        if !stop_sidecar(query).await {
-            return Err(shutdown_error());
+    if stop_requested(stop) {
+        return if stop_sidecar(query).await {
+            Err(RenewalError::Relay(RelayError::Unavailable))
+        } else {
+            Err(shutdown_error())
+        };
+    }
+    let query_ready = await_or_stop(
+        stop,
+        wait_for_backend(|| runtime::verify_backend_as(McpKind::Query, query.port, &profile)),
+    )
+    .await;
+    match query_ready {
+        Some(Ok(())) => {}
+        Some(Err(error)) => {
+            tracing::warn!("remote link query helper did not become ready");
+            if !stop_sidecar(query).await {
+                return Err(shutdown_error());
+            }
+            return Err(RenewalError::Relay(error));
         }
-        return Err(RenewalError::Relay(error));
+        None => {
+            return if stop_sidecar(query).await {
+                Err(RenewalError::Relay(RelayError::Unavailable))
+            } else {
+                Err(shutdown_error())
+            };
+        }
     }
     let write_route = WriteRoute::default();
+    let mut write_retry = RetryBackoff::default();
+    let mut write_retry_at = Instant::now();
     let write = if profile.write_enabled() {
         match spawn_sidecar(
             config,
@@ -554,35 +617,84 @@ async fn start_session(
         .await
         {
             Ok(sidecar) => {
-                match wait_for_backend(|| {
-                    runtime::verify_backend_as(McpKind::Write, sidecar.port, &profile)
-                })
-                .await
-                {
-                    Ok(()) => {
+                if stop_requested(stop) {
+                    let write_stopped = stop_sidecar(sidecar).await;
+                    let query_stopped = stop_sidecar(query).await;
+                    if !write_stopped || !query_stopped {
+                        return Err(shutdown_error());
+                    }
+                    return Err(RenewalError::Relay(RelayError::Unavailable));
+                }
+                let write_ready = await_or_stop(
+                    stop,
+                    wait_for_backend(|| {
+                        runtime::verify_backend_as(McpKind::Write, sidecar.port, &profile)
+                    }),
+                )
+                .await;
+                match write_ready {
+                    Some(Ok(())) => {
                         write_route.set(Some(sidecar.port));
+                        write_retry.connected();
                         Some(sidecar)
                     }
-                    Err(error) => {
+                    Some(Err(error)) => {
+                        let write_stopped = stop_sidecar(sidecar).await;
+                        if !write_stopped {
+                            let _ = stop_sidecar(query).await;
+                            return Err(shutdown_error());
+                        }
+                        let error = RenewalError::Relay(error);
+                        if !schedule_write_retry(
+                            &write_route,
+                            &mut write_retry,
+                            &mut write_retry_at,
+                            &error,
+                        ) {
+                            return Err(shutdown_error());
+                        }
+                        None
+                    }
+                    None => {
                         let write_stopped = stop_sidecar(sidecar).await;
                         let query_stopped = stop_sidecar(query).await;
                         if !write_stopped || !query_stopped {
                             return Err(shutdown_error());
                         }
-                        return Err(RenewalError::Relay(error));
+                        return Err(RenewalError::Relay(RelayError::Unavailable));
                     }
                 }
             }
             Err(error) => {
-                if !stop_sidecar(query).await {
-                    return Err(shutdown_error());
+                if !schedule_write_retry(
+                    &write_route,
+                    &mut write_retry,
+                    &mut write_retry_at,
+                    &error,
+                ) {
+                    if !stop_sidecar(query).await {
+                        return Err(shutdown_error());
+                    }
+                    return Err(error);
                 }
-                return Err(error);
+                None
             }
         }
     } else {
         None
     };
+    if stop_requested(stop) {
+        let write_stopped = if let Some(write) = write {
+            stop_sidecar(write).await
+        } else {
+            true
+        };
+        let query_stopped = stop_sidecar(query).await;
+        if !write_stopped || !query_stopped {
+            return Err(shutdown_error());
+        }
+        return Err(RenewalError::Relay(RelayError::Unavailable));
+    }
     let active =
         match reverse_runtime::connect_at(store, client, profile, query.port, write_route.clone())
             .await
@@ -606,6 +718,8 @@ async fn start_session(
         query,
         write,
         write_route,
+        write_retry,
+        write_retry_at,
         reverse: active,
     })
 }
@@ -646,18 +760,45 @@ async fn monitor_session(
             _ = tokio::time::sleep(Duration::from_secs(5)) => {},
             _ = &mut *stop => return SessionEnd::Stopped,
         }
-        if child_exited(&mut session.query.child).await
-            || session
-                .write
-                .as_mut()
-                .is_some_and(|sidecar| child_exited_blocking(&mut sidecar.child))
-        {
+        if child_exited(&mut session.query.child).await {
             return SessionEnd::Retry(RenewalError::Relay(RelayError::Unavailable));
+        }
+        if session
+            .write
+            .as_mut()
+            .is_some_and(|sidecar| child_exited_blocking(&mut sidecar.child))
+        {
+            session.write_route.set(None);
+            let write = session.write.take().expect("write helper was observed");
+            if !stop_sidecar(write).await {
+                return SessionEnd::Retry(shutdown_error());
+            }
+            let error = RenewalError::Relay(RelayError::Unavailable);
+            let _ = schedule_write_retry(
+                &session.write_route,
+                &mut session.write_retry,
+                &mut session.write_retry_at,
+                &error,
+            );
         }
         if session.reverse.connection.is_finished() {
             return SessionEnd::Retry(RenewalError::Relay(RelayError::Unavailable));
         }
         let profile = session.reverse.profile.clone();
+        if profile.write_enabled()
+            && session.write.is_none()
+            && Instant::now() >= session.write_retry_at
+        {
+            match start_write_helper(shared, session, stop).await {
+                Ok(()) => {}
+                Err(error) if is_shutdown_error(&error) => return SessionEnd::Retry(error),
+                Err(_error) if stop_requested(stop) => return SessionEnd::Stopped,
+                Err(error) => return SessionEnd::Retry(error),
+            }
+        }
+        if stop_requested(stop) {
+            return SessionEnd::Stopped;
+        }
         if renewal.due(SystemTime::now(), Instant::now()) {
             let client = match relay_client(&shared.relay_origin) {
                 Ok(client) => client,
@@ -717,6 +858,79 @@ async fn monitor_session(
         if started.elapsed() >= Duration::from_secs(300) {
             // Stability is accounted by the owner loop; this branch only keeps
             // the monitoring future's elapsed clock bounded by ordinary use.
+        }
+    }
+}
+
+async fn start_write_helper(
+    shared: &Shared,
+    session: &mut Session,
+    stop: &mut oneshot::Receiver<()>,
+) -> Result<(), RenewalError> {
+    let profile = session.reverse.profile.clone();
+    let attempt = spawn_sidecar(
+        &shared.config,
+        McpKind::Write,
+        &profile,
+        shared.review_child.as_ref(),
+        &shared.unowned_child_unconfirmed,
+    )
+    .await;
+    let sidecar = match attempt {
+        Ok(sidecar) => sidecar,
+        Err(error) => {
+            if !schedule_write_retry(
+                &session.write_route,
+                &mut session.write_retry,
+                &mut session.write_retry_at,
+                &error,
+            ) {
+                return Err(error);
+            }
+            tracing::warn!(reason = %safe_error(&error), "remote link write helper start failed; retry scheduled");
+            return Ok(());
+        }
+    };
+    if stop_requested(stop) {
+        return if stop_sidecar(sidecar).await {
+            Ok(())
+        } else {
+            Err(shutdown_error())
+        };
+    }
+    let readiness = await_or_stop(
+        stop,
+        wait_for_backend(|| runtime::verify_backend_as(McpKind::Write, sidecar.port, &profile)),
+    )
+    .await;
+    match readiness {
+        Some(Ok(())) => {
+            session.write_route.set(Some(sidecar.port));
+            session.write = Some(sidecar);
+            session.write_retry.connected();
+            session.write_retry_at = Instant::now();
+            tracing::info!("remote link write helper connected");
+            Ok(())
+        }
+        Some(Err(error)) => {
+            if !stop_sidecar(sidecar).await {
+                return Err(shutdown_error());
+            }
+            let error = RenewalError::Relay(error);
+            let _ = schedule_write_retry(
+                &session.write_route,
+                &mut session.write_retry,
+                &mut session.write_retry_at,
+                &error,
+            );
+            tracing::warn!(reason = %safe_error(&error), "remote link write helper did not become ready; retry scheduled");
+            Ok(())
+        }
+        None => {
+            if !stop_sidecar(sidecar).await {
+                return Err(shutdown_error());
+            }
+            Ok(())
         }
     }
 }
@@ -958,13 +1172,13 @@ async fn cleanup_orphan(config: &RemoteLinkConfig, name: &str) -> Result<(), Ren
         Ok(_) => {
             return Err(RenewalError::Profile(
                 "Remote sidecar ownership is unsafe".into(),
-            ))
+            ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => {
             return Err(RenewalError::Profile(
                 "Remote sidecar ownership is unreadable".into(),
-            ))
+            ));
         }
     };
     if let Some(identity) = identity {
@@ -1120,6 +1334,33 @@ fn acquire_owner_lock(directory: &Path) -> std::io::Result<File> {
     }
     file.try_lock_exclusive()?;
     Ok(file)
+}
+
+async fn acquire_owner_lock_until_stopped(
+    directory: PathBuf,
+    shared: &Shared,
+    stop: &mut oneshot::Receiver<()>,
+) -> std::io::Result<Option<File>> {
+    let mut delay = Duration::from_millis(100);
+    loop {
+        let directory_for_attempt = directory.clone();
+        match tokio::task::spawn_blocking(move || acquire_owner_lock(&directory_for_attempt)).await
+        {
+            Ok(Ok(lock)) => return Ok(Some(lock)),
+            Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+                *shared.status.write().await = RemoteLinkStatus::Error {
+                    error: "Remote link is already active in another daemon".into(),
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {},
+                    _ = &mut *stop => return Ok(None),
+                }
+                delay = (delay * 2).min(Duration::from_secs(1));
+            }
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Err(io::Error::other("owner lock task failed")),
+        }
+    }
 }
 
 fn valid_daemon_origin(value: &str) -> bool {
@@ -1337,6 +1578,20 @@ impl RetryBackoff {
     }
 }
 
+fn schedule_write_retry(
+    route: &WriteRoute,
+    retry: &mut RetryBackoff,
+    retry_at: &mut Instant,
+    error: &RenewalError,
+) -> bool {
+    route.set(None);
+    if is_shutdown_error(error) {
+        return false;
+    }
+    *retry_at = Instant::now() + retry.next(error);
+    true
+}
+
 fn retry_delay(attempt: u32, error: &RenewalError) -> Duration {
     let retry_after = match error {
         RenewalError::Relay(RelayError::RateLimited {
@@ -1372,6 +1627,10 @@ const SHUTDOWN_UNCONFIRMED: &str = "Remote link shutdown is not confirmed";
 
 fn shutdown_error() -> RenewalError {
     RenewalError::Profile("Remote link shutdown is not confirmed".into())
+}
+
+fn is_shutdown_error(error: &RenewalError) -> bool {
+    matches!(error, RenewalError::Profile(message) if message.contains("shutdown is not confirmed"))
 }
 
 #[cfg(test)]
@@ -1499,6 +1758,32 @@ mod tests {
             (std::time::Duration::from_millis(800)..=std::time::Duration::from_millis(1200))
                 .contains(&delay)
         );
+    }
+
+    #[test]
+    fn transient_write_helper_failures_are_retryable_but_unconfirmed_shutdown_is_terminal() {
+        let route = super::WriteRoute::default();
+        route.set(Some(18_080));
+        let mut retry = super::RetryBackoff::default();
+        let mut retry_at = std::time::Instant::now();
+        let transient = RenewalError::Relay(RelayError::Unavailable);
+        assert!(super::schedule_write_retry(
+            &route,
+            &mut retry,
+            &mut retry_at,
+            &transient,
+        ));
+        assert_eq!(route.get(), None);
+        assert!(retry_at > std::time::Instant::now());
+        route.set(Some(18_080));
+        let shutdown = RenewalError::Profile("Remote link shutdown is not confirmed".into());
+        assert!(!super::schedule_write_retry(
+            &route,
+            &mut retry,
+            &mut retry_at,
+            &shutdown,
+        ));
+        assert_eq!(route.get(), None);
     }
 
     #[test]
@@ -1726,6 +2011,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stop_during_startup_reaps_both_receipts_before_reporting_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = RemoteLinkConfig {
+            store_dir: directory.path().to_owned(),
+            mcp_binary: directory.path().join("missing"),
+            daemon_origin_url: "http://127.0.0.1:17917".into(),
+        };
+        let receipts = ["query-owner.json", "write-owner.json"].map(|name| {
+            let path = directory.path().join(name);
+            super::write_identity(
+                &path,
+                &super::ProcessIdentity {
+                    pid: u32::MAX,
+                    started_at: 1,
+                    executable: "/nonexistent".into(),
+                    args_fingerprint: "a".repeat(64),
+                },
+            )
+            .unwrap();
+            path
+        });
+        let supervisor = RemoteLinkSupervisor::new(config.clone());
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        stop_tx.send(()).unwrap();
+
+        super::run_supervisor(
+            supervisor.shared.clone(),
+            Store::in_directory(config.store_dir),
+            stop_rx,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(supervisor.status().await, RemoteLinkStatus::Off);
+        assert!(receipts.iter().all(|path| !path.exists()));
+    }
+
+    #[tokio::test]
     async fn unreadable_profile_keeps_a_retry_task_running() {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("connection.dat"), b"invalid").unwrap();
@@ -1752,6 +2075,92 @@ mod tests {
             .unwrap()
             .is_finished());
         supervisor.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn owner_lock_retries_transient_contention_until_the_other_owner_releases() {
+        use fs2::FileExt;
+        use std::fs::OpenOptions;
+
+        let directory = tempfile::tempdir().unwrap();
+        let lock_path = directory.path().join("daemon.lock");
+        let held = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)
+            .unwrap();
+        held.lock_exclusive().unwrap();
+        let supervisor = RemoteLinkSupervisor::new(RemoteLinkConfig {
+            store_dir: directory.path().to_owned(),
+            mcp_binary: directory.path().join("missing"),
+            daemon_origin_url: "http://127.0.0.1:17917".into(),
+        });
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let waiting = {
+            let supervisor = supervisor.clone();
+            tokio::spawn(async move {
+                let mut stop_rx = stop_rx;
+                super::acquire_owner_lock_until_stopped(
+                    directory.path().to_owned(),
+                    &supervisor.shared,
+                    &mut stop_rx,
+                )
+                .await
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while !matches!(supervisor.status().await, RemoteLinkStatus::Error { .. }) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        held.unlock().unwrap();
+        let acquired = tokio::time::timeout(std::time::Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(acquired.is_some());
+        drop(stop_tx);
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_startup_future_before_waiting_for_its_completion() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        struct Dropped(Arc<AtomicBool>);
+        impl Drop for Dropped {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let future = {
+            let dropped = dropped.clone();
+            async move {
+                let _dropped = Dropped(dropped);
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+            }
+        };
+        let waiting = tokio::spawn(async move { super::await_or_stop(&mut stop_rx, future).await });
+        started_rx.await.unwrap();
+        stop_tx.send(()).unwrap();
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+                .await
+                .unwrap()
+                .unwrap(),
+            None
+        );
+        assert!(dropped.load(Ordering::Acquire));
     }
 
     #[tokio::test]
@@ -1993,16 +2402,23 @@ mod tests {
         };
 
         let marker = std::sync::atomic::AtomicBool::new(false);
-        let error =
-            match super::start_session(&config, "http://localhost:18787", store, None, &marker)
-                .await
-            {
-                Err(error) => error,
-                Ok(session) => {
-                    let _ = super::cleanup_session(session).await;
-                    panic!("an invalid relay origin must be rejected");
-                }
-            };
+        let (_stop_tx, mut stop_rx) = tokio::sync::oneshot::channel();
+        let error = match super::start_session(
+            &config,
+            "http://localhost:18787",
+            store,
+            None,
+            &marker,
+            &mut stop_rx,
+        )
+        .await
+        {
+            Err(error) => error,
+            Ok(session) => {
+                let _ = super::cleanup_session(session).await;
+                panic!("an invalid relay origin must be rejected");
+            }
+        };
 
         assert!(matches!(
             error,

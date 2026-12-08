@@ -202,6 +202,8 @@ pub struct RemoteLinkControl {
     /// Set by the updater stop request; only explicit recovery or daemon
     /// restart may release it.
     pub update_inhibited: bool,
+    /// Loopback URL for this daemon's actual listener, retained for reloads.
+    pub daemon_origin_url: String,
 }
 
 impl Default for ServerState {

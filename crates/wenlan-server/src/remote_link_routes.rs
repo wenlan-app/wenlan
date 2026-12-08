@@ -1,12 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Person-key lifecycle controls for the daemon-owned remote link.
 
-use axum::{extract::State, http::HeaderMap, Json};
+use axum::{
+    extract::{connect_info::ConnectInfo, Extension, State},
+    http::HeaderMap,
+    Json,
+};
+use std::net::SocketAddr;
 use wenlan_remote_link::supervisor::RemoteLinkStatus as SupervisorStatus;
 use wenlan_types::remote_link::{
     RemoteLinkError, RemoteLinkNotice, RemoteLinkOffReason, RemoteLinkRetryReason,
     RemoteLinkStatus, RemoteLinkTestResponse,
 };
+
+pub fn loopback_origin_for_listener(address: std::net::SocketAddr) -> String {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    let host = match address.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    format!("http://{}", SocketAddr::new(host, address.port()))
+}
+
+fn origin_for_reload(daemon_origin_url: &str, bound_port: u16) -> String {
+    if daemon_origin_url.is_empty() {
+        format!("http://127.0.0.1:{bound_port}")
+    } else {
+        daemon_origin_url.to_owned()
+    }
+}
 
 use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
@@ -92,8 +116,9 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 pub async fn status(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Json<RemoteLinkStatus>, ServerError> {
-    require_person(&headers)?;
+    require_person(&headers, peer)?;
     let (supervisor, startup_status) = {
         let state = state.read().await;
         (
@@ -112,8 +137,9 @@ pub async fn status(
 pub async fn test_connection(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Json<RemoteLinkTestResponse>, ServerError> {
-    require_person(&headers)?;
+    require_person(&headers, peer)?;
     let supervisor = state.read().await.remote_link.clone();
     let Some(supervisor) = supervisor else {
         return Ok(Json(RemoteLinkTestResponse {
@@ -136,8 +162,9 @@ pub async fn test_connection(
 pub async fn take_notice(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
 ) -> Result<Json<Option<RemoteLinkNotice>>, ServerError> {
-    require_person(&headers)?;
+    require_person(&headers, peer)?;
     let supervisor = state.read().await.remote_link.clone();
     let notice = if let Some(supervisor) = supervisor {
         supervisor.take_notice().await
@@ -153,9 +180,10 @@ pub async fn take_notice(
 pub async fn reload(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(request): Json<wenlan_types::remote_link::RemoteLinkReloadRequest>,
 ) -> Result<Json<RemoteLinkStatus>, ServerError> {
-    require_person(&headers)?;
+    require_person(&headers, peer)?;
     let (supervisor, remote_link_control, bound_port) = {
         let state = state.read().await;
         (
@@ -200,7 +228,7 @@ pub async fn reload(
         return Ok(Json(map_status(supervisor.status().await)));
     }
 
-    let origin = format!("http://127.0.0.1:{bound_port}");
+    let origin = origin_for_reload(&control.daemon_origin_url, bound_port);
     let config = match supervisor_config_from_environment(origin) {
         Ok(Some(config)) => config,
         Ok(None) => {
@@ -241,18 +269,21 @@ pub async fn reload(
 pub async fn stop(
     State(state): State<SharedState>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(request): Json<wenlan_types::remote_link::RemoteLinkStopRequest>,
 ) -> Result<Json<RemoteLinkStatus>, ServerError> {
-    require_person(&headers)?;
-    let (supervisor, remote_link_control, startup_status) = {
+    require_person(&headers, peer)?;
+    let remote_link_control = state.read().await.remote_link_control.clone();
+    let mut control = remote_link_control.lock().await;
+    // The supervisor may have been installed by a reload while this request
+    // waited for the control lock. Snapshot it only after serializing.
+    let (supervisor, startup_status) = {
         let state = state.read().await;
         (
             state.remote_link.clone(),
-            state.remote_link_control.clone(),
             state.remote_link_startup_status.clone(),
         )
     };
-    let mut control = remote_link_control.lock().await;
     let previous_inhibit = control.update_inhibited;
     if request.update_install {
         control.update_inhibited = true;
@@ -279,8 +310,13 @@ fn control_error(error: RemoteLinkError) -> ServerError {
     }
 }
 
-fn require_person(headers: &HeaderMap) -> Result<(), ServerError> {
-    if crate::memory_routes::caller_is_person(headers) {
+fn require_person(
+    headers: &HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+) -> Result<(), ServerError> {
+    let peer_is_loopback =
+        peer.is_some_and(|Extension(ConnectInfo(address))| address.ip().is_loopback());
+    if peer_is_loopback && crate::memory_routes::caller_is_person(headers) {
         Ok(())
     } else {
         Err(ServerError::ValidationError(
@@ -352,6 +388,30 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    #[test]
+    fn loopback_origin_preserves_listener_family_and_port() {
+        assert_eq!(
+            loopback_origin_for_listener("[::1]:7878".parse().unwrap()),
+            "http://[::1]:7878"
+        );
+        assert_eq!(
+            loopback_origin_for_listener("[::]:7878".parse().unwrap()),
+            "http://[::1]:7878"
+        );
+        assert_eq!(
+            loopback_origin_for_listener("0.0.0.0:7879".parse().unwrap()),
+            "http://127.0.0.1:7879"
+        );
+    }
+
+    #[test]
+    fn reload_uses_the_saved_listener_origin() {
+        assert_eq!(
+            origin_for_reload("http://[::1]:7878", 7878),
+            "http://[::1]:7878"
+        );
+    }
 
     #[test]
     fn explicit_scratch_data_root_disables_remote_link_without_override() {
@@ -469,6 +529,9 @@ mod tests {
                         "x-wenlan-caller",
                         wenlan_types::requests::PERSON_CALLER_VALUE,
                     )
+                    .extension(ConnectInfo::<SocketAddr>(
+                        "127.0.0.1:50000".parse().unwrap(),
+                    ))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -489,6 +552,9 @@ mod tests {
                         wenlan_types::requests::PERSON_KEY_HEADER,
                         crate::person_key::test_key(),
                     )
+                    .extension(ConnectInfo::<SocketAddr>(
+                        "127.0.0.1:50000".parse().unwrap(),
+                    ))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -522,6 +588,9 @@ mod tests {
                     wenlan_types::requests::PERSON_KEY_HEADER,
                     crate::person_key::test_key(),
                 )
+                .extension(ConnectInfo::<SocketAddr>(
+                    "127.0.0.1:50000".parse().unwrap(),
+                ))
                 .body(Body::from(r#"{"update_install":true}"#))
                 .unwrap(),
         )
@@ -992,7 +1061,16 @@ mod tests {
     }
 
     fn person_request(method: Method, path: &'static str, body: &'static str) -> Request<Body> {
-        Request::builder()
+        person_request_from(method, path, body, "127.0.0.1:50000")
+    }
+
+    fn person_request_from(
+        method: Method,
+        path: &'static str,
+        body: &'static str,
+        peer: &'static str,
+    ) -> Request<Body> {
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header("content-type", "application/json")
@@ -1005,6 +1083,85 @@ mod tests {
                 crate::person_key::test_key(),
             )
             .body(Body::from(body))
-            .unwrap()
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+            peer.parse().expect("test peer is a socket address"),
+        ));
+        request
+    }
+
+    #[tokio::test]
+    async fn remote_link_routes_reject_person_key_from_non_loopback_peer() {
+        for (method, path, body) in [
+            (Method::GET, "/api/remote-link/status", ""),
+            (Method::POST, "/api/remote-link/test", "{}"),
+            (Method::POST, "/api/remote-link/notice/take", "{}"),
+            (Method::POST, "/api/remote-link/reload", "{}"),
+            (Method::POST, "/api/remote-link/stop", "{}"),
+        ] {
+            let response = crate::router::build_router(std::sync::Arc::new(
+                tokio::sync::RwLock::new(crate::state::ServerState::new()),
+            ))
+            .oneshot(person_request_from(method, path, body, "192.0.2.7:50000"))
+            .await
+            .unwrap();
+
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_uses_supervisor_installed_while_waiting_for_control_lock() {
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+        state.write().await.remote_link_startup_status = Some(RemoteLinkStatus::Error {
+            error: RemoteLinkError::SupervisorUnavailable,
+        });
+        let control = state.read().await.remote_link_control.clone();
+        let control_guard = control.lock().await;
+        let state_for_stop = state.clone();
+        let stop_task = tokio::spawn(async move {
+            stop(
+                State(state_for_stop),
+                person_headers_for_test(),
+                Some(Extension(ConnectInfo::<SocketAddr>(
+                    "127.0.0.1:50000".parse().unwrap(),
+                ))),
+                Json(wenlan_types::remote_link::RemoteLinkStopRequest::default()),
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+
+        let directory = tempdir().unwrap();
+        let supervisor =
+            std::sync::Arc::new(wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(
+                wenlan_remote_link::supervisor::RemoteLinkConfig {
+                    store_dir: directory.path().join("remote-link"),
+                    mcp_binary: directory.path().join("wenlan-mcp"),
+                    daemon_origin_url: "http://127.0.0.1:7878".into(),
+                },
+            ));
+        state.write().await.remote_link = Some(supervisor);
+        drop(control_guard);
+
+        let status = stop_task.await.unwrap().unwrap().0;
+        assert_eq!(status, RemoteLinkStatus::Off { reason: None });
+    }
+
+    fn person_headers_for_test() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-wenlan-caller",
+            wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+        );
+        headers.insert(
+            wenlan_types::requests::PERSON_KEY_HEADER,
+            crate::person_key::test_key().parse().unwrap(),
+        );
+        headers
     }
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded native lifecycle for an authenticated reverse relay connection.
 
-use super::reverse_client::ReverseCandidate;
+use super::reverse_client::{ReverseCandidate, ReverseEnrollmentStatus};
 use super::reverse_peer::WriteRoute;
 use super::reverse_socket::ReverseConnection;
 use super::runtime::RenewalError;
 use super::store::{Profile, Store, StoreError};
-use super::{RelayClient, RelayError};
+use super::{now_ms, RelayClient, RelayError};
 use std::time::Duration;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -37,6 +37,8 @@ pub(crate) async fn connect_at(
     if port == 0 {
         return Err(RenewalError::Relay(RelayError::InvalidInput));
     }
+    let profile = recover_expired_pending(&store, &client, profile).await?;
+
     same_profile(&store, &profile)
         .await
         .map_err(RenewalError::Profile)?;
@@ -53,11 +55,16 @@ pub(crate) async fn connect_at(
                 .await
                 .map_err(RenewalError::Relay)?;
             let pending = prepared.credential;
+            let pending_until = prepared.pending_until;
             let expected_revision = profile.revision().to_owned();
             let store_for_attach = store.clone();
             let pending_for_store = pending.clone();
             let attached = tokio::task::spawn_blocking(move || {
-                store_for_attach.attach_device(&expected_revision, pending_for_store)
+                store_for_attach.attach_pending_device(
+                    &expected_revision,
+                    pending_for_store,
+                    pending_until,
+                )
             })
             .await
             .map_err(|_| RenewalError::Profile(storage_failure()))
@@ -97,6 +104,27 @@ pub(crate) async fn connect_at(
         return Err(error);
     }
 
+    let profile = if profile.pending_enrollment_until().is_some() {
+        let expected_revision = profile.revision().to_owned();
+        let device_id = credential.id.clone();
+        let store = store.clone();
+        match tokio::task::spawn_blocking(move || {
+            store.mark_device_active(&expected_revision, &device_id)
+        })
+        .await
+        .map_err(|_| RenewalError::Profile(storage_failure()))
+        .and_then(|result| result.map_err(|error| RenewalError::Profile(error.to_string())))
+        {
+            Ok(profile) => profile,
+            Err(error) => {
+                let _ = connection.shutdown().await;
+                return Err(error);
+            }
+        }
+    } else {
+        profile
+    };
+
     if let Err(error) = same_profile(&store, &profile).await {
         let _ = connection.shutdown().await;
         return Err(RenewalError::Profile(error));
@@ -106,6 +134,59 @@ pub(crate) async fn connect_at(
         connection,
         profile,
     })
+}
+
+async fn recover_expired_pending(
+    store: &Store,
+    client: &RelayClient,
+    profile: Profile,
+) -> Result<Profile, RenewalError> {
+    let Some(pending_until) = profile.pending_enrollment_until() else {
+        return Ok(profile);
+    };
+    if pending_until > now_ms() {
+        return Ok(profile);
+    }
+    let device = profile
+        .device()
+        .cloned()
+        .ok_or_else(|| RenewalError::Profile(StoreError::Stale.to_string()))?;
+    match client
+        .reverse_enrollment_status(&device)
+        .await
+        .map_err(RenewalError::Relay)?
+    {
+        ReverseEnrollmentStatus::Pending => Ok(profile),
+        ReverseEnrollmentStatus::Active => {
+            let expected_revision = profile.revision().to_owned();
+            let device_id = device.id;
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || {
+                store.mark_device_active(&expected_revision, &device_id)
+            })
+            .await
+            .map_err(|_| RenewalError::Profile(storage_failure()))?
+            .map_err(|error| RenewalError::Profile(error.to_string()))
+        }
+        ReverseEnrollmentStatus::Expired => {
+            // Expired pending credentials have no route and cannot activate.
+            // Revoke remotely before clearing the local recovery capability;
+            // an outage or refused revoke leaves it saved for the next retry.
+            client
+                .revoke_device(&device)
+                .await
+                .map_err(RenewalError::Relay)?;
+            let expected_revision = profile.revision().to_owned();
+            let device_id = device.id;
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || {
+                store.clear_expired_pending_device(&expected_revision, &device_id, pending_until)
+            })
+            .await
+            .map_err(|_| RenewalError::Profile(storage_failure()))?
+            .map_err(|error| RenewalError::Profile(error.to_string()))
+        }
+    }
 }
 
 pub(crate) async fn check_at(

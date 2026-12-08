@@ -44,6 +44,24 @@ fn build_http_client(connect_timeout: Duration, request_timeout: Duration) -> Cl
         .expect("static reqwest client config cannot fail")
 }
 
+/// Background Remote Link polling carries the reusable person key. Keep these
+/// requests on the local daemon connection even when the user's environment
+/// configures an HTTP proxy, and never forward the key through a redirect.
+fn build_person_key_poll_client() -> Client {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(HEALTH_TIMEOUT)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("static person-key polling client config cannot fail")
+}
+
+fn person_key_poll_client() -> &'static Client {
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(build_person_key_poll_client)
+}
+
 fn require_remote_link_stopped(
     status: wenlan_types::remote_link::RemoteLinkStatus,
 ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
@@ -3113,8 +3131,7 @@ impl WenlanClient {
         &self,
     ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
         let path = "/api/remote-link/status";
-        let response = self
-            .client
+        let response = person_key_poll_client()
             .get(self.url(path))
             .headers(person_headers())
             .timeout(HEALTH_TIMEOUT)
@@ -3143,8 +3160,21 @@ impl WenlanClient {
     pub async fn take_remote_link_notice(
         &self,
     ) -> Result<Option<wenlan_types::remote_link::RemoteLinkNotice>, String> {
-        self.post_json_as_person("/api/remote-link/notice/take", &serde_json::json!({}))
+        let path = "/api/remote-link/notice/take";
+        let response = person_key_poll_client()
+            .post(self.url(path))
+            .headers(person_headers())
+            .json(&serde_json::json!({}))
+            .send()
             .await
+            .map_err(|error| format!("HTTP POST {path}: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP POST {path} returned {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| format!("Parse {path}: {error}"))
     }
 
     /// Ask the daemon to reconcile its supervisor with the saved profile.
@@ -3437,6 +3467,41 @@ mod tests {
         origin_port: Option<std::ffi::OsString>,
     }
 
+    struct ProxyEnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl ProxyEnvGuard {
+        fn capture() -> Self {
+            let names = [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+                "WENLAN_DATA_DIR",
+            ];
+            Self(
+                names
+                    .into_iter()
+                    .map(|name| (name, std::env::var_os(name)))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for ProxyEnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
     impl PortEnvGuard {
         fn capture() -> Self {
             Self {
@@ -3497,6 +3562,102 @@ mod tests {
             request
         });
         (format!("http://{}", addr), handle)
+    }
+
+    /// Proxy variables are process-wide and reqwest reads them whenever any
+    /// client is built, so setting them here would leak into tests running in
+    /// parallel. Run the real check in a child test process instead.
+    #[test]
+    fn remote_link_poll_bypasses_proxies_and_does_not_follow_redirects() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "api::tests::remote_link_poll_proxy_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("WENLAN_REMOTE_LINK_PROXY_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child test failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // Runs only inside the child process started above, which owns its env.
+    #[allow(clippy::await_holding_lock)]
+    #[ignore = "run by remote_link_poll_bypasses_proxies_and_does_not_follow_redirects"]
+    #[tokio::test]
+    async fn remote_link_poll_proxy_child() {
+        if std::env::var_os("WENLAN_REMOTE_LINK_PROXY_CHILD").is_none() {
+            return;
+        }
+        let _guard = env_lock();
+        let _proxy_env = ProxyEnvGuard::capture();
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            std::env::set_var(name, "http://127.0.0.1:1");
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            std::env::remove_var(name);
+        }
+        let data_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(data_dir.path()),
+            "9a".repeat(32),
+        )
+        .unwrap();
+        std::env::set_var("WENLAN_DATA_DIR", data_dir.path());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0_u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            let first_request = String::from_utf8_lossy(&buf[..n]).to_string();
+            stream
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let redirected = tokio::time::timeout(Duration::from_millis(250), listener.accept())
+                .await
+                .ok()
+                .map(|_| true)
+                .unwrap_or(false);
+            (first_request, redirected)
+        });
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url: format!("http://{addr}"),
+        };
+
+        let error = client
+            .remote_link_status()
+            .await
+            .expect_err("polling refuses a redirect response");
+        assert!(error.contains("302"), "{error}");
+        let (request, redirected) = server.await.unwrap();
+        assert!(request.starts_with("GET /api/remote-link/status HTTP/1.1"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-wenlan-person-key: "),
+            "the fixture did not exercise a person-key request: {request}"
+        );
+        assert!(!redirected, "the poll followed a redirect");
     }
 
     #[tokio::test]

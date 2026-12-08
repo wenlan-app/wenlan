@@ -38,6 +38,16 @@ pub struct PreparedReverse {
     pub pending_until: u64,
 }
 
+/// Relay-confirmed lifecycle state for a saved reverse enrollment. Only an
+/// expired, never-activated enrollment may be replaced automatically.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReverseEnrollmentStatus {
+    Pending,
+    Active,
+    Expired,
+}
+
 impl std::fmt::Debug for PreparedReverse {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("PreparedReverse([redacted])")
@@ -91,6 +101,27 @@ impl RelayClient {
             return Err(RelayError::InvalidResponse);
         }
         Ok(prepared)
+    }
+
+    pub async fn reverse_enrollment_status(
+        &self,
+        credential: &DeviceCredential,
+    ) -> Result<ReverseEnrollmentStatus, RelayError> {
+        let response = Self::send(self.request(
+            Method::GET,
+            "/devices/reverse/enrollment",
+            Some(credential),
+        )?)
+        .await?;
+        if response.status() != StatusCode::OK {
+            return Err(RelayError::InvalidResponse);
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Status {
+            status: ReverseEnrollmentStatus,
+        }
+        Ok(decode::<Status>(response).await?.status)
     }
 
     pub async fn reverse_status(

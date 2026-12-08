@@ -924,8 +924,15 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     )
     .await?;
 
+    let daemon_origin_url =
+        wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?);
+    server_state
+        .remote_link_control
+        .lock()
+        .await
+        .daemon_origin_url = daemon_origin_url.clone();
+
     if !startup_repair_claimed {
-        let daemon_origin_url = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
         match wenlan_server::remote_link_routes::supervisor_config_from_environment(
             daemon_origin_url,
         ) {

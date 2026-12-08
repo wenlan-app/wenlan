@@ -7,7 +7,9 @@ import type { SessionRecord } from './sessions.ts';
 import { clientKey, type ClientAuthorization, type GrantReceipt } from './grants.ts';
 import { hashSecret, randomSecret } from './secrets.ts';
 import { CleanupBatchIncomplete } from './cleanup-kv.ts';
-import { pendingReverseDevice } from './reverse-devices.ts';
+import {
+  expiredPendingReverseDevice, pendingReverseDevice, pendingReverseNeedsRecoveryReceipt,
+} from './reverse-devices.ts';
 
 const CURSOR_KEY = 'maintenance:cursor';
 interface SweepCursor { after: string; hadRecords: boolean }
@@ -40,8 +42,18 @@ export async function maintainAuthority(
         hasRecords = true;
         const device = value as DeviceRecord;
         if (!liveDevice(device, now) && !pendingReverseDevice(device, now)) {
-          await tx.delete(key);
-          await tx.delete(`connector:${key.slice('device:'.length)}`);
+          const connector = `connector:${key.slice('device:'.length)}`;
+          const route = await tx.get<ConnectorRoute>(connector);
+          if (!route && pendingReverseNeedsRecoveryReceipt(device, now)) {
+            const { pendingReverse: _pending, ...receipt } = device;
+            await tx.put(key, { ...receipt, expiredPendingReverse: true });
+          } else if (!route && expiredPendingReverseDevice(device, now)) {
+            // Keep the receipt through the management credential lifetime so an
+            // offline daemon can authenticate a later status/revoke retry.
+          } else {
+            await tx.delete(key);
+            await tx.delete(connector);
+          }
         }
       } else if (key.startsWith('connector:')) {
         hasRecords = true;
