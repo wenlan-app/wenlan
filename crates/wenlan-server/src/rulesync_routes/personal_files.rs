@@ -232,6 +232,12 @@ impl SharePlan {
         plain.then_some(copies)
     }
 
+    /// Used in all tools, the change reaches no other tool: none holds a
+    /// copy and none can take one.
+    pub(super) fn stays_with_its_tool(&self) -> bool {
+        self.operations.len() == 1 && self.blocked.is_empty()
+    }
+
     pub(super) fn describe(&self, draft: &Draft, worktrees: &DeliveryWorktrees) -> String {
         let DraftScope::PersonalFile(scope) = &draft.scope else {
             unreachable!("only personal files have a share plan");

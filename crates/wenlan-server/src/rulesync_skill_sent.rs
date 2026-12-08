@@ -357,7 +357,19 @@ fn keep_in_its_tool(
     let alone = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .filter(|target| enrolled.contains(target.id) && target.tool != tool)
-        .all(|target| lacks_the_skill(&trial.preview.files, target.tool, &name));
+        .all(|target| {
+            lacks_the_skill(&trial.preview.files, target.tool, &name)
+                // A tool Wenlan cannot write to (its folder is in a Git
+                // checkout) gets nothing, and lacks the skill if it has no copy.
+                || !target.skill_roots().any(|root| {
+                    setup
+                        .home
+                        .join(root)
+                        .join(&name)
+                        .join("SKILL.md")
+                        .exists()
+                })
+        });
     ensure!(alone, "another tool has this skill");
     let prepared = prepare_skill_review(
         setup,

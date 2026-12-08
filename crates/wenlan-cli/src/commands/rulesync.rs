@@ -3298,6 +3298,7 @@ mod tests {
                     leaves_shared: Vec::new(),
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
+                    only_in_its_tool: Vec::new(),
                     removed: Vec::new(),
                 },
             },
@@ -3336,6 +3337,7 @@ mod tests {
             leaves_shared: vec![".claude/CLAUDE.md".into()],
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         };
         let item = RulesReviewItem {
@@ -4053,6 +4055,7 @@ mod tests {
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
+            only_in_its_tool: Vec::new(),
             removed: Vec::new(),
         };
         let target = review_target(&card, None, &tools);
@@ -4105,6 +4108,7 @@ mod tests {
                     leaves_shared: Vec::new(),
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
+                    only_in_its_tool: Vec::new(),
                     removed: Vec::new(),
                 },
             },

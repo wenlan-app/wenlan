@@ -7895,6 +7895,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                only_in_its_tool: Vec::new(),
                 // A file the tool deleted: gone, not emptied or cut.
                 removed: entries
                     .iter()
@@ -7905,6 +7906,15 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
             paths,
             share_plans,
         });
+        {
+            let card = cards.last_mut().expect("just pushed");
+            card.wire.only_in_its_tool = card
+                .share_plans
+                .iter()
+                .filter(|(_, plan)| plan.stays_with_its_tool())
+                .map(|(path, _)| path.display().to_string())
+                .collect();
+        }
         if reason_code != Code::RuleFileRemoved {
             let card = cards.last_mut().expect("just pushed");
             for path in &card.paths {
@@ -8168,6 +8178,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 leaves_shared: Vec::new(),
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
+                only_in_its_tool: Vec::new(),
                 removed: Vec::new(),
             },
         });
@@ -11817,6 +11828,54 @@ mod tests {
             assert_eq!(f.text(path), "Only in the original tool.\n");
         }
         assert_restored_unadopted_store(&f);
+    }
+
+    #[test]
+    fn ux_skill_44_a_deleted_command_only_its_tool_had_offers_keep_removed_or_put_back() {
+        // The real shape: a Claude Code command with argument placeholders,
+        // which Wenlan never gave another tool, deleted by a harness sync.
+        let f = Fixture::new();
+        for dir in [".claude/commands", ".config/opencode", ".cursor/agents"] {
+            fs::create_dir_all(f.setup.home.join(dir)).unwrap();
+        }
+        let command = ".claude/commands/harness-retro.md";
+        let shared = ".claude/commands/standup.md";
+        f.write(command, "Harvest friction since $1.\n");
+        f.write(shared, "Summarize yesterday.\n");
+        fs::create_dir_all(f.setup.home.join(".cursor/commands")).unwrap();
+        f.write(".cursor/commands/standup.md", "Summarize yesterday.\n");
+        f.adopt_from_plan();
+        f.sync_with("");
+        assert!(!f
+            .setup
+            .home
+            .join(".cursor/commands/harness-retro.md")
+            .exists());
+        assert!(f.setup.home.join(".cursor/commands/standup.md").exists());
+        fs::remove_file(f.setup.home.join(command)).unwrap();
+        fs::remove_file(f.setup.home.join(shared)).unwrap();
+        let synced = f.sync_with("");
+        let card = pullback_file(&synced, command);
+        assert_eq!(card.removed, [command]);
+        assert_eq!(card.only_in_its_tool, [command]);
+        let other = pullback_file(&synced, shared);
+        assert!(other.only_in_its_tool.is_empty(), "{other:?}");
+        let queue = review_list::local_queue(&f.setup).unwrap();
+        let answers = |id: &str| {
+            queue
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .expect("listed")
+                .answers
+                .clone()
+        };
+        assert_eq!(
+            answers(&card.id),
+            [PullbackAction::ToolOnly, PullbackAction::Revert]
+        );
+        // A command other tools hold still offers removing it everywhere.
+        assert!(answers(&other.id).contains(&PullbackAction::AllTools));
     }
 
     #[test]

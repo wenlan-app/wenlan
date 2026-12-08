@@ -572,6 +572,10 @@ pub struct PullbackCard {
     /// emptied or cut), so the app says "deleted" rather than "changed".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// Files whose command or subagent no other tool holds or would get:
+    /// "all tools" means only their own tool, so the card does not offer it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_in_its_tool: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
