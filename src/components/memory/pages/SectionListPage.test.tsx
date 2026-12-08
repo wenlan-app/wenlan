@@ -7,8 +7,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { toast } from "sonner";
 import { ScopeProvider } from "../team/scope";
-import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type RulesSetupStatus } from "../../../lib/tauri";
+import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type PersonalRulesOverview, type RulesSetupStatus } from "../../../lib/tauri";
 import { readPinnedPages } from "../navigation/pinnedPages";
+import { readRecentPlaces, recordRecentPlace, requestOpenRecentPlace } from "../../../lib/recentPlaces";
+import { storeRuleKeys } from "../skills/RulesStoreList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
@@ -644,6 +646,8 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
     await userEvent.click(working);
     expect(working).toHaveAttribute("aria-expanded", "true");
+    // Opening it puts it under Recent on the left side (UX-FIND-4).
+    expect(readRecentPlaces().map(({ kind, title }) => `${kind}:${title}`)).toEqual(["rule:Working together"]);
     const preview = within(store).getByRole("region", { name: "Working together" });
     expect(preview).toHaveTextContent("Act on a clear request.");
     expect(preview).toHaveTextContent("Ask only when it matters");
@@ -661,6 +665,17 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(store.querySelector("[data-page-id]")).toBeNull();
+  });
+
+  it("UX-FIND-4: a rule picked under Recent opens in place when the Rules list shows", async () => {
+    active.mockResolvedValue([]);
+    mockRules(overview, [], synced);
+    recordRecentPlace({ kind: "rule", id: "shared-Working together", title: "Working together" });
+    requestOpenRecentPlace({ kind: "rule", id: "shared-Working together" });
+    setup({ section: "rules" });
+    const store = await rulesTileSection();
+    expect(within(store).getByRole("button", { name: /^Working together/ })).toHaveAttribute("aria-expanded", "true");
+    expect(storeRuleKeys(overview as PersonalRulesOverview)).toContain("shared-Working together");
   });
 
   it("marks a waiting tool tile and its Space tile, and opens the matching review rows", async () => {

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSpaceFolders, type Page } from "../../../lib/tauri";
 import { RECENT_PAGES_CHANGED_EVENT, readRecentPageHistory } from "../../../lib/recentPages";
+import { readRecentPlaces } from "../../../lib/recentPlaces";
+import { readRecentSpaceHistory } from "../../../lib/recentSpaces";
 import { useScope } from "../team/scope";
 import { EXPLICIT_BROWSE_QUERY_POLICY, listAllActivePages, listAllActivePagesExplicitBrowse, listAllDraftPages, listAllDraftPagesExplicitBrowse } from "./listAllPages";
 import { collectPageInventory } from "./pageInventory";
@@ -67,7 +69,7 @@ export function sectionCounts(sections: SectionPages): Partial<Record<PageSectio
 
 /** The pages opened lately on this computer that still exist, newest first,
  *  each with its section. Redraws when any editor records a visit. */
-export function useRecentSectionPages(pages: readonly Page[], limit: number, sectionOf: (page: Page) => PageSection = pageSection): readonly { id: string; title: string; section: PageSection; page: Page }[] {
+export function useRecentSectionPages(pages: readonly Page[], limit: number, sectionOf: (page: Page) => PageSection = pageSection): readonly { id: string; title: string; section: PageSection; page: Page; visitedAt: number }[] {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const redraw = () => setTick((value) => value + 1);
@@ -76,14 +78,38 @@ export function useRecentSectionPages(pages: readonly Page[], limit: number, sec
   }, []);
   return useMemo(() => {
     const byId = new Map(pages.filter((page) => page.status === "active").map((page) => [page.id, page] as const));
-    const recent: { id: string; title: string; section: PageSection; page: Page }[] = [];
+    const recent: { id: string; title: string; section: PageSection; page: Page; visitedAt: number }[] = [];
     for (const entry of readRecentPageHistory().entries) {
       const page = byId.get(entry.id);
       if (!page) continue;
-      recent.push({ id: page.id, title: page.title, section: sectionOf(page), page });
+      recent.push({ id: page.id, title: page.title, section: sectionOf(page), page, visitedAt: entry.visitedAt });
       if (recent.length === limit) break;
     }
     return recent;
     // `tick` stands for the stored history, which has no identity of its own.
   }, [pages, limit, tick, sectionOf]);
+}
+
+/** Spaces, skills and rules opened lately on this computer that still exist,
+ *  newest first. A skill or rule is left out until its list has answered. */
+export function useRecentPlaces({ skills, rules, limit }: {
+  readonly skills: ReadonlySet<string> | null;
+  readonly rules: ReadonlySet<string> | null;
+  readonly limit: number;
+}): readonly { id: string; title: string; kind: "space" | "skill" | "rule"; section: "spaces" | "skills" | "rules"; visitedAt: number }[] {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const redraw = () => setTick((value) => value + 1);
+    window.addEventListener(RECENT_PAGES_CHANGED_EVENT, redraw);
+    return () => window.removeEventListener(RECENT_PAGES_CHANGED_EVENT, redraw);
+  }, []);
+  return useMemo(() => {
+    const spaces = readRecentSpaceHistory().entries
+      .map((entry) => ({ id: entry.id, title: entry.name, kind: "space" as const, section: "spaces" as const, visitedAt: entry.visitedAt }));
+    const places = readRecentPlaces()
+      .filter((entry) => (entry.kind === "skill" ? skills : rules)?.has(entry.id))
+      .map((entry) => ({ id: entry.id, title: entry.title, kind: entry.kind, section: entry.kind === "skill" ? "skills" as const : "rules" as const, visitedAt: entry.visitedAt }));
+    return [...spaces, ...places].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, limit);
+    // `tick` stands for the stored histories, which have no identity of their own.
+  }, [skills, rules, limit, tick]);
 }

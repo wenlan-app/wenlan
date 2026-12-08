@@ -4,7 +4,7 @@
 // saying where it is, under filter chips ("All · N" and one per tool).
 // Pressing a tile opens the skill in place. A skill a tool has that Wenlan
 // doesn't hold yet is a tile too, with "Use in all tools".
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -13,6 +13,7 @@ import {
   type HeldSkill, type InstalledSkill, type LocalSkill,
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
+import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "../../../lib/recentPlaces";
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
@@ -100,7 +101,23 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
         : t("rulesSetup.skillList.usedNone", { name });
     return [<p key={name} className="find-skills-muted skills-list-used" role="status">{text}</p>];
   });
-  const toggle = (name: string) => setOpen((current) => current === name ? null : name);
+  const toggle = (name: string) => {
+    if (open !== name) recordRecentPlace({ kind: "skill", id: name, title: name });
+    setOpen(open === name ? null : name);
+  };
+  // Recent opens the skill it lists, here or on the next visit.
+  useEffect(() => {
+    const take = () => {
+      const name = takeRequestedPlace("skill");
+      if (!name) return;
+      setFilter(null);
+      setOpen(name);
+      requestAnimationFrame(() => document.querySelector(`.skills-list-tile[data-skill="${CSS.escape(name)}"]`)?.scrollIntoView({ block: "nearest" }));
+    };
+    take();
+    window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);
+    return () => window.removeEventListener(OPEN_RECENT_PLACE_EVENT, take);
+  }, []);
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
