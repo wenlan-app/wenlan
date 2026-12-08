@@ -763,6 +763,21 @@ fn startup_reveal_fallback_needed(ready: bool, visible: bool) -> bool {
 
 #[cfg(not(feature = "review-fixtures"))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// The file log's background writer; dropping it flushes queued lines.
+static LOG_FILE_GUARD: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
+    std::sync::Mutex::new(None);
+
+/// Flush the file log before the process ends. Lines logged after this still
+/// reach stderr but not the file.
+fn flush_log_file() {
+    drop(
+        LOG_FILE_GUARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
+}
+
 pub fn run() {
     #[cfg(debug_assertions)]
     if let Err(error) = validate_debug_runtime_isolation() {
@@ -782,10 +797,12 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&log_dir);
     let file_appender = tracing_appender::rolling::never(&log_dir, app_log_file_name());
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
-    // The guard flushes the background worker on drop. The app lives for
-    // the full process, so leaking it is correct — we never want the
-    // writer to stop flushing before exit.
-    std::mem::forget(guard);
+    // The guard flushes the background worker on drop. It lives for the whole
+    // process; `RunEvent::Exit` drops it after the last line, so the exit line
+    // reaches the file before the process ends.
+    *LOG_FILE_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
 
     let env_filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -2181,9 +2198,14 @@ pub fn run() {
                     }
                 }
             }
-            // Every orderly exit ends here: tray Quit, AppKit `terminate:`
-            // (logout, an installer's quit), SIGTERM, an update restart.
-            tauri::RunEvent::Exit => lifecycle::log_process_exit(),
+            // Orderly exits end here: tray Quit, AppKit `terminate:` (logout,
+            // an installer's quit), SIGTERM, the macOS update handover. Paths
+            // that end the process directly (`app.restart()`, a second
+            // SIGTERM) log their own line before exiting.
+            tauri::RunEvent::Exit => {
+                lifecycle::log_process_exit();
+                flush_log_file();
+            }
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::Destroyed,
