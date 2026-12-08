@@ -8,7 +8,8 @@
 // return HTTP 200 with an explicit JSON-RPC error (-32000); tools/call
 // returns the recoverable isError tool result. Everything else offline
 // (GET/DELETE, notifications, invalid ids) remains a 502 transport failure,
-// and auth changes still fail closed.
+// and auth changes still fail closed. These cases have no remembered online
+// handshake; with one, offline-sessions.test.ts covers the relay-held session.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { forwardQuery } from '../src/proxy.ts';

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+// Keeps an AI tool connected while the local device is away. MCP clients
+// treat a failed `initialize` as a broken connector and ask the person to
+// reconnect, even though nothing about the sign-in changed. With the last
+// handshake and tool list this grant saw while the device was online, the
+// relay can open a session itself: listing works, and each tool call
+// answers that the device is away. When the device comes back on a new
+// connection, the session's route binding no longer matches, the client
+// gets the usual 404 for a stale session and starts a fresh, online one.
+import type { PairingStore } from './pairing.ts';
+import { isWriteGrant, TOOL_UNAVAILABLE_TEXT, type QueryGrant } from './proxy.ts';
+import { hashSecret } from './secrets.ts';
+
+export interface OfflineSnapshot { initialize?: unknown; tools?: unknown; expiresAt: number }
+export interface Rpc { method: string; id?: string | number }
+
+/** A device away this long since its last online handshake is not mimicked. */
+export const SNAPSHOT_MS = 30 * 24 * 60 * 60 * 1000;
+/** Offline sessions stay short so a transient outage on an unchanged route
+ * cannot pin a client to canned answers for long. */
+export const OFFLINE_SESSION_MS = 5 * 60 * 1000;
+export const SNAPSHOT_PREFIX = 'mcp-offline:';
+const MAX_PART_BYTES = 96 * 1024;
+const MAX_SCAN_CHARS = 256 * 1024;
+
+/** One snapshot per grant scope: device, Space, generation, access and app
+ * all change which tools a session is offered. */
+export async function snapshotKey(grant: QueryGrant): Promise<string> {
+  return SNAPSHOT_PREFIX + await hashSecret(JSON.stringify([grant.subject, grant.connectorId, grant.space,
+    grant.generation, isWriteGrant(grant) ? 'write' : 'query', grant.app ?? null]));
+}
+
+export function parseRpc(body: Uint8Array | undefined): Rpc | null {
+  if (!body) return null;
+  try {
+    const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(body));
+    if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return null;
+    if (rpc.id === undefined) return { method: rpc.method };
+    if (typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))) {
+      return { method: rpc.method, id: rpc.id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readSnapshot(store: PairingStore, grant: QueryGrant, now: number): Promise<OfflineSnapshot | null> {
+  const key = await snapshotKey(grant);
+  const saved = await store.transaction(tx => tx.get<OfflineSnapshot>(key));
+  return saved && saved.expiresAt > now && saved.initialize !== undefined && saved.tools !== undefined ? saved : null;
+}
+
+async function saveSnapshotPart(store: PairingStore, grant: QueryGrant, part: 'initialize' | 'tools', result: unknown, now: number) {
+  if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_PART_BYTES) return;
+  const key = await snapshotKey(grant);
+  await store.transaction(async tx => {
+    const current = await tx.get<OfflineSnapshot>(key);
+    const base = current && current.expiresAt > now ? current : { expiresAt: 0 };
+    await tx.put(key, { ...base, [part]: result, expiresAt: now + SNAPSHOT_MS } satisfies OfflineSnapshot);
+  });
+}
+
+/** Passes an online response through unchanged while remembering the result
+ * of the matching `initialize` or `tools/list` reply (plain JSON or SSE).
+ * Remembering is best effort and never fails or delays past the reply. */
+export function rememberResult(
+  response: Response, rpc: Rpc | null, store: PairingStore, grant: QueryGrant, now: number,
+): Response {
+  const part = rpc?.method === 'initialize' ? 'initialize' : rpc?.method === 'tools/list' ? 'tools' : null;
+  if (!part || rpc!.id === undefined || !response.body) return response;
+  const id = rpc!.id;
+  const decoder = new TextDecoder();
+  let text = '';
+  let done = false;
+  const consider = async (json: string) => {
+    if (done) return;
+    try {
+      const message = JSON.parse(json);
+      if (message?.jsonrpc === '2.0' && message.id === id && message.result && typeof message.result === 'object') {
+        done = true;
+        await saveSnapshotPart(store, grant, part, message.result, now);
+      }
+    } catch { /* not the reply, or not stored */ }
+  };
+  const scan = async (final: boolean) => {
+    if (done || text.length > MAX_SCAN_CHARS) return;
+    const events = text.replace(/\r\n/g, '\n').split('\n\n');
+    const complete = final ? events : events.slice(0, -1);
+    for (const event of complete) {
+      const data = event.split('\n').filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).replace(/^ /, '')).join('\n');
+      if (data) await consider(data);
+      else if (final && event.trim().startsWith('{')) await consider(event);
+    }
+  };
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    async transform(chunk, controller) {
+      controller.enqueue(chunk);
+      if (done || text.length > MAX_SCAN_CHARS) return;
+      text += decoder.decode(chunk, { stream: true });
+      await scan(false);
+    },
+    async flush() {
+      if (done || text.length > MAX_SCAN_CHARS) return;
+      text += decoder.decode();
+      await scan(true);
+    },
+  }));
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+const json = (body: unknown, headers: Record<string, string> = {}) => Response.json(body,
+  { status: 200, headers: { 'cache-control': 'no-store', ...headers } });
+
+export const offlineInitialize = (id: string | number, snapshot: OfflineSnapshot, session: string) =>
+  json({ jsonrpc: '2.0', id, result: snapshot.initialize }, { 'mcp-session-id': session });
+
+/** The relay's answer for a request on an offline session. Null for a
+ * request this layer must not answer (the caller returns a 405). */
+export function offlineAnswer(rpc: Rpc, snapshot: OfflineSnapshot | null): Response {
+  if (rpc.id === undefined) return new Response(null, { status: 202, headers: { 'cache-control': 'no-store' } });
+  if (rpc.method === 'ping') return json({ jsonrpc: '2.0', id: rpc.id, result: {} });
+  if (rpc.method === 'tools/list' && snapshot) return json({ jsonrpc: '2.0', id: rpc.id, result: snapshot.tools });
+  if (rpc.method === 'tools/call') {
+    return json({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: TOOL_UNAVAILABLE_TEXT }], isError: true } });
+  }
+  return json({ jsonrpc: '2.0', id: rpc.id, error: { code: -32000, message: TOOL_UNAVAILABLE_TEXT } });
+}
