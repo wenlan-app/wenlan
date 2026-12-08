@@ -1832,7 +1832,7 @@ fn prove_legacy_daemon_owner() -> Result<u32> {
     let pid =
         service_binding::verify_launchd_running_root(&job, &wenlan_core::config::data_root())?;
     let port = reqwest::Url::parse(&local_daemon_base_url()?)?
-        .port()
+        .port_or_known_default()
         .context("local daemon URL has no port")?;
     let output = std::process::Command::new("lsof")
         .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
@@ -2331,9 +2331,6 @@ mod tests {
     use super::*;
 
     #[cfg(not(windows))]
-    static ICON_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[cfg(not(windows))]
     struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
     #[cfg(not(windows))]
@@ -2415,7 +2412,20 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn icon_on_registers_a_fresh_root_and_recovers_a_stale_receipt() {
-        let _lock = ICON_ENV_LOCK.lock().unwrap();
+        if std::env::var_os("WENLAN_ICON_REGISTRATION_TEST_CHILD").is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "commands::service::tests::icon_on_registers_a_fresh_root_and_recovers_a_stale_receipt", "--nocapture"])
+                .env("WENLAN_ICON_REGISTRATION_TEST_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().join("new-data-root");
         let home = scratch.path().join("home");

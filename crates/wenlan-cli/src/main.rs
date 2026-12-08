@@ -1063,6 +1063,39 @@ mod catalog_tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn windows_uninstaller_cleanup_arguments_match_the_real_cli() {
+        use clap::Parser;
+
+        let hook = include_str!("../../../app/windows/installer-hooks.nsh");
+        assert!(hook.contains(
+            r#"ExecWait '"$INSTDIR\wenlan.exe" icon cleanup "$INSTDIR\wenlan-tray.exe"' $0"#
+        ));
+
+        let cli = Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .expect("the installer command's quoted executable must parse as cleanup's path");
+        assert!(matches!(
+            cli.command,
+            super::Commands::Icon {
+                command: super::commands::service::IconCommand::Cleanup { executable }
+            } if executable == std::path::Path::new(r"C:\Program Files\Wenlan\wenlan-tray.exe")
+        ));
+
+        assert!(Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            "--executable",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .is_err());
+    }
+
+    #[test]
     fn ux_skill_25_rulesync_action_hints_parse_with_the_real_cli() {
         use super::commands::{
             rulesync::{ReviewAction, RulesSetupCmd},

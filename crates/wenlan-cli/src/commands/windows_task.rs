@@ -201,24 +201,6 @@ pub(super) fn task_xml_uses_executable(xml: &[u8], executable: &std::path::Path)
     normalize(&command) == normalize(&executable.to_string_lossy())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::task_xml_uses_executable;
-
-    #[test]
-    fn cleanup_matches_only_the_task_executable_path() {
-        let xml = br#"<Task><Actions><Exec><Command>C:\Program Files\Wenlan\wenlan-tray.exe</Command></Exec></Actions></Task>"#;
-        assert!(task_xml_uses_executable(
-            xml,
-            std::path::Path::new(r"c:/program files/wenlan/wenlan-tray.exe")
-        ));
-        assert!(!task_xml_uses_executable(
-            xml,
-            std::path::Path::new(r"C:\Users\user\npm\wenlan-tray.exe")
-        ));
-    }
-}
-
 #[cfg(windows)]
 pub(super) fn pending_task_matches(actual: &[u8], expected_xml: &str) -> bool {
     let Ok(actual) = std::str::from_utf8(actual) else {
@@ -270,6 +252,19 @@ pub(super) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::Temp
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleanup_matches_only_the_task_executable_path() {
+        let xml = br#"<Task><Actions><Exec><Command>C:\Program Files\Wenlan\wenlan-tray.exe</Command></Exec></Actions></Task>"#;
+        assert!(task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"c:/program files/wenlan/wenlan-tray.exe")
+        ));
+        assert!(!task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"C:\Users\user\npm\wenlan-tray.exe")
+        ));
+    }
+
     #[cfg(windows)]
     #[test]
     fn task_definition_is_closed_before_an_external_reader_opens_it() {
