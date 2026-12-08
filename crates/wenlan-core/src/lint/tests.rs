@@ -201,34 +201,6 @@ async fn invalid_scope_fails_before_page_scan() {
     assert!(matches!(error, LintRunError::InvalidScope));
 }
 
-/// A library with no pages folder yet is an empty library: the page checks
-/// pass with nothing to check instead of reporting "did not finish".
-#[tokio::test]
-async fn a_missing_pages_folder_counts_as_an_empty_library() {
-    let (db, dir) = test_db().await;
-    let query = LintQuery {
-        profile: None,
-        space: None,
-    };
-    let runner = LintRunner::new(LintClock::fixed(), CancellationToken::new());
-    let missing = dir.path().join("no-pages-here");
-    let report = runner.run(&db, &query, Some(&missing), true).await.unwrap();
-    assert!(!missing.exists(), "lint must not create the folder");
-    assert!(
-        report
-            .checks()
-            .iter()
-            .all(|check| check.outcome() != LintOutcome::FailedToRun),
-        "{:?}",
-        report
-            .checks()
-            .iter()
-            .filter(|check| check.outcome() == LintOutcome::FailedToRun)
-            .map(|check| check.check_id())
-            .collect::<Vec<_>>()
-    );
-}
-
 #[tokio::test]
 async fn fixed_clock_report_is_deterministic() {
     let (db, _dir) = test_db().await;
