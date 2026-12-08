@@ -729,8 +729,15 @@ try_run() {
   # It starts as a copy of main's (free on APFS), so the outside crates are
   # not compiled again; Wenlan's own crates always are, whatever the copy held.
   if [[ ! -d $base/target && -d $SRC/target/release ]]; then
-    clone_dir "$SRC/target" "$base/target" || rm -rf "$base/target"
-    rm -rf "$base/target"/release/.fingerprint/wenlan*
+    # Put in place only once complete: a run cut short here must not leave
+    # a folder that still holds main's builds of Wenlan's crates.
+    rm -rf "$base/target.seed"
+    if clone_dir "$SRC/target" "$base/target.seed"; then
+      rm -rf "$base/target.seed"/release/.fingerprint/wenlan*
+      mv "$base/target.seed" "$base/target"
+    else
+      rm -rf "$base/target.seed"
+    fi
   fi
   CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" \
     || die "PR #$n did not build (log: $LOG)"
@@ -949,6 +956,14 @@ cmd_previews() {
     # updates from waiting behind a row of PR builds.
     if [[ $(cat "$base/failed-sha" 2>/dev/null) == "$sha" \
       && -n $(find "$base/failed-sha" -mmin -60 2>/dev/null) ]]; then
+      continue
+    fi
+    if ! pr_src_is_ours "$n"; then
+      # Said once per commit in the log; no build slot, no notification.
+      if [[ $(cat "$base/refused-sha" 2>/dev/null) != "$sha" ]]; then
+        say "PR #$n gets no preview: $base/src was not made by the dev channel"
+        echo "$sha" >"$base/refused-sha"
+      fi
       continue
     fi
     [[ $built -eq 0 ]] || continue

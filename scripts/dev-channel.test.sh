@@ -447,6 +447,7 @@ mkdir -p "$(dev "$root")/pr/62/src"
 touch "$(dev "$root")/pr/62/src/.foreign"
 printf '[%s]\n' "$(pr_json 62 abcdabcd77 wenlan-app/wenlan feat/y false)" >"$root/state/prs.json"
 run "$root" previews >/dev/null 2>&1 || true
+check "a hand-made source folder costs no notification" '! grep -q "PR #62" "$root/state/osascript.log" 2>/dev/null'
 check "a hand-made source folder is not built in" '[ ! -s "$root/state/7962" ] && [ -f "$(dev "$root")/pr/62/src/.foreign" ]'
 echo '[]' >"$root/state/prs.json"
 run "$root" previews >/dev/null 2>&1 || true
