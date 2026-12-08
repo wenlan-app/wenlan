@@ -3,7 +3,9 @@
 use super::case_runner::assert_global_executed_keys;
 use super::fixture::ScopeFixture;
 use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Method as HttpMethod, Request, Response, StatusCode};
+use std::net::SocketAddr;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -16,6 +18,41 @@ async fn response_parts(response: Response<Body>) -> (StatusCode, Vec<u8>) {
     let status = response.status();
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     (status, bytes.to_vec())
+}
+
+async fn send_remote_link_person(
+    fixture: &ScopeFixture,
+    method: HttpMethod,
+    uri: &str,
+    body: Option<serde_json::Value>,
+    header_space: Option<&str>,
+) -> Response<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(
+            "x-wenlan-caller",
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        )
+        .header(
+            wenlan_types::requests::PERSON_KEY_HEADER,
+            super::super::common::person_key(),
+        );
+    if let Some(space) = header_space {
+        builder = builder.header("x-wenlan-space", space);
+    }
+    let body = match body {
+        Some(value) => {
+            builder = builder.header("content-type", "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut request = builder.body(body).unwrap();
+    request.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+        "127.0.0.1:50000".parse().unwrap(),
+    ));
+    fixture.router.clone().oneshot(request).await.unwrap()
 }
 
 async fn zotero_collections_ignore_space(fixture: &ScopeFixture) {
@@ -555,5 +592,59 @@ pub async fn global_routes_enforce_scope_contracts() {
     executed.push((Method::Get, "/api/zotero/items"));
     zotero_disconnect_preview_is_global(&fixture).await;
     executed.push((Method::Get, "/api/zotero/sources/{id}/disconnect-preview"));
+
+    // These remote-link routes require a person key and loopback peer. A
+    // scope probe without both would only compare the same authorization
+    // failure and would not prove the global response contract.
+    for (method, uri, catalog_path) in [
+        (
+            HttpMethod::GET,
+            "/api/remote-link/status",
+            "/api/remote-link/status",
+        ),
+        (
+            HttpMethod::POST,
+            "/api/remote-link/notice/take",
+            "/api/remote-link/notice/take",
+        ),
+    ] {
+        let baseline = response_parts(
+            send_remote_link_person(&fixture, method.clone(), uri, None, None).await,
+        )
+        .await;
+        assert_eq!(
+            baseline.0,
+            StatusCode::OK,
+            "authenticated remote-link route: {uri}"
+        );
+        match uri {
+            "/api/remote-link/status" => assert_eq!(
+                serde_json::from_slice::<wenlan_types::remote_link::RemoteLinkStatus>(&baseline.1,)
+                    .unwrap(),
+                wenlan_types::remote_link::RemoteLinkStatus::Error {
+                    error: wenlan_types::remote_link::RemoteLinkError::SupervisorUnavailable,
+                }
+            ),
+            "/api/remote-link/notice/take" => assert_eq!(
+                serde_json::from_slice::<Option<wenlan_types::remote_link::RemoteLinkNotice>>(
+                    &baseline.1,
+                )
+                .unwrap(),
+                None
+            ),
+            _ => unreachable!("remote-link global probe is listed above"),
+        }
+        let selected = response_parts(
+            send_remote_link_person(&fixture, method, uri, None, Some("missing-space")).await,
+        )
+        .await;
+        assert_eq!(selected, baseline, "Global route honored Space: {uri}");
+        let catalog_method = if uri.ends_with("status") {
+            Method::Get
+        } else {
+            Method::Post
+        };
+        executed.push((catalog_method, catalog_path));
+    }
     assert_global_executed_keys(executed);
 }

@@ -862,7 +862,12 @@ def build_platform_plan(
         "packages",
         "filterset",
     }:
-        behavioral_packages = {"wenlan-core", "wenlan-server", "wenlan"}
+        behavioral_packages = {
+            "wenlan-core",
+            "wenlan-server",
+            "wenlan-remote-link",
+            "wenlan",
+        }
         packages = [
             package
             for package in workspace["packages"]

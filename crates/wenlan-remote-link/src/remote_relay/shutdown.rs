@@ -129,7 +129,7 @@ fn command_fingerprint(pid: u32, process: &Process) -> Option<String> {
             .filter(|arg| !arg.is_empty())
             .map(|arg| String::from_utf8_lossy(arg).into_owned())
             .collect();
-        return (!args.is_empty()).then(|| hash_args(&args));
+        (!args.is_empty()).then(|| hash_args(&args))
     }
     #[cfg(target_os = "macos")]
     {

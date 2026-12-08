@@ -100,6 +100,7 @@ def cargo_metadata() -> dict:
         "workspace_members": [
             "wenlan",
             "wenlan-core",
+            "wenlan-remote-link",
             "wenlan-types",
             "wenlan-server",
             "wenlan-mcp",
@@ -118,6 +119,7 @@ def cargo_metadata() -> dict:
                 ("wenlan-types",),
                 ("eval_harness", "folder_ingest_e2e", "read_scope"),
             ),
+            package("wenlan-remote-link", "crates/wenlan-remote-link", ()),
             package(
                 "wenlan-types",
                 "crates/wenlan-types",
@@ -127,7 +129,7 @@ def cargo_metadata() -> dict:
             package(
                 "wenlan-server",
                 "crates/wenlan-server",
-                ("wenlan-core", "wenlan-types"),
+                ("wenlan-core", "wenlan-remote-link", "wenlan-types"),
                 ("graceful_shutdown", "space_scoping_e2e"),
             ),
             package(
@@ -958,6 +960,15 @@ class PlatformPlanTests(unittest.TestCase):
             plan["workspace_lib"]["packages"],
             ["wenlan", "wenlan-core", "wenlan-server"],
         )
+        self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
+        self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])
+
+    def test_platform_workspace_lib_keeps_remote_link_behavior_owner(self) -> None:
+        plan = self.platform_plan_for(
+            "crates/wenlan-remote-link/src/remote_relay/shutdown.rs"
+        )
+
+        self.assertIn("wenlan-remote-link", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])
 

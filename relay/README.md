@@ -896,7 +896,7 @@ Passing local tests is not evidence of public availability or complete isolation
 
 ## Native desktop client
 
-`app/src/remote_relay.rs` is the typed Rust control-plane client for the new
+`crates/wenlan-remote-link/src/remote_relay.rs` is the typed Rust control-plane client for the new
 service. It covers enrollment, route refresh, credential rotation, device
 revocation, pairing inspection/explicit approval, paged grant listing and
 per-grant revocation. Its production target is fixed HTTPS, redirects are
@@ -928,7 +928,7 @@ persistence attempts revoke the new device, and the caller closes the backend.
 Lost enrollment replies or failed orphan revocation still require lifecycle
 recovery/retention validation, not an assertion of guaranteed immediate deletion.
 
-`app/src/remote_relay/store.rs` uses atomic versioned profiles and a file lock.
+`crates/wenlan-remote-link/src/remote_relay/store.rs` uses atomic versioned profiles and a file lock.
 Unix directories/files are 0700/0600; data is **not encrypted at rest on Unix**.
 Windows uses user-scoped DPAPI without plaintext fallback; Windows execution
 is still unchecked. The frontend profile view omits management/backend secrets.
