@@ -713,7 +713,8 @@ impl Setup {
                 match &rendered[&(*index, target_id)] {
                     Ok(output) => match &files {
                         None => files = Some(output.clone()),
-                        Some(first) if first == output => (),
+                        Some(first)
+                            if super::skill_files_equal_ignoring_blank_lines(first, output) => {}
                         Some(_) => clash = true,
                     },
                     Err(_) => listing.stay(

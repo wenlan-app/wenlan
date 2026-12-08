@@ -247,7 +247,7 @@ impl Setup {
             |_, _| bail!("a command or subagent is written without a sync"),
         );
         let landed = reviewed.is_ok();
-        self.change_sent(|manifest| {
+        let updated = self.change_sent(|manifest| {
             let holds = |record: &Sent| {
                 record.copies.iter().all(|(path, wrote, _)| {
                     manifest
@@ -274,8 +274,16 @@ impl Setup {
             manifest
                 .sent_tool_changes
                 .retain(|_| keep.next().unwrap_or(true));
-        })?;
-        reviewed.map(|report| report.written)
+        });
+        match reviewed {
+            Ok(report) => {
+                if let Err(error) = updated {
+                    tracing::warn!(%error, "could not update sent changes");
+                }
+                Ok(report.written)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn change_sent(&self, change: impl FnOnce(&mut Manifest)) -> Result<()> {
@@ -485,6 +493,44 @@ mod tests {
         for tool in [".codex", ".cursor"] {
             assert!(sent.written.contains(&skill(tool)), "{:?}", sent.written);
         }
+
+        // A sync that sends the edit names those files too.
+        f.write(&skill(".claude"), &tight.replace("Review ", "Check "));
+        let blocked = f.sync_with("");
+        assert!(!blocked.blocked.is_empty(), "{blocked:?}");
+        let synced = super::super::sync_then_send(
+            blocked,
+            || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap(),
+            || Ok(f.sync_with("")),
+        );
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        for tool in [".codex", ".cursor"] {
+            assert!(synced.written.contains(&skill(tool)), "{synced:?}");
+        }
+    }
+
+    #[test]
+    fn ux_skill_45_a_trailing_body_edit_stays_a_question() {
+        use crate::rulesync_registry as skills;
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nBody.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        f.write(&skill(".claude"), &format!("{first}\n"));
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(!sent.answered, "edit must remain a question");
+        assert!(sent.written.is_empty());
+        assert!(!skills::pending_skill_reviews(
+            &f.setup.data,
+            &f.setup.enrolled_target_ids().unwrap()
+        )
+        .unwrap()
+        .is_empty());
     }
 
     #[test]
@@ -691,7 +737,11 @@ mod tests {
         let edited = first.replace("Finish", "Ship");
         f.write(skill, &edited);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert!(pending().is_empty(), "{:?}", pending());
         assert_eq!(f.text(skill), edited);
         assert!(!f.setup.home.join(".agents/skills/ship").exists());
@@ -706,7 +756,11 @@ mod tests {
         f.write(".agents/skills/ship", "Not a skill folder.\n");
         f.write(skill, &edited);
         f.sync_with("");
-        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            !skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         let enrolled = f.setup.enrolled_target_ids().unwrap();
         assert_eq!(
             skills::pending_skill_reviews(&f.setup.data, &enrolled)

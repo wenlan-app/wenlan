@@ -3133,7 +3133,8 @@ and wait for evidence that people need them.
   has its own version of it, the edit adds or
   deletes a file or changes a file's permissions, a tool cannot take the
   edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
-  edit when the review list is read or a sync is run.
+  edit when the review list is read or a sync is run. Each tool keeps its own
+  blank lines after the front matter. A sync names the files a send wrote.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_45_*`.

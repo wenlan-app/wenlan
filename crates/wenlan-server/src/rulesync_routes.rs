@@ -869,25 +869,12 @@ async fn execute(
                 } else {
                     SyncCaller::Person
                 };
-                let mut report = setup.sync_for_caller(&generated, caller)?;
-                // A plain edit a tool made is sent on without a question
-                // (UX-SKILL-44, UX-SKILL-45), also when no page reads the
-                // review list: the sync then reports what is left.
-                if !report.blocked.is_empty() {
-                    let sent = setup.send_plain_edits();
-                    // The first pass already happened: a second that fails
-                    // leaves its report standing, and one that works keeps
-                    // what the first wrote and said.
-                    if sent.answered {
-                        match setup.sync_for_caller(&generated, caller) {
-                            Ok(after) => report = after_sending(report, sent.written, after),
-                            Err(_) => {
-                                report.written =
-                                    merge_written_paths(report.written, sent.written, Vec::new());
-                            }
-                        }
-                    }
-                }
+                let first = setup.sync_for_caller(&generated, caller)?;
+                let report = sync_then_send(
+                    first,
+                    || setup.send_plain_edits(),
+                    || setup.sync_for_caller(&generated, caller),
+                );
                 if empty_page_rules {
                     setup.mark_empty_page_rules().context(TOOLS_SYNCED)?;
                 }
@@ -904,6 +891,31 @@ async fn execute(
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     result.map(Json).map_err(personal_rules::server_error)
+}
+
+/// A plain edit a tool made is sent on without a question (UX-SKILL-44,
+/// UX-SKILL-45), also when no page reads the review list: the sync then
+/// reports what is left. The first pass already happened: a second that
+/// fails leaves its report standing, and one that works keeps what the first
+/// wrote and said. Either way the report names the files the send wrote.
+fn sync_then_send(
+    mut report: RulesSyncReport,
+    send: impl FnOnce() -> PlainEditsSent,
+    again: impl FnOnce() -> Result<RulesSyncReport>,
+) -> RulesSyncReport {
+    if report.blocked.is_empty() {
+        return report;
+    }
+    let sent = send();
+    if sent.answered {
+        match again() {
+            Ok(after) => report = after_sending(report, sent.written, after),
+            Err(_) => {
+                report.written = merge_written_paths(report.written, sent.written, Vec::new());
+            }
+        }
+    }
+    report
 }
 
 /// The report after sending plain edits: the second pass's state, with the
@@ -7026,25 +7038,61 @@ fn preserve_rendered_frontmatter_and_source_body(
     source: &[u8],
     rendered: &[u8],
 ) -> Option<Vec<u8>> {
-    fn parts(text: &[u8]) -> Option<(&[u8], &[u8])> {
-        let close = text
-            .starts_with(b"---\n")
-            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
-            + 5;
-        Some((&text[..close], &text[close..]))
+    let (_, source_blank, source_body) = split_skill_frontmatter(source)?;
+    let (rendered_front, _, rendered_body) = split_skill_frontmatter(rendered)?;
+    (source_body == rendered_body).then(|| [rendered_front, source_blank, source_body].concat())
+}
+
+/// SKILL.md as its front matter, the blank lines after it, and the rest.
+/// LF and CRLF front matter are both read.
+pub(crate) fn split_skill_frontmatter(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let closing: &[u8] = if text.starts_with(b"---\r\n") {
+        b"\r\n---\r\n"
+    } else if text.starts_with(b"---\n") {
+        b"\n---\n"
+    } else {
+        return None;
+    };
+    // The closing line may follow the opening one directly, sharing its newline.
+    let from = 3;
+    let close = from
+        + text[from..]
+            .windows(closing.len())
+            .position(|window| window == closing)?
+        + closing.len();
+    let mut end = close;
+    while end < text.len() {
+        if text[end..].starts_with(b"\r\n") {
+            end += 2;
+        } else if text[end] == b'\n' {
+            end += 1;
+        } else {
+            break;
+        }
     }
-    let (_, source_body) = parts(source)?;
-    let (rendered_front, rendered_body) = parts(rendered)?;
-    fn body_after_blanks(body: &[u8]) -> &[u8] {
-        let blank = body.iter().take_while(|byte| **byte == b'\n').count();
-        &body[blank..]
-    }
-    (body_after_blanks(source_body) == body_after_blanks(rendered_body)).then(|| {
-        let mut preserved = Vec::with_capacity(rendered_front.len() + source_body.len());
-        preserved.extend_from_slice(rendered_front);
-        preserved.extend_from_slice(source_body);
-        preserved
-    })
+    Some((&text[..close], &text[close..end], &text[end..]))
+}
+
+/// Whether two copies of a skill differ at most in the blank lines after
+/// SKILL.md's front matter.
+pub(crate) fn skill_files_equal_ignoring_blank_lines(
+    first: &BTreeMap<PathBuf, Vec<u8>>,
+    second: &BTreeMap<PathBuf, Vec<u8>>,
+) -> bool {
+    first.len() == second.len()
+        && first.iter().all(|(path, bytes)| {
+            second.get(path).is_some_and(|other| {
+                if bytes == other {
+                    return true;
+                }
+                if path != Path::new("SKILL.md") {
+                    return false;
+                }
+                matches!((split_skill_frontmatter(bytes), split_skill_frontmatter(other)),
+                (Some((front, _, body)), Some((other_front, _, other_body)))
+                    if front == other_front && body == other_body)
+            })
+        })
 }
 
 /// A tool's existing SKILL.md keeps its own blank lines after the front
@@ -7052,25 +7100,13 @@ fn preserve_rendered_frontmatter_and_source_body(
 /// without this every copy would churn on its first sync. A new copy follows
 /// the source, and every other difference is still written.
 fn keep_tool_blank_lines(relative: &Path, desired: &[u8], current: &[u8]) -> Vec<u8> {
-    fn split(text: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
-        let close = text
-            .starts_with(b"---\n")
-            .then(|| text.windows(5).position(|window| window == b"\n---\n"))??
-            + 5;
-        let blank = text[close..]
-            .iter()
-            .take_while(|byte| **byte == b'\n')
-            .count();
-        Some((
-            &text[..close],
-            &text[close..close + blank],
-            &text[close + blank..],
-        ))
-    }
     if relative != Path::new("SKILL.md") {
         return desired.to_vec();
     }
-    match (split(desired), split(current)) {
+    match (
+        split_skill_frontmatter(desired),
+        split_skill_frontmatter(current),
+    ) {
         (Some((front, _, body)), Some((_, blank, _))) => [front, blank, body].concat(),
         _ => desired.to_vec(),
     }
@@ -9589,6 +9625,36 @@ mod tests {
         assert_eq!(
             written.written,
             ["first-only", "sent-only", "shared", "after-only"]
+        );
+    }
+
+    #[test]
+    fn ux_skill_45_blank_lines_do_not_make_a_skill_clash() {
+        let first = BTreeMap::from([(
+            PathBuf::from("SKILL.md"),
+            b"---\nname: example\n---\n\nBody\n".to_vec(),
+        )]);
+        let mut second = first.clone();
+        second.insert(
+            PathBuf::from("SKILL.md"),
+            b"---\nname: example\n---\nBody\n".to_vec(),
+        );
+        assert!(skill_files_equal_ignoring_blank_lines(&first, &second));
+        second.insert(PathBuf::from("notes.md"), b"different".to_vec());
+        assert!(!skill_files_equal_ignoring_blank_lines(&first, &second));
+    }
+
+    #[test]
+    fn ux_skill_45_crlf_blank_lines_are_kept() {
+        let desired = b"---\r\nname: example\r\n---\r\nBody\r\n";
+        let current = b"---\r\nname: example\r\n---\r\n\r\n\nBody\r\n";
+        assert_eq!(
+            keep_tool_blank_lines(Path::new("SKILL.md"), desired, current),
+            current
+        );
+        assert_eq!(
+            preserve_rendered_frontmatter_and_source_body(current, desired).unwrap(),
+            current
         );
     }
 
