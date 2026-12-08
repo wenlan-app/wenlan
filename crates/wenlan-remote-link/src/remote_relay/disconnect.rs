@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Bounded native disconnect coordination.
 
 use super::store::{Profile, Store, StoreError};

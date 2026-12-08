@@ -1012,21 +1012,14 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         files_mirror::start(shared.clone(), shutdown.subscribe());
     }
 
-    let remote_link = shared.read().await.remote_link.clone();
-    let serve_result = runtime::serve_and_drain(
+    runtime::serve_and_drain(
         repair_recovery_pending,
         shared,
         shutdown,
         scheduler_task,
         listener,
     )
-    .await;
-    if let Some(supervisor) = remote_link {
-        if supervisor.stop().await.is_err() {
-            tracing::warn!("remote link shutdown was not confirmed");
-        }
-    }
-    serve_result
+    .await
 }
 
 /// Batch processor invoked by the ingest coalescer per flush. Runs the

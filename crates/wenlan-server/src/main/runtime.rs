@@ -683,6 +683,7 @@ pub(super) async fn serve_and_drain(
     }
 
     let shared_for_team = shared.clone();
+    let shared_for_link_shutdown = shared.clone();
     // Build router
     let app = if repair_recovery_pending {
         router::build_repair_router(shared)
@@ -740,6 +741,7 @@ pub(super) async fn serve_and_drain(
             Ok(Err(error)) => tracing::warn!("scheduler join failed: {error}"),
             Err(_) => tracing::warn!("scheduler did not stop within the drain deadline"),
         }
+        stop_remote_link(&shared_for_link_shutdown).await;
         match result {
             Ok(()) => {
                 tracing::info!("HTTP server stopped; daemon lifecycle complete");
@@ -762,6 +764,7 @@ pub(super) async fn serve_and_drain(
         (server_result, scheduler_result)
     })
     .await;
+    stop_remote_link(&shared_for_link_shutdown).await;
     match drained {
         Ok((server_result, scheduler_result)) => {
             if let Err(error) = scheduler_result {
@@ -782,6 +785,18 @@ pub(super) async fn serve_and_drain(
                 SHUTDOWN_DRAIN_TIMEOUT.as_millis()
             );
             exit_daemon(0);
+        }
+    }
+}
+
+async fn stop_remote_link(shared: &SharedState) {
+    let supervisor = shared.read().await.remote_link.clone();
+    if let Some(supervisor) = supervisor {
+        if !matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(16), supervisor.stop()).await,
+            Ok(Ok(()))
+        ) {
+            tracing::warn!("remote link shutdown was not confirmed");
         }
     }
 }

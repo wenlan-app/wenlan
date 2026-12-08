@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! In-memory timing policy for renewing an already enrolled relay route.
 
 use std::time::{Duration, Instant, SystemTime};

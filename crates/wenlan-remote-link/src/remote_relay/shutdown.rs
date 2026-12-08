@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! PID reuse safe ownership receipts for the daemon's sidecar process.
 
 use serde::{Deserialize, Serialize};

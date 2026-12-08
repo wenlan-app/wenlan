@@ -2,7 +2,7 @@
 name = "wenlan-remote-link"
 version = "0.22.10" # x-release-please-version
 edition = "2021"
-license = "AGPL-3.0-only"
+license.workspace = true
 publish = false
 
 [features]

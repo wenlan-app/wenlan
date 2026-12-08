@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! The desktop half of the relay's frozen v1 reverse wire protocol.
 //!
 //! This module owns framing and validation only. It does not authenticate a

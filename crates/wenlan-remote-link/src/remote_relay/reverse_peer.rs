@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Native loopback half of the reverse MCP relay.
 //!
 //! The socket module owns the authenticated transport. This module accepts

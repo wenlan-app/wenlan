@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Daemon-owned process and reverse-transport supervisor.
 
 use crate::remote_relay::reverse_peer::WriteRoute;
@@ -127,7 +127,7 @@ enum SessionEnd {
 
 impl RemoteLinkSupervisor {
     pub fn new(config: RemoteLinkConfig) -> Self {
-        Self::build(config, RELAY_ORIGIN.to_owned())
+        Self::build(config, configured_relay_origin())
     }
 
     #[cfg(feature = "review-fixtures")]
@@ -1105,7 +1105,7 @@ fn relay_client(origin: &str) -> Result<RelayClient, RenewalError> {
     if origin == RELAY_ORIGIN {
         return RelayClient::new().map_err(Into::into);
     }
-    #[cfg(feature = "review-fixtures")]
+    #[cfg(any(debug_assertions, feature = "review-fixtures"))]
     if valid_review_relay_origin(origin) {
         let url = reqwest::Url::parse(origin).map_err(|_| RelayError::InvalidInput)?;
         return RelayClient::build(url, false).map_err(Into::into);
@@ -1113,8 +1113,14 @@ fn relay_client(origin: &str) -> Result<RelayClient, RenewalError> {
     Err(RenewalError::Relay(RelayError::InvalidInput))
 }
 
-#[cfg(feature = "review-fixtures")]
+#[cfg(any(debug_assertions, feature = "review-fixtures"))]
 fn valid_review_relay_origin(value: &str) -> bool {
+    let Some(port) = value.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
     let Ok(url) = reqwest::Url::parse(value) else {
         return false;
     };
@@ -1126,6 +1132,23 @@ fn valid_review_relay_origin(value: &str) -> bool {
         && (url.path() == "/" || url.path().is_empty())
         && url.query().is_none()
         && url.fragment().is_none()
+}
+
+fn release_relay_origin() -> String {
+    RELAY_ORIGIN.to_owned()
+}
+
+#[cfg(debug_assertions)]
+fn configured_relay_origin() -> String {
+    std::env::var("WENLAN_DEV_RELAY_ORIGIN")
+        .ok()
+        .filter(|value| valid_review_relay_origin(value))
+        .unwrap_or_else(release_relay_origin)
+}
+
+#[cfg(not(debug_assertions))]
+fn configured_relay_origin() -> String {
+    release_relay_origin()
 }
 
 /// Remove processes left by the former desktop-owned supervisor. The old
@@ -1392,6 +1415,44 @@ mod tests {
             retry_delay(u32::MAX, &error),
             std::time::Duration::from_secs(300)
         );
+    }
+
+    #[test]
+    fn release_relay_origin_ignores_dev_override() {
+        if std::env::var_os("WENLAN_TEST_RELEASE_ORIGIN_CHILD").is_some() {
+            assert_eq!(super::release_relay_origin(), super::RELAY_ORIGIN);
+            #[cfg(not(debug_assertions))]
+            assert_eq!(super::configured_relay_origin(), super::RELAY_ORIGIN);
+            return;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "supervisor::tests::release_relay_origin_ignores_dev_override",
+            ])
+            .env("WENLAN_TEST_RELEASE_ORIGIN_CHILD", "1")
+            .env("WENLAN_DEV_RELAY_ORIGIN", "http://127.0.0.1:12345")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn development_relay_override_is_strictly_loopback() {
+        assert!(super::valid_review_relay_origin("http://127.0.0.1:12345"));
+        for invalid in [
+            "http://localhost:12345",
+            "http://127.0.0.2:12345",
+            "https://127.0.0.1:12345",
+            "http://127.0.0.1:12345/path",
+            "http://127.0.0.1:12345?x=1",
+            "http://user@127.0.0.1:12345",
+            "http://127.0.0.1",
+            "http://127.1:12345",
+        ] {
+            assert!(!super::valid_review_relay_origin(invalid), "{invalid}");
+        }
     }
 
     #[test]

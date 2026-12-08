@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Owned outbound socket. Successful upgrade is not verified readiness or consent.
 
 use super::reverse_peer::{run_peer, WriteRoute};
@@ -91,7 +91,7 @@ fn upgrade_request(
 ) -> Result<Request, RelayError> {
     credential.validate()?;
     let production = origin.as_str().trim_end_matches('/') == RELAY_ORIGIN;
-    let fixture = (cfg!(test) || cfg!(feature = "review-fixtures"))
+    let fixture = (cfg!(debug_assertions) || cfg!(test) || cfg!(feature = "review-fixtures"))
         && origin.scheme() == "http"
         && origin.host_str() == Some("127.0.0.1")
         && origin.port().is_some()

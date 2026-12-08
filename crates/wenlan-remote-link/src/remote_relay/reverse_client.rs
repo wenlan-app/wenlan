@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Native control-plane calls for a reverse connector.
 
 use super::{decode, now_ms, valid_id, valid_space, DeviceCredential, RelayClient, RelayError};

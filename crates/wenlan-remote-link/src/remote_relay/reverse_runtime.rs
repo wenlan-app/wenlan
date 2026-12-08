@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Bounded native lifecycle for an authenticated reverse relay connection.
 
 use super::reverse_client::ReverseCandidate;

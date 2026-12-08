@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Native startup boundary shared by initial connection and process recovery.
 use super::store::{Profile, Store, StoreError};
 use super::{ConnectorCandidate, GrantAccess, RelayClient, RelayError};

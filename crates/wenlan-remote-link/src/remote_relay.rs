@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Typed local control-plane client for the standalone relay. Credentials stay
 //! native and are never returned by a user-facing status or logged.
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
