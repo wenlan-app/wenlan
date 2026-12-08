@@ -762,11 +762,11 @@ fn startup_reveal_fallback_needed(ready: bool, visible: bool) -> bool {
 }
 
 #[cfg(not(feature = "review-fixtures"))]
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// The file log's background writer; dropping it flushes queued lines.
 static LOG_FILE_GUARD: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
     std::sync::Mutex::new(None);
 
+#[cfg(not(feature = "review-fixtures"))]
 /// Flush the file log before the process ends. Lines logged after this still
 /// reach stderr but not the file.
 fn flush_log_file() {
@@ -778,6 +778,8 @@ fn flush_log_file() {
     );
 }
 
+#[cfg(not(feature = "review-fixtures"))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(debug_assertions)]
     if let Err(error) = validate_debug_runtime_isolation() {
@@ -1519,6 +1521,7 @@ pub fn run() {
                                 log::warn!(
                                     "[app] second SIGTERM; exiting without waiting for the sidecar"
                                 );
+                                crate::flush_log_file();
                                 std::process::exit(1);
                             });
                             // Three-way, not fire-and-forget: a SIGTERM'd app
@@ -2201,7 +2204,7 @@ pub fn run() {
             // Orderly exits end here: tray Quit, AppKit `terminate:` (logout,
             // an installer's quit), SIGTERM, the macOS update handover. Paths
             // that end the process directly (`app.restart()`, a second
-            // SIGTERM) log their own line before exiting.
+            // SIGTERM) log and flush their own line before exiting.
             tauri::RunEvent::Exit => {
                 lifecycle::log_process_exit();
                 flush_log_file();
