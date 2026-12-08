@@ -398,7 +398,7 @@ export const hantSourceAccess = {
   "askNo": "先不要",
   "askYes": "好",
   "folderPickFailed": "無法讀取所選資料夾。",
-  "webAddPointer": "請在 Wenlan App 中加入資料夾和檔案，或在終端機使用 {{command}}。"
+  "webAddPointer": "請在文瀾應用程式中加入資料夾和檔案，或在終端機使用 {{command}}。"
 };
 
 export const hansSourceAccess = {
@@ -599,5 +599,5 @@ export const hansSourceAccess = {
   "askNo": "先不要",
   "askYes": "好",
   "folderPickFailed": "无法读取所选文件夹。",
-  "webAddPointer": "请在 Wenlan 应用中添加文件夹和文件，或在终端使用 {{command}}。"
+  "webAddPointer": "请在文澜应用中添加文件夹和文件，或在终端使用 {{command}}。"
 };
