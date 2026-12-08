@@ -12,7 +12,7 @@ import { isWriteGrant, TOOL_UNAVAILABLE_TEXT, type QueryGrant } from './proxy.ts
 import { hashSecret } from './secrets.ts';
 
 export interface OfflineSnapshot { initialize?: unknown; tools?: unknown; expiresAt: number }
-export interface Rpc { method: string; id?: string | number }
+export interface Rpc { method: string; id?: string | number; protocolVersion?: string; cursor?: boolean }
 
 /** A device away this long since its last online handshake is not mimicked. */
 export const SNAPSHOT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -35,9 +35,13 @@ export function parseRpc(body: Uint8Array | undefined): Rpc | null {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(body));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return null;
-    if (rpc.id === undefined) return { method: rpc.method };
+    const extra = {
+      ...(typeof rpc.params?.protocolVersion === 'string' ? { protocolVersion: rpc.params.protocolVersion } : {}),
+      ...(rpc.params?.cursor !== undefined ? { cursor: true } : {}),
+    };
+    if (rpc.id === undefined) return { method: rpc.method, ...extra };
     if (typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))) {
-      return { method: rpc.method, id: rpc.id };
+      return { method: rpc.method, id: rpc.id, ...extra };
     }
     return null;
   } catch {
@@ -62,49 +66,50 @@ async function saveSnapshotPart(store: PairingStore, grant: QueryGrant, part: 'i
 }
 
 /** Passes an online response through unchanged while remembering the result
- * of the matching `initialize` or `tools/list` reply (plain JSON or SSE).
- * Remembering is best effort and never fails or delays past the reply. */
+ * of the matching `initialize` or first-page `tools/list` reply (plain JSON
+ * or SSE). Remembering is best effort: the save is not awaited, so it never
+ * fails or holds back the reply. */
 export function rememberResult(
   response: Response, rpc: Rpc | null, store: PairingStore, grant: QueryGrant, now: number,
 ): Response {
-  const part = rpc?.method === 'initialize' ? 'initialize' : rpc?.method === 'tools/list' ? 'tools' : null;
+  const part = rpc?.method === 'initialize' ? 'initialize' : rpc?.method === 'tools/list' && !rpc.cursor ? 'tools' : null;
   if (!part || rpc!.id === undefined || !response.body) return response;
   const id = rpc!.id;
   const decoder = new TextDecoder();
   let text = '';
   let done = false;
-  const consider = async (json: string) => {
+  const consider = (json: string) => {
     if (done) return;
     try {
       const message = JSON.parse(json);
       if (message?.jsonrpc === '2.0' && message.id === id && message.result && typeof message.result === 'object') {
         done = true;
-        await saveSnapshotPart(store, grant, part, message.result, now);
+        saveSnapshotPart(store, grant, part, message.result, now).catch(() => {});
       }
     } catch { /* not the reply, or not stored */ }
   };
-  const scan = async (final: boolean) => {
+  const scan = (final: boolean) => {
     if (done || text.length > MAX_SCAN_CHARS) return;
     const events = text.replace(/\r\n/g, '\n').split('\n\n');
     const complete = final ? events : events.slice(0, -1);
     for (const event of complete) {
       const data = event.split('\n').filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).replace(/^ /, '')).join('\n');
-      if (data) await consider(data);
-      else if (final && event.trim().startsWith('{')) await consider(event);
+      if (data) consider(data);
+      else if (final && event.trim().startsWith('{')) consider(event);
     }
   };
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    async transform(chunk, controller) {
+    transform(chunk, controller) {
       controller.enqueue(chunk);
       if (done || text.length > MAX_SCAN_CHARS) return;
       text += decoder.decode(chunk, { stream: true });
-      await scan(false);
+      scan(false);
     },
-    async flush() {
+    flush() {
       if (done || text.length > MAX_SCAN_CHARS) return;
       text += decoder.decode();
-      await scan(true);
+      scan(true);
     },
   }));
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -115,6 +120,10 @@ const json = (body: unknown, headers: Record<string, string> = {}) => Response.j
 
 export const offlineInitialize = (id: string | number, snapshot: OfflineSnapshot, session: string) =>
   json({ jsonrpc: '2.0', id, result: snapshot.initialize }, { 'mcp-session-id': session });
+
+/** A remembered handshake only stands in for a client asking the same version. */
+export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) =>
+  (snapshot.initialize as { protocolVersion?: unknown } | null)?.protocolVersion === rpc.protocolVersion;
 
 /** The relay's answer for a request on an offline session. Null for a
  * request this layer must not answer (the caller returns a 405). */

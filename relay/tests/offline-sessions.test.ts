@@ -22,6 +22,10 @@ const TOOLS_RESULT = { tools: [{ name: 'recall', description: 'Search', inputSch
 const post = (body: unknown, session?: string) => new Request(`${publicOrigin}/mcp`, { method: 'POST',
   headers: { 'content-type': 'application/json', ...(session ? { 'mcp-session-id': session } : {}) },
   body: JSON.stringify(body) });
+const initRpc = (id: number, protocolVersion = '2025-06-18') =>
+  ({ jsonrpc: '2.0', id, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 'c', version: '1' } } });
+/** Snapshot saves are not awaited by the reply; let them land. */
+const settle = async (store: MemoryStore) => { await new Promise(resolve => setTimeout(resolve, 0)); await store.queue; };
 const offlineFetch = (async () => { throw new Error('connect ECONNREFUSED'); }) as typeof fetch;
 
 /** Online backend: SSE for initialize (as wenlan-mcp serve answers), JSON for the rest. */
@@ -36,14 +40,16 @@ const onlineFetch = (async (_url: unknown, init?: RequestInit) => {
   return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
 }) as typeof fetch;
 
-async function seenOnline(store: MemoryStore, current: ConnectorRoute = route) {
+async function seenOnline(store: MemoryStore, current: ConnectorRoute = route): Promise<string> {
   const opts = { publicOrigin, loadRoute: async () => ({ ...current }), fetch: onlineFetch };
-  const init = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 1, method: 'initialize' }), grant, identity, store, opts);
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, opts);
   assert.equal(init.status, 200);
   await init.text();
   const session = init.headers.get('mcp-session-id')!;
   const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, opts);
   assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: TOOLS_RESULT });
+  await settle(store);
+  return session;
 }
 
 test('online replies are remembered per grant scope', async () => {
@@ -63,7 +69,7 @@ test('device away: the handshake succeeds and tools answer that the device is aw
   const store = new MemoryStore();
   await seenOnline(store);
   const away = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: offlineFetch };
-  const init = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 7, method: 'initialize' }), grant, identity, store, away);
+  const init = await forwardSessionQuery(post(initRpc(7)), grant, identity, store, away);
   assert.equal(init.status, 200);
   assert.deepEqual(await init.json(), { jsonrpc: '2.0', id: 7, result: INIT_RESULT });
   const session = init.headers.get('mcp-session-id')!;
@@ -95,14 +101,14 @@ test('device back on a new connection: the held session ends and a fresh one goe
   const store = new MemoryStore();
   await seenOnline(store);
   const away = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: offlineFetch };
-  const init = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 1, method: 'initialize' }), grant, identity, store, away);
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, away);
   const held = init.headers.get('mcp-session-id')!;
   await init.text();
   const back = { publicOrigin, loadRoute: async () => ({ ...route, backendToken: 'b'.repeat(43) }), fetch: onlineFetch };
   const stale = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'recall', arguments: {} } }, held),
     grant, identity, store, back);
   assert.equal(stale.status, 404);
-  const fresh = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 3, method: 'initialize' }), grant, identity, store, back);
+  const fresh = await forwardSessionQuery(post(initRpc(3)), grant, identity, store, back);
   assert.equal(fresh.status, 200);
   await fresh.text();
   const record = store.data.get(`mcp-session:${fresh.headers.get('mcp-session-id')}`) as SessionRecord;
@@ -115,7 +121,7 @@ test('route lease lapsed with a current grant also opens a held session', async 
   await seenOnline(store);
   const lapsed = { publicOrigin, loadRoute: async () => ({ ...route, expiresAt: Date.now() - 1 }), fetch: offlineFetch,
     grantActive: async () => true };
-  const init = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 1, method: 'initialize' }), grant, identity, store, lapsed);
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, lapsed);
   assert.equal(init.status, 200);
   assert.deepEqual(await init.json(), { jsonrpc: '2.0', id: 1, result: INIT_RESULT });
   const session = init.headers.get('mcp-session-id')!;
@@ -123,7 +129,7 @@ test('route lease lapsed with a current grant also opens a held session', async 
   assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: TOOLS_RESULT });
 
   // A dead grant still re-runs sign-in, never a held session.
-  const dead = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 3, method: 'initialize' }), grant, identity, store,
+  const dead = await forwardSessionQuery(post(initRpc(3)), grant, identity, store,
     { ...lapsed, grantActive: async () => false });
   assert.equal(dead.status, 401);
   assert.match(dead.headers.get('www-authenticate') ?? '', /invalid_token/);
@@ -132,7 +138,82 @@ test('route lease lapsed with a current grant also opens a held session', async 
 test('revoked device re-runs sign-in even with a remembered handshake', async () => {
   const store = new MemoryStore();
   await seenOnline(store);
-  const revoked = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 1, method: 'initialize' }), grant, identity, store,
+  const revoked = await forwardSessionQuery(post(initRpc(1)), grant, identity, store,
     { publicOrigin, loadRoute: async () => ({ ...route, enabled: false }), fetch: offlineFetch });
   assert.equal(revoked.status, 401);
+});
+
+test('a revoked grant cannot keep using a held session', async () => {
+  const store = new MemoryStore();
+  await seenOnline(store);
+  let active = true;
+  for (const lease of [Date.now() + 120_000, Date.now() - 1]) {
+    const away = { publicOrigin, loadRoute: async () => ({ ...route, expiresAt: lease }), fetch: offlineFetch,
+      authorize: async () => active, grantActive: async () => active };
+    active = true;
+    const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, away);
+    assert.equal(init.status, 200);
+    await init.text();
+    active = false;
+    const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, init.headers.get('mcp-session-id')!),
+      grant, identity, store, away);
+    assert.equal(listed.status, 401);
+    assert.match(listed.headers.get('www-authenticate') ?? '', /invalid_token/);
+  }
+});
+
+test('lapsed lease on an online session without a snapshot keeps the friendly refusal', async () => {
+  const store = new MemoryStore();
+  const online = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: onlineFetch };
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, online);
+  const session = init.headers.get('mcp-session-id')!;
+  await init.text();
+  await settle(store);
+  store.data.delete(await snapshotKey(grant));
+  const lapsed = { ...online, loadRoute: async () => ({ ...route, expiresAt: Date.now() - 1 }), grantActive: async () => true };
+  const call = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, lapsed);
+  assert.equal(call.status, 503);
+  assert.match(await call.text(), /could not reach your local device/);
+});
+
+test('a client asking another protocol version is not given the remembered handshake', async () => {
+  const store = new MemoryStore();
+  await seenOnline(store);
+  const away = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: offlineFetch };
+  const init = await forwardSessionQuery(post(initRpc(1, '2099-01-01')), grant, identity, store, away);
+  assert.equal(init.status, 200);
+  assert.equal((await init.json()).error.code, -32000);
+  assert.equal(init.headers.get('mcp-session-id'), null);
+});
+
+test('a later tools/list page does not replace the remembered list', async () => {
+  const store = new MemoryStore();
+  const session = await seenOnline(store);
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: onlineFetch };
+  const page = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: { cursor: 'p2' } }, session),
+    grant, identity, store, opts);
+  await page.text();
+  await settle(store);
+  const saved = store.data.get(await snapshotKey(grant)) as OfflineSnapshot;
+  assert.deepEqual(saved.tools, TOOLS_RESULT);
+});
+
+test('a failing store never fails or holds back the online reply', async () => {
+  const store = new MemoryStore();
+  const original = store.transaction.bind(store);
+  // Every snapshot write fails; everything else works.
+  store.transaction = (operation => original(tx => operation({ ...tx,
+    put: async (key: string, value: unknown) => {
+      if (key.startsWith('mcp-offline:')) throw new Error('store down');
+      return tx.put(key, value);
+    } }))) as typeof store.transaction;
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: onlineFetch };
+  const init = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, opts);
+  assert.equal(init.status, 200);
+  const session = init.headers.get('mcp-session-id')!;
+  await init.text();
+  const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, opts);
+  assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: TOOLS_RESULT });
+  await settle(store);
+  assert.equal(store.data.get(await snapshotKey(grant)), undefined);
 });

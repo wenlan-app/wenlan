@@ -92,7 +92,11 @@ test('offline tools/call on a valid session returns the safe recoverable tool re
 test('offline tools/list and ping on a valid session return the JSON-RPC error without touching the session', async () => {
   const { store, opts, session } = await initializeLive();
   const offlineOpts = { ...opts, fetch: offlineFetch };
-  const storedBefore = store.data.size;
+  // Remembered handshakes may land in the background; count sessions only.
+  const sessions = () => [...store.data.keys()].filter(key => !key.startsWith('mcp-offline:')).length;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await store.queue;
+  const storedBefore = sessions();
   for (const body of [{ jsonrpc: '2.0', id: 2, method: 'tools/list' },
     { jsonrpc: '2.0', id: 3, method: 'ping' }]) {
     const response = await forwardSessionQuery(post(body, session), liveGrant, identity, store, offlineOpts);
@@ -102,7 +106,7 @@ test('offline tools/list and ping on a valid session return the JSON-RPC error w
     assert.equal(response.headers.get('mcp-session-id'), null);
   }
   // No session was minted, revoked, or rebound by the errors above.
-  assert.equal(store.data.size, storedBefore);
+  assert.equal(sessions(), storedBefore);
   const listed = await forwardSessionQuery(
     post({ jsonrpc: '2.0', id: 4, method: 'tools/list' }, session), liveGrant, identity, store, opts);
   assert.equal(listed.status, 200);
