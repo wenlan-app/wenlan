@@ -51,17 +51,139 @@ fn command(root: &Path, host: &str, action: &str) -> std::io::Result<std::proces
     Command::new(cli())
         .arg(action)
         .env("WENLAN_DATA_DIR", root)
-        .env("WENLAN_HOST", host)
+        .env("WENLAN_TRAY_STOP_URL", host)
         .spawn()
 }
 
-fn open_wenlan(host: &str) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    if Command::new("open")
-        .args(["-b", "com.wenlan.desktop"])
-        .status()
-        .is_ok_and(|s| s.success())
+fn default_data_root() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("wenlan")
+}
+
+fn is_default_instance(root: &Path, host: &str) -> bool {
+    root == default_data_root() && host == "http://127.0.0.1:7878"
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn app_candidates(current_exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(current_exe) = current_exe {
+        candidates.push(sibling_app_path(current_exe, cfg!(windows)));
+    }
+    #[cfg(windows)]
     {
+        let roots = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        candidates.extend(windows_installed_app_candidates(&roots));
+    }
+    #[cfg(target_os = "linux")]
+    candidates.extend([
+        PathBuf::from("/usr/bin/wenlan-app"),
+        PathBuf::from("/usr/local/bin/wenlan-app"),
+    ]);
+    candidates
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn sibling_app_path(current_exe: &Path, windows: bool) -> PathBuf {
+    current_exe.with_file_name(if windows {
+        "wenlan-app.exe"
+    } else {
+        "wenlan-app"
+    })
+}
+
+#[cfg(any(windows, test))]
+fn windows_installed_app_candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .flat_map(|directory| {
+            [
+                directory.join("Programs/Wenlan/wenlan-app.exe"),
+                directory.join("Wenlan/wenlan-app.exe"),
+            ]
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_entry_candidates() -> Vec<PathBuf> {
+    let mut directories = Vec::new();
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        directories.push(xdg.join("applications"));
+    } else if let Some(home) = dirs::home_dir() {
+        directories.push(home.join(".local/share/applications"));
+    }
+    directories.extend([
+        PathBuf::from("/usr/local/share/applications"),
+        PathBuf::from("/usr/share/applications"),
+    ]);
+    desktop_entry_paths(&directories)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry_paths(directories: &[PathBuf]) -> Vec<PathBuf> {
+    directories
+        .iter()
+        .flat_map(|directory| {
+            ["com.wenlan.desktop.desktop", "wenlan.desktop"]
+                .into_iter()
+                .map(move |name| directory.join(name))
+        })
+        .collect()
+}
+
+fn launch_installed_app(root: &Path, host: &str) -> std::io::Result<bool> {
+    if !is_default_instance(root, host) {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(Command::new("open")
+            .args(["-b", "com.wenlan.desktop"])
+            .status()
+            .is_ok_and(|status| status.success()));
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    for app in app_candidates(std::env::current_exe().ok().as_deref())
+        .into_iter()
+        .filter(|p| p.is_file())
+    {
+        if Command::new(app)
+            .env("WENLAN_DATA_DIR", root)
+            .env("WENLAN_HOST", host)
+            .spawn()
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    for desktop_entry in desktop_entry_candidates()
+        .into_iter()
+        .filter(|path| path.is_file())
+    {
+        if Command::new("gio")
+            .arg("launch")
+            .arg(desktop_entry)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            return Ok(true);
+        }
+    }
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
+fn open_wenlan(root: &Path, host: &str) -> std::io::Result<()> {
+    // The bundled desktop app owns the normal installation. A helper attached
+    // to a scratch/custom instance must open that instance's browser instead.
+    if launch_installed_app(root, host)? {
         return Ok(());
     }
     open::that_detached(format!("{}/", host.trim_end_matches('/')))
@@ -175,11 +297,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Message::Exit) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "open" => {
-                if let Err(e) = open_wenlan(&host) {
+                if let Err(e) = open_wenlan(&root, &host) {
                     eprintln!("Cannot open Wenlan: {e}");
                 }
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "quit" => {
+                if wenlan_tray::app_running(&root).unwrap_or(true) {
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
                 match command(&root, &host, "stop").and_then(|mut c| c.wait()) {
                     Ok(status) if status.success() => *control_flow = ControlFlow::Exit,
                     Ok(status) => eprintln!("Could not stop Wenlan: {status}"),
@@ -190,4 +316,50 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _keep_lock = &_helper_lock;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_resolution_uses_the_normal_instance_only() {
+        let root = default_data_root();
+        assert!(is_default_instance(&root, "http://127.0.0.1:7878"));
+        assert!(!is_default_instance(
+            Path::new("/tmp/wenlan-scratch"),
+            "http://127.0.0.1:7878"
+        ));
+        assert!(!is_default_instance(&root, "http://127.0.0.1:17917"));
+    }
+
+    #[test]
+    fn app_resolution_checks_beside_a_separately_installed_helper() {
+        let helper = Path::new("/home/test/.wenlan/bin/wenlan-tray");
+        assert_eq!(
+            sibling_app_path(helper, false),
+            Path::new("/home/test/.wenlan/bin/wenlan-app")
+        );
+        assert_eq!(
+            sibling_app_path(helper, true),
+            Path::new("/home/test/.wenlan/bin/wenlan-app.exe")
+        );
+    }
+
+    #[test]
+    fn windows_resolution_checks_the_documented_user_install_location() {
+        let candidates =
+            windows_installed_app_candidates(&[PathBuf::from("C:/Users/me/AppData/Local")]);
+        assert!(candidates.contains(&PathBuf::from(
+            "C:/Users/me/AppData/Local/Programs/Wenlan/wenlan-app.exe"
+        )));
+    }
+
+    #[test]
+    fn linux_resolution_checks_installed_desktop_entries() {
+        let entries = desktop_entry_paths(&[PathBuf::from("/home/me/.local/share/applications")]);
+        assert!(entries.contains(&PathBuf::from(
+            "/home/me/.local/share/applications/com.wenlan.desktop.desktop"
+        )));
+    }
 }

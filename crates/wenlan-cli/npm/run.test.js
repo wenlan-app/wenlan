@@ -685,6 +685,27 @@ describe("extractBinaries", () => {
       assert.equal(fs.readFileSync(path.join(dir, "wenlan"), "utf8"), "bin wenlan");
     }
   );
+
+  test(
+    "accepts a legacy archive without the optional tray helper",
+    { skip: tar.error ? "tar is not installed" : false },
+    () => {
+      const required = ["wenlan", "wenlan-server", "wenlan-mcp"];
+      const staging = path.join(root, "legacy-staging");
+      fs.mkdirSync(staging);
+      for (const name of required) fs.writeFileSync(path.join(staging, name), `legacy ${name}`);
+      const archive = path.join(root, "legacy.tar.gz");
+      const made = childProcess.spawnSync("tar", ["-czf", archive, "-C", staging, ...required]);
+      assert.equal(made.status, 0);
+
+      const output = path.join(root, "legacy-output");
+      fs.mkdirSync(output);
+      extractBinaries(archive, output);
+
+      assert.deepEqual(fs.readdirSync(output).sort(), [...required].sort());
+      assert.equal(fs.readFileSync(path.join(output, "wenlan"), "utf8"), "legacy wenlan");
+    }
+  );
 });
 
 // Real loopback sockets exercise timeout and stream-error propagation without

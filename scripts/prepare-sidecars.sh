@@ -75,7 +75,10 @@ if [[ "$PRINT_PATHS" == "true" ]]; then
   exit 0
 fi
 
-if [[ "$FORCE_BUILD" == "true" || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" || ! -x "$TRAY_SRC" ]]; then
+# A cached Linux tray can be the no-GUI stub from an ordinary Cargo build.
+# Always run Cargo for Linux staging so feature unification rebuilds it with
+# `linux-gui`; Cargo still skips outputs whose feature fingerprint is current.
+if [[ "$FORCE_BUILD" == "true" || "$TRIPLE" == *linux* || ! -x "$SERVER_SRC" || ! -x "$MCP_SRC" || ! -x "$CLI_SRC" || ! -x "$TRAY_SRC" ]]; then
   if [[ "$USE_TARGET_DIR" == "true" && "$PROFILE" == "release" ]]; then
     cargo build --manifest-path "$BACKEND_DIR/Cargo.toml" --target "$TRIPLE" --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray --features wenlan-tray/linux-gui
   elif [[ "$USE_TARGET_DIR" == "true" ]]; then

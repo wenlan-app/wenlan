@@ -53,6 +53,7 @@ TARGETS = {
     },
 }
 ARCHIVE_MEMBERS = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"]
+LEGACY_ARCHIVE_MEMBERS = ["wenlan", "wenlan-server", "wenlan-mcp"]
 REQUIRED_ENV = {
     "WENLAN_BIND_ADDR=0.0.0.0:7878",
     "WENLAN_PORT=7878",
@@ -123,10 +124,20 @@ def prepare_context(
         raise RuntimeImageError("Linux archive bytes differ from the closed receipt")
 
     extracted = context_dir / "extracted"
-    payloads = safe_extract_archive(archive, extracted, "tar.gz", ARCHIVE_MEMBERS)
+    try:
+        payloads = safe_extract_archive(archive, extracted, "tar.gz", ARCHIVE_MEMBERS)
+    except ArchiveError as error:
+        # The latest published Linux asset may predate the tray executable.
+        # Accept only that exact historical inventory; release production
+        # validation remains strict about the current four-member inventory.
+        if str(error) != "archive inventory mismatch: missing=['wenlan-tray'] extra=[]":
+            raise
+        payloads = safe_extract_archive(
+            archive, extracted, "tar.gz", LEGACY_ARCHIVE_MEMBERS
+        )
     by_name = {path.name: path for path in payloads}
-    if set(by_name) != set(ARCHIVE_MEMBERS):
-        raise RuntimeImageError("Linux archive member inventory is not exact")
+    if set(by_name) not in (set(ARCHIVE_MEMBERS), set(LEGACY_ARCHIVE_MEMBERS)):
+        raise RuntimeImageError("Linux archive member inventory is not supported")
     server = by_name["wenlan-server"]
     server_sha = sha256_file(server)
 

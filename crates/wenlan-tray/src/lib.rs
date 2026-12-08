@@ -15,6 +15,13 @@ pub fn data_root() -> PathBuf {
         })
 }
 
+fn lock_contended(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+        || fs2::lock_contended_error()
+            .raw_os_error()
+            .is_some_and(|raw| error.raw_os_error() == Some(raw))
+}
+
 pub fn try_lock(root: &Path, name: &str) -> io::Result<Option<File>> {
     fs::create_dir_all(root)?;
     let file = OpenOptions::new()
@@ -25,7 +32,7 @@ pub fn try_lock(root: &Path, name: &str) -> io::Result<Option<File>> {
         .open(root.join(name))?;
     match file.try_lock_exclusive() {
         Ok(()) => Ok(Some(file)),
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(e) if lock_contended(&e) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -60,6 +67,12 @@ mod tests {
     fn status_labels_match_health() {
         assert_eq!(status_text(true), "Wenlan is running");
         assert_eq!(status_text(false), "Wenlan is not running");
+    }
+
+    #[test]
+    fn only_lock_contention_is_reported_as_an_occupied_lock() {
+        assert!(lock_contended(&io::Error::from(io::ErrorKind::WouldBlock)));
+        assert!(!lock_contended(&io::Error::other("permission denied")));
     }
 
     #[test]

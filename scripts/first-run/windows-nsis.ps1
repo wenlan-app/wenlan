@@ -532,6 +532,7 @@ Expect-Rows -Names @(
     "doctor (bundled wenlan.exe doctor)",
     "app-exited-after-kill",
     "sidecar-exits-after-app",
+    "nsis-uninstall-hook-targets-bundled-cli",
     "uninstall-silent",
     "uninstall-removes-dir",
     "uninstall-removes-registry-key",
@@ -777,6 +778,19 @@ try {
             throw "could not measure whether wenlan-server exited with the app: $($last.Detail); recorded as unproven, not as exited"
         }
         throw "orphan wenlan-server after the app was killed: $($last.Detail)"
+    }
+    Check -Name "nsis-uninstall-hook-targets-bundled-cli" -Script {
+        $hook = Join-Path $env:REPO_ROOT "app\windows\installer-hooks.nsh"
+        if (-not (Test-Path $hook)) { throw "NSIS hook is missing: $hook" }
+        $source = Get-Content $hook -Raw
+        if ($Bundled -notcontains "wenlan.exe") { throw "the NSIS bundle contract does not include wenlan.exe" }
+        if ($source -notmatch '(?m)^\s*ExecWait\s+''"\$INSTDIR\\wenlan\.exe"\s+icon off''\s+\$0\s*$') {
+            throw "pre-uninstall hook does not run icon off through the installed wenlan.exe CLI"
+        }
+        if ($source -notmatch '(?m)^\s*Abort\s*$') {
+            throw "pre-uninstall hook must abort when ownership-checked tray cleanup fails"
+        }
+        Write-Output "pre-uninstall uses the bundled CLI and fails closed on cleanup error"
     }
     Info "app-log-dir" (Join-Path $DataDir "logs")
     Collect (Join-Path $DataDir "logs") (Join-Path $env:TEMP "wenlan\logs")

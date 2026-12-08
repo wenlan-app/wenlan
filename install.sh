@@ -140,22 +140,28 @@ ok "Extracted"
 
 # ── Install binaries ─────────────────────────────────────────────────────────
 
-for bin in wenlan wenlan-server wenlan-mcp wenlan-tray; do
+for bin in wenlan wenlan-server wenlan-mcp; do
   if [[ ! -f "${TMP_DIR}/${bin}" ]]; then
     die "Archive ${ASSET} missing expected binary: ${bin}"
   fi
   install -m 0755 "${TMP_DIR}/${bin}" "${BIN_DIR}/${bin}"
 done
 
+# The tray helper was added after the first published Linux archives. Keep
+# accepting those archives; new builds still include the helper.
+if [[ -f "${TMP_DIR}/wenlan-tray" ]]; then
+  install -m 0755 "${TMP_DIR}/wenlan-tray" "${BIN_DIR}/wenlan-tray"
+fi
+
 # Clear macOS quarantine attribute (unsigned binaries downloaded from the internet)
 if [[ "${OS}" == "Darwin" ]]; then
   xattr -cr "${BIN_DIR}/wenlan"        2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-server" 2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-mcp"    2>/dev/null || true
-  xattr -cr "${BIN_DIR}/wenlan-tray"   2>/dev/null || true
+  [[ ! -f "${BIN_DIR}/wenlan-tray" ]] || xattr -cr "${BIN_DIR}/wenlan-tray" 2>/dev/null || true
 fi
 
-ok "Installed wenlan, wenlan-server, wenlan-mcp, wenlan-tray to ${BIN_DIR}"
+ok "Installed Wenlan binaries to ${BIN_DIR}"
 
 # ── PATH setup ────────────────────────────────────────────────────────────────
 

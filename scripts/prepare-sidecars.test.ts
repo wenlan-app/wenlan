@@ -425,6 +425,46 @@ describe("prepare-sidecars backend discovery", () => {
     }
   });
 
+  itPosix("rebuilds cached Linux tray sidecars with the linux-gui feature", () => {
+    const base = makeTempRoot();
+    const appRoot = resolve(base, "wenlan-app");
+    const backendRoot = resolve(base, "wenlan");
+    const binRoot = resolve(base, "bin");
+    const sourceDir = resolve(backendRoot, "target/debug");
+    const cargoArgs = resolve(base, "cargo-args.txt");
+    writeAppScripts(appRoot);
+    writeBackendRepo(backendRoot);
+    mkdirSync(sourceDir, { recursive: true });
+    writeExecutable(resolve(sourceDir, "wenlan-server"), "server\n");
+    writeExecutable(resolve(sourceDir, "wenlan-mcp"), "mcp\n");
+    writeExecutable(resolve(sourceDir, "wenlan"), "cli\n");
+    writeExecutable(resolve(sourceDir, "wenlan-tray"), "cached stub\n");
+    mkdirSync(binRoot, { recursive: true });
+    writeExecutable(
+      resolve(binRoot, "rustc"),
+      "#!/usr/bin/env bash\nprintf 'host: x86_64-unknown-linux-gnu\\n'\n",
+    );
+    writeExecutable(
+      resolve(binRoot, "cargo"),
+      `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > '${cargoArgs}'\nprintf 'linux gui tray\\n' > '${sourceDir}/wenlan-tray'\n`,
+    );
+
+    const result = spawnSync("bash", ["scripts/prepare-sidecars.sh"], {
+      cwd: appRoot,
+      encoding: "utf8",
+      env: childEnv({ PATH: `${binRoot}:/usr/bin:/bin` }),
+    });
+
+    expect(result.status).toBe(0);
+    expect(readFileSync(cargoArgs, "utf8")).toContain("--features wenlan-tray/linux-gui");
+    expect(
+      readFileSync(
+        resolve(appRoot, "app/binaries/wenlan-tray-x86_64-unknown-linux-gnu"),
+        "utf8",
+      ),
+    ).toBe("linux gui tray\n");
+  });
+
   itPosix("uses target-specific executable suffixes without copying host tools", () => {
     const base = makeTempRoot();
     const appRoot = resolve(base, "wenlan-app");

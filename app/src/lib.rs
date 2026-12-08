@@ -938,13 +938,40 @@ pub fn run() {
                 .read(true)
                 .write(true)
                 .open(root.join("tray-visible.lock"))?;
-            fs2::FileExt::lock_exclusive(&visible_lock)?;
+            const TRAY_HANDOFF_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+            let handoff_deadline = std::time::Instant::now() + TRAY_HANDOFF_LIMIT;
+            let mut owns_visible_lock = false;
+            loop {
+                match fs2::FileExt::try_lock_exclusive(&visible_lock) {
+                    Ok(()) => {
+                        owns_visible_lock = true;
+                        break;
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            || fs2::lock_contended_error()
+                                .raw_os_error()
+                                .is_some_and(|raw| error.raw_os_error() == Some(raw)) =>
+                    {
+                        if std::time::Instant::now() >= handoff_deadline {
+                            log::warn!(
+                                "[tray] helper did not release visibility lock within {TRAY_HANDOFF_LIMIT:?}; continuing app startup"
+                            );
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
             tauri::tray::TrayIconBuilder::with_id("main")
                 .icon(icon)
                 .icon_as_template(true)
                 .build(app)?;
-            fs2::FileExt::unlock(&visible_lock)?;
+            if owns_visible_lock {
+                fs2::FileExt::unlock(&visible_lock)?;
+            }
             let handle = app.handle().clone();
 
             #[cfg(target_os = "macos")]
