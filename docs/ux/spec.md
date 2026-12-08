@@ -3049,7 +3049,14 @@ and wait for evidence that people need them.
   the person wrote it. The page then says what the press did: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
-  Wenlan yet, the tile has no button.
+  Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
+  in one tool only ("Only in Codex") carries the same Use in all tools, with
+  the same press and the same sentence after it; a tile whose skill waits for
+  an answer, or sits in two or more tools, has no such button. In the
+  terminal, `wenlan skills import <name>` says "Copying to your AI tools.
+  This can take up to half a minute…" as soon as the person says yes, and
+  ends by naming the tools whose folder holds the skill now ("eli5 is now in
+  Claude Code, Codex."), read back from the folders.
   One too large for Wenlan has no button; its tag says "Only in Codex · too large"
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and

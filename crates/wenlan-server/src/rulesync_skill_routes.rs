@@ -449,6 +449,7 @@ pub(crate) fn share_tool_skills(
     let mut result = wenlan_types::skill_registry::SkillImportResult {
         imported: Vec::new(),
         failed: Vec::new(),
+        now_in: Default::default(),
     };
     // Names with no single new-skill folder to share: the caller takes them
     // in the way it did before.

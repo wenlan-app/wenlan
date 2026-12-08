@@ -105,10 +105,12 @@ button.skills-tile-state { cursor: pointer; }
 
 .skills-list-expanded { grid-column: 1 / -1; min-width: 0; border-radius: var(--mem-r-10); background: var(--mem-card-surface); }
 .skills-detail-title { overflow-wrap: anywhere; }
-.skills-tile-local .skills-list-use { opacity: 0; }
-.skills-tile-local:hover .skills-list-use, .skills-tile-local:focus-within .skills-list-use { opacity: 1; }
-@media (hover: none) { .skills-tile-local .skills-list-use { opacity: 1; } }
-@container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-tile-local .skills-list-use { opacity: 1; } }
+/* A held skill only one tool has: the same press, under its tag. */
+.skills-list-tile > .skills-list-use { align-self: flex-start; margin: -8px 16px 16px; }
+.skills-list-tile .skills-list-use { opacity: 0; }
+.skills-list-tile:hover .skills-list-use, .skills-list-tile:focus-within .skills-list-use, .skills-list-use:disabled { opacity: 1; }
+@media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
+@container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
 /* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */
 @media (max-width: 640px) {
   .skills-list-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
