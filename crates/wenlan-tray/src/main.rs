@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",

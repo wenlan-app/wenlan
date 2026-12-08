@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
