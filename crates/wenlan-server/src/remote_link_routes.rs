@@ -864,6 +864,14 @@ mod tests {
         );
 
         assert!(store.load().unwrap().unwrap().device().is_some());
+        assert_eq!(
+            fs::read_to_string(&child_diagnostics)
+                .unwrap()
+                .matches("shell-start")
+                .count(),
+            1,
+            "the supervisor must wait for the first slow helper instead of restarting it"
+        );
         let owner: serde_json::Value =
             serde_json::from_slice(&fs::read(&owner_path).unwrap()).unwrap();
         let pid = owner["pid"].as_u64().expect("sidecar PID receipt") as u32;
@@ -973,6 +981,7 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             std::fs::write(&log_path, "binding").unwrap();
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
                 .await

@@ -190,17 +190,8 @@ impl RemoteLinkSupervisor {
         control.stop = None;
 
         let store = Store::in_directory(self.shared.config.store_dir.clone());
-        let profile = match load_profile(store.clone()).await {
-            Ok(profile) => profile,
-            Err(_) => {
-                *self.shared.status.write().await = RemoteLinkStatus::Error {
-                    error: "Remote link settings could not be read".into(),
-                };
-                return Err(SupervisorError::Profile);
-            }
-        };
-        let startup_action = startup::action(profile.as_ref(), crate::remote_relay::now_ms());
-        if startup_action == startup::StartupAction::StayOff
+        let profile = load_profile(store.clone()).await;
+        if matches!(profile, Ok(ref profile) if startup::action(profile.as_ref(), crate::remote_relay::now_ms()) == startup::StartupAction::StayOff)
             && !owner_receipts_present(&self.shared.config.store_dir)
         {
             *self.shared.status.write().await = RemoteLinkStatus::Off;
@@ -330,15 +321,6 @@ async fn run_supervisor(
     store: Store,
     mut stop: oneshot::Receiver<()>,
 ) -> Result<(), SupervisorError> {
-    let profile = match load_profile(store.clone()).await {
-        Ok(profile) => profile,
-        Err(_) => {
-            *shared.status.write().await = RemoteLinkStatus::Error {
-                error: "Remote link settings could not be read".into(),
-            };
-            return Err(SupervisorError::Profile);
-        }
-    };
     for owner_file in ["query-owner.json", "write-owner.json"] {
         if cleanup_orphan(&shared.config, owner_file).await.is_err() {
             *shared.status.write().await = RemoteLinkStatus::Error {
@@ -348,6 +330,28 @@ async fn run_supervisor(
             return Err(SupervisorError::Shutdown);
         }
     }
+    let mut read_attempt = 0u32;
+    let profile = loop {
+        tracing::info!("remote link profile read attempt starting");
+        match load_profile(store.clone()).await {
+            Ok(profile) => break profile,
+            Err(_) => {
+                *shared.status.write().await = RemoteLinkStatus::Error {
+                    error: "Remote link settings could not be read".into(),
+                };
+                let delay = retry_delay(
+                    read_attempt,
+                    &RenewalError::Profile("profile read failed".into()),
+                );
+                read_attempt = read_attempt.saturating_add(1);
+                tracing::warn!(
+                    delay_ms = delay.as_millis() as u64,
+                    "remote link profile read failed; retry scheduled"
+                );
+                tokio::select! { _ = tokio::time::sleep(delay) => {}, _ = &mut stop => return Ok(()) }
+            }
+        }
+    };
     match startup::action(profile.as_ref(), crate::remote_relay::now_ms()) {
         startup::StartupAction::StayOff => {
             *shared.status.write().await = RemoteLinkStatus::Off;
@@ -399,14 +403,17 @@ async fn run_supervisor(
         *shared.status.write().await = RemoteLinkStatus::Off;
         return Ok(());
     }
-    let mut attempt: u32 = 0;
+    let mut retry = RetryBackoff::default();
     let mut terminal_error = None;
     loop {
         if stop_requested(&mut stop) {
             break;
         }
         *shared.status.write().await = RemoteLinkStatus::Starting;
-        let started = Instant::now();
+        tracing::info!(
+            attempt = u64::from(retry.attempt) + 1,
+            "remote link connection attempt starting"
+        );
         match start_session(
             &shared.config,
             &shared.relay_origin,
@@ -417,6 +424,8 @@ async fn run_supervisor(
         .await
         {
             Ok(mut session) => {
+                retry.connected();
+                tracing::info!("remote link connection established");
                 publish_active(&shared, &session).await;
                 *shared.status.write().await = RemoteLinkStatus::Connected {
                     tunnel_url: None,
@@ -441,11 +450,8 @@ async fn run_supervisor(
                         if let Some(notice) = notice_for(&error, Some(&failed_profile)) {
                             queue_notice(&shared, notice).await;
                         }
-                        if started.elapsed() >= Duration::from_secs(300) {
-                            attempt = 0;
-                        }
-                        let delay = retry_delay(attempt, &error);
-                        attempt = attempt.saturating_add(1);
+                        let delay = retry.next(&error);
+                        tracing::warn!(reason = %safe_error(&error), delay_ms = delay.as_millis() as u64, "remote link session failed; retry scheduled");
                         *shared.status.write().await = RemoteLinkStatus::Error {
                             error: safe_error(&error),
                         };
@@ -479,8 +485,8 @@ async fn run_supervisor(
                 *shared.status.write().await = RemoteLinkStatus::Error {
                     error: safe_error(&error),
                 };
-                let delay = retry_delay(attempt, &error);
-                attempt = attempt.saturating_add(1);
+                let delay = retry.next(&error);
+                tracing::warn!(reason = %safe_error(&error), delay_ms = delay.as_millis() as u64, "remote link connection attempt failed; retry scheduled");
                 tokio::select! { _ = tokio::time::sleep(delay) => {}, _ = &mut stop => break }
             }
         }
@@ -523,8 +529,14 @@ async fn start_session(
         review_child,
         unowned_child_unconfirmed,
     )
-    .await?;
-    if let Err(error) = runtime::verify_backend_as(McpKind::Query, query.port, &profile).await {
+    .await
+    .inspect_err(|_| {
+        tracing::warn!("remote link could not start query helper");
+    })?;
+    if let Err(error) =
+        wait_for_backend(|| runtime::verify_backend_as(McpKind::Query, query.port, &profile)).await
+    {
+        tracing::warn!("remote link query helper did not become ready");
         if !stop_sidecar(query).await {
             return Err(shutdown_error());
         }
@@ -542,7 +554,11 @@ async fn start_session(
         .await
         {
             Ok(sidecar) => {
-                match runtime::verify_backend_as(McpKind::Write, sidecar.port, &profile).await {
+                match wait_for_backend(|| {
+                    runtime::verify_backend_as(McpKind::Write, sidecar.port, &profile)
+                })
+                .await
+                {
                     Ok(()) => {
                         write_route.set(Some(sidecar.port));
                         Some(sidecar)
@@ -573,6 +589,7 @@ async fn start_session(
         {
             Ok(active) => active,
             Err(error) => {
+                tracing::warn!("remote link reverse connection setup failed");
                 let write_stopped = if let Some(write) = write {
                     stop_sidecar(write).await
                 } else {
@@ -591,6 +608,28 @@ async fn start_session(
         write_route,
         reverse: active,
     })
+}
+
+async fn wait_for_backend<F, Fut>(mut probe: F) -> Result<(), RelayError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), RelayError>>,
+{
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let result = tokio::time::timeout_at(deadline, probe()).await;
+        match result {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) if tokio::time::Instant::now() >= deadline => return Err(error),
+            Err(_) => return Err(RelayError::Unavailable),
+            Ok(Err(_)) => {
+                tokio::time::sleep_until(
+                    (tokio::time::Instant::now() + Duration::from_millis(100)).min(deadline),
+                )
+                .await
+            }
+        }
+    }
 }
 
 async fn monitor_session(
@@ -1281,16 +1320,38 @@ async fn load_profile(store: Store) -> Result<Option<Profile>, StoreError> {
         .map_err(|_| StoreError::Storage)?
 }
 
+#[derive(Default)]
+struct RetryBackoff {
+    attempt: u32,
+}
+
+impl RetryBackoff {
+    fn connected(&mut self) {
+        self.attempt = 0;
+    }
+
+    fn next(&mut self, error: &RenewalError) -> Duration {
+        let delay = retry_delay(self.attempt, error);
+        self.attempt = self.attempt.saturating_add(1);
+        delay
+    }
+}
+
 fn retry_delay(attempt: u32, error: &RenewalError) -> Duration {
     let retry_after = match error {
         RenewalError::Relay(RelayError::RateLimited {
             retry_after_seconds,
-        }) => Duration::from_secs(retry_after_seconds.unwrap_or(0).min(300)),
+        }) => Duration::from_secs(retry_after_seconds.unwrap_or(0)),
         _ => Duration::ZERO,
     };
-    Duration::from_secs(30_u64.saturating_mul(1_u64 << attempt.min(4)))
-        .max(retry_after)
-        .min(Duration::from_secs(300))
+    let base_ms = 1000_u64
+        .saturating_mul(1_u64 << attempt.min(9))
+        .min(300_000);
+    let mut random = [0u8; 2];
+    let _ = getrandom::getrandom(&mut random);
+    let percent = 80 + u64::from(u16::from_le_bytes(random)) % 41;
+    let backoff = Duration::from_millis((base_ms * percent / 100).min(300_000));
+    backoff.max(retry_after)
 }
 
 fn safe_error(error: &RenewalError) -> String {
@@ -1409,11 +1470,34 @@ mod tests {
     #[test]
     fn reconnect_delay_grows_and_stays_at_five_minutes() {
         let error = RenewalError::Relay(RelayError::Unavailable);
-        assert_eq!(retry_delay(0, &error), std::time::Duration::from_secs(30));
-        assert_eq!(retry_delay(4, &error), std::time::Duration::from_secs(300));
-        assert_eq!(
-            retry_delay(u32::MAX, &error),
-            std::time::Duration::from_secs(300)
+        for (attempt, min, max) in [(0, 800, 1200), (1, 1600, 2400), (2, 3200, 4800)] {
+            let delay = retry_delay(attempt, &error).as_millis();
+            assert!((min..=max).contains(&delay), "attempt {attempt}: {delay}ms");
+        }
+        for attempt in [8, 9, u32::MAX] {
+            let delay = retry_delay(attempt, &error);
+            assert!(delay <= std::time::Duration::from_secs(300));
+            assert!(delay >= std::time::Duration::from_millis(204_800));
+        }
+        let limited = RenewalError::Relay(RelayError::RateLimited {
+            retry_after_seconds: Some(450),
+        });
+        assert!(retry_delay(0, &limited) >= std::time::Duration::from_secs(450));
+    }
+
+    #[test]
+    fn a_connected_session_resets_prior_failures_before_a_socket_reset() {
+        let error = RenewalError::Relay(RelayError::Unavailable);
+        let mut retry = super::RetryBackoff::default();
+        for _ in 0..8 {
+            retry.next(&error);
+        }
+        assert!(retry.next(&error) >= std::time::Duration::from_secs(200));
+        retry.connected();
+        let delay = retry.next(&error);
+        assert!(
+            (std::time::Duration::from_millis(800)..=std::time::Duration::from_millis(1200))
+                .contains(&delay)
         );
     }
 
@@ -1593,6 +1677,100 @@ mod tests {
 
         assert_eq!(supervisor.status().await, RemoteLinkStatus::Off);
         assert!(!receipt.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_reaps_matching_receipt_and_ignores_reused_identity() {
+        for matches in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let store_dir = directory.path().join("profile");
+            std::fs::create_dir(&store_dir).unwrap();
+            let mut child = tokio::process::Command::new("/bin/sleep")
+                .arg("60")
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut identity = super::ProcessIdentity::capture(child.id().unwrap()).unwrap();
+            if !matches {
+                identity.started_at += 1;
+            }
+            let receipt = store_dir.join("query-owner.json");
+            super::write_identity(&receipt, &identity).unwrap();
+            let supervisor = RemoteLinkSupervisor::new(RemoteLinkConfig {
+                store_dir,
+                mcp_binary: directory.path().join("missing"),
+                daemon_origin_url: "http://127.0.0.1:17917".into(),
+            });
+            supervisor.start_from_saved_profile().await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while receipt.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            if matches {
+                assert!(
+                    tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
+                        .await
+                        .unwrap()
+                        .is_ok()
+                );
+            } else {
+                assert!(child.try_wait().unwrap().is_none());
+                child.kill().await.unwrap();
+            }
+            supervisor.stop().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_profile_keeps_a_retry_task_running() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("connection.dat"), b"invalid").unwrap();
+        let supervisor = RemoteLinkSupervisor::new(RemoteLinkConfig {
+            store_dir: directory.path().to_owned(),
+            mcp_binary: directory.path().join("missing"),
+            daemon_origin_url: "http://127.0.0.1:17917".into(),
+        });
+        supervisor.start_from_saved_profile().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while !matches!(supervisor.status().await, RemoteLinkStatus::Error { .. }) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!supervisor
+            .shared
+            .control
+            .lock()
+            .await
+            .task
+            .as_ref()
+            .unwrap()
+            .is_finished());
+        supervisor.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_probe_waits_for_helper_to_listen() {
+        let mut attempts = 0;
+        let result = super::wait_for_backend(|| {
+            attempts += 1;
+            let ready = attempts == 3;
+            async move {
+                if ready {
+                    Ok(())
+                } else {
+                    Err(RelayError::Unavailable)
+                }
+            }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(attempts, 3);
     }
 
     #[tokio::test]
