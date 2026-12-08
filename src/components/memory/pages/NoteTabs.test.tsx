@@ -58,6 +58,16 @@ describe("NoteTabs", () => {
     expect(css).not.toMatch(/\.note-tab-home\[data-active="true"\][^{]*\{[^}]*(visibility:\s*hidden|display:\s*none)/);
   });
 
+  it("caps a long title with a fixed width, so the list reserves no room past the tab", () => {
+    const css = readFileSync(resolve("src/components/memory/pages/noteTabs.css"), "utf8");
+    const title = css.match(/\n\.note-tab > \[role="tab"\] > span\s*\{(?<body>[^}]*)\}/)?.groups?.body ?? "";
+    const cap = title.match(/max-width:\s*(?<value>[^;]+);/)?.groups?.value ?? "";
+    expect(cap).toContain("var(--note-tab-max)");
+    // A percentage here is ignored when the list measures itself, which is the bug.
+    expect(cap).not.toContain("%");
+    expect(css).toMatch(/\.note-tab\s*\{[^}]*--note-tab-max:\s*220px;[^}]*max-width:\s*min\(var\(--note-tab-max\), 100%\);/s);
+  });
+
   it("keeps the home button when no page is open and out of the tab arrow-key order", async () => {
     const user = userEvent.setup();
     renderTabs({ tabs: [], activeKey: undefined, onHome: vi.fn(), homeActive: true });

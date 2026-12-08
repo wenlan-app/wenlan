@@ -1664,10 +1664,36 @@ pub(crate) fn share_tool_skills_now(
     }
     sync_registry_now()?;
     let session = RenderSession::new(&setup.binary);
-    let result = rulesync_registry::share_tool_skills(&setup, names, |renderer, skills| {
-        setup.render_skills(&session, renderer, skills)
-    });
-    Ok(Some(result))
+    let render =
+        |renderer: &str, skills: &SkillPackages| setup.render_skills(&session, renderer, skills);
+    let (result, elsewhere) = rulesync_registry::share_tool_skills(&setup, names, render);
+    Ok(Some(share_held_skills(&setup, result, elsewhere, &render)))
+}
+
+/// The names "Use in all tools" found no new-skill folder for. One the
+/// setup already holds for some tools is copied to the rest (it stays one
+/// skill, so later edits flow); one saved for a single tool is refused, since
+/// taking it in again would hold it twice. Any other name is the caller's.
+fn share_held_skills(
+    setup: &Setup,
+    mut result: wenlan_types::skill_registry::SkillImportResult,
+    names: Vec<String>,
+    render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> (wenlan_types::skill_registry::SkillImportResult, Vec<String>) {
+    let kept = rulesync_registry::kept_skill_names(&setup.data).unwrap_or_default();
+    let mut elsewhere = Vec::new();
+    for name in names {
+        match setup.share_one_skill(&name, render) {
+            Ok(true) => result.imported.push(name),
+            Ok(false) if kept.contains(&name) => result.failed.push((
+                name.clone(),
+                format!("{name} stays where it is: it is a skill saved in Wenlan, and a saved skill can't be given to more tools from here yet"),
+            )),
+            Ok(false) => elsewhere.push(name),
+            Err(error) => result.failed.push((name, format!("{error:#}"))),
+        }
+    }
+    (result, elsewhere)
 }
 
 pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
@@ -1697,6 +1723,59 @@ pub(crate) fn sync_registry_now() -> Result<RulesSyncReport> {
         |renderer, skills| setup.render_skills(&session, renderer, skills),
     )?;
     Ok(result)
+}
+
+/// The managed AI tools whose folder holds each named skill now, by the name
+/// a person knows the tool by. Only reads; a name that is not one plain
+/// folder name, or a setup that cannot be read, gives nothing.
+pub(crate) fn skill_holders(names: &[String]) -> BTreeMap<String, Vec<String>> {
+    let Ok(setup) = Setup::system_read_only() else {
+        return BTreeMap::new();
+    };
+    let Ok(Some(manifest)) = setup.load_if_present() else {
+        return BTreeMap::new();
+    };
+    skill_holders_in(&setup.home, &manifest, names)
+}
+
+fn skill_holders_in(
+    home: &Path,
+    manifest: &Manifest,
+    names: &[String],
+) -> BTreeMap<String, Vec<String>> {
+    let plain = |name: &str| {
+        let mut parts = Path::new(name).components();
+        matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        )
+    };
+    names
+        .iter()
+        .filter(|name| plain(name))
+        .map(|name| {
+            let adopted = manifest
+                .master
+                .skills
+                .iter()
+                .find(|held| &held.name == name);
+            let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
+            let tools = PERSONAL_TARGETS
+                .iter()
+                .filter(|target| manifest.master.enrolls_target(target.id))
+                .filter(|target| {
+                    target
+                        .skill_roots()
+                        .any(|root| holds(&Path::new(root).join(name)))
+                        || adopted
+                            .and_then(|held| held.locations.get(target.id))
+                            .is_some_and(|folders| folders.iter().any(|folder| holds(folder)))
+                })
+                .map(|target| target.tool.display_name().to_owned())
+                .collect();
+            (name.clone(), tools)
+        })
+        .collect()
 }
 
 pub(crate) fn registry_delivery_status(name: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
@@ -12155,6 +12234,46 @@ mod tests {
         fs::remove_file(f.setup.home.join(".cursor/commands/standup.md")).unwrap();
         let both = pullback_file(&f.sync_with(""), shared);
         assert!(both.only_in_its_tool.is_empty(), "{both:?}");
+    }
+
+    /// UX-SKILL-42: after a take-in, Wenlan names the tools whose folder
+    /// holds the skill, read back from disk: an adopted skill only Claude
+    /// Code has, then also in Codex's folder.
+    #[test]
+    fn ux_skill_42_a_take_in_names_the_tools_that_hold_the_skill_now() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Solo.\n---\nBody.\n",
+        );
+        f.adopt_from_plan();
+        let manifest = f.setup.load().unwrap().unwrap();
+        let names = [
+            "solo".to_string(),
+            "../solo".to_string(),
+            "absent".to_string(),
+        ];
+        let holders = skill_holders_in(&f.setup.home, &manifest, &names);
+        assert_eq!(holders["solo"], ["Claude Code"]);
+        assert!(holders["absent"].is_empty());
+        assert!(!holders.contains_key("../solo"));
+
+        fs::create_dir_all(f.setup.home.join(".agents/skills/solo")).unwrap();
+        f.write(
+            ".agents/skills/solo/SKILL.md",
+            "---\nname: solo\n---\nBody.\n",
+        );
+        let holders = skill_holders_in(&f.setup.home, &manifest, &names);
+        assert!(
+            holders["solo"].contains(&"Codex".to_string()),
+            "{holders:?}"
+        );
+        assert!(
+            holders["solo"].contains(&"Claude Code".to_string()),
+            "{holders:?}"
+        );
     }
 
     #[test]

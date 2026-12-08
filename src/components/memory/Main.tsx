@@ -1485,7 +1485,7 @@ export default function Main({
 
   const isSettingsView = view.kind === "settings";
   const keyboardShortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
-  const searchActionLabel = t(isSettingsView ? "settings.home" : "main.searchButton");
+  const searchActionLabel = t(isSettingsView ? (noHome ? "settings.backToDocs" : "settings.home") : "main.searchButton");
   const searchActionTitle = isSettingsView
     ? searchActionLabel
     : `${searchActionLabel} (${t("main.searchShortcut", { modifier: keyboardShortcutModifier })})`;

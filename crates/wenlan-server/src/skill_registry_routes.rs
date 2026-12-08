@@ -341,11 +341,19 @@ async fn import_local_in(
                 let none = SkillImportResult {
                     imported: Vec::new(),
                     failed: Vec::new(),
+                    now_in: Default::default(),
                 };
                 (none, request.names)
             });
+            // Say which tools hold each skill now, read back from their folders.
+            let named = |mut result: SkillImportResult| {
+                if home.is_some() {
+                    result.now_in = crate::rulesync_routes::skill_holders(&result.imported);
+                }
+                result
+            };
             if names.is_empty() {
-                return Ok(shared);
+                return Ok(named(shared));
             }
             let mut result = rulesync_registry::with_sources_lock(|| {
                 let found = scan_rulesync_sources(&root, home.as_deref());
@@ -369,7 +377,7 @@ async fn import_local_in(
                     _ => {}
                 }
             }
-            Ok(result)
+            Ok(named(result))
         }
     })
     .await?

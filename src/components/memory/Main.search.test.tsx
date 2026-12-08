@@ -68,7 +68,11 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
 })));
 
 // These walk the Home row of a library that keeps its home (UX-HOME-8).
-vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => false }));
+const homeRetiredState = vi.hoisted(() => ({ retired: false }));
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
+// Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
+vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: () => null, useActivityNeedsYou: () => false }));
+vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string }) => <div data-testid="section-list" data-section={props.section} /> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
@@ -920,6 +924,28 @@ describe("Main search", () => {
 
     // Then the parent always replaces with the Spaces overview
     expect(screen.getByTestId("spaces-overview")).toBeInTheDocument();
+  });
+
+  it("UX-HOME-8: names the Settings exit in the top bar after where it leads", async () => {
+    // Given a narrow viewport, where the Settings sidebar and its own exit are closed
+    stubResponsiveViewport(true);
+    const user = userEvent.setup();
+    const first = renderMain();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByRole("button", { name: "Back to home" })).toBeVisible();
+    first.unmount();
+
+    // When the library has no home any more, the same arrow leads to Docs and says so
+    homeRetiredState.retired = true;
+    try {
+      renderMain();
+      await user.click(screen.getByRole("button", { name: "Open settings" }));
+      expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Back to Docs" }));
+      expect(screen.getByTestId("section-list")).toHaveAttribute("data-section", "docs");
+    } finally {
+      homeRetiredState.retired = false;
+    }
   });
 
   it("closes a narrow drawer without mutating desktop preference and returns focus", async () => {
