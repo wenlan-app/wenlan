@@ -82,7 +82,8 @@ describe("Sidebar workspace", () => {
     localStorage.setItem(RECENT_PLACES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
       { kind: "skill", id: "removed", title: "removed", visitedAt: now - 3 },
       { kind: "skill", id: "release", title: "release", visitedAt: now - 4 },
-      { kind: "rule", id: "shared-h:Git", title: "Git", visitedAt: now - 6 },
+      { kind: "rule", id: "shared-h:Git", title: "Git (old name)", visitedAt: now - 6 },
+      { kind: "rule", id: "shared-h:Removed", title: "Removed", visitedAt: now },
     ] }));
     const onNavigateSkills = vi.fn();
     const onOpenSpace = vi.fn();

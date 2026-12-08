@@ -141,9 +141,9 @@ export default function Sidebar({
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.
   const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
-  const ruleTiles = useMemo(() => rulesOverview
+  const ruleTiles = useMemo(() => rulesOverview && !exampleWiki
     ? new Map([...storeRuleTiles(rulesOverview)].map(([key, heading]) => [key, rulePreview(heading ?? t("rulesSetup.store.general"))] as const))
-    : null, [rulesOverview, t]);
+    : null, [rulesOverview, exampleWiki, t]);
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf);

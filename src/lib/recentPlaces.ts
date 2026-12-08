@@ -95,13 +95,6 @@ export function recordRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id" | 
   writePlaces([{ kind: place.kind, id: place.id, title: place.title, visitedAt: now }, ...rest], runtime);
 }
 
-/** Drop a place that no longer exists. */
-export function forgetRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id">, runtime?: RecentPlacesRuntime): void {
-  const entries = readRecentPlaces(runtime);
-  if (!entries.some((entry) => sameEntry(entry, place))) return;
-  writePlaces(entries.filter((entry) => !sameEntry(entry, place)), runtime);
-}
-
 /** A request older than this was for a list that never showed (it failed
  *  to load); it must not open a tile on some later, unrelated visit. */
 const REQUEST_TTL_MS = 10_000;

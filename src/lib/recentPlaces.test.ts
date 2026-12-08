@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
   OPEN_RECENT_PLACE_EVENT,
   RECENT_PLACES_STORAGE_KEY,
-  forgetRecentPlace,
   readRecentPlaces,
   recordRecentPlace,
   requestOpenRecentPlace,
@@ -30,8 +29,6 @@ describe("recent skills and rules", () => {
     recordRecentPlace({ kind: "rule", id: "release", title: "release" }, { storage, now: NOW });
     expect(readRecentPlaces({ storage, now: NOW }).map(({ kind, id }) => `${kind}:${id}`))
       .toEqual(["rule:release", "skill:release", "rule:shared-Git"]);
-    forgetRecentPlace({ kind: "skill", id: "release" }, { storage, now: NOW });
-    expect(readRecentPlaces({ storage, now: NOW }).map(({ kind, id }) => `${kind}:${id}`)).toEqual(["rule:release", "rule:shared-Git"]);
   });
 
   it("drops opens older than thirty days and reads a broken store as empty", () => {
@@ -65,5 +62,16 @@ describe("recent skills and rules", () => {
     expect(takeRequestedPlace("skill")).toBeNull();
     expect(takeRequestedPlace("rule")).toBe("shared-Git");
     expect(takeRequestedPlace("rule")).toBeNull();
+  });
+
+  it("forgets a request whose list never showed, so it opens nothing on a later visit", () => {
+    vi.useFakeTimers();
+    try {
+      requestOpenRecentPlace({ kind: "skill", id: "release" });
+      vi.advanceTimersByTime(11_000);
+      expect(takeRequestedPlace("skill")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
