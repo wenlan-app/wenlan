@@ -102,19 +102,22 @@ export function forgetRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id">, 
   writePlaces(entries.filter((entry) => !sameEntry(entry, place)), runtime);
 }
 
-let pending: Pick<RecentPlaceEntry, "kind" | "id"> | null = null;
+/** A request older than this was for a list that never showed (it failed
+ *  to load); it must not open a tile on some later, unrelated visit. */
+const REQUEST_TTL_MS = 10_000;
+let pending: { kind: RecentPlaceKind; id: string; at: number } | null = null;
 
 /** Ask the Skills or Rules list to open one tile: now if it is showing,
  *  else when it next shows. */
 export function requestOpenRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id">): void {
-  pending = { kind: place.kind, id: place.id };
+  pending = { kind: place.kind, id: place.id, at: Date.now() };
   if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_RECENT_PLACE_EVENT));
 }
 
 /** The tile Recent asked this list to open, once. */
 export function takeRequestedPlace(kind: RecentPlaceKind): string | null {
   if (pending?.kind !== kind) return null;
-  const id = pending.id;
+  const { id, at } = pending;
   pending = null;
-  return id;
+  return Date.now() - at <= REQUEST_TTL_MS ? id : null;
 }

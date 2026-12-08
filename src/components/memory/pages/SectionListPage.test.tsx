@@ -10,7 +10,7 @@ import { ScopeProvider } from "../team/scope";
 import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type PersonalRulesOverview, type RulesSetupStatus } from "../../../lib/tauri";
 import { readPinnedPages } from "../navigation/pinnedPages";
 import { readRecentPlaces, recordRecentPlace, requestOpenRecentPlace } from "../../../lib/recentPlaces";
-import { storeRuleKeys } from "../skills/RulesStoreList";
+import { storeRuleTiles } from "../skills/RulesStoreList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
@@ -273,6 +273,25 @@ describe("personal rules setup in the section lists", () => {
     expect(page).not.toHaveTextContent("New version");
     // The old list of updates is not read: the review list carries them.
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
+  });
+
+  it("UX-FIND-4: a skill picked under Recent opens in place, and opening another puts it under Recent", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return synced;
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+      if (command === "rules_setup_held_skills") return { skills: [
+        { name: "acpx", description: null, store: "personal", scope: { kind: "every" } },
+        { name: "pr-review", description: "How I review.", store: "personal", scope: { kind: "every" } },
+      ], tools: ["claudecode"] };
+      if (command === "skills_installed" || command === "skills_scan_local") return [];
+      return undefined;
+    });
+    requestOpenRecentPlace({ kind: "skill", id: "pr-review" });
+    setup({ section: "skills" });
+    await waitFor(() => expect(document.querySelector('.skills-list-tile[data-skill="pr-review"]')).toHaveAttribute("data-open", "true"));
+    await userEvent.click(screen.getByRole("button", { name: /acpx/ }));
+    expect(readRecentPlaces().map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:acpx"]);
   });
 
   it("UX-SKILL-12, UX-SKILL-42: the Skills tiles count held and local skills, while standalone pages keep their own slot", async () => {
@@ -670,12 +689,12 @@ describe("rules every tool gets on the Rules page", () => {
   it("UX-FIND-4: a rule picked under Recent opens in place when the Rules list shows", async () => {
     active.mockResolvedValue([]);
     mockRules(overview, [], synced);
-    recordRecentPlace({ kind: "rule", id: "shared-Working together", title: "Working together" });
-    requestOpenRecentPlace({ kind: "rule", id: "shared-Working together" });
+    recordRecentPlace({ kind: "rule", id: "shared-h:Working together", title: "Working together" });
+    requestOpenRecentPlace({ kind: "rule", id: "shared-h:Working together" });
     setup({ section: "rules" });
     const store = await rulesTileSection();
     expect(within(store).getByRole("button", { name: /^Working together/ })).toHaveAttribute("aria-expanded", "true");
-    expect(storeRuleKeys(overview as PersonalRulesOverview)).toContain("shared-Working together");
+    expect(storeRuleTiles(overview as PersonalRulesOverview).get("shared-h:Working together")).toBe("Working together");
   });
 
   it("marks a waiting tool tile and its Space tile, and opens the matching review rows", async () => {

@@ -8,11 +8,11 @@ import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } f
 import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { requestOpenRecentPlace } from "../../lib/recentPlaces";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { storeRuleCount, storeRuleKeys, useRulesOverview } from "./skills/RulesStoreList";
+import { rulePreview, storeRuleCount, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
+import { listHeldSkills, listSpaces, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
@@ -141,8 +141,11 @@ export default function Sidebar({
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.
   const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
-  const ruleKeys = useMemo(() => rulesOverview ? storeRuleKeys(rulesOverview) : null, [rulesOverview]);
-  const recentPlaces = useRecentPlaces({ skills: skillNames, rules: ruleKeys, limit: SIDEBAR_RECENT_LISTED });
+  const ruleTiles = useMemo(() => rulesOverview
+    ? new Map([...storeRuleTiles(rulesOverview)].map(([key, heading]) => [key, rulePreview(heading ?? t("rulesSetup.store.general"))] as const))
+    : null, [rulesOverview, t]);
+  const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
+  const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf);
   const recentPages: RecentNavigationPage[] = [
     ...recentPageRows.map((recent) => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, kind: "page" as const, visitedAt: recent.visitedAt })),

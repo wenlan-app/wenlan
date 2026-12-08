@@ -105,6 +105,15 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
     if (open !== name) recordRecentPlace({ kind: "skill", id: name, title: name });
     setOpen(open === name ? null : name);
   };
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  // Once the tile is drawn, bring it to the top so what it opens shows below it.
+  useEffect(() => {
+    if (!scrollTo) return;
+    const tile = document.querySelector(`.skills-list-tile[data-skill="${CSS.escape(scrollTo)}"]`);
+    if (!tile) return;
+    tile.scrollIntoView?.({ block: "start" });
+    setScrollTo(null);
+  });
   // Recent opens the skill it lists, here or on the next visit.
   useEffect(() => {
     const take = () => {
@@ -112,7 +121,7 @@ export function SkillsList({ held, local = [], canUse = true, toolIds: knownTool
       if (!name) return;
       setFilter(null);
       setOpen(name);
-      requestAnimationFrame(() => document.querySelector(`.skills-list-tile[data-skill="${CSS.escape(name)}"]`)?.scrollIntoView({ block: "nearest" }));
+      setScrollTo(name);
     };
     take();
     window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);

@@ -8,6 +8,14 @@ import { useState } from "react";
 import { i18n } from "../../i18n";
 import Sidebar, { SidebarToggleButton } from "./Sidebar";
 import { pinPage } from "./navigation/pinnedPages";
+import { invoke } from "@tauri-apps/api/core";
+import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
+import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
+import { RECENT_PLACES_STORAGE_KEY, takeRequestedPlace } from "../../lib/recentPlaces";
+import type { Page, Space } from "../../lib/tauri";
+
+const { activePages } = vi.hoisted(() => ({ activePages: vi.fn() }));
+vi.mock("./pages/listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: activePages, listAllDraftPages: vi.fn().mockResolvedValue([]), listAllActivePagesExplicitBrowse: activePages, listAllDraftPagesExplicitBrowse: vi.fn().mockResolvedValue([]) }));
 vi.mock("./IdentityCard", () => ({
   default: ({ onOpenAbout, onOpenDetail, onOpenSettings }: {
     readonly onOpenAbout?: () => void;
@@ -49,7 +57,44 @@ describe("Sidebar workspace", () => {
   afterEach(() => vi.unstubAllGlobals());
   beforeEach(async () => {
     localStorage.clear();
+    activePages.mockReset().mockResolvedValue([]);
     await i18n.changeLanguage("en");
+  });
+
+  it("UX-FIND-4: Recent merges pages, Spaces, skills and rules by when each was opened, leaving out what is gone", async () => {
+    const user = userEvent.setup();
+    const now = Date.now();
+    const at = new Date(now - 86_400_000).toISOString();
+    const page = (id: string, title: string): Page => ({ id, title, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path: `${id}.md` });
+    const space = (id: string, name: string): Space => ({ id, name, description: null, suggested: false, starred: false, sort_order: 0, memory_count: 0, entity_count: 0, created_at: 0, updated_at: 0 });
+    activePages.mockResolvedValue([page("p1", "Pricing")]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_spaces") return [space("s1", "Wenlan renamed")];
+      if (command === "rules_setup_held_skills") return { skills: [{ name: "release", description: null, store: "personal", scope: { kind: "every" } }], tools: [] };
+      if (command === "skills_installed" || command === "skills_scan_local") return [];
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      return undefined;
+    });
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: now - 5 }] }));
+    localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      { id: "s1", name: "Wenlan", visitedAt: now - 1 }, { id: "gone", name: "Deleted Space", visitedAt: now - 2 },
+    ] }));
+    localStorage.setItem(RECENT_PLACES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      { kind: "skill", id: "removed", title: "removed", visitedAt: now - 3 },
+      { kind: "skill", id: "release", title: "release", visitedAt: now - 4 },
+      { kind: "rule", id: "shared-h:Git", title: "Git", visitedAt: now - 6 },
+    ] }));
+    const onNavigateSkills = vi.fn();
+    const onOpenSpace = vi.fn();
+    renderSidebar({ onOpenPinnedPage: vi.fn(), onNavigateSkills, onOpenSpace });
+    const group = await screen.findByRole("group", { name: "Recent" });
+    await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
+      .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
+    await user.click(screen.getByRole("button", { name: "release" }));
+    expect(onNavigateSkills).toHaveBeenCalledOnce();
+    expect(takeRequestedPlace("skill")).toBe("release");
+    await user.click(screen.getByRole("button", { name: "Wenlan renamed" }));
+    expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
   });
 
   it("UX-SKILL-2: lists each Space's pinned How I work page with its Space, so two are never confused", () => {

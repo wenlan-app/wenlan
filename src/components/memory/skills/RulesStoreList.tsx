@@ -69,21 +69,23 @@ export function useRulesOverview(enabled = true) {
 function sharedRuleKeys(groups: readonly RuleGroup[]): string[] {
   const seen = new Set<string>();
   return groups.map((group, index) => {
-    const key = group.heading && !seen.has(group.heading) ? `shared-${group.heading}` : `shared-${index}`;
+    const key = group.heading && !seen.has(group.heading) ? `shared-h:${group.heading}` : `shared-i:${index}`;
     if (group.heading) seen.add(group.heading);
     return key;
   });
 }
 
-/** The keys of the rule tiles the shared store makes, so Recent can tell
- *  whether a rule it lists is still there. */
-export function storeRuleKeys(overview: PersonalRulesOverview | undefined): ReadonlySet<string> {
-  if (!overview) return new Set();
-  return new Set([
-    ...sharedRuleKeys(ruleGroups(overview.shared)),
-    ...overview.tools.filter((tool) => ruleGroups(tool.text).length > 0).map((tool) => `tool-${tool.tool}`),
-    ...(overview.read_when_needed ?? []).map((item) => `read-${item.name}`),
-  ]);
+/** The rule tiles the shared store makes, by key, each with its heading
+ *  (null for the general group), so Recent can tell whether a rule it lists
+ *  is still there and name it in the current language. */
+export function storeRuleTiles(overview: PersonalRulesOverview | undefined): ReadonlyMap<string, string | null> {
+  const tiles = new Map<string, string | null>();
+  if (!overview) return tiles;
+  const shared = ruleGroups(overview.shared);
+  sharedRuleKeys(shared).forEach((key, index) => tiles.set(key, shared[index].heading));
+  for (const tool of overview.tools) if (ruleGroups(tool.text).length > 0) tiles.set(`tool-${tool.tool}`, toolDisplayName(tool.tool));
+  for (const item of overview.read_when_needed ?? []) tiles.set(`read-${item.name}`, item.when);
+  return tiles;
 }
 
 /** How many rules the shared store hands out, counting each tool's own lines. */
@@ -160,6 +162,16 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const [filter, setFilter] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const health = readHealth(overview);
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
+  // Once the tile is drawn (the rules may still be loading when Recent asks),
+  // bring it to the top so the rules it opens show below it.
+  useEffect(() => {
+    if (!scrollTo) return;
+    const tile = document.querySelector(`.rules-tiles [data-rule-key="${CSS.escape(scrollTo)}"]`);
+    if (!tile) return;
+    tile.scrollIntoView?.({ block: "start" });
+    setScrollTo(null);
+  });
   // Recent opens the rule it lists, here or on the next visit.
   useEffect(() => {
     const take = () => {
@@ -167,7 +179,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       if (!key) return;
       setFilter(null);
       setOpen(key);
-      requestAnimationFrame(() => document.querySelector(`.rules-tiles [data-rule-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" }));
+      setScrollTo(key);
     };
     take();
     window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);

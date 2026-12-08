@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getSpaceFolders, type Page } from "../../../lib/tauri";
+import { getSpaceFolders, type Page, type Space } from "../../../lib/tauri";
 import { RECENT_PAGES_CHANGED_EVENT, readRecentPageHistory } from "../../../lib/recentPages";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { readRecentSpaceHistory } from "../../../lib/recentSpaces";
@@ -92,9 +92,12 @@ export function useRecentSectionPages(pages: readonly Page[], limit: number, sec
 
 /** Spaces, skills and rules opened lately on this computer that still exist,
  *  newest first. A skill or rule is left out until its list has answered. */
-export function useRecentPlaces({ skills, rules, limit }: {
+export function useRecentPlaces({ spaces, skills, rules, limit }: {
+  /** The Spaces there are now; null until they have loaded. */
+  readonly spaces: readonly Space[] | null;
   readonly skills: ReadonlySet<string> | null;
-  readonly rules: ReadonlySet<string> | null;
+  /** The rule tiles there are now, by key, each with its current title. */
+  readonly rules: ReadonlyMap<string, string> | null;
   readonly limit: number;
 }): readonly { id: string; title: string; kind: "space" | "skill" | "rule"; section: "spaces" | "skills" | "rules"; visitedAt: number }[] {
   const [tick, setTick] = useState(0);
@@ -104,12 +107,14 @@ export function useRecentPlaces({ skills, rules, limit }: {
     return () => window.removeEventListener(RECENT_PAGES_CHANGED_EVENT, redraw);
   }, []);
   return useMemo(() => {
-    const spaces = readRecentSpaceHistory().entries
+    // Checked against the Spaces there are now: one deleted or renamed
+    // elsewhere is dropped or shown by its new name.
+    const recentSpaces = spaces === null ? [] : readRecentSpaceHistory({ spaces }).entries
       .map((entry) => ({ id: entry.id, title: entry.name, kind: "space" as const, section: "spaces" as const, visitedAt: entry.visitedAt }));
     const places = readRecentPlaces()
       .filter((entry) => (entry.kind === "skill" ? skills : rules)?.has(entry.id))
-      .map((entry) => ({ id: entry.id, title: entry.title, kind: entry.kind, section: entry.kind === "skill" ? "skills" as const : "rules" as const, visitedAt: entry.visitedAt }));
-    return [...spaces, ...places].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, limit);
+      .map((entry) => ({ id: entry.id, title: entry.kind === "rule" ? rules?.get(entry.id) ?? entry.title : entry.title, kind: entry.kind, section: entry.kind === "skill" ? "skills" as const : "rules" as const, visitedAt: entry.visitedAt }));
+    return [...recentSpaces, ...places].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, limit);
     // `tick` stands for the stored histories, which have no identity of their own.
-  }, [skills, rules, limit, tick]);
+  }, [spaces, skills, rules, limit, tick]);
 }
