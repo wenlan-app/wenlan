@@ -858,13 +858,15 @@ open_prs() {
   # with everything else on this Mac, and the watcher alone makes 12.
   gh=$(command -v gh 2>/dev/null) || gh=""
   if [[ -z $gh ]]; then
-    for dir in /opt/homebrew/bin /usr/local/bin; do
+    for dir in ${WENLAN_DEV_GH_DIRS-/opt/homebrew/bin /usr/local/bin}; do
       if [[ -x $dir/gh ]]; then gh="$dir/gh"; break; fi
     done
   fi
   json=""
   if [[ -n $gh ]]; then
-    json=$("$gh" api "$query" 2>/dev/null) || json=""
+    # Twenty seconds at most, like curl below: a call that hangs would hold
+    # the lock and stop main's own updates.
+    json=$(/usr/bin/perl -e 'alarm 20; exec @ARGV' "$gh" api "$query" 2>/dev/null) || json=""
   fi
   if [[ -z $json ]]; then
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
@@ -942,7 +944,7 @@ cmd_previews() {
     # A preview that stopped (a restart of the Mac) still comes back.
     for dir in "$DEV_ROOT"/pr/*/; do
       n=$(basename "$dir")
-      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha ]] || continue
+      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha && -f $dir/auto ]] || continue
       if preview_alive "$n"; then continue; fi
       set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
       [[ $rc -ne 0 ]] || say "PR #$n preview started again"

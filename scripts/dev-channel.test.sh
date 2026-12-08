@@ -198,6 +198,7 @@ run() {
   shift
   env -i PATH="$root/fake-bin:/usr/bin:/bin" HOME="$root/home" \
     WENLAN_DEV_ROOT="$root/home/.wenlan-dev" \
+    WENLAN_DEV_GH_DIRS= \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
 }
 
@@ -417,9 +418,17 @@ run "$root" previews >/dev/null 2>&1 || true
 check "a stopped preview comes back even when GitHub cannot be asked" '[ -s "$root/state/7952" ]'
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/gh.log"\ncat "%s/state/prs.keep"\n' "$root" "$root" >"$root/fake-bin/gh"
 chmod +x "$root/fake-bin/gh"
+PATH="$root/fake-bin:$PATH" serve 7951
+: >"$(dev "$root")/dev-channel.log"
 run "$root" previews >/dev/null 2>&1 || true
 check "the open PRs are asked through gh when it is there" 'grep -q "repos/wenlan-app/wenlan/pulls" "$root/state/gh.log"'
-rm "$root/fake-bin/gh"
+check "gh's answer is used" '! grep -q "could not ask GitHub" "$(dev "$root")/dev-channel.log" && [ -s "$root/state/7951" ]'
+printf '#!/usr/bin/env bash\nexit 4\n' >"$root/fake-bin/gh"
+cp "$root/state/prs.keep" "$root/state/prs.json"
+: >"$(dev "$root")/dev-channel.log"
+run "$root" previews >/dev/null 2>&1 || true
+check "a failing gh falls back to the unsigned call" '! grep -q "could not ask GitHub" "$(dev "$root")/dev-channel.log"'
+rm "$root/fake-bin/gh" "$root/state/prs.json"
 printf '[%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b false)" >"$root/state/prs.json"
 run "$root" previews >/dev/null 2>&1 || true
 check "a closed PR's copy stays while its server still answers" '[ -d "$pr/51" ]'
