@@ -4,7 +4,7 @@
 use crate::remote_relay::reverse_peer::WriteRoute;
 use crate::remote_relay::reverse_runtime::{self, ActiveReverse};
 use crate::remote_relay::runtime::{self, McpKind, RenewalError};
-use crate::remote_relay::shutdown::ProcessIdentity;
+use crate::remote_relay::shutdown::{refresh_identity_process, ProcessIdentity};
 use crate::remote_relay::store::{Profile, Store, StoreError};
 use crate::remote_relay::{disconnect, orphan, startup, RelayClient, RelayError, RELAY_ORIGIN};
 use fs2::FileExt;
@@ -1232,7 +1232,7 @@ async fn cleanup_orphan(config: &RemoteLinkConfig, name: &str) -> Result<(), Ren
                 || {
                     let pid = sysinfo::Pid::from_u32(policy_identity.pid);
                     let mut system = sysinfo::System::new();
-                    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+                    refresh_identity_process(&mut system, pid);
                     match system.process(pid) {
                         None => orphan::Observation::Gone,
                         Some(process) => ProcessIdentity::from_process(pid.as_u32(), process)
@@ -1388,7 +1388,7 @@ async fn acquire_owner_lock_until_stopped(
         match tokio::task::spawn_blocking(move || acquire_owner_lock(&directory_for_attempt)).await
         {
             Ok(Ok(lock)) => return Ok(Some(lock)),
-            Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+            Ok(Err(error)) if is_owner_lock_contention(&error) => {
                 *shared.status.write().await = RemoteLinkStatus::Error {
                     error: "Remote link is already active in another daemon".into(),
                 };
@@ -1408,10 +1408,17 @@ fn valid_daemon_origin(value: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(value) else {
         return false;
     };
-    let loopback = url.host_str().is_some_and(|host| {
-        host.parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-    });
+    let loopback = url
+        .host_str()
+        .and_then(|host| {
+            host.parse::<std::net::IpAddr>().ok().or_else(|| {
+                host.strip_prefix('[')?
+                    .strip_suffix(']')?
+                    .parse::<std::net::IpAddr>()
+                    .ok()
+            })
+        })
+        .is_some_and(|ip| ip.is_loopback());
     url.scheme() == "http"
         && loopback
         && url.port().is_some()
@@ -1420,6 +1427,20 @@ fn valid_daemon_origin(value: &str) -> bool {
         && (url.path() == "/" || url.path().is_empty())
         && url.query().is_none()
         && url.fragment().is_none()
+}
+
+fn is_owner_lock_contention(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(33) // ERROR_LOCK_VIOLATION
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn relay_client(origin: &str) -> Result<RelayClient, RenewalError> {
@@ -1705,11 +1726,28 @@ mod tests {
     #[test]
     fn daemon_origin_must_be_a_loopback_http_origin() {
         assert!(valid_daemon_origin("http://127.0.0.1:7878"));
+        assert!(valid_daemon_origin("http://[::1]:7878"));
+        assert!(!valid_daemon_origin("http://[2001:db8::1]:7878"));
         assert!(!valid_daemon_origin("http://localhost:7878/"));
         assert!(!valid_daemon_origin("http://0.0.0.0:7878"));
         assert!(!valid_daemon_origin("https://127.0.0.1:7878"));
         assert!(!valid_daemon_origin("http://example.com:7878"));
         assert!(!valid_daemon_origin("http://127.0.0.1:7878/path"));
+    }
+
+    #[test]
+    fn owner_lock_contention_recognizes_would_block() {
+        assert!(super::is_owner_lock_contention(&std::io::Error::from(
+            std::io::ErrorKind::WouldBlock
+        )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn owner_lock_contention_recognizes_windows_lock_violation() {
+        assert!(super::is_owner_lock_contention(
+            &std::io::Error::from_raw_os_error(33)
+        ));
     }
 
     #[test]

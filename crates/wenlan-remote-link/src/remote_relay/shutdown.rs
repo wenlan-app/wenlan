@@ -104,7 +104,7 @@ impl ProcessIdentity {
     }
 }
 
-fn refresh_identity_process(system: &mut System, pid: Pid) {
+pub(crate) fn refresh_identity_process(system: &mut System, pid: Pid) {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,

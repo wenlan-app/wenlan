@@ -66,18 +66,17 @@ async fn connect_at_inner(
     if port == 0 {
         return Err(RenewalError::Relay(RelayError::InvalidInput));
     }
-    let Some(profile) = recover_expired_pending(&store, &client, profile, &mut stop).await? else {
-        return Ok(None);
-    };
-    if stop_requested(&mut stop) {
-        return Ok(None);
-    }
-
     let Some(()) = await_or_stop(&mut stop, same_profile(&store, &profile))
         .await
         .transpose()
         .map_err(RenewalError::Profile)?
     else {
+        return Ok(None);
+    };
+    if stop_requested(&mut stop) {
+        return Ok(None);
+    }
+    let Some(profile) = recover_expired_pending(&store, &client, profile, &mut stop).await? else {
         return Ok(None);
     };
     if stop_requested(&mut stop) {
@@ -237,10 +236,8 @@ async fn recover_expired_pending(
     profile: Profile,
     stop: &mut Option<&mut oneshot::Receiver<()>>,
 ) -> Result<Option<Profile>, RenewalError> {
-    let Some(pending_until) = profile.pending_enrollment_until() else {
-        return Ok(Some(profile));
-    };
-    if pending_until > now_ms() {
+    let pending_until = profile.pending_enrollment_until();
+    if !pending_status_check_due(profile.device().is_some(), pending_until, now_ms()) {
         return Ok(Some(profile));
     }
     let device = profile
@@ -257,6 +254,9 @@ async fn recover_expired_pending(
     match status {
         ReverseEnrollmentStatus::Pending => Ok(Some(profile)),
         ReverseEnrollmentStatus::Active => {
+            if pending_until.is_none() {
+                return Ok(Some(profile));
+            }
             let expected_revision = profile.revision().to_owned();
             let device_id = device.id;
             let store = store.clone();
@@ -291,6 +291,10 @@ async fn recover_expired_pending(
             .map_err(|error| RenewalError::Profile(error.to_string()))
         }
     }
+}
+
+fn pending_status_check_due(has_device: bool, pending_until: Option<u64>, now: u64) -> bool {
+    has_device && pending_until.is_none_or(|pending_until| pending_until <= now)
 }
 
 pub(crate) async fn check_at(
@@ -624,6 +628,74 @@ mod tests {
         server.await.unwrap();
     }
 
+    #[test]
+    fn legacy_pending_credential_without_deadline_requires_status_recovery() {
+        assert!(pending_status_check_due(true, None, now_ms()));
+        assert!(!pending_status_check_due(false, None, now_ms()));
+        assert!(!pending_status_check_due(true, Some(101), 100));
+        assert!(pending_status_check_due(true, Some(100), 100));
+    }
+
+    #[tokio::test]
+    async fn v023_pending_credential_without_deadline_is_recovered_and_reenrolled() {
+        let (_directory, store, enabled) = configured();
+        let legacy = credential(now_ms() + 60_000);
+        let profile = store
+            .attach_device(enabled.revision(), legacy.clone())
+            .unwrap();
+        assert_eq!(profile.pending_enrollment_until(), None);
+
+        let replacement = DeviceCredential {
+            id: "n".repeat(64),
+            management_token: "x".repeat(64),
+            expires_at: now_ms() + 60_000,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn({
+            let listener = listener;
+            let replacement = replacement.clone();
+            async move {
+                let (mut request, status) = http_request(&listener).await;
+                assert!(status.starts_with("GET /devices/reverse/enrollment "));
+                http_response(&mut request, 200, r#"{"status":"expired"}"#).await;
+
+                let (mut request, revoke) = http_request(&listener).await;
+                assert!(revoke.starts_with("POST /devices/revoke "));
+                http_response(&mut request, 200, r#"{"success":true}"#).await;
+
+                // Preparation can succeed only after recovery cleared the old
+                // local device credential.
+                let (mut request, prepare) = http_request(&listener).await;
+                assert!(prepare.starts_with("POST /devices/reverse "));
+                http_response(&mut request, 201, &prepared(&replacement)).await;
+
+                let (mut request, connect) = http_request(&listener).await;
+                assert!(connect.starts_with("GET /devices/reverse/connect "));
+                http_response(&mut request, 401, "{}").await;
+            }
+        });
+
+        let error = connect_at(
+            store.clone(),
+            client(port),
+            profile,
+            12345,
+            WriteRoute::default(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            RenewalError::Relay(RelayError::Unauthorized)
+        ));
+        let saved = store.load().unwrap().unwrap();
+        assert_eq!(saved.device().unwrap().id, replacement.id);
+        assert_ne!(saved.device().unwrap().id, legacy.id);
+        assert!(saved.pending_enrollment_until().is_some());
+        server.await.unwrap();
+    }
+
     #[tokio::test]
     async fn stopping_during_prepare_waits_for_and_saves_the_returned_credential() {
         let (_directory, store, profile) = configured();
@@ -778,6 +850,9 @@ mod tests {
         let server = tokio::spawn({
             let listener = listener;
             async move {
+                let (mut request, enrollment) = http_request(&listener).await;
+                assert!(enrollment.starts_with("GET /devices/reverse/enrollment "));
+                http_response(&mut request, 200, r#"{"status":"active"}"#).await;
                 let mut socket = websocket(&listener).await;
                 let (mut request, first) = http_request(&listener).await;
                 assert!(first.starts_with("GET /devices/reverse/status "));

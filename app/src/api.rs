@@ -44,22 +44,22 @@ fn build_http_client(connect_timeout: Duration, request_timeout: Duration) -> Cl
         .expect("static reqwest client config cannot fail")
 }
 
-/// Background Remote Link polling carries the reusable person key. Keep these
-/// requests on the local daemon connection even when the user's environment
-/// configures an HTTP proxy, and never forward the key through a redirect.
-fn build_person_key_poll_client() -> Client {
+/// Requests carrying the reusable person key must stay on the local daemon
+/// connection even when the user's environment configures an HTTP proxy, and
+/// must never forward the key through a redirect.
+fn build_person_key_client() -> Client {
     Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(HEALTH_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .expect("static person-key polling client config cannot fail")
+        .expect("static person-key client config cannot fail")
 }
 
-fn person_key_poll_client() -> &'static Client {
+fn person_key_client() -> &'static Client {
     static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(build_person_key_poll_client)
+    CLIENT.get_or_init(build_person_key_client)
 }
 
 fn require_remote_link_stopped(
@@ -645,8 +645,7 @@ impl WenlanClient {
     /// [`Self::post_empty_as_person`]: it carries the established person
     /// marker, but never grants an AI tool permission to accept a suggestion.
     pub async fn get_json_as_person<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .get(self.url(path))
             .headers(person_headers())
             .send()
@@ -845,8 +844,7 @@ impl WenlanClient {
             "/api/memory/{}/update-page",
             percent_encode_path_segment(page_id)
         );
-        let response = self
-            .client
+        let response = person_key_client()
             .post(self.url(&path))
             .headers(person_headers())
             .json(body)
@@ -896,8 +894,7 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .put(self.url(path))
             .headers(person_headers())
             .json(body)
@@ -943,8 +940,7 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .patch(self.url(path))
             .headers(person_headers())
             .json(body)
@@ -985,8 +981,7 @@ impl WenlanClient {
         &self,
         path: &str,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .delete(self.url(path))
             .headers(person_headers())
             .send()
@@ -1011,8 +1006,7 @@ impl WenlanClient {
         &self,
         path: &str,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .post(self.url(path))
             .headers(person_headers())
             .send()
@@ -1100,8 +1094,7 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .post(self.url(path))
             .headers(person_headers())
             .json(body)
@@ -3131,7 +3124,7 @@ impl WenlanClient {
         &self,
     ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
         let path = "/api/remote-link/status";
-        let response = person_key_poll_client()
+        let response = person_key_client()
             .get(self.url(path))
             .headers(person_headers())
             .timeout(HEALTH_TIMEOUT)
@@ -3161,10 +3154,11 @@ impl WenlanClient {
         &self,
     ) -> Result<Option<wenlan_types::remote_link::RemoteLinkNotice>, String> {
         let path = "/api/remote-link/notice/take";
-        let response = person_key_poll_client()
+        let response = person_key_client()
             .post(self.url(path))
             .headers(person_headers())
             .json(&serde_json::json!({}))
+            .timeout(HEALTH_TIMEOUT)
             .send()
             .await
             .map_err(|error| format!("HTTP POST {path}: {error}"))?;
@@ -3543,6 +3537,36 @@ mod tests {
         (format!("http://{}", addr), handle)
     }
 
+    async fn read_complete_http_request(stream: &mut tokio::net::TcpStream) -> String {
+        let mut request = Vec::new();
+        let header_end = loop {
+            if let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+            let mut chunk = [0_u8; 1024];
+            let count = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0, "connection closed before HTTP headers completed");
+            request.extend_from_slice(&chunk[..count]);
+        };
+        let headers = String::from_utf8_lossy(&request[..header_end]);
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        let request_length = header_end + content_length;
+        while request.len() < request_length {
+            let mut chunk = [0_u8; 1024];
+            let count = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0, "connection closed before HTTP body completed");
+            request.extend_from_slice(&chunk[..count]);
+        }
+        String::from_utf8(request[..request_length].to_vec()).unwrap()
+    }
+
     async fn serve_response_once(
         status: &'static str,
         body: &'static str,
@@ -3568,16 +3592,16 @@ mod tests {
     /// client is built, so setting them here would leak into tests running in
     /// parallel. Run the real check in a child test process instead.
     #[test]
-    fn remote_link_poll_bypasses_proxies_and_does_not_follow_redirects() {
+    fn person_key_requests_bypass_proxies_and_do_not_follow_redirects() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "api::tests::remote_link_poll_proxy_child",
+                "api::tests::person_key_proxy_child",
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env("WENLAN_REMOTE_LINK_PROXY_CHILD", "1")
+            .env("WENLAN_PERSON_KEY_PROXY_CHILD", "1")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3590,12 +3614,13 @@ mod tests {
 
     // Runs only inside the child process started above, which owns its env.
     #[allow(clippy::await_holding_lock)]
-    #[ignore = "run by remote_link_poll_bypasses_proxies_and_does_not_follow_redirects"]
+    #[ignore = "run by person_key_requests_bypass_proxies_and_do_not_follow_redirects"]
     #[tokio::test]
-    async fn remote_link_poll_proxy_child() {
-        if std::env::var_os("WENLAN_REMOTE_LINK_PROXY_CHILD").is_none() {
-            return;
-        }
+    async fn person_key_proxy_child() {
+        assert!(
+            std::env::var_os("WENLAN_PERSON_KEY_PROXY_CHILD").is_some(),
+            "run through the parent test or set WENLAN_PERSON_KEY_PROXY_CHILD=1"
+        );
         let _guard = env_lock();
         let _proxy_env = ProxyEnvGuard::capture();
         for name in [
@@ -3621,11 +3646,10 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (redirect_check_done, redirect_check_wait) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let mut buf = [0_u8; 4096];
-            let n = stream.read(&mut buf).await.unwrap();
-            let first_request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let first_request = read_complete_http_request(&mut stream).await;
             stream
                 .write_all(
                     b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -3637,7 +3661,16 @@ mod tests {
                 .ok()
                 .map(|_| true)
                 .unwrap_or(false);
-            (first_request, redirected)
+            let _ = redirect_check_done.send(());
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let second_request = read_complete_http_request(&mut stream).await;
+            let body = r#"{"status":"off","reason":null}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            (first_request, redirected, second_request)
         });
         let client = WenlanClient {
             client: reqwest::Client::new(),
@@ -3649,7 +3682,13 @@ mod tests {
             .await
             .expect_err("polling refuses a redirect response");
         assert!(error.contains("302"), "{error}");
-        let (request, redirected) = server.await.unwrap();
+        redirect_check_wait.await.unwrap();
+        let recovered = client.reload_remote_link_after_update().await.unwrap();
+        assert!(matches!(
+            recovered,
+            wenlan_types::remote_link::RemoteLinkStatus::Off { reason: None }
+        ));
+        let (request, redirected, recovery_request) = server.await.unwrap();
         assert!(request.starts_with("GET /api/remote-link/status HTTP/1.1"));
         assert!(
             request
@@ -3658,6 +3697,20 @@ mod tests {
             "the fixture did not exercise a person-key request: {request}"
         );
         assert!(!redirected, "the poll followed a redirect");
+        assert!(
+            recovery_request.starts_with("POST /api/remote-link/reload HTTP/1.1"),
+            "the recovery request did not reach the local daemon: {recovery_request}"
+        );
+        assert!(
+            recovery_request
+                .to_ascii_lowercase()
+                .contains("x-wenlan-person-key: "),
+            "the recovery request did not carry the person key: {recovery_request}"
+        );
+        assert!(
+            recovery_request.contains(r#"{"update_recovery":true}"#),
+            "the recovery marker was missing: {recovery_request}"
+        );
     }
 
     #[tokio::test]

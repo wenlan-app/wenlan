@@ -283,10 +283,10 @@ impl Store {
         &self,
         expected: &str,
         device_id: &str,
-        pending_until: u64,
+        pending_until: Option<u64>,
     ) -> Result<Profile, StoreError> {
         self.change(expected, |profile| {
-            if profile.pending_enrollment_until != Some(pending_until)
+            if profile.pending_enrollment_until != pending_until
                 || profile.device.as_ref().map(|device| device.id.as_str()) != Some(device_id)
             {
                 return Err(StoreError::Stale);

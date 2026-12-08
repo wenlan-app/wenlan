@@ -184,15 +184,15 @@ pub async fn reload(
     Json(request): Json<wenlan_types::remote_link::RemoteLinkReloadRequest>,
 ) -> Result<Json<RemoteLinkStatus>, ServerError> {
     require_person(&headers, peer)?;
-    let (supervisor, remote_link_control, bound_port) = {
-        let state = state.read().await;
-        (
-            state.remote_link.clone(),
-            state.remote_link_control.clone(),
-            state.bound_port,
-        )
-    };
+    let remote_link_control = state.read().await.remote_link_control.clone();
     let mut control = remote_link_control.lock().await;
+    // Reloads serialize with stop and each other. Read the supervisor only
+    // after acquiring the control lock so a reload queued behind another
+    // reload sees the supervisor that was just installed.
+    let (supervisor, bound_port) = {
+        let state = state.read().await;
+        (state.remote_link.clone(), state.bound_port)
+    };
     if control.update_inhibited && !request.update_recovery {
         return Err(control_error(RemoteLinkError::ReloadFailed));
     }
@@ -757,6 +757,72 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(recovery.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn reload_reads_supervisor_after_waiting_for_control_lock() {
+        let directory = tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "remote_link_routes::tests::reload_reads_supervisor_after_waiting_for_control_lock_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("WENLAN_REMOTE_LINK_RELOAD_RACE_CHILD", "1")
+            .env("WENLAN_DATA_DIR", directory.path().join("scratch-data"))
+            .env_remove("WENLAN_REMOTE_LINK_DIR")
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child test failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[allow(clippy::await_holding_lock)]
+    #[ignore = "run by reload_reads_supervisor_after_waiting_for_control_lock"]
+    #[tokio::test]
+    async fn reload_reads_supervisor_after_waiting_for_control_lock_child() {
+        if std::env::var_os("WENLAN_REMOTE_LINK_RELOAD_RACE_CHILD").is_none() {
+            return;
+        }
+
+        let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+        let control = state.read().await.remote_link_control.clone();
+        let control_guard = control.lock().await;
+        let router = crate::router::build_router(state.clone());
+        let mut reload = Box::pin(router.oneshot(person_request(
+            Method::POST,
+            "/api/remote-link/reload",
+            "{}",
+        )));
+        // One explicit poll guarantees the handler has reached its wait on
+        // the control lock before the supervisor slot changes.
+        assert!(futures::poll!(reload.as_mut()).is_pending());
+
+        let directory = tempdir().unwrap();
+        let supervisor =
+            std::sync::Arc::new(wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(
+                wenlan_remote_link::supervisor::RemoteLinkConfig {
+                    store_dir: directory.path().join("installed-link"),
+                    mcp_binary: directory.path().join("missing-wenlan-mcp"),
+                    daemon_origin_url: "http://127.0.0.1:7878".into(),
+                },
+            ));
+        state.write().await.remote_link = Some(supervisor);
+        drop(control_guard);
+
+        let response = reload.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            state.read().await.remote_link.is_none(),
+            "reload must reconcile the supervisor installed while it waited"
+        );
     }
 
     #[cfg(unix)]

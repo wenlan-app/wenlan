@@ -662,19 +662,26 @@ record request URLs or headers. Read them in the Cloudflare dashboard (Workers,
 ## Retention and cleanup
 
 The standalone authority uses `src/bounded-store.ts` for every application
-transaction, including cleanup: at most 8192 application records, with a 32 KiB
-UTF-8 JSON limit on inserted/updated values. The capacity counter and cleanup
-cursor are reserved control records outside that count; rate-limit SQL rows
-and provider OAuth SQL storage have separate limits. This is an initial engineering
-capacity boundary, not an OpenAI requirement, pricing guarantee or launch SLA.
+transaction, including cleanup: at most 8192 normal authority records and 8192
+reverse-enrollment recovery records, with a 32 KiB UTF-8 JSON limit on inserted
+or updated values. Pending reverse enrollments reserve the recovery budget when
+they are admitted and keep that slot if they expire into a credential-hash
+receipt. They cannot consume capacity reserved for live authority. Successful
+activation moves the device into normal authority and frees its recovery slot.
+The counters, recovery limit and cleanup cursor are reserved control records;
+rate-limit SQL rows and provider OAuth SQL storage have separate limits. These
+are initial engineering capacity boundaries, not an OpenAI requirement, pricing
+guarantee or launch SLA.
 
-Record accounting commits or rolls back with the underlying serializable
+Both record counts commit or roll back with the underlying serializable
 transaction. At capacity, existing reads/updates, revocation, and deletion
-remain possible; net-new records are refused atomically. Partial device/route
-or session/reverse-map writes cannot commit. The HTTP enrollment/authorization
-paths return a sanitized 503 on capacity exhaustion. Session initialization may
-already have contacted the backend before a failed mapping commit, so the local
-MCP's own session lifetime remains an independent resource-control requirement.
+remain possible; net-new records are refused atomically. Pending reverse
+enrollment admission fails with a sanitized 503 when its reserved recovery
+budget is full. Partial device/route or session/reverse-map writes cannot
+commit. The HTTP enrollment/authorization paths return a sanitized 503 on
+capacity exhaustion. Session initialization may already have contacted the
+backend before a failed mapping commit, so the local MCP's own session lifetime
+remains an independent resource-control requirement.
 
 First use without a counter counts existing records in bounded 128-record
 pages. An oversized legacy store or invalid counter fails closed rather than
