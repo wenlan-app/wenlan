@@ -1630,7 +1630,7 @@ fn share_held_skills(
             Ok(true) => result.imported.push(name),
             Ok(false) if kept.contains(&name) => result.failed.push((
                 name.clone(),
-                format!("{name} is saved for one tool, and Wenlan can't give a saved skill to the other tools yet"),
+                format!("{name} stays where it is: it is a skill saved in Wenlan, and a saved skill can't be given to more tools from here yet"),
             )),
             Ok(false) => elsewhere.push(name),
             Err(error) => result.failed.push((name, format!("{error:#}"))),

@@ -506,6 +506,18 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
   });
 
+  it("UX-SKILL-42: when a held skill cannot be copied, its tile says Wenlan's reason and keeps the press", async () => {
+    const owner = createOwnerRulesFixture();
+    const reason = "codex-review stays where it is: it changed since the last sync. Run `wenlan rules status --sync` first";
+    mount(async (command, args, clear) => command === "skills_import_local" ? { imported: [], failed: [["codex-review", reason]] } : owner(command, args, clear));
+    await localLine("last30days");
+    const tile = openSkill("codex-review").closest("li") as HTMLElement;
+    await userEvent.click(within(tile).getByRole("button", { name: "Use codex-review in all tools" }));
+    expect(await within(tile).findByRole("alert")).toHaveTextContent(reason);
+    expect(within(tile).getByRole("button", { name: "Use codex-review in all tools" })).toBeEnabled();
+    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+  });
+
   it("UX-SKILL-42: a skill saved for one tool has no Use in all tools on its tile", async () => {
     const owner = createOwnerRulesFixture();
     mount(async (command, args, clear) => {

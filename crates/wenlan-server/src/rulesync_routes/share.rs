@@ -489,8 +489,11 @@ impl Setup {
         render_skills: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<bool> {
         let _lock = self.lock()?;
+        // A setup that cannot share anything is not this path's to explain.
         let Some(mut manifest) = self
-            .adoptable_manifest()?
+            .adoptable_manifest()
+            .ok()
+            .flatten()
             .filter(|manifest| manifest.adopted && !manifest.settings_only)
         else {
             return Ok(false);
@@ -535,9 +538,11 @@ impl Setup {
             if let Some(stay) = listing.stays.first() {
                 bail!("{name} stays where it is: {}", stay.reason);
             }
+            // A tool's own identical copy is not Wenlan's to record, so
+            // nothing would change: say so instead of reporting a copy.
             ensure!(
-                !lacking || listing.already_there > 0,
-                "{name} stays where it is: Wenlan could not copy it to your other tools"
+                !lacking,
+                "{name} stays where it is: your other tools already have their own copy of it, which Wenlan left alone"
             );
             return Ok(true);
         }

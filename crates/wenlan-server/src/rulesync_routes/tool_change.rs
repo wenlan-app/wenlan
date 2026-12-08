@@ -559,6 +559,109 @@ mod tests {
             "{refused:#}"
         );
         assert!(!g.setup.home.join(".cursor/skills/draft").exists());
+
+        // Another tool's own identical copy is left alone, and said.
+        g.sync_with("");
+        let own = g.text(".claude/skills/draft/SKILL.md");
+        for tool in g.setup.enrolled_target_ids().unwrap() {
+            let target = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.id == tool)
+                .unwrap();
+            let folder = g.setup.home.join(target.skills.destination).join("draft");
+            if !folder.exists() {
+                fs::create_dir_all(&folder).unwrap();
+                fs::write(folder.join("SKILL.md"), &own).unwrap();
+            }
+        }
+        match g.setup.share_one_skill("draft", &fixture_skill_renderer) {
+            Err(refused) => assert!(
+                format!("{refused:#}").contains("draft stays where it is: "),
+                "{refused:#}"
+            ),
+            Ok(done) => panic!("nothing was copied, yet it answered {done}"),
+        }
+    }
+
+    /// Tools whose skills folder sits in a Git checkout get no copy from one
+    /// press (no plan was shown): the press says so and writes nothing.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_never_writes_into_a_git_checkout() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id) && target.id != "claudecode")
+        {
+            let top = std::path::Path::new(target.skills.destination)
+                .components()
+                .next()
+                .unwrap();
+            fs::create_dir_all(f.setup.home.join(top).join(".git")).unwrap();
+        }
+        let refused = f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("inside a Git checkout"),
+            "{refused:#}"
+        );
+        assert!(!f.setup.home.join(".agents/skills/solo").exists());
+    }
+
+    /// The names "Use in all tools" hands on: a held one-tool skill is
+    /// shared, a skill saved in Wenlan is refused rather than held twice,
+    /// and a name Wenlan holds nothing for is left to the caller.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_sorts_held_saved_and_unknown_names() {
+        use crate::rulesync_registry as skills;
+        use wenlan_types::rulesync_skill::{SavedSkillScope, SavedSkillTool};
+
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        f.write(
+            ".claude/skills/solo/SKILL.md",
+            "---\nname: solo\ndescription: Fixture\n---\nReview.\n",
+        );
+        f.adopt_from_plan();
+        skills::keep_for_test(
+            &f.setup,
+            "kept",
+            SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            [(
+                std::path::PathBuf::from("SKILL.md"),
+                b"---\nname: kept\ndescription: Fixture\n---\nKept.\n".to_vec(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let none = wenlan_types::skill_registry::SkillImportResult {
+            imported: Vec::new(),
+            failed: Vec::new(),
+            now_in: Default::default(),
+        };
+        let (result, elsewhere) = crate::rulesync_routes::share_held_skills(
+            &f.setup,
+            none,
+            vec!["solo".into(), "kept".into(), "fresh".into()],
+            &fixture_skill_renderer,
+        );
+        assert_eq!(result.imported, ["solo"]);
+        assert_eq!(elsewhere, ["fresh"]);
+        assert_eq!(result.failed.len(), 1, "{:?}", result.failed);
+        assert_eq!(result.failed[0].0, "kept");
+        assert!(result.failed[0].1.starts_with("kept stays where it is: "));
     }
 
     #[test]

@@ -168,7 +168,10 @@ function SkillItem({ skill, open, onToggle, waiting, updated, onNote, source, on
   // One tool has it and the others could: offer the same press a new skill gets.
   const use = useInAllTools(skill.name, onUsed);
   // Only for a skill brought in from the tools: one saved for a single tool is not shared from here.
-  const canShare = !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refused;
+  // A refusal for size or a key is final; any other can be tried again (after a sync, say).
+  const canShare = !!source && !waiting && skill.store === "personal" && where.kind === "tools" && names.length === 1 && !use.refusedForKey && !use.refusedForSize;
+  // Wenlan's own sentence on why the skill stays, when it gave one.
+  const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const tag = where.kind === "every" ? t("rulesSetup.skillList.tagEvery")
     : where.kind === "space" ? t("rulesSetup.skillList.tagSpace", { name: where.name })
     : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })
@@ -189,7 +192,7 @@ function SkillItem({ skill, open, onToggle, waiting, updated, onNote, source, on
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
         {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
-      {use.refused && <p className="find-skills-note" role="alert">{t(use.refusedForKey ? "rulesSetup.skillList.useHoldsKey" : use.refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
+      {stays ? <p className="find-skills-note" role="alert">{stays}</p> : use.refused && <p className="find-skills-note" role="alert">{t(use.refusedForKey ? "rulesSetup.skillList.useHoldsKey" : use.refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name: skill.name })}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
     </li>
     {open && <li role="none" className="skills-list-expanded"><SkillDetail id={detailId} skill={skill} /></li>}
