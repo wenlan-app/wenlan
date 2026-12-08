@@ -956,8 +956,11 @@ and wait for evidence that people need them.
   outside every Space's folder, making it if needed; when that cannot be
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Below the rows come the
-  pinned pages (UX-FIND-6) and then Recent (最近): the last four pages opened
-  on this computer, from all three sections, each marked with its section.
+  pinned pages (UX-FIND-6) and then Recent (最近): the last four things opened
+  on this computer, each marked with where it lives: pages from all three
+  sections, Spaces, and the skills and rules opened on the Skills and Rules
+  lists, which have no page of their own. Picking a skill or rule opens its
+  list with that tile open.
   With the left side shrunk to icons the same rows stay and Recent is left
   out. There is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the

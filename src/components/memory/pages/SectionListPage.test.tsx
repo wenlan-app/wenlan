@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { toast } from "sonner";
 import { ScopeProvider } from "../team/scope";
-import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type RulesSetupStatus } from "../../../lib/tauri";
+import { getSpaceFolders, teamJoinedLibrary, knowledgeFolderCreate, knowledgeFoldersList, listSpaceRulesSuggestions, skillsFromLibraryEnabled, type Page, type PersonalRulesOverview, type RulesSetupStatus } from "../../../lib/tauri";
 import { readPinnedPages } from "../navigation/pinnedPages";
+import { readRecentPlaces, requestOpenRecentPlace } from "../../../lib/recentPlaces";
+import { storeRuleTiles } from "../skills/RulesStoreList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
@@ -271,6 +273,32 @@ describe("personal rules setup in the section lists", () => {
     expect(page).not.toHaveTextContent("New version");
     // The old list of updates is not read: the review list carries them.
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_skill_updates");
+  });
+
+  it("UX-FIND-4: a skill picked under Recent opens in place, and opening another puts it under Recent", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return synced;
+      if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
+      if (command === "rules_setup_held_skills") return { skills: [
+        { name: "acpx", description: null, store: "personal", scope: { kind: "every" } },
+        { name: "pr-review", description: "How I review.", store: "personal", scope: { kind: "every" } },
+      ], tools: ["claudecode"] };
+      if (command === "skills_installed" || command === "skills_scan_local") return [];
+      return undefined;
+    });
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    requestOpenRecentPlace({ kind: "skill", id: "pr-review" });
+    setup({ section: "skills" });
+    await waitFor(() => expect(document.querySelector('.skills-list-tile[data-skill="pr-review"]')).toHaveAttribute("data-open", "true"));
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "start" }));
+    expect(scroll.mock.contexts[0]).toBe(document.querySelector('.skills-list-tile[data-skill="pr-review"]'));
+    // While the list shows, Recent opens another tile in place.
+    act(() => requestOpenRecentPlace({ kind: "skill", id: "acpx" }));
+    expect(document.querySelector('.skills-list-tile[data-skill="acpx"]')).toHaveAttribute("data-open", "true");
+    await userEvent.click(screen.getByRole("button", { name: /pr-review/ }));
+    expect(readRecentPlaces().map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:pr-review"]);
   });
 
   it("UX-SKILL-12, UX-SKILL-42: the Skills tiles count held and local skills, while standalone pages keep their own slot", async () => {
@@ -644,6 +672,8 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
     await userEvent.click(working);
     expect(working).toHaveAttribute("aria-expanded", "true");
+    // Opening it puts it under Recent on the left side (UX-FIND-4).
+    expect(readRecentPlaces().map(({ kind, title }) => `${kind}:${title}`)).toEqual(["rule:Working together"]);
     const preview = within(store).getByRole("region", { name: "Working together" });
     expect(preview).toHaveTextContent("Act on a clear request.");
     expect(preview).toHaveTextContent("Ask only when it matters");
@@ -661,6 +691,28 @@ describe("rules every tool gets on the Rules page", () => {
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();
     expect(store.querySelector("[data-page-id]")).toBeNull();
+  });
+
+  it("UX-FIND-4: a rule picked under Recent opens in place when the Rules list shows", async () => {
+    active.mockResolvedValue([]);
+    mockRules(overview, [], synced);
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    // On a later visit: the list opens with the tile open and at the top.
+    requestOpenRecentPlace({ kind: "rule", id: "shared-h:Working together" });
+    setup({ section: "rules" });
+    const store = await rulesTileSection();
+    const working = within(store).getByRole("button", { name: /^Working together/ });
+    expect(working).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "start" }));
+    expect(scroll.mock.contexts[0]).toBe(working.closest("li"));
+    // While the list shows: picking it again under Recent reopens it in place.
+    await userEvent.click(working);
+    expect(working).toHaveAttribute("aria-expanded", "false");
+    act(() => requestOpenRecentPlace({ kind: "rule", id: "shared-h:Working together" }));
+    expect(working).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(storeRuleTiles(overview as PersonalRulesOverview).get("shared-h:Working together")).toBe("Working together");
   });
 
   it("marks a waiting tool tile and its Space tile, and opens the matching review rows", async () => {
