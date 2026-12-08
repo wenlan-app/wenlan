@@ -95,7 +95,7 @@ More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn]
 
 3. Your AI tool sorts what you settled into docs and rules, each with its source. With the [plugin](docs/setup-with-ai.md), Claude Code starts on it the next time you open it; otherwise, ask your AI tool to write your pages. With a local model or an API key, Wenlan can do it in the background.
 
-   A rule you ask your AI tool to save counts at once. A rule it suggests waits for your OK on the app's Rules page or in `wenlan rules review`. Then Claude Code, Codex and the other tools Wenlan manages get it in their own rules files.
+   A rule you ask your AI tool to save in a Space counts at once. A personal rule (one for every Space) waits for one yes from you, in the app or `wenlan rules review`. A rule it suggests waits for your OK on the app's Rules page or in `wenlan rules review`. Then Claude Code, Codex and the other tools Wenlan manages get it in their own rules files.
 
 4. Read and edit your pages in your browser: `wenlan open`.
 
@@ -104,12 +104,12 @@ Optional: the [desktop app](https://github.com/wenlan-app/wenlan/releases/latest
 **With a team.** Run one Wenlan server. [Team server guide](docs/team-server.md).
 
 - Each person connects with their own key, with view-only or edit access to each Space.
-- Members join from an invite link with their own AI tool.
+- Members join from an invite link with their own AI tool, which can read only: search and read pages, not change them.
 - Share a page or Space from the app; members see it in their own app.
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md).
+Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP tools: [setup guide](docs/setup-with-ai.md). `wenlan connect` does not set up GitHub Copilot; the app does.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -173,7 +173,7 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 - **Two ways to run it:** your AI tool as it works (default), or a background model you pick. [Steep guide](docs/steep.md).
 - **Skills:** Take in the skills you already have, or find new ones. Wenlan suggests edits; you decide.
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
-- **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI.
+- **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI. In the browser, add folders and files from the app or `wenlan sources add`.
 
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 

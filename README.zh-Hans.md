@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=85e5f331256b587d97b6d690d587343f2a0311cc77088af6105ab543c5125ab5 -->
+<!-- README_SYNC: source=README.md sha256=d8a42fd25dbe87b36799b3e7c792424ddd1ba33521526e01029d76c4abdee840 -->
 
 <p align="center">
   <picture>
@@ -97,7 +97,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 3. 你的 AI 工具把你定下的事整理成文档和规则，每条都附出处。装了[插件](docs/setup-with-ai.md)的 Claude Code，下次打开时会自己开始；其他情况，跟你的 AI 工具说“帮我写页面”。装了本地模型或 API 密钥，文澜也可以在后台自己做。
 
-   你让 AI 工具存的规则马上生效。AI 自己提议的规则，要等你在 App 的规则页或 `wenlan rules review` 点头。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
+   你让 AI 工具存进某个空间的规则马上生效。个人规则（对所有空间都适用）要等你在 App 或 `wenlan rules review` 点一次头。AI 自己提议的规则，要等你在 App 的规则页或 `wenlan rules review` 点头。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
 
 4. 在浏览器里看和改你的页面：`wenlan open`。
 
@@ -106,12 +106,12 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 **团队用。** 架一台文澜服务器。[团队服务器说明](docs/team-server.md)。
 
 - 每个人用自己的密钥连上，每个空间可以设成只能看或可以改。
-- 成员打开邀请链接，用自己的 AI 工具加入。
+- 成员打开邀请链接，用自己的 AI 工具加入，这样连上的 AI 工具只能读：搜索和读页面，不能改。
 - 在 App 里把页面或空间分享给团队，成员在自己的 App 就看得到。
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
-支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。
+支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 不会连接 GitHub Copilot，App 可以。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -187,7 +187,7 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 - **两种方式：** 你的 AI 工具边工作边写（默认），或由你选的模型在后台处理。[沉淀指南](docs/steep.md)。
 - **技能：** 把你已有的技能收进来，或找新的来装。文澜会建议怎么改，你点了才改。
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
-- **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。
+- **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。在浏览器里，文件夹和文件要从 App 或 `wenlan sources add` 添加。
 
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
