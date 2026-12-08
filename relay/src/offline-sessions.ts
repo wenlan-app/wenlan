@@ -11,7 +11,13 @@ import type { PairingStore } from './pairing.ts';
 import { isWriteGrant, TOOL_UNAVAILABLE_TEXT, type QueryGrant } from './proxy.ts';
 import { hashSecret } from './secrets.ts';
 
-export interface OfflineSnapshot { initialize?: unknown; tools?: unknown; expiresAt: number }
+export interface OfflineSnapshot {
+  initialize?: unknown;
+  /** The protocol version the client asked for when `initialize` was saved. */
+  requested?: string;
+  tools?: unknown;
+  expiresAt: number;
+}
 export interface Rpc { method: string; id?: string | number; protocolVersion?: string; cursor?: boolean }
 
 /** A device away this long since its last online handshake is not mimicked. */
@@ -55,13 +61,21 @@ export async function readSnapshot(store: PairingStore, grant: QueryGrant, now: 
   return saved && saved.expiresAt > now && saved.initialize !== undefined && saved.tools !== undefined ? saved : null;
 }
 
-async function saveSnapshotPart(store: PairingStore, grant: QueryGrant, part: 'initialize' | 'tools', result: unknown, now: number) {
+async function saveSnapshotPart(
+  store: PairingStore, grant: QueryGrant, part: 'initialize' | 'tools', result: unknown, now: number, requested?: string,
+) {
+  if (part === 'tools' && result && typeof result === 'object' && 'nextCursor' in result) {
+    // Only the first page is kept; never offer a cursor the relay cannot follow.
+    const { nextCursor: _ignored, ...first } = result as Record<string, unknown>;
+    result = first;
+  }
   if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_PART_BYTES) return;
   const key = await snapshotKey(grant);
   await store.transaction(async tx => {
     const current = await tx.get<OfflineSnapshot>(key);
     const base = current && current.expiresAt > now ? current : { expiresAt: 0 };
-    await tx.put(key, { ...base, [part]: result, expiresAt: now + SNAPSHOT_MS } satisfies OfflineSnapshot);
+    const extra = part === 'initialize' ? { requested } : {};
+    await tx.put(key, { ...base, [part]: result, ...extra, expiresAt: now + SNAPSHOT_MS } satisfies OfflineSnapshot);
   });
 }
 
@@ -84,7 +98,7 @@ export function rememberResult(
       const message = JSON.parse(json);
       if (message?.jsonrpc === '2.0' && message.id === id && message.result && typeof message.result === 'object') {
         done = true;
-        saveSnapshotPart(store, grant, part, message.result, now).catch(() => {});
+        saveSnapshotPart(store, grant, part, message.result, now, rpc!.protocolVersion).catch(() => {});
       }
     } catch { /* not the reply, or not stored */ }
   };
@@ -122,14 +136,16 @@ export const offlineInitialize = (id: string | number, snapshot: OfflineSnapshot
   json({ jsonrpc: '2.0', id, result: snapshot.initialize }, { 'mcp-session-id': session });
 
 /** A remembered handshake only stands in for a client asking the same version. */
-export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) =>
-  (snapshot.initialize as { protocolVersion?: unknown } | null)?.protocolVersion === rpc.protocolVersion;
+export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) => rpc.protocolVersion !== undefined
+  && (snapshot.requested === rpc.protocolVersion
+    || (snapshot.initialize as { protocolVersion?: unknown } | null)?.protocolVersion === rpc.protocolVersion);
 
 /** The relay's answer for a request on an offline session. Null for a
  * request this layer must not answer (the caller returns a 405). */
 export function offlineAnswer(rpc: Rpc, snapshot: OfflineSnapshot | null): Response {
   if (rpc.id === undefined) return new Response(null, { status: 202, headers: { 'cache-control': 'no-store' } });
   if (rpc.method === 'ping') return json({ jsonrpc: '2.0', id: rpc.id, result: {} });
+  if (rpc.method === 'tools/list' && rpc.cursor) return json({ jsonrpc: '2.0', id: rpc.id, result: { tools: [] } });
   if (rpc.method === 'tools/list' && snapshot) return json({ jsonrpc: '2.0', id: rpc.id, result: snapshot.tools });
   if (rpc.method === 'tools/call') {
     return json({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: TOOL_UNAVAILABLE_TEXT }], isError: true } });

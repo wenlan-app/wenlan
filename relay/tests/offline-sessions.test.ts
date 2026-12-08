@@ -25,7 +25,13 @@ const post = (body: unknown, session?: string) => new Request(`${publicOrigin}/m
 const initRpc = (id: number, protocolVersion = '2025-06-18') =>
   ({ jsonrpc: '2.0', id, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 'c', version: '1' } } });
 /** Snapshot saves are not awaited by the reply; let them land. */
-const settle = async (store: MemoryStore) => { await new Promise(resolve => setTimeout(resolve, 0)); await store.queue; };
+const settle = async (store: MemoryStore, until?: () => boolean) => {
+  for (let i = 0; i < 200; i++) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await store.queue;
+    if (!until || until()) return;
+  }
+};
 const offlineFetch = (async () => { throw new Error('connect ECONNREFUSED'); }) as typeof fetch;
 
 /** Online backend: SSE for initialize (as wenlan-mcp serve answers), JSON for the rest. */
@@ -48,7 +54,11 @@ async function seenOnline(store: MemoryStore, current: ConnectorRoute = route): 
   const session = init.headers.get('mcp-session-id')!;
   const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, opts);
   assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: TOOLS_RESULT });
-  await settle(store);
+  const key = await snapshotKey(grant);
+  await settle(store, () => {
+    const saved = store.data.get(key) as OfflineSnapshot | undefined;
+    return saved?.initialize !== undefined && saved.tools !== undefined;
+  });
   return session;
 }
 
@@ -216,4 +226,22 @@ test('a failing store never fails or holds back the online reply', async () => {
   assert.deepEqual(await listed.json(), { jsonrpc: '2.0', id: 2, result: TOOLS_RESULT });
   await settle(store);
   assert.equal(store.data.get(await snapshotKey(grant)), undefined);
+});
+
+test('a client newer than the device still gets the held session it negotiated before', async () => {
+  const store = new MemoryStore();
+  // The backend answers its own version to a client asking a newer one.
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: onlineFetch };
+  const init = await forwardSessionQuery(post(initRpc(1, '2099-01-01')), grant, identity, store, opts);
+  const session = init.headers.get('mcp-session-id')!;
+  await init.text();
+  const listed = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, session), grant, identity, store, opts);
+  await listed.text();
+  const key = await snapshotKey(grant);
+  await settle(store, () => (store.data.get(key) as OfflineSnapshot | undefined)?.tools !== undefined
+    && (store.data.get(key) as OfflineSnapshot).requested !== undefined);
+  const away = { ...opts, fetch: offlineFetch };
+  const held = await forwardSessionQuery(post(initRpc(3, '2099-01-01')), grant, identity, store, away);
+  assert.deepEqual(await held.json(), { jsonrpc: '2.0', id: 3, result: INIT_RESULT });
+  assert.ok(held.headers.get('mcp-session-id'));
 });
