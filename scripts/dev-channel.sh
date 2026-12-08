@@ -220,7 +220,14 @@ require_tools() {
 
 # Builds the checked-out tree in $1 and copies the three binaries to $2.
 build_tree() {
-  local tree=$1 out=$2 b
+  local tree=$1 out=$2 b dir
+  # A cold build of the on-device model code needs cmake, which the
+  # watcher's PATH (fixed at install) may not hold.
+  if ! command -v cmake >/dev/null 2>&1; then
+    for dir in /opt/homebrew/bin /usr/local/bin; do
+      if [[ -x $dir/cmake ]]; then PATH="$PATH:$dir"; break; fi
+    done
+  fi
   (
     cd "$tree"
     export WENLAN_NO_AUTOSTART=1 CI=1
@@ -703,6 +710,12 @@ try_run() {
   say "building PR #$n (${sha:0:8})"
   # A build folder per PR: in a shared one cargo reuses crates another PR's
   # tree compiled, so a PR could fail on, or run, another PR's code.
+  # It starts as a copy of main's (free on APFS), so the outside crates are
+  # not compiled again; Wenlan's own crates always are, whatever the copy held.
+  if [[ ! -d $base/target && -d $SRC/target/release ]]; then
+    clone_dir "$SRC/target" "$base/target" || rm -rf "$base/target"
+    rm -rf "$base/target"/release/.fingerprint/wenlan*
+  fi
   CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" \
     || die "PR #$n did not build (log: $LOG)"
 

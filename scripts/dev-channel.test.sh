@@ -445,12 +445,15 @@ echo aaaaaaaa11 >"$root/state/main_sha"
 echo abcdabcd77 >"$root/state/pr_sha"
 run "$root" install >/dev/null 2>&1 || true
 printf '[%s]\n' "$(pr_json 71 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
+mkdir -p "$(dev "$root")/src/target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/src/target/release/.fingerprint/serde-1"
 touch "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update starts no preview while previews are off" '[ ! -e "$(dev "$root")/pr/71" ]'
 rm "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update keeps the previews" '[ -s "$root/state/7971" ]'
+check "a PR's build folder starts from main's, without Wenlan's own crates" \
+  '[ -d "$(dev "$root")/pr/71/target/release/.fingerprint/serde-1" ] && [ ! -e "$(dev "$root")/pr/71/target/release/.fingerprint/wenlan-core-1" ]'
 check "main stays live next to a preview" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 
 if [ "$failures" -ne 0 ]; then
