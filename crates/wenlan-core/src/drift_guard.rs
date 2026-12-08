@@ -2250,6 +2250,7 @@ fn ci_routing_contract_violations(
         "mcp-platform",
         "workspace-platform",
         "macos-archive-contract",
+        "tray-native",
         "trusted-release-candidate",
         "test-plan",
         "workspace-lib-required",
@@ -2618,7 +2619,7 @@ fn ci_routing_contract_violations(
         "no platform behavioral inputs changed",
         "PLATFORM_CONTRACT_ONLY_PATHS = {",
         "path not in PLATFORM_CONTRACT_ONLY_PATHS",
-        "behavioral_packages = {\"wenlan-core\", \"wenlan-server\", \"wenlan\"}",
+        "behavioral_packages = {\"wenlan-core\", \"wenlan-server\", \"wenlan\", \"wenlan-tray\"}",
         "choices=(\"canonical\", \"platform\")",
     ] {
         if !planner_source.contains(contract) {
@@ -2773,7 +2774,18 @@ fn ci_routing_contract_violations(
     }
     let windows_paths = detect_change_filter_paths(&ci, "windows");
     let macos_paths = detect_change_filter_paths(&ci, "macos");
+    let tray_native_paths = detect_change_filter_paths(&ci, "tray-native");
     let mcp_platform = detect_change_filter_paths(&ci, "mcp-platform");
+    if ci["jobs"]["detect-changes"]["outputs"]["tray-native"].as_str()
+        != Some("${{ steps.filter.outputs.tray-native }}")
+        || tray_native_paths
+            != BTreeSet::from([
+                "crates/wenlan-cli/src/commands/icon.rs".to_string(),
+                "crates/wenlan-tray/**".to_string(),
+            ])
+    {
+        violations.push("tray-native routing is not the exact GUI source inventory".into());
+    }
     for (filter, paths) in [("macos", &macos_paths), ("windows", &windows_paths)] {
         if filter_routes_path(paths, "crates/wenlan-core/src/drift_guard.rs") {
             violations.push(format!(
@@ -2802,6 +2814,32 @@ fn ci_routing_contract_violations(
                 "platform-sensitive {platform} path cannot bootstrap the CI contract through rust: {path}"
             ));
         }
+    }
+
+    for path in [
+        "crates/wenlan-cli/src/commands/icon.rs",
+        "crates/wenlan-tray/src/gui.rs",
+        "crates/wenlan-tray/src/main.rs",
+    ] {
+        if !filter_routes_path(&tray_native_paths, path) {
+            violations.push(format!("tray-native filter omits GUI source: {path}"));
+        }
+        for (filter, paths) in [("macos", &macos_paths), ("windows", &windows_paths)] {
+            if !filter_routes_path(paths, path) {
+                violations.push(format!(
+                    "tray GUI source is not routed through {filter}: {path}"
+                ));
+            }
+        }
+    }
+    let tray_windows_test = job_step(&ci, "test", "Test tray GUI binary on Windows");
+    if tray_windows_test.and_then(|step| step["if"].as_str())
+        != Some("matrix.os == 'windows-2022' && needs.detect-changes.outputs.tray-native == 'true'")
+        || tray_windows_test.and_then(|step| step["run"].as_str())
+            != Some("cargo test -p wenlan-tray --bin wenlan-tray")
+    {
+        violations
+            .push("tray GUI binary tests are not run on the cached Windows test owner".into());
     }
 
     let release_sensitive = detect_change_filter_paths(&ci, "release-preflight");
@@ -3775,6 +3813,11 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             "run: cargo nextest run -p wenlan-core --features eval-harness --test m5_bench",
             "run: cargo nextest run -p wenlan-core --test m5_bench",
             1,
+        )
+        .replacen(
+            "run: cargo test -p wenlan-tray --bin wenlan-tray",
+            "run: echo skipped",
+            1,
         );
     let planner = std::fs::read_to_string(root.join("scripts/ci_test_plan.py"))
         .expect("read CI test planner")
@@ -3804,6 +3847,26 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         &platform_sensitive_paths,
         &release_profile_sensitive_paths,
     );
+    violations.extend(macos_archive_contract_violations(&workflow, &planner));
+    let windows_tray_workflow = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replacen(
+            "Test tray GUI binary on Windows",
+            "Skip tray GUI binary on Windows",
+            1,
+        );
+    let windows_tray_violations = ci_routing_contract_violations(
+        &windows_tray_workflow,
+        &planner,
+        &platform_sensitive_paths,
+        &release_profile_sensitive_paths,
+    );
+    assert!(
+        windows_tray_violations
+            .iter()
+            .any(|violation| violation.contains("cached Windows test owner")),
+        "the native Windows compile guard must reject removal of its compile step: {windows_tray_violations:?}"
+    );
     violations.extend(fastembed_ci_cache_violations(&workflow));
     for expected in [
         "every non-reused CI run",
@@ -3821,6 +3884,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         "macos-m4 focused-owner allowlist has unreviewed path",
         "macos-m4 focused source crates/wenlan-core/src/db.rs acquired macos-specific cfg",
         "focused M5 platform owners",
+        "tray GUI binary",
     ] {
         assert!(
             violations
@@ -4407,6 +4471,15 @@ fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<St
     {
         violations
             .push("macOS archive producer is not an independently routed native owner".into());
+    }
+    let tray_compile = job_step(&ci, "macos-nextest-build", "Test tray GUI binary on macOS");
+    if tray_compile.and_then(|step| step["if"].as_str())
+        != Some("needs.detect-changes.outputs.tray-native == 'true'")
+        || tray_compile.and_then(|step| step["run"].as_str())
+            != Some("cargo test -p wenlan-tray --bin wenlan-tray")
+    {
+        violations
+            .push("tray GUI binary tests are not run on the cached macOS archive owner".into());
     }
     if job_needs(&ci, "macos-nextest") != ["detect-changes", "macos-nextest-build"]
         || ci["jobs"]["macos-nextest"]["if"].as_str() != Some(condition)

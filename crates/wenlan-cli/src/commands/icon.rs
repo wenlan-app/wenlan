@@ -2,6 +2,7 @@
 //! Icon helper registration and lifecycle commands.
 
 use anyhow::{Context, Result};
+#[cfg(target_os = "macos")]
 use service_manager::ServiceLabel;
 use std::path::{Path, PathBuf};
 
@@ -252,8 +253,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn desktop_exec_serialization_escapes_backslashes_for_both_layers() {
-        let serialized = desktop_exec_arg("/tmp/dir\\with\\slashes");
-        assert_eq!(serialized, "\"/tmp/dir\\\\\\\\with\\\\\\\\slashes\"");
+        let bytes = icon_registration_contents(
+            Path::new("/tmp/root"),
+            Path::new("/tmp/dir\\with\\slashes"),
+            "http://127.0.0.1:7878",
+        )
+        .unwrap();
+        let content = String::from_utf8(bytes).unwrap();
+        assert!(content.contains("Exec=\"/tmp/dir\\\\\\\\with\\\\\\\\slashes\" --data-dir"));
     }
     #[test]
     fn readiness_prioritizes_visible_owner_before_child_exit() {
@@ -701,23 +708,11 @@ fn icon_registration_contents(root: &Path, executable: &Path, host: &str) -> Res
     }
     #[cfg(target_os = "linux")]
     {
-        let quote = |value: &str| {
-            format!(
-                "\"{}\"",
-                value
-                    .replace('\\', "\\\\")
-                    .replace('\"', "\\\"")
-                    .replace('`', "\\`")
-                    .replace('$', "\\$")
-                    .replace('%', "%%")
-            )
-            .replace('\\', "\\\\")
-        };
         Ok(format!(
             "[Desktop Entry]\nType=Application\nName=Wenlan\nExec={} --data-dir {} --host {}\n",
-            quote(&executable.to_string_lossy()),
-            quote(&root.to_string_lossy()),
-            quote(host)
+            desktop_exec_arg(&executable.to_string_lossy()),
+            desktop_exec_arg(&root.to_string_lossy()),
+            desktop_exec_arg(host)
         )
         .into_bytes())
     }
@@ -894,18 +889,6 @@ pub(super) fn register_icon(host: &str) -> Result<()> {
         let path = dir.join(format!("{name}.desktop"));
         {
             use std::io::Write;
-            let _quote = |value: &str| {
-                format!(
-                    "\"{}\"",
-                    value
-                        .replace('\\', "\\\\")
-                        .replace('\"', "\\\"")
-                        .replace('`', "\\`")
-                        .replace('$', "\\$")
-                        .replace('%', "%%")
-                )
-                .replace('\\', "\\\\")
-            };
             let content = icon_registration_contents(&root, &executable, host)?;
             atomic_icon_write(
                 &root.join("tray-registration.pending"),

@@ -75,6 +75,9 @@ class NativeLaneTests(unittest.TestCase):
             "crates/wenlan-core/native/shim.c",
             "crates/wenlan-cli/src/commands/service_windows.rs",
             "crates/wenlan-cli/src/commands/service.rs",
+            "crates/wenlan-cli/src/commands/icon.rs",
+            "crates/wenlan-tray/src/gui.rs",
+            "crates/wenlan-tray/src/main.rs",
         ]:
             self.assertTrue(native_only(path), path)
         for path in [
@@ -126,6 +129,22 @@ class NativeLaneTests(unittest.TestCase):
                     files=[],
                 )
             )
+
+    def test_tray_changes_run_windows_pr_lane(self):
+        for path in (
+            "crates/wenlan-cli/src/commands/icon.rs",
+            "crates/wenlan-tray/src/gui.rs",
+            "crates/wenlan-tray/src/main.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    lane_allowed(
+                        platform="windows",
+                        event_name="pull_request",
+                        head_ref="feature",
+                        files=[path],
+                    )
+                )
 
     def test_backstop_events_keep_every_lane(self):
         for event in ("push", "workflow_dispatch"):

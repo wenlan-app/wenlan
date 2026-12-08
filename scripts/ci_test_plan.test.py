@@ -103,6 +103,7 @@ def cargo_metadata() -> dict:
             "wenlan-types",
             "wenlan-server",
             "wenlan-mcp",
+            "wenlan-tray",
             "wenlan-app",
         ],
         "packages": [
@@ -142,6 +143,7 @@ def cargo_metadata() -> dict:
                 ("wenlan-types",),
                 ("sources_integration",),
             ),
+            package("wenlan-tray", "crates/wenlan-tray", ()),
         ],
     }
 
@@ -960,6 +962,13 @@ class PlatformPlanTests(unittest.TestCase):
         )
         self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])
+
+    def test_platform_workspace_lib_selects_icon_and_tray_sources(self) -> None:
+        icon = self.platform_plan_for("crates/wenlan-cli/src/commands/icon.rs")
+        tray = self.platform_plan_for("crates/wenlan-tray/src/main.rs")
+
+        self.assertEqual(icon["workspace_lib"]["packages"], ["wenlan"])
+        self.assertEqual(tray["workspace_lib"]["packages"], ["wenlan-tray"])
 
     def test_platform_filterset_excludes_reverse_dependents_from_expression(
         self,

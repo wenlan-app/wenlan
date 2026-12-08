@@ -55,6 +55,7 @@ jobs:
       app:     ${{ steps.filter.outputs.app }}
       macos:   ${{ steps.filter.outputs.macos }}
       windows: ${{ steps.filter.outputs.windows }}
+      tray-native: ${{ steps.filter.outputs.tray-native }}
       native-contracts: ${{ steps.filter.outputs.native-contracts }}
       windows-lint: ${{ steps.filter.outputs.windows-lint }}
       macos-m4: ${{ steps.filter.outputs.macos-m4 }}
@@ -531,6 +532,9 @@ jobs:
               - 'crates/wenlan-cli/src/commands/login.rs'
               # `wenlan handoff` import tests symlink refusal on Unix only (`cfg(unix)`).
               - 'crates/wenlan-cli/src/commands/handoff.rs'
+              # Tray registration and lifecycle code has platform-specific branches.
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
               - 'crates/wenlan-cli/src/commands/service.rs'
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-cli/src/commands/setup.rs'
@@ -712,6 +716,9 @@ jobs:
               - 'crates/wenlan-cli/src/commands/login.rs'
               # `wenlan handoff` import tests symlink refusal on Unix only (`cfg(unix)`).
               - 'crates/wenlan-cli/src/commands/handoff.rs'
+              # Tray registration and lifecycle code has platform-specific branches.
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
               - 'crates/wenlan-cli/src/commands/windows_task.rs'
               - 'scripts/resolve-backend-dir.test.ps1'
               # The CLI runs on an 8 MiB thread because the Windows main thread is 1 MiB.
@@ -1012,6 +1019,10 @@ jobs:
               - 'crates/wenlan-server/tests/graceful_shutdown.rs'
               - 'crates/wenlan-server/tests/port_discovery.rs'
               - 'crates/wenlan-server/tests/port_taken_no_db_init.rs'
+
+            tray-native:
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
 
             runtime-image:
               # The release runtime image is assembled and smoked only by
@@ -1661,6 +1672,9 @@ jobs:
           cache-all-crates: "true"
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test tray GUI binary on macOS
+        if: needs.detect-changes.outputs.tray-native == 'true'
+        run: cargo test -p wenlan-tray --bin wenlan-tray
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
@@ -1825,6 +1839,9 @@ jobs:
           cache-all-crates: "true"
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test tray GUI binary on Windows
+        if: matrix.os == 'windows-2022' && needs.detect-changes.outputs.tray-native == 'true'
+        run: cargo test -p wenlan-tray --bin wenlan-tray
       # Windows needs sqlite3.lib for libsql linking (libsql does not bundle
       # SQLite on Windows). vcpkg ships sqlite3 prebuilt; one-shot install
       # before any cargo step.
