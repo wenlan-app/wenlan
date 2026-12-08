@@ -175,6 +175,14 @@ pub struct ServerState {
     /// Process-local, opt-in anonymous product telemetry. The default is inert
     /// so router/unit tests never persist consent or issue network requests.
     pub telemetry: Arc<Telemetry>,
+    /// Daemon-owned remote-link supervisor. `None` when an explicit scratch
+    /// data root disabled remote-link storage or its sidecar is unavailable.
+    pub remote_link: Option<Arc<wenlan_remote_link::supervisor::RemoteLinkSupervisor>>,
+    /// Fixed local startup condition shown when no supervisor could be
+    /// constructed (scratch root or missing adjacent sidecar).
+    pub remote_link_startup_status: Option<wenlan_types::remote_link::RemoteLinkStatus>,
+    /// Serializes reload/stop, including the updater handoff inhibit.
+    pub remote_link_control: Arc<Mutex<RemoteLinkControl>>,
     /// Once-per-window gate for the best-effort "agent seen" write the search
     /// routes make (`agent_presence`). In-memory only; a restart just allows
     /// one more write per agent.
@@ -187,6 +195,13 @@ pub struct ServerState {
     /// (`session|page|change`), so an update or a suggestion is mentioned
     /// once (UX-CHAT-7).
     pub saved_in_pages: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+}
+
+#[derive(Default)]
+pub struct RemoteLinkControl {
+    /// Set by the updater stop request; only explicit recovery or daemon
+    /// restart may release it.
+    pub update_inhibited: bool,
 }
 
 impl Default for ServerState {
@@ -225,6 +240,9 @@ impl Default for ServerState {
             ambient_gate: Arc::new(std::sync::Mutex::new(None)),
             ambient_run_lock: Arc::new(Mutex::new(())),
             telemetry: Arc::new(Telemetry::disabled()),
+            remote_link: None,
+            remote_link_startup_status: None,
+            remote_link_control: Arc::new(Mutex::new(RemoteLinkControl::default())),
             agent_presence: Arc::default(),
             saved_in_reported: Arc::default(),
             saved_in_pages: Arc::default(),

@@ -25,26 +25,9 @@ impl std::fmt::Debug for ActiveReverse {
     }
 }
 
-/// Open the native reverse connection using the profile currently persisted by
-/// the app. The profile is never silently re-enrolled or rotated.
-pub(crate) async fn connect(
-    profile: Profile,
-    port: u16,
-    write_route: WriteRoute,
-) -> Result<ActiveReverse, RenewalError> {
-    connect_at(
-        Store::current(),
-        RelayClient::new()?,
-        profile,
-        port,
-        write_route,
-    )
-    .await
-}
-
 /// Testable lifecycle entrypoint. The store and client are injected so tests
 /// cannot touch the user's profile or the production relay.
-pub(super) async fn connect_at(
+pub(crate) async fn connect_at(
     store: Store,
     client: RelayClient,
     profile: Profile,
@@ -125,20 +108,7 @@ pub(super) async fn connect_at(
     })
 }
 
-/// Confirm that a captured connection still belongs to the enabled profile and
-/// that this exact relay connection is active. This does not renew a lease or
-/// mutate local credentials.
-pub(crate) async fn check(profile: &Profile, connection_id: &str) -> Result<(), RenewalError> {
-    check_at(
-        Store::current(),
-        RelayClient::new()?,
-        profile,
-        connection_id,
-    )
-    .await
-}
-
-async fn check_at(
+pub(crate) async fn check_at(
     store: Store,
     client: RelayClient,
     profile: &Profile,

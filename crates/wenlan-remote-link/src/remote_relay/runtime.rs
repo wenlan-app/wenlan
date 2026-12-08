@@ -392,7 +392,7 @@ async fn register_at(
 
 /// Prepare durable stop intent without discarding credentials on write failure.
 /// The caller must stop transport before finishing, even if preparation fails.
-pub(crate) async fn prepare_disconnect(
+pub async fn prepare_disconnect(
     expected_revision: Option<String>,
 ) -> Result<super::disconnect::StopPlan, String> {
     let store = Store::current();
@@ -405,9 +405,7 @@ pub(crate) async fn prepare_disconnect(
     })
 }
 
-pub(crate) async fn finish_prepared_disconnect(
-    plan: super::disconnect::StopPlan,
-) -> Result<(), String> {
+pub async fn finish_prepared_disconnect(plan: super::disconnect::StopPlan) -> Result<(), String> {
     super::disconnect::finish(
         Store::current(),
         RelayClient::new().map_err(|e| e.to_string())?,

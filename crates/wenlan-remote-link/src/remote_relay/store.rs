@@ -126,14 +126,35 @@ pub struct Store {
 }
 
 impl Store {
-    #[cfg(test)]
-    pub(super) fn in_directory(directory: PathBuf) -> Self {
+    pub fn in_directory(directory: PathBuf) -> Self {
         Self { directory }
     }
     pub fn current() -> Self {
         Self {
-            directory: crate::identity_paths::mcp_config_dir().join("relay-v1"),
+            directory: Self::current_directory()
+                .unwrap_or_else(|_| PathBuf::from("\0remote-profile-root-unavailable")),
         }
+    }
+
+    /// Resolve the one local profile directory used by both the app and daemon.
+    pub fn current_directory() -> Result<PathBuf, StoreError> {
+        if let Some(directory) = std::env::var_os("WENLAN_REMOTE_LINK_DIR")
+            .or_else(|| std::env::var_os("WENLAN_REMOTE_STORE_DIR"))
+        {
+            let directory = PathBuf::from(directory);
+            return if directory.is_absolute() {
+                Ok(directory)
+            } else {
+                Err(StoreError::Invalid)
+            };
+        }
+        #[cfg(debug_assertions)]
+        if let Some(state) = std::env::var_os("WENLAN_DEV_STATE_DIR") {
+            return Ok(PathBuf::from(state).join("mcp-config").join("relay-v1"));
+        }
+        dirs::home_dir()
+            .map(|path| path.join(".config").join("wenlan-mcp").join("relay-v1"))
+            .ok_or(StoreError::Storage)
     }
 
     /// Missing data is not consent. Callers must not create a profile based only

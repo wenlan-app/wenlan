@@ -6201,10 +6201,10 @@ export async function listAgentActivity(
 // ── Remote Access ──────────────────────────────────────────────────
 
 export type RemoteAccessStatus =
-  | { status: "off" }
-  | { status: "starting" }
+  | { status: "off"; reason?: "sidecar_missing" | "scratch_data_directory" }
+  | { status: "starting"; retry_reason?: "authorization_rejected" }
   | { status: "connected"; tunnel_url: string | null; relay_url: string | null }
-  | { status: "error"; error: string };
+  | { status: "error"; error: string; pending_stop?: true };
 
 export async function toggleRemoteAccess(
   enabled: boolean,

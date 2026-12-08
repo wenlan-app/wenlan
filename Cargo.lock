@@ -10119,6 +10119,7 @@ dependencies = [
  "getrandom 0.2.17",
  "gtk",
  "hmac 0.12.1",
+ "libc",
  "log",
  "notify",
  "notify-debouncer-full",
@@ -10157,6 +10158,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wenlan-core",
+ "wenlan-remote-link",
  "wenlan-types",
  "windows-sys 0.59.0",
  "winreg",
@@ -10259,6 +10261,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "wenlan-remote-link"
+version = "0.22.10"
+dependencies = [
+ "base64 0.22.1",
+ "dirs 6.0.0",
+ "fs2",
+ "futures-util",
+ "getrandom 0.2.17",
+ "libc",
+ "log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "wenlan-server"
 version = "0.22.10"
 dependencies = [
@@ -10295,6 +10322,7 @@ dependencies = [
  "sysinfo",
  "temp-env",
  "tempfile",
+ "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite",
  "toml 0.8.2",
@@ -10307,6 +10335,7 @@ dependencies = [
  "uuid",
  "wenlan-core",
  "wenlan-mcp",
+ "wenlan-remote-link",
  "wenlan-types",
  "zip",
 ]

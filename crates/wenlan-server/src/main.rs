@@ -337,6 +337,7 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
             .with_filter(new_server_log_rate_limit());
         tracing_subscriber::registry()
             .with(filter)
+            .with(wenlan_remote_link::remote_relay::reverse_socket::transport_log_filter())
             .with(fmt)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize rotating file logging: {error}"))
@@ -347,6 +348,7 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
         let fmt = tracing_subscriber::fmt::layer().with_filter(new_server_log_rate_limit());
         tracing_subscriber::registry()
             .with(filter)
+            .with(wenlan_remote_link::remote_relay::reverse_socket::transport_log_filter())
             .with(fmt)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize console logging: {error}"))
@@ -922,6 +924,47 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     )
     .await?;
 
+    if !startup_repair_claimed {
+        let daemon_origin_url = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+        match wenlan_server::remote_link_routes::supervisor_config_from_environment(
+            daemon_origin_url,
+        ) {
+            Ok(Some(config)) => {
+                let supervisor = std::sync::Arc::new(
+                    wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(config),
+                );
+                if let Err(_error) = supervisor.start_from_saved_profile().await {
+                    tracing::warn!("remote link did not resume from its saved profile");
+                }
+                server_state.remote_link = Some(supervisor);
+            }
+            Ok(None) => {
+                tracing::debug!("remote link is disabled for an explicit scratch data directory");
+                server_state.remote_link_startup_status =
+                    Some(wenlan_types::remote_link::RemoteLinkStatus::Off {
+                        reason: Some(
+                            wenlan_types::remote_link::RemoteLinkOffReason::ScratchDataDirectory,
+                        ),
+                    });
+            }
+            Err(error) => {
+                tracing::warn!("remote link is unavailable: {error}");
+                server_state.remote_link_startup_status = Some(match error {
+                    wenlan_server::remote_link_routes::RemoteLinkInitError::MissingSidecar => {
+                        wenlan_types::remote_link::RemoteLinkStatus::Off {
+                            reason: Some(
+                                wenlan_types::remote_link::RemoteLinkOffReason::SidecarMissing,
+                            ),
+                        }
+                    }
+                    _ => wenlan_types::remote_link::RemoteLinkStatus::Error {
+                        error: wenlan_types::remote_link::RemoteLinkError::SupervisorUnavailable,
+                    },
+                });
+            }
+        }
+    }
+
     server_state.bound_port = listener.local_addr()?.port();
     let telemetry = server_state.telemetry.clone();
 
@@ -969,14 +1012,21 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         files_mirror::start(shared.clone(), shutdown.subscribe());
     }
 
-    runtime::serve_and_drain(
+    let remote_link = shared.read().await.remote_link.clone();
+    let serve_result = runtime::serve_and_drain(
         repair_recovery_pending,
         shared,
         shutdown,
         scheduler_task,
         listener,
     )
-    .await
+    .await;
+    if let Some(supervisor) = remote_link {
+        if supervisor.stop().await.is_err() {
+            tracing::warn!("remote link shutdown was not confirmed");
+        }
+    }
+    serve_result
 }
 
 /// Batch processor invoked by the ingest coalescer per flush. Runs the

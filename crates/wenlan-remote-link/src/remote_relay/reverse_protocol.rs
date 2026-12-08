@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn shared_typescript_corpus_matches_rust_codec() {
         let corpus: ReverseProtocolCorpus = serde_json::from_str(include_str!(
-            "../../../relay/tests/fixtures/reverse-protocol-corpus.json"
+            "../../../../relay/tests/fixtures/reverse-protocol-corpus.json"
         ))
         .unwrap();
 

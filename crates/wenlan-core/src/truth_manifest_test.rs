@@ -385,10 +385,11 @@ fn manifest_counts_match_the_spec() {
     // `/api/fs/folder-check` (whether a typed path is a folder; person only,
     // no page text) brings it to 456, and `/api/person/here`
     // (whether a tab counts as the person) to 457. Undo of a skill update
-    // Wenlan took by itself (UX-SKILL-43) brings it to 458.
+    // Wenlan took by itself (UX-SKILL-43) brings it to 458. The three
+    // person-key remote-link status/lifecycle/probe/notice routes bring it to 463.
     assert_eq!(
         HTTP_READERS.len(),
-        458,
+        463,
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63

@@ -44,6 +44,19 @@ fn build_http_client(connect_timeout: Duration, request_timeout: Duration) -> Cl
         .expect("static reqwest client config cannot fail")
 }
 
+fn require_remote_link_stopped(
+    status: wenlan_types::remote_link::RemoteLinkStatus,
+) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+    if matches!(
+        &status,
+        wenlan_types::remote_link::RemoteLinkStatus::Off { .. }
+    ) {
+        Ok(status)
+    } else {
+        Err("Remote Link stop was not confirmed by the daemon".to_string())
+    }
+}
+
 /// HTTP client that proxies requests to the Wenlan daemon.
 #[derive(Clone)]
 pub struct WenlanClient {
@@ -3093,6 +3106,97 @@ impl WenlanClient {
             .await
     }
 
+    /// Read the daemon-owned Remote Link supervisor state. This is a
+    /// person-only local control surface; the response is deliberately
+    /// credential-free.
+    pub async fn remote_link_status(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        let path = "/api/remote-link/status";
+        let response = self
+            .client
+            .get(self.url(path))
+            .headers(person_headers())
+            .timeout(HEALTH_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| format!("HTTP GET {path}: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP GET {path} returned {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| format!("Parse {path}: {error}"))
+    }
+
+    /// Ask the daemon to exercise its protected MCP backend and live relay
+    /// connection, rather than treating a cached status as a connectivity test.
+    pub async fn test_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkTestResponse, String> {
+        self.post_json_as_person("/api/remote-link/test", &serde_json::json!({}))
+            .await
+    }
+
+    /// Take the daemon's one-shot stopped/expired notice, if any.
+    pub async fn take_remote_link_notice(
+        &self,
+    ) -> Result<Option<wenlan_types::remote_link::RemoteLinkNotice>, String> {
+        self.post_json_as_person("/api/remote-link/notice/take", &serde_json::json!({}))
+            .await
+    }
+
+    /// Ask the daemon to reconcile its supervisor with the saved profile.
+    /// Call after an app-side pairing or profile change.
+    pub async fn reload_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.post_json_as_person("/api/remote-link/reload", &serde_json::json!({}))
+            .await
+    }
+
+    /// Reconcile after an updater stopped the supervisor and the new daemon
+    /// binary could not be installed. The recovery marker is accepted only by
+    /// the daemon's updater stop gate.
+    pub async fn reload_remote_link_after_update(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.post_json_as_person(
+            "/api/remote-link/reload",
+            &serde_json::json!({ "update_recovery": true }),
+        )
+        .await
+    }
+
+    /// Stop only the daemon-owned transport while preserving saved settings.
+    /// Used before replacing the daemon binary during an app update.
+    pub async fn stop_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.stop_remote_link_with_body(&serde_json::json!({}))
+            .await
+    }
+
+    /// Stop and lock the daemon supervisor for the updater handoff. A
+    /// subsequent recovery reload must carry the recovery marker.
+    pub async fn stop_remote_link_for_update(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.stop_remote_link_with_body(&serde_json::json!({ "update_install": true }))
+            .await
+    }
+
+    async fn stop_remote_link_with_body(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        let status: wenlan_types::remote_link::RemoteLinkStatus = self
+            .post_json_as_person("/api/remote-link/stop", body)
+            .await?;
+        require_remote_link_stopped(status)
+    }
+
     /// GET /api/config/routing — resolved per-job routing (daemon ≥ PR #357).
     /// Feature-detection point: a daemon without the endpoint answers 404, which
     /// maps to `Ok(None)` (LEGACY mode) rather than an error. Any other non-2xx
@@ -4824,6 +4928,18 @@ mod tests {
             request_body(&request),
             serde_json::json!({"remote_access_enabled": true})
         );
+    }
+
+    #[test]
+    fn remote_link_stop_refuses_http_success_with_unconfirmed_status() {
+        let status = wenlan_types::remote_link::RemoteLinkStatus::Error {
+            error: wenlan_types::remote_link::RemoteLinkError::StopFailed,
+        };
+
+        let error = require_remote_link_stopped(status)
+            .expect_err("a successful HTTP response does not prove the supervisor stopped");
+
+        assert!(error.contains("not confirmed"), "{error}");
     }
 
     #[test]

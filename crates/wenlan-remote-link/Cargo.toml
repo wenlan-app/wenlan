@@ -1,0 +1,38 @@
+[package]
+name = "wenlan-remote-link"
+version = "0.22.10" # x-release-please-version
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[features]
+default = []
+review-fixtures = []
+
+[dependencies]
+base64 = "0.22"
+fs2 = { workspace = true }
+futures-util = { version = "0.3", features = ["sink"] }
+getrandom = "0.2"
+dirs = { workspace = true }
+log = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+tracing-subscriber = { workspace = true }
+tracing = { workspace = true }
+sysinfo = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
