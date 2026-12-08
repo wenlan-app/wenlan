@@ -278,3 +278,11 @@ export function JoinedTeamPages({
     </section>
   );
 }
+
+/** How many joined teams' pages Docs lists on the side shown; the left
+ *  side's Docs row and the Docs tree's title both add it, so they agree. */
+export function useShownJoinedPageCount(): number {
+  const side = useShownJoinedSide();
+  const library = useJoinedTeamLibrary({ enabled: side !== null });
+  return shownJoinedTeamPages(library.data, side).length;
+}
