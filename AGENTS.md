@@ -86,7 +86,9 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
 - A session puts an `IN-USE` file (its thread or session name, and the date) at the
   top of each worktree and data copy it creates, and removes only folders whose
   `IN-USE` file names itself. A folder with another name in it, or with no marker,
-  is someone else's: leave it and list it in the report.
+  is someone else's: leave it and list it in the report. Never build by hand inside
+  `~/.wenlan-dev/pr/`, which `scripts/dev-channel.sh` owns and cleans; use
+  `dev-channel.sh try <PR>` or a folder of your own.
 
 ## CI time budget
 
