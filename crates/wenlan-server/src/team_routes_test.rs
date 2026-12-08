@@ -3157,6 +3157,23 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
             id: Some(roadmap.id.clone()),
         }]
     );
+    // "Connect your AI tool" on the invite page is built from this same
+    // answer. It must read both lists: reading `spaces` alone told Bo, a
+    // valid new member, "This link no longer works".
+    let page = response_text(join_page_response(&f.state, None).await).await;
+    assert!(
+        page.contains("me.library_spaces") && page.contains("me.library_access"),
+        "the invite page ignores team library Spaces"
+    );
+    assert_eq!(me.library_access, None, "Bo was invited to one Space");
+    // The default invite names no Space: that member may use the whole
+    // library, and the page must be told so, or it has nothing to connect
+    // while the library lists no Space for them.
+    let (_, cy) = team::invite_with_key(&f.state.team_path, "Cy", &[]).unwrap();
+    let (status, cy_body) = call(&f.state, Method::GET, "/team/v1/me", Some(&cy), vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    let cy_me: wenlan_types::team::TeamMe = serde_json::from_slice(&cy_body).unwrap();
+    assert!(cy_me.library_access.is_some(), "{cy_me:?}");
     let me_now = || async {
         let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
         assert_eq!(status, StatusCode::OK);

@@ -279,6 +279,7 @@ mod tests {
                 })
                 .collect(),
             library_spaces: Vec::new(),
+            library_access: None,
             team: None,
             role: Default::default(),
             signed_in_with: None,

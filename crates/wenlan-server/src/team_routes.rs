@@ -2256,7 +2256,20 @@ pre { max-width:100%; margin:0; padding:12px; overflow:auto; border-radius:8px; 
       });
       if (!response.ok) throw new Error('join refused');
       const me = await response.json();
-      const spaces = Array.isArray(me.spaces) ? me.spaces : [];
+      // A team library lists its own Spaces apart (`library_spaces`); a
+      // member of one has nothing in `spaces` and still has a Space.
+      // An AI tool only reads a team library Space, whatever the grant.
+      const library = (Array.isArray(me.library_spaces) ? me.library_spaces : [])
+        .map((entry) => ({ space: entry.space, access: 'read' }));
+      const spaces = (Array.isArray(me.spaces) ? me.spaces : [])
+        .concat(library)
+        .filter((entry, index, all) =>
+          all.findIndex((other) => other.space === entry.space) === index);
+      // A member of the whole team library connects to it even while it
+      // lists no Space: the bare address opens the library for them.
+      if (spaces.length === 0 && me.library_access) {
+        spaces.push({ space: '', access: 'read' });
+      }
       if (spaces.length === 0) throw new Error('no Space');
 
       spacesNode.replaceChildren();
@@ -2847,6 +2860,7 @@ async fn team_me(
                 // Legacy sync only follows migrated hosted Spaces.
                 me.spaces.retain(|space| space.id.is_some());
                 me.library_spaces = library_spaces;
+                me.library_access = member.library_access();
             }
             crate::member_view::team::me(me, team::people_sharing_with(&file, &member, &hosted))
         }

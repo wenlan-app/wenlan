@@ -327,6 +327,7 @@ impl Member {
                 })
                 .collect(),
             library_spaces: Vec::new(),
+            library_access: None,
             team: self.team.clone(),
             role: self.role,
             signed_in_with: None,
