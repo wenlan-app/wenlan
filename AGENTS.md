@@ -80,8 +80,9 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   maintainer once, and restarts the helper only with the maintainer's own answer.
 - Before it ends, a helper stops every server it started (scratch daemons, dev
   servers, preview builds) by the PID it recorded at start, checks the ports are free,
-  and removes the worktrees it created. It never stops a server or removes a worktree
-  it did not start, and its report lists what it stopped, removed and left.
+  and removes the worktrees it created, after the only-copy check under "Git and
+  release". It never stops a server or removes a worktree it did not start, and its
+  report lists what it stopped, removed and left.
 
 ## CI time budget
 
