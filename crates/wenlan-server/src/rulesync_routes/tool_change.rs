@@ -181,7 +181,8 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<Sent> 
 }
 
 impl Setup {
-    /// Send every plain tool edit on. `true`: at least one card was answered.
+    /// Send every plain tool edit on. The result says whether a card was
+    /// answered and names the files that were written.
     pub(super) fn send_tool_changes(&self) -> Result<super::PlainEditsSent> {
         let found = {
             let _lock = self.lock_quick()?;
@@ -282,7 +283,12 @@ impl Setup {
                 }
                 Ok(report.written)
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                if let Err(error) = updated {
+                    tracing::warn!(%error, "could not update sent changes");
+                }
+                Err(error)
+            }
         }
     }
 
@@ -507,6 +513,60 @@ mod tests {
         for tool in [".codex", ".cursor"] {
             assert!(synced.written.contains(&skill(tool)), "{synced:?}");
         }
+    }
+
+    /// A blank-line edit in a tool the edit was sent to is taken as the
+    /// shared copy; the sent edit stays listed and can still be undone.
+    #[test]
+    fn ux_skill_45_a_sent_edit_can_be_undone_after_a_blank_line_edit_in_a_receiving_tool() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let send = || skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
+
+        let second = first.replace("Review ", "Compare ");
+        f.write(&skill(".claude"), &second);
+        f.sync_with("");
+        assert!(send().answered);
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(lines().len(), 1);
+
+        // Codex gets a blank line after its front matter: nothing is asked.
+        let loose = second.replace("---\nCompare", "---\n\nCompare");
+        f.write(&skill(".codex"), &loose);
+        f.sync_with("");
+        let taken = send();
+        assert!(taken.answered);
+        assert!(taken.written.is_empty(), "{:?}", taken.written);
+        let listed = lines();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+
+        // Undo gives the earlier text back; Codex keeps its blank line.
+        let undone =
+            skills::undo_sent_edit(&f.setup, &listed[0].id, fixture_skill_renderer).unwrap();
+        assert_eq!(undone.tools, ["Codex", "Cursor"]);
+        assert_eq!(f.text(&skill(".claude")), second);
+        assert_eq!(
+            f.text(&skill(".codex")),
+            first.replace("---\nReview", "---\n\nReview")
+        );
+        assert_eq!(f.text(&skill(".cursor")), first);
+        assert!(lines().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(synced.written.is_empty(), "{synced:?}");
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            .unwrap()
+            .is_empty());
     }
 
     fn folding_skill_renderer(

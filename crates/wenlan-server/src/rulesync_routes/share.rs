@@ -2794,6 +2794,19 @@ mod tests {
                 .any(|stay| stay.item == "skill hello" && stay.reason.contains("different")),
             "{plan:?}"
         );
+        // The share leaves both copies as they were, byte for byte.
+        f.setup
+            .share_using(&plan.token, fixture_skill_renderer)
+            .unwrap();
+        let home = &f.setup.home;
+        assert_eq!(
+            fs::read(home.join(".claude/skills/hello/SKILL.md")).unwrap(),
+            tight.as_bytes()
+        );
+        assert_eq!(
+            fs::read(home.join(".codex/skills/hello/SKILL.md")).unwrap(),
+            loose.as_bytes()
+        );
     }
 
     #[test]

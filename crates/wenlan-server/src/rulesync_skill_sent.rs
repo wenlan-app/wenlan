@@ -66,7 +66,8 @@ pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
 }
 
 /// The skill edits Wenlan sent on lately and can still undo, newest first.
-/// Reads the saved state only, without any skill's files.
+/// Reads the saved state, and a skill's saved SKILL.md only where it is no
+/// longer the one that was sent.
 pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     if !data.try_exists()? {
         return Ok(Vec::new());
@@ -82,7 +83,18 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
         .iter()
         .rev()
         .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
-        .filter(|sent| still_holds(&state, sent))
+        .filter(|sent| {
+            still_holds(&state, sent, |kept, after| {
+                kept.len() == after.len()
+                    && kept.iter().all(|(path, hash)| {
+                        after.get(path).is_some_and(|other| {
+                            hash == other
+                                || path == Path::new("SKILL.md")
+                                    && same_but_blank_lines(&root, path, hash, other)
+                        })
+                    })
+            })
+        })
         .map(|sent| ToolChangeSentLine {
             id: sent.id.clone(),
             name: sent.name.clone(),
@@ -100,11 +112,37 @@ fn names(tools: &[SavedSkillTool]) -> Vec<String> {
         .collect()
 }
 
-/// Every tool still uses the skill as it was sent.
-fn still_holds<Content: PartialEq>(state: &SkillState<Content>, sent: &SentEdit<Content>) -> bool {
+/// Two saved copies of a SKILL.md differ only in the blank lines after the
+/// front matter. One that cannot be read is a different one.
+fn same_but_blank_lines(
+    root: &FileRoot,
+    path: &Path,
+    first: &SkillBlobHash,
+    second: &SkillBlobHash,
+) -> bool {
+    let read = |hash: &SkillBlobHash| match root.read_private(&hash.path().ok()?, None) {
+        Ok(Snapshot::File { bytes, .. }) => Some(BTreeMap::from([(path.to_owned(), bytes)])),
+        _ => None,
+    };
+    matches!((read(first), read(second)), (Some(first), Some(second))
+        if crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&first, &second))
+}
+
+/// Every tool still uses the skill as it was sent. A tool's own blank lines
+/// after the front matter are not a change (`same` says so): taking an edit
+/// of only those saves that tool's copy as the shared one.
+fn still_holds<Content>(
+    state: &SkillState<Content>,
+    sent: &SentEdit<Content>,
+    same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
+) -> bool {
     !state.review_holds.contains_key(&sent.name)
         && state.kept.get(&sent.name).is_some_and(|skill| {
-            skill.tools.is_empty() && skill.shared.as_ref() == Some(&sent.after)
+            skill.tools.is_empty()
+                && skill
+                    .shared
+                    .as_ref()
+                    .is_some_and(|shared| same(shared, &sent.after))
         })
 }
 
@@ -504,7 +542,11 @@ pub(crate) fn undo_sent_edit(
         .context(NOT_UNDOABLE)?;
     let sent = store.state.sent.remove(at);
     ensure!(
-        still_holds(&store.state, &sent),
+        still_holds(
+            &store.state,
+            &sent,
+            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines
+        ),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     let own = SavedSkillScope::Tool { tool: sent.tool };
