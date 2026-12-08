@@ -125,6 +125,3 @@ shots/
 
 # Local Wrangler state
 .wrangler/
-
-# A session marks the worktrees and copies it created (AGENTS.md, "Helper sessions")
-/IN-USE
