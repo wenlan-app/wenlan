@@ -853,9 +853,25 @@ cmd_try_stop() {
 open_prs() {
   local slug json
   slug=$(printf '%s\n' "$REPO_URL" | sed -e 's|.*github\.com[:/]||' -e 's|\.git$||')
-  json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/$slug/pulls?state=open&sort=updated&direction=desc&per_page=100") \
-    || return 1
+  local query="repos/$slug/pulls?state=open&sort=updated&direction=desc&per_page=100" gh dir
+  # Signed in through `gh` when it is there: unsigned calls share 60 an hour
+  # with everything else on this Mac, and the watcher alone makes 12.
+  gh=$(command -v gh 2>/dev/null) || gh=""
+  if [[ -z $gh ]]; then
+    for dir in ${WENLAN_DEV_GH_DIRS-/opt/homebrew/bin /usr/local/bin}; do
+      if [[ -x $dir/gh ]]; then gh="$dir/gh"; break; fi
+    done
+  fi
+  json=""
+  if [[ -n $gh ]]; then
+    # Twenty seconds at most, like curl below: a call that hangs would hold
+    # the lock and stop main's own updates.
+    json=$(/usr/bin/perl -e 'alarm 20; exec @ARGV' "$gh" api "$query" 2>/dev/null) || json=""
+  fi
+  if [[ -z $json ]]; then
+    json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
+      "https://api.github.com/$query") || return 1
+  fi
   printf '%s' "$json" | /usr/bin/python3 -c '
 import json, sys, datetime
 slug, most, days = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -924,7 +940,15 @@ cmd_previews() {
   ensure_src
   local list kind n sha base rc dir
   if ! list=$(open_prs); then
-    say "could not ask GitHub for the open PRs; previews left as they are"
+    say "could not ask GitHub for the open PRs; nothing built or removed"
+    # A preview that stopped (a restart of the Mac) still comes back.
+    for dir in "$DEV_ROOT"/pr/*/; do
+      n=$(basename "$dir")
+      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha && -f $dir/auto ]] || continue
+      if preview_alive "$n"; then continue; fi
+      set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
+      [[ $rc -ne 0 ]] || say "PR #$n preview started again"
+    done
     exit 0
   fi
   # Removals first, so a port a closed PR held is free for the build below.
