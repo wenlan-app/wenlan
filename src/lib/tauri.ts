@@ -6991,6 +6991,8 @@ export interface LocalSkillImport {
   imported: string[];
   /** [name, reason] for each skill that could not be taken in. */
   failed: [string, string][];
+  /** For each skill taken in, the tools whose folder holds it now. */
+  nowIn?: Record<string, string[]>;
 }
 
 /** Skills already in this computer's AI tool folders that Wenlan does not hold yet. */

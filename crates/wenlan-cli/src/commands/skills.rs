@@ -880,6 +880,19 @@ fn import_result_for_a_person(result: &SkillImportResult) -> String {
         1 => "Took in 1 skill.\n".to_string(),
         count => format!("Took in {count} skills.\n"),
     };
+    // Which tools hold each one now, as read back from their folders.
+    for name in &result.imported {
+        let Some(tools) = result.now_in.get(name) else {
+            continue;
+        };
+        let tools: Vec<String> = tools.iter().map(|tool| one_line(tool)).collect();
+        out.push_str(&match tools.as_slice() {
+            [] => format!("{} is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n", one_line(name)),
+            // One tool is the one it came from: nothing was copied.
+            [only] => format!("{} is still only in {only}. Run `wenlan rules status` to see why.\n", one_line(name)),
+            tools => format!("{} is now in {}.\n", one_line(name), tools.join(", ")),
+        });
+    }
     for (name, reason) in &result.failed {
         out.push_str(&format!(
             "Couldn't take in {}: {}\n",
@@ -1071,6 +1084,10 @@ async fn import(
         return Ok(());
     }
     let taken = found.skills.into_iter().map(|skill| skill.name).collect();
+    // Copying to every tool can take half a minute: say so before the wait.
+    if !quiet && matches!(format, ResolvedFormat::Table) {
+        println!("Copying to your AI tools. This can take up to half a minute…");
+    }
     let result = client.import_local_skills_as_person(taken).await?;
     show(format, quiet, &result, import_result_for_a_person)
 }
@@ -2168,12 +2185,25 @@ mod tests {
              This version is kept. It won't change by itself.\n"
         );
         let imported = SkillImportResult {
-            imported: vec!["a".into(), "b".into()],
+            imported: vec!["a".into(), "b".into(), "d".into()],
             failed: vec![("c".into(), "too large".into())],
+            now_in: [
+                (
+                    "a".to_string(),
+                    vec!["Claude Code".to_string(), "Codex".to_string()],
+                ),
+                ("b".to_string(), Vec::new()),
+                ("d".to_string(), vec!["Cursor".to_string()]),
+            ]
+            .into(),
         };
+        // UX-SKILL-42: the answer names the tools that hold each skill now.
         assert_eq!(
             import_result_for_a_person(&imported),
-            "Took in 2 skills.\nCouldn't take in c: too large\n"
+            "Took in 3 skills.\na is now in Claude Code, Codex.\n\
+             b is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n\
+             d is still only in Cursor. Run `wenlan rules status` to see why.\n\
+             Couldn't take in c: too large\n"
         );
     }
 

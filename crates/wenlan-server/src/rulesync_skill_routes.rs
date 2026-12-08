@@ -449,6 +449,7 @@ pub(crate) fn share_tool_skills(
     let mut result = wenlan_types::skill_registry::SkillImportResult {
         imported: Vec::new(),
         failed: Vec::new(),
+        now_in: Default::default(),
     };
     // Names with no single new-skill folder to share: the caller takes them
     // in the way it did before.
@@ -1883,6 +1884,14 @@ pub(crate) fn authored_rows() -> Result<Vec<InstalledSkillRow>> {
         return Ok(Vec::new());
     }
     SkillStore::open(&setup.data)?.state.rows()
+}
+
+/// The names of the skills saved or accepted into Wenlan's skill store.
+pub(crate) fn kept_skill_names(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?.state.kept.into_keys().collect())
 }
 
 /// The skills the person saved and accepted, for `read_skill`: the shared

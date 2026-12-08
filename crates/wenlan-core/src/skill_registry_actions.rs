@@ -279,6 +279,7 @@ fn import_from_scan(
     let mut out = SkillImportResult {
         imported: Vec::new(),
         failed: Vec::new(),
+        now_in: Default::default(),
     };
     for name in names {
         let Some(local) = found.iter().find(|s| s.name == name) else {
