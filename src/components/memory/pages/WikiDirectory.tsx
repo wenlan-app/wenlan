@@ -10,6 +10,7 @@ import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
 import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
 import { useSectionPages } from "./useSectionPages";
+import { useShownJoinedPageCount } from "../team/joinedLibrary";
 import { useTeamAccess } from "../../../web/teamAccess";
 
 /** The id of the one directory the shell renders (see Main). */
@@ -90,9 +91,11 @@ export function WikiDirectory({
   const [canCreateFolder, setCanCreateFolder] = useState(false);
   const [noteCount, setNoteCount] = useState<number | null>(null);
   // The number beside "Pages" is the Docs count, the one the left side shows
-  // on its Docs row: rules and skills pages are counted under Rules and Skills.
+  // on its Docs row: rules and skills pages are counted under Rules and Skills,
+  // and a joined team's pages, which Docs lists, are counted here.
   const sections = useSectionPages(true);
-  const docsCount = noteCount !== null && sections.loaded ? sections.bySection.docs.length : null;
+  const joinedPages = useShownJoinedPageCount();
+  const docsCount = noteCount !== null && sections.loaded ? sections.bySection.docs.length + joinedPages : null;
   const createFormRef = useRef<(() => void) | null>(null);
   const reportCanCreateFolder = useCallback((available: boolean) => {
     setCanCreateFolder(current => current === available ? current : available);

@@ -26,6 +26,9 @@ vi.mock("./PageInventoryPanel", () => ({
 const pageLists = vi.hoisted(() => ({ active: vi.fn().mockResolvedValue([]), drafts: vi.fn().mockResolvedValue([]) }));
 vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: pageLists.active, listAllDraftPages: pageLists.drafts, listAllActivePagesExplicitBrowse: pageLists.active, listAllDraftPagesExplicitBrowse: pageLists.drafts }));
 
+const joined = vi.hoisted(() => ({ count: vi.fn(() => 0) }));
+vi.mock("../team/joinedLibrary", async (original) => ({ ...await original<typeof import("../team/joinedLibrary")>(), useShownJoinedPageCount: joined.count }));
+
 vi.mock("./ArchivedNotesPanel", () => ({ ArchivedNotesPanel: ({ onOpenPage }: { onOpenPage: (page: { id: string }) => void }) => <div data-testid="archived-notes"><button type="button" onClick={() => onOpenPage({ id: "archived-one" })}>Open archived note</button></div> }));
 
 describe("WikiWorkspace", () => {
@@ -143,7 +146,7 @@ describe("WikiWorkspace", () => {
   it("UX-FIND-4: the number beside Pages is the Docs count the left side shows, leaving rules and skills pages out", async () => {
     const at = "2026-07-16T00:00:00Z";
     const page = (id: string, storage_path: string) => ({ id, title: id, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path });
-    pageLists.active.mockResolvedValue([page("a", "a.md"), page("b", "Work/b.md"), page("git", "Rules/git.md"), page("release", "Skills/release.md")]);
+    pageLists.active.mockResolvedValueOnce([page("a", "a.md"), page("b", "Work/b.md"), page("git", "Rules/git.md"), page("release", "Skills/release.md")]);
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
     // The tree itself reported 145 pages of every kind; only the two Docs pages are counted here.
     const count = await screen.findByTitle("2 pages");
@@ -151,6 +154,16 @@ describe("WikiWorkspace", () => {
     expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Pages" }));
     expect(screen.getByText("2 pages")).toHaveClass("sr-only");
     expect(screen.queryByTitle("145 pages")).toBeNull();
+  });
+
+  it("UX-FIND-4: a joined team's pages, which Docs lists, are in that number as they are on the left side", async () => {
+    joined.count.mockReturnValue(3);
+    try {
+      render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
+      expect(await screen.findByTitle("3 pages")).toHaveTextContent("3");
+    } finally {
+      joined.count.mockReturnValue(0);
+    }
   });
 
   it("registers one stable reading root and a shared right-toolbar host", () => {

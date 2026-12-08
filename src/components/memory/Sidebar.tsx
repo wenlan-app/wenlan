@@ -23,7 +23,7 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "./team/joinedLibrary";
+import { useShownJoinedPageCount } from "./team/joinedLibrary";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -125,9 +125,8 @@ export default function Sidebar({
   const counts = sectionCounts(sections);
   if (counts.rules !== undefined) counts.rules += storeRules;
   // A joined team's pages live on its server; Docs lists them, so count them.
-  const joinedSide = useShownJoinedSide();
-  const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
-  if (counts.docs !== undefined) counts.docs += shownJoinedTeamPages(joinedLibrary.data, joinedSide).length;
+  const joinedPages = useShownJoinedPageCount();
+  if (counts.docs !== undefined) counts.docs += joinedPages;
   // Count the skill tiles, including skills only an AI tool has.
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
