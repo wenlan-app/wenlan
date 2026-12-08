@@ -45,12 +45,20 @@ selected explicitly with `-p wenlan-app`.
 - Live testing is in the browser by default, for agents and for the maintainer. Walk
   screens in the web build, and when asking the maintainer to try something, send him
   a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
-  opened with `wenlan open`, so it is connected as him); before merge, the address
-  `dev-channel.sh try <PR>` prints. No
+  opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
+  address (next rule). No
   shortcut apps. Use the desktop app only when the change is native (window, tray,
   menus, installer, updater, file pickers) or the web build cannot show it, and say why.
   Agents walk screens in their own browser (headless, on a copy), never in the
   maintainer's connected browser: a page there is him and can answer his own confirms.
+- Every open PR gets a preview by itself on the maintainer's Mac, on a copy of his
+  library, within about ten minutes of a push: `http://127.0.0.1:<7900 + PR number % 90>/`
+  (`dev-channel.sh previews` lists them; drafts, forks and the Release PR get none). A
+  report on a change a person sees leads with that link, then the before and after
+  screenshots, and the change is on the Director desk with the same link. Before sending
+  the link, check that the list shows it running on the PR's latest commit; a preview
+  that did not build is said so, never linked. Previews stop and are removed by
+  themselves when the PR merges or closes.
 - Work that changes rules, skills, sync or delivery is not done on sample data alone:
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never

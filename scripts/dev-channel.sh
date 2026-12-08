@@ -14,6 +14,9 @@
 #   scripts/dev-channel.sh try <PR>     run that PR on a copy of your library,
 #                                       on its own port, and open it
 #   scripts/dev-channel.sh try-stop <PR>
+#   scripts/dev-channel.sh try-open <PR>  connect your browser to that copy
+#   scripts/dev-channel.sh previews     keep one such copy running per open
+#                                       PR, and remove those of closed PRs
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -48,12 +51,25 @@
 # watched folders cleared, and the daemon must report the copy as its data
 # root. Building a PR runs its build scripts as you, so only try PRs you trust.
 #
+# Previews: after each `update` the watcher also runs `previews`. Every open
+# PR whose branch lives in this repository (so only people who may push here;
+# never a fork), is not a draft or the release PR, and changed in the last
+# $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
+# rebuilt when the PR gets a new commit and started again after a restart. A
+# PR that merged or closed has its server stopped and its copy, worktree and
+# build removed. When GitHub cannot be asked, nothing is started or removed.
+# All tried PRs share one person key of their own (never the real one), so a
+# browser connected to one preview with `try-open` stays connected to the
+# others. `touch ~/.wenlan-dev/previews.off` turns previews off.
+#
 # macOS only. Runs under the system bash 3.2.
 set -euo pipefail
 
 DEV_ROOT="${WENLAN_DEV_ROOT:-$HOME/.wenlan-dev}"
 REPO_URL="${WENLAN_DEV_REPO:-https://github.com/wenlan-app/wenlan.git}"
 KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
+MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
+PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
 PORT=7878
 LABEL=com.wenlan.server
@@ -66,6 +82,7 @@ BACKUPS="$DEV_ROOT/backups"
 STABLE="$DEV_ROOT/stable"
 LOG="$DEV_ROOT/dev-channel.log"
 LOCK="$DEV_ROOT/.lock"
+PREVIEW_KEY="$DEV_ROOT/preview-person.key"
 BINS="wenlan wenlan-server wenlan-mcp"
 
 say() {
@@ -611,18 +628,56 @@ cmd_status() {
     echo "watcher: off"
   fi
   ls "$DEV_ROOT" 2>/dev/null | sed -n 's/^failed-/not retried until main moves: /p'
+  echo "previews:"
+  previews_list
   echo "recent updates:"
   tail -5 "$DEV_ROOT/changes.log" 2>/dev/null || echo "  none yet"
 }
 
 pr_port() { echo $((7900 + $1 % 90)); }
 
-cmd_try() {
-  require_macos
-  require_tools
-  local n=${1:?usage: try <PR number>}
-  [[ $n =~ ^[0-9]+$ ]] || die "PR number must be a number"
-  lock
+pr_data() { echo "$DEV_ROOT/pr/$1/home/Library/Application Support/wenlan"; }
+
+# Whether PR $1's own build answers on its port.
+preview_alive() {
+  local base="$DEV_ROOT/pr/$1" port got
+  port=$(pr_port "$1")
+  [[ -n $(health_version "$port") ]] || return 1
+  got=$(listener_exe "$port") || return 1
+  [[ $got == "$base/bin/wenlan-server" ]]
+}
+
+# Starts PR $1's build on the copy it already has, and checks the daemon
+# reports that copy as its data root.
+try_start() {
+  local n=$1 base="$DEV_ROOT/pr/$1" sandbox="$DEV_ROOT/pr/$1/home" data port root
+  data=$(pr_data "$n")
+  port=$(pr_port "$n")
+  [[ -x $base/bin/wenlan-server && -d $data ]] || die "PR #$n has no build or copy to start"
+  try_stop_quiet "$n"
+  (
+    export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
+    nohup "$base/bin/wenlan-server" >"$base/server.log" 2>&1 &
+    echo $! >"$base/server.pid"
+  )
+  if ! wait_served_by "$base/bin/wenlan-server" "$port"; then
+    try_stop_quiet "$n"
+    die "PR #$n did not come up (log: $base/server.log)"
+  fi
+  root=$(health_data_root "$port")
+  if [[ $root != "$data" ]]; then
+    try_stop_quiet "$n"
+    die "PR #$n reported data root '$root', not its copy; stopped it"
+  fi
+  # The first tried PR makes the key every later one reuses.
+  if [[ ! -f $PREVIEW_KEY && -f $data/person.key ]]; then
+    (umask 077; cp "$data/person.key" "$PREVIEW_KEY")
+  fi
+}
+
+# Builds PR $1 and starts it on a fresh copy of the real library.
+try_run() {
+  local n=$1
   ensure_src
   local base="$DEV_ROOT/pr/$n" port
   port=$(pr_port "$n")
@@ -640,15 +695,21 @@ cmd_try() {
     || die "PR #$n did not build (log: $LOG)"
 
   try_stop_quiet "$n"
+  rm -f "$base/live-sha"
   # A fresh copy of the real library each time, in a sandbox home.
   local sandbox="$base/home" data pages
   rm -rf "$sandbox"
-  data="$sandbox/Library/Application Support/wenlan"
+  data=$(pr_data "$n")
   mkdir -p "$(dirname "$data")"
   clone_dir "$DATA_ROOT" "$data" || die "could not copy the library for PR #$n"
-  # The PR makes its own person key: with the real one it would accept the
-  # browser your live Wenlan connected, and the PR's code would hold it.
+  # Never the real person key: with it the PR would accept the browser your
+  # live Wenlan connected, and the PR's code would hold it. Tried PRs share
+  # a key of their own instead, so one `try-open` connects a browser to all
+  # of them.
   rm -f "$data/person.key"
+  if [[ -f $PREVIEW_KEY ]]; then
+    (umask 077; cp "$PREVIEW_KEY" "$data/person.key")
+  fi
   # Shared Spaces name real folders (a Google Drive folder, say) and the
   # repo wiki names a real repository it commits to; the PR's code must
   # never write into them.
@@ -683,24 +744,35 @@ with open(path, "w") as f:
     json.dump(cfg, f, indent=2)
 PY
   fi
-  (
-    export HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_PORT="$port" WENLAN_NO_AUTOSTART=1
-    nohup "$base/bin/wenlan-server" >"$base/server.log" 2>&1 &
-    echo $! >"$base/server.pid"
-  )
-  if ! wait_served_by "$base/bin/wenlan-server" "$port"; then
-    try_stop_quiet "$n"
-    die "PR #$n did not come up (log: $base/server.log)"
-  fi
-  local root
-  root=$(health_data_root "$port")
-  if [[ $root != "$data" ]]; then
-    try_stop_quiet "$n"
-    die "PR #$n reported data root '$root', not its copy; stopped it"
-  fi
-  say "PR #$n is running on a copy of your library at port $port"
-  HOME="$sandbox" WENLAN_DATA_DIR="$data" WENLAN_HOST="http://127.0.0.1:$port" WENLAN_NO_AUTOSTART=1 \
-    "$base/bin/wenlan" open || echo "open http://127.0.0.1:$port/"
+  try_start "$n"
+  echo "$sha" >"$base/live-sha"
+  say "PR #$n is running on a copy of your library at http://127.0.0.1:$port/"
+}
+
+# Opens PR $1's copy in the browser, connected as the person of that copy.
+try_open() {
+  local n=$1 base="$DEV_ROOT/pr/$1" port
+  port=$(pr_port "$n")
+  HOME="$base/home" WENLAN_DATA_DIR="$(pr_data "$n")" WENLAN_HOST="http://127.0.0.1:$port" \
+    WENLAN_NO_AUTOSTART=1 "$base/bin/wenlan" open || echo "open http://127.0.0.1:$port/"
+}
+
+cmd_try() {
+  require_macos
+  require_tools
+  local n=${1:?usage: try <PR number>}
+  [[ $n =~ ^[0-9]+$ ]] || die "PR number must be a number"
+  lock
+  try_run "$n"
+  try_open "$n"
+}
+
+cmd_try_open() {
+  require_macos
+  local n=${1:?usage: try-open <PR number>}
+  [[ $n =~ ^[0-9]+$ ]] || die "PR number must be a number"
+  preview_alive "$n" || die "PR #$n has no running copy; run 'try $n' or 'previews' first"
+  try_open "$n"
 }
 
 try_stop_quiet() {
@@ -719,12 +791,130 @@ cmd_try_stop() {
   say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
 }
 
+# Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
+# for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
+# on the same port), and `complete` when the answer held every open PR.
+open_prs() {
+  local slug json
+  slug=$(printf '%s\n' "$REPO_URL" | sed -e 's|.*github\.com[:/]||' -e 's|\.git$||')
+  json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$slug/pulls?state=open&sort=updated&direction=desc&per_page=100") \
+    || return 1
+  printf '%s' "$json" | /usr/bin/python3 -c '
+import json, sys, datetime
+slug, most, days = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+prs = json.load(sys.stdin)
+if not isinstance(prs, list):
+    sys.exit(1)
+now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+ports = set()
+for pr in prs:
+    n, head = int(pr["number"]), pr["head"]
+    print("open", n)
+    sha = str(head["sha"])
+    if pr.get("draft") or not sha.isalnum():
+        continue
+    if ((head.get("repo") or {}).get("full_name") or "").lower() != slug.lower():
+        continue
+    if str(head.get("ref", "")).startswith("release-please--"):
+        continue
+    changed = datetime.datetime.strptime(pr["updated_at"], "%Y-%m-%dT%H:%M:%SZ")
+    if (now - changed).days >= days:
+        continue
+    port = 7900 + n % 90
+    if port in ports or len(ports) >= most:
+        continue
+    ports.add(port)
+    print("want", n, sha)
+if len(prs) < 100:
+    print("complete")
+' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS"
+}
+
+# Stops PR $1's server and removes its copy, worktree and build.
+preview_remove() {
+  local n=$1 base="$DEV_ROOT/pr/$1"
+  [[ $n =~ ^[0-9]+$ && -d $base ]] || return 0
+  try_stop_quiet "$n"
+  if preview_alive "$n"; then
+    say "PR #$n is closed but its server would not stop; left its copy in place"
+    return 0
+  fi
+  git -C "$SRC" worktree remove --force "$base/src" >/dev/null 2>&1 || true
+  git -C "$SRC" update-ref -d "refs/dev-channel/pr-$n" >/dev/null 2>&1 || true
+  rm -rf "$base"
+  say "PR #$n is closed; its preview was stopped and removed"
+}
+
+previews_list() {
+  local dir n state
+  for dir in "$DEV_ROOT"/pr/*/; do
+    n=$(basename "$dir")
+    [[ $n =~ ^[0-9]+$ && -f $dir/live-sha ]] || continue
+    state=stopped
+    if preview_alive "$n"; then state=running; fi
+    echo "PR #$n  http://127.0.0.1:$(pr_port "$n")/  $(cut -c1-8 "$dir/live-sha")  $state"
+  done
+}
+
+cmd_previews() {
+  require_macos
+  require_tools
+  lock
+  ensure_src
+  local list kind n sha base rc dir
+  if ! list=$(open_prs); then
+    say "could not ask GitHub for the open PRs; previews left as they are"
+    exit 0
+  fi
+  while read -r kind n sha; do
+    [[ $kind == want && $n =~ ^[0-9]+$ ]] || continue
+    base="$DEV_ROOT/pr/$n"
+    if [[ $(cat "$base/live-sha" 2>/dev/null) == "$sha" ]]; then
+      if preview_alive "$n"; then continue; fi
+      # Same commit, server gone (a restart): start it on the copy it has.
+      # Errors must stop the subshell, which `if ( … )` would not allow.
+      set +e; ( set -e; try_start "$n" ); rc=$?; set -e
+      if [[ $rc -eq 0 ]]; then say "PR #$n preview started again"; continue; fi
+    fi
+    [[ $(cat "$base/failed-sha" 2>/dev/null) != "$sha" ]] || continue
+    set +e; ( set -e; try_run "$n" ); rc=$?; set -e
+    if [[ $rc -eq 0 ]]; then
+      rm -f "$base/failed-sha"
+      notify "PR #$n preview is ready on port $(pr_port "$n")"
+    else
+      mkdir -p "$base"
+      echo "$sha" >"$base/failed-sha"
+    fi
+  done <<<"$list"
+  if printf '%s\n' "$list" | grep -qx complete; then
+    for dir in "$DEV_ROOT"/pr/*/; do
+      n=$(basename "$dir")
+      [[ $n =~ ^[0-9]+$ ]] || continue
+      printf '%s\n' "$list" | grep -qx "open $n" || preview_remove "$n"
+    done
+  fi
+  previews_list
+}
+
 case "${1:-}" in
   install) cmd_install; cmd_update --force ;;
-  update) shift; cmd_update "$@" ;;
+  update)
+    shift
+    # The update runs in a subshell so its exits end only the update; the
+    # previews then run from the script file as it is now (a good update may
+    # have replaced it).
+    set +e; ( set -e; cmd_update "$@" ); rc=$?; set -e
+    if [[ -d $STABLE && ! -f $DEV_ROOT/previews.off ]]; then
+      /bin/bash "$DEV_ROOT/dev-channel.sh" previews >/dev/null || true
+    fi
+    exit "$rc"
+    ;;
   status) cmd_status ;;
   stable) cmd_stable ;;
   try) shift; cmd_try "$@" ;;
   try-stop) shift; cmd_try_stop "$@" ;;
-  *) sed -n '4,17p' "$0"; exit 2 ;;
+  try-open) shift; cmd_try_open "$@" ;;
+  previews) cmd_previews ;;
+  *) sed -n '4,20p' "$0"; exit 2 ;;
 esac
