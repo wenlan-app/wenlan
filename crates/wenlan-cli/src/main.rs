@@ -289,7 +289,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     ("Team", &["team", "login"]),
     (
         "Running",
-        &["connect", "doctor", "start", "stop", "restart"],
+        &["connect", "doctor", "start", "stop", "restart", "icon"],
     ),
     (
         "More",

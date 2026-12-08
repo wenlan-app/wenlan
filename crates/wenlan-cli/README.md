@@ -1382,6 +1382,38 @@ Restart the Wenlan background process. Required after an update.
 wenlan restart [OPTIONS]
 ```
 
+### `wenlan icon`
+
+Turn the menu bar or system tray icon on or off.
+
+```text
+wenlan icon [OPTIONS] <COMMAND>
+```
+
+#### `wenlan icon on`
+
+Show the icon.
+
+```text
+wenlan icon on [OPTIONS]
+```
+
+#### `wenlan icon off`
+
+Hide the icon.
+
+```text
+wenlan icon off [OPTIONS]
+```
+
+#### `wenlan icon status`
+
+Show whether the icon is enabled.
+
+```text
+wenlan icon status [OPTIONS]
+```
+
 **More**
 
 ### `wenlan skills`
