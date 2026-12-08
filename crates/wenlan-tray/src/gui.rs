@@ -142,7 +142,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let open = MenuItem::with_id("open", "Open Wenlan", true, None);
     let quit = MenuItem::with_id("quit", "Quit Wenlan", true, None);
     menu.append_items(&[&status, &open, &quit])?;
-    let img = image::load_from_memory(include_bytes!("../../../app/icons/tray-icon.png"))?.into_rgba8();
+    let img =
+        image::load_from_memory(include_bytes!("../../../app/icons/tray-icon.png"))?.into_rgba8();
     let icon = Icon::from_rgba(img.as_raw().clone(), img.width(), img.height())?;
     // Creation must happen after the native event loop starts (especially on macOS).
     let mut tray: Option<(tray_icon::TrayIcon, std::fs::File)> = None;
