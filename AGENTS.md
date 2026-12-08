@@ -63,20 +63,20 @@ selected explicitly with `-p wenlan-app`.
 A lead that hands work to a helper session (on the maintainer's Mac through Remote
 Control, or another agent) makes sure the helper's answer reaches the lead's thread.
 
-- The helper writes its final report to a file first, then sends it. On the Mac the
-  file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its send tool is
-  missing or fails, it says so on its last line and stops; the file is the fallback.
-- The lead stops the helper's connection only after reading its final report. If no
-  report arrived, the lead fetches it before telling the maintainer anything: a closed
-  helper cannot be messaged, so a new helper reads the report file back. A missing
-  report is never silence.
+- The helper writes its final report to a file first, then sends it to the lead. On
+  the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
+  send tool is missing or fails, it says so on its last line and stops.
+- The lead closes the helper's connection only after reading the final report. A
+  closed helper cannot be messaged, so if no report arrived the lead starts a new
+  helper to read the report file back, and tells the maintainer the report is missing
+  rather than saying nothing.
 - The helper's brief says it does not answer the maintainer's messages; the lead does.
-  Once the lead closes the connection, the maintainer's later messages reach only the
-  lead. A message typed into a finished helper's own window is appended to its report
-  file with the answer, and the helper points the maintainer back to the project thread.
-- A helper whose step is refused by a safety check (for example a step another agent
-  approved, not the maintainer) does not wait: it reports the step as one question,
-  the lead asks the maintainer once, and restarts the helper with the answer.
+  After the connection is closed, the maintainer's messages in the thread reach only
+  the lead. A message the maintainer types into a finished helper's own window is
+  answered into its report file, with a pointer back to the project thread.
+- A helper whose step is refused by a safety check does not retry it or proceed on
+  another agent's approval: it reports the step as one question, the lead asks the
+  maintainer once, and restarts the helper only with the maintainer's own answer.
 - On cleanup a helper stops every server it started (scratch daemons, dev servers,
   preview builds), not only its folders.
 
