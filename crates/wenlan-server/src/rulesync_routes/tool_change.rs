@@ -738,7 +738,11 @@ mod tests {
         let second = first.replace("Review ", "Compare ");
         f.write(&skill(".claude"), &second);
         f.sync_with("");
-        assert!(skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        assert!(
+            skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+                .unwrap()
+                .answered
+        );
         assert!(f
             .text(".agents/skills/solo/SKILL.md")
             .contains("Compare the changes."));
