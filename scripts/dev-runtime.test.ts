@@ -1219,7 +1219,7 @@ describe("dev runtime daemon staging", () => {
     env.WENLAN_TEST_REPO_ROOT = posix(fixture.repo);
     env.WENLAN_TEST_STAGE_DIR = posix(fixture.stage);
     env.WENLAN_TEST_SOURCE = posix(fixture.source);
-    const effectiveShims = {
+    const effectiveShims: Record<string, string> = {
       // stage_windows_daemon asks rustc for the host triple so it can select
       // the exact prepared MCP sidecar for the Windows daemon fixture.
       rustc: 'printf "host: x86_64-pc-windows-msvc\\n"',
