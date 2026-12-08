@@ -125,6 +125,30 @@ describe("UX-SKILL-42: the Skills page", () => {
       .toEqual(["Remove from all tools", "Remove from Claude Code only", "Put it back"]);
   });
 
+  it("UX-SKILL-44: a command only its tool had is reported, with keep removed or put back and no push", async () => {
+    // The real shape: harness-retro, which only Claude Code ever had, deleted by a harness sync.
+    const fixture = createOwnerRulesFixture();
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, items: list.items.map((item) => item.id !== "owner-standup" || item.kind !== "tool_edit" ? item
+        : { ...item, answers: ["tool_only", "revert"], card: { ...item.card, only_in_its_tool: item.card.files } }) };
+    });
+    const list = await needList();
+    const row = rowOf(list, "item:owner-standup");
+    expect(row).toHaveTextContent("Claude Code deleted the command Standup");
+    expect(row).toHaveTextContent("Only Claude Code had it. Keep it removed, or put it back.");
+    await userEvent.click(within(row).getByRole("button", { name: "Review" }));
+    const card = await within(row).findByRole("article");
+    expect(card).toHaveTextContent("Claude Code deleted this file. No other tool had it. Wenlan kept a copy, so you can put it back.");
+    expect(card).not.toHaveTextContent("Your other tools still have it");
+    const buttons = within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? ""));
+    expect(buttons.map((button) => button.textContent)).toEqual(["Keep it removed", "Put it back"]);
+    // Neither answer is pushed as the main one.
+    expect(buttons.some((button) => button.className.includes("primary"))).toBe(false);
+  });
+
   it("UX-SKILL-42: a cut of a file's first lines is a change, not a deletion: only the daemon's flag says deleted", () => {
     const file = ".claude/commands/standup.md";
     const review: RulesReviewList = { items: [], review_tools: { [file]: { id: "claude-code", name: "Claude Code" } } } as unknown as RulesReviewList;
@@ -169,9 +193,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(line(row, "orchestration")).not.toHaveTextContent("9c41e07");
     expect(shortVersion("9c41e07d2b5a8f31")).toBe("9c41e07");
     expect(within(line(row, "acpx")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["Skip"]);
-    // A Skip-only line says why, and Update all says how many it covers: acpx is not one of them.
-    expect(line(row, "acpx")).toHaveTextContent("Wenlan can’t download this one yet. Update it where it came from.");
-    expect(line(row, "orca-cli")).not.toHaveTextContent("can’t download");
+    // Update all says how many it covers: acpx is not one of them.
     expect(within(line(row, "orca-cli")!).getAllByRole("button").map((button) => button.textContent)).toEqual(["See changes", "Update", "Skip"]);
     expect(within(row).getByRole("button", { name: "Update both" })).toBeInTheDocument();
     expect(calls("rules_setup_update_plan")).toHaveLength(0);

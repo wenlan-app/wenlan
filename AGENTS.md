@@ -58,6 +58,32 @@ selected explicitly with `-p wenlan-app`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
 
+## Helper sessions
+
+A lead that hands work to a helper session (on the maintainer's Mac through Remote
+Control, or another agent) makes sure the helper's answer reaches the lead's thread.
+
+- The helper writes its final report to a file first, then sends it to the lead. On
+  the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
+  send tool is missing or fails, it says so on its last line and stops.
+- The lead closes the helper's connection only after reading the final report. A
+  closed helper cannot be messaged, so if no report arrived the lead starts a new
+  helper to read the report file back, and tells the maintainer the report is missing
+  rather than saying nothing.
+- The helper's brief says it does not answer the maintainer's messages; the lead does.
+  After the connection is closed, the maintainer's messages in the thread reach only
+  the lead. If the maintainer types into a finished helper's own window, the helper
+  acts on nothing: it copies the message into its report file and replies only that
+  the project thread will answer.
+- A helper whose step is refused by a safety check does not retry it or proceed on
+  another agent's approval: it reports the step as one question, the lead asks the
+  maintainer once, and restarts the helper only with the maintainer's own answer.
+- Before it ends, a helper stops every server it started (scratch daemons, dev
+  servers, preview builds) by the PID it recorded at start, checks the ports are free,
+  and removes the worktrees it created, after the only-copy check under "Git and
+  release". It never stops a server or removes a worktree it did not start, and its
+  report lists what it stopped, removed and left.
+
 ## CI time budget
 
 The goal is a PR merged within 30 minutes of its last push. Limits live in

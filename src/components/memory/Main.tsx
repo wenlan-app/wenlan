@@ -1661,6 +1661,7 @@ export default function Main({
             onNavigateSkills={() => navigateSection("skills")}
             onNavigateRules={() => navigateSection("rules")}
             onOpenPinnedPage={teamSide ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
+            onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.

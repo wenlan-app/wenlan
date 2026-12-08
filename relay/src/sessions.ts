@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PairingStore } from './pairing.ts';
-import { authorizationRead, connectorBinding, forwardQuery, LocalDeviceUnavailableResponse, readQueryBody, routeDenial, routeDenialResponse, type ConnectorRoute, type ProxyOptions, type QueryGrant } from './proxy.ts';
+import { authorizationChallenge, authorizationRead, connectorBinding, forwardQuery, LocalDeviceUnavailableResponse, readQueryBody, routeDenial, routeDenialResponse, type ConnectorRoute, type ProxyOptions, type QueryGrant } from './proxy.ts';
 import { hashSecret, randomSecret, validSecret } from './secrets.ts';
+import { OFFLINE_SESSION_MS, offlineAnswer, offlineInitialize, parseRpc, snapshotFits, readSnapshot, rememberResult, type Rpc } from './offline-sessions.ts';
 
 /** Supplied only by the verified OAuth token summary; stable across refresh. */
 export interface SessionIdentity { grantId: string; clientId: string }
@@ -12,6 +13,8 @@ export interface SessionRecord {
   backendId: string;
   expiresAt: number;
   active: boolean;
+  /** Minted by the relay while the device was away: no backend session. */
+  offline?: true;
 }
 const key = (id: string) => `mcp-session:${id}`;
 class RouteDenied extends Error {}
@@ -33,11 +36,13 @@ export async function forwardSessionQuery(
   }
   let initializing = false;
   let body: Uint8Array<ArrayBuffer> | undefined;
+  let rpc: Rpc | null = null;
   if (request.method === 'POST') {
     try {
       body = await readQueryBody(request);
       initializing = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(body))?.method === 'initialize';
     } catch { return error(400, 'Invalid MCP request'); }
+    rpc = parseRpc(body);
   }
   const id = request.headers.get('mcp-session-id');
   if (initializing && id !== null) return error(400, 'Initialize without a session');
@@ -46,21 +51,87 @@ export async function forwardSessionQuery(
   const owner = await hashSecret(JSON.stringify([identity.grantId, identity.clientId,
     grant.subject, grant.connectorId, grant.space, grant.generation]));
   let session: SessionRecord | undefined;
-  let routeHash: string;
+  let routeHash = '';
+  let liveRoute: ConnectorRoute | undefined;
+  const ownedSession = (record: SessionRecord | undefined) => !!record && record.active && record.owner === owner
+    && record.route === routeHash && record.expiresAt > now();
+  const deactivate = () => authorizationRead(() => store.transaction(async tx => {
+    const current = session ? await tx.get<SessionRecord>(key(session.id)) : undefined;
+    if (current?.owner === owner) await tx.put(key(current.id), { ...current, active: false });
+  }));
+  // Answers for a session the relay opened while the device was away.
+  const offline = async (route: ConnectorRoute) => {
+    if (request.method === 'DELETE') {
+      try { await deactivate(); } catch { return error(503, 'Connector unavailable'); }
+      return new Response(null, { status: 200, headers: { 'cache-control': 'no-store' } });
+    }
+    // A revoked grant's access token can outlive the revocation briefly.
+    const active = options.grantActive ?? options.authorize;
+    try {
+      if (active && !await authorizationRead(() => active(route))) return authorizationChallenge(options.publicOrigin);
+    } catch { return error(503, 'Connector unavailable'); }
+    if (request.method !== 'POST') return error(405, 'Method not allowed');
+    if (!rpc) return error(400, 'Invalid MCP request');
+    let snapshot = null;
+    try { snapshot = await authorizationRead(() => readSnapshot(store, grant, now())); } catch { /* answer without it */ }
+    return offlineAnswer(rpc, snapshot);
+  };
+  // Opens a relay-held session instead of failing the handshake, when this
+  // grant has an online handshake and tool list to show. Null otherwise.
+  const openOffline = async (): Promise<Response | null> => {
+    if (!initializing || rpc?.id === undefined) return null;
+    try {
+      const snapshot = await authorizationRead(() => readSnapshot(store, grant, now()));
+      if (!snapshot || !snapshotFits(snapshot, rpc)) return null;
+      const candidate: SessionRecord = { id: randomSecret(), owner, route: routeHash, backendId: '',
+        expiresAt: now() + OFFLINE_SESSION_MS, active: true, offline: true };
+      const stored = await authorizationRead(() => store.transaction(async tx => {
+        if (await tx.get(key(candidate.id))) return false;
+        await tx.put(key(candidate.id), candidate);
+        return true;
+      }));
+      return stored ? offlineInitialize(rpc.id, snapshot, candidate.id) : null;
+    } catch { return null; }
+  };
   let denial: { kind: 'offline' | 'revoked'; route: ConnectorRoute | null } | undefined;
   try {
     const route = await authorizationRead(() => options.loadRoute(grant.connectorId));
     const kind = routeDenial(route, grant, now());
     if (kind) denial = { kind, route };
     if (!route || denial) throw new RouteDenied();
+    liveRoute = route;
     // Backend restart/credential changes cannot silently rebind an old session.
     routeHash = await hashSecret(connectorBinding(route));
     if (id) {
       session = await authorizationRead(() => store.transaction(tx => tx.get<SessionRecord>(key(id))));
-      if (!session || !session.active || session.owner !== owner || session.route !== routeHash
-        || session.expiresAt <= now()) return error(404, 'MCP session unavailable');
+      if (!ownedSession(session)) return error(404, 'MCP session unavailable');
     }
   } catch (failure) {
+    if (failure instanceof RouteDenied && denial?.kind === 'offline') {
+      // The device's lease lapsed but the grant may still be current.
+      try {
+        if (denial.route) routeHash = await hashSecret(connectorBinding(denial.route));
+        if (id) {
+          session = await authorizationRead(() => store.transaction(tx => tx.get<SessionRecord>(key(id))));
+          if (session?.offline && ownedSession(session) && denial.route) return offline(denial.route);
+        }
+      } catch { return error(503, 'Connector unavailable'); }
+      const refused = await routeDenialResponse(denial.kind, denial.route,
+        { ...options, grantActive: options.grantActive ?? options.authorize });
+      if (refused.status !== 503) return refused;
+      if (id) {
+        // A fresh handshake helps only when a held session can be opened.
+        let snapshot = null;
+        try { snapshot = await authorizationRead(() => readSnapshot(store, grant, now())); } catch { /* keep the refusal */ }
+        if (!snapshot) return refused;
+        await refused.body?.cancel().catch(() => {});
+        return error(404, 'MCP session unavailable');
+      }
+      const opened = await openOffline();
+      if (!opened) return refused;
+      await refused.body?.cancel().catch(() => {});
+      return opened;
+    }
     if (failure instanceof RouteDenied && denial) {
       // The grant check runs without a session: a dead grant re-runs OAuth.
       return routeDenialResponse(denial.kind, denial.route,
@@ -68,6 +139,7 @@ export async function forwardSessionQuery(
     }
     return error(503, 'Connector unavailable');
   }
+  if (session?.offline) return offline(liveRoute!);
   const headers = new Headers(request.headers);
   headers.delete('mcp-session-id');
   if (session) headers.set('mcp-session-id', session.backendId);
@@ -82,11 +154,12 @@ export async function forwardSessionQuery(
   };
   const response = await forwardQuery(forwarded, grant, { ...options, authorize,
     grantActive: options.grantActive ?? options.authorize });
-  if (response instanceof LocalDeviceUnavailableResponse) return response;
-  const deactivate = () => authorizationRead(() => store.transaction(async tx => {
-    const current = session ? await tx.get<SessionRecord>(key(session.id)) : undefined;
-    if (current?.owner === owner) await tx.put(key(current.id), { ...current, active: false });
-  }));
+  if (response instanceof LocalDeviceUnavailableResponse) {
+    const opened = await openOffline();
+    if (!opened) return response;
+    await response.body?.cancel().catch(() => {});
+    return opened;
+  }
   if (!response.ok) {
     if (response.status === 404 && session) {
       try { await deactivate(); } catch { return error(503, 'Connector unavailable'); }
@@ -121,7 +194,8 @@ export async function forwardSessionQuery(
     const resultHeaders = new Headers(response.headers);
     resultHeaders.delete('mcp-session-id');
     if (initializing) resultHeaders.set('mcp-session-id', session!.id);
-    return new Response(request.method === 'DELETE' ? null : response.body, { status: response.status, headers: resultHeaders });
+    const body = request.method === 'DELETE' ? null : rememberResult(response, rpc, store, grant, now()).body;
+    return new Response(body, { status: response.status, headers: resultHeaders });
   } catch {
     await response.body?.cancel().catch(() => {});
     return error(502, 'Connector unavailable');

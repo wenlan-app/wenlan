@@ -77,8 +77,8 @@ function versionLine(t: TFunction, plan: SkillUpdatePlan): string {
  *  The plan downloads the version, so it is asked only on See changes or
  *  Update; Update then asks the plan's one question, and its yes takes exactly
  *  that plan. Update all asks every plan first and one question for all of
- *  them, and its yes takes exactly those. A skill Wenlan can't download offers
- *  only Skip, and says where to update it. */
+ *  them, and its yes takes exactly those. The daemon lists only versions it
+ *  can download; one sent without can_update offers only Skip. */
 export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
   readonly rowKey: string; readonly items: readonly SkillUpdateItem[]; readonly open: boolean;
   readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
@@ -214,7 +214,6 @@ export function UpdatesRow({ rowKey, items, open, onToggle, onNote }: {
                 {offeredVersion(item) && <span className="rules-need-update-version">{offeredVersion(item)}</span>}
               </span>}
             {state.plan && <p className="rules-need-sub">{runsLine(t, i18n.resolvedLanguage, state.plan)}</p>}
-            {!item.can_update && <FitText className="rules-need-sub" texts={[t("rulesSetup.need.cantDownload"), t("rulesSetup.need.cantDownloadShort")]} />}
             {state.loading && <p className="rules-need-sub" role="status">{t("rulesSetup.need.updateGetting")}</p>}
             {state.failed && <p className="rules-setup-note" role="alert">{state.failed}</p>}
             <div className="rules-need-actions">

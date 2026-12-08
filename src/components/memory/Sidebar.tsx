@@ -4,14 +4,15 @@ import { GearSix, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
-import { PrimaryNavigation, SIDEBAR_RECENT_LISTED } from "./navigation/PrimaryNavigation";
-import { sectionCounts, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
+import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
+import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
+import { requestOpenRecentPlace } from "../../lib/recentPlaces";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { storeRuleCount, useRulesOverview } from "./skills/RulesStoreList";
+import { rulePreview, storeRuleCount, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
+import { listHeldSkills, listSpaces, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
@@ -22,7 +23,7 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { shownJoinedTeamPages, useJoinedTeamLibrary, useShownJoinedSide } from "./team/joinedLibrary";
+import { useShownJoinedPageCount } from "./team/joinedLibrary";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -56,6 +57,8 @@ interface SidebarProps {
   readonly presentation?: "desktop" | "overlay";
   /** Opens a pinned or recently opened page; without it neither list shows. */
   readonly onOpenPinnedPage?: (pageId: string) => void;
+  /** Opens a Space listed under Recent. */
+  readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
   readonly activePageId?: string | null;
 }
 
@@ -105,6 +108,7 @@ export default function Sidebar({
   open = !hidden,
   presentation = "desktop",
   onOpenPinnedPage,
+  onOpenSpace,
   activePageId = null,
 }: SidebarProps) {
   const web = isWebBuild();
@@ -116,13 +120,13 @@ export default function Sidebar({
   const sections = useSectionPages();
   // Rules every tool gets live in the shared store, not in pages; count them
   // too so the sidebar never reads 0 while every tool has rules.
-  const storeRules = storeRuleCount(useRulesOverview(!teamMember).data);
+  const rulesOverview = useRulesOverview(!teamMember).data;
+  const storeRules = storeRuleCount(rulesOverview);
   const counts = sectionCounts(sections);
   if (counts.rules !== undefined) counts.rules += storeRules;
   // A joined team's pages live on its server; Docs lists them, so count them.
-  const joinedSide = useShownJoinedSide();
-  const joinedLibrary = useJoinedTeamLibrary({ enabled: joinedSide !== null });
-  if (counts.docs !== undefined) counts.docs += shownJoinedTeamPages(joinedLibrary.data, joinedSide).length;
+  const joinedPages = useShownJoinedPageCount();
+  if (counts.docs !== undefined) counts.docs += joinedPages;
   // Count the skill tiles, including skills only an AI tool has.
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
@@ -133,8 +137,27 @@ export default function Sidebar({
     const heldNames = new Set(heldSkills.map((skill) => skill.name));
     counts.skills = heldSkills.length + localSkills.filter((skill) => !heldNames.has(skill.name)).length;
   }
-  const recentPages = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf)
-    .map((recent) => ({ ...recent, title: howIWorkPageTitle(recent.page, t) }));
+  // Recent is what was opened lately anywhere: pages, Spaces, and the skills
+  // and rules that live on their lists without a page of their own.
+  const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
+  const ruleTiles = useMemo(() => rulesOverview && !exampleWiki
+    ? new Map([...storeRuleTiles(rulesOverview)].map(([key, heading]) => [key, rulePreview(heading ?? t("rulesSetup.store.general"))] as const))
+    : null, [rulesOverview, exampleWiki, t]);
+  const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
+  const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
+  const recentPageRows = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf);
+  const recentPages: RecentNavigationPage[] = [
+    ...recentPageRows.map((recent) => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, kind: "page" as const, visitedAt: recent.visitedAt })),
+    ...recentPlaces,
+  ].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, SIDEBAR_RECENT_LISTED)
+    .map(({ visitedAt: _visitedAt, ...item }) => item);
+  const openRecent = (item: RecentNavigationPage) => {
+    if (item.kind === "space") onOpenSpace?.(item.id, item.title);
+    else if (item.kind === "skill" || item.kind === "rule") {
+      requestOpenRecentPlace({ kind: item.kind, id: item.id });
+      (item.kind === "skill" ? onNavigateSkills : onNavigateRules)?.();
+    }
+  };
   const asideRef = useRef<HTMLElement>(null);
   const overlay = presentation === "overlay";
   const compact = !overlay && mode === "icons";
@@ -224,6 +247,7 @@ export default function Sidebar({
             }}
             counts={counts}
             recentPages={recentPages}
+            onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={pinnedPages}
             activePinnedPageId={activePageId}
             onOpenPinnedPage={closeAfterNavigation(onOpenPinnedPage, closeOverlay)}

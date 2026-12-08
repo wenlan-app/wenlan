@@ -7,8 +7,16 @@ import { NAVIGATION_DESTINATION_ORDER } from "./navigationPreferences";
 import type { PinnedPage } from "./pinnedPages";
 import type { PageSection } from "../pages/pageSections";
 
-/** A page the person opened lately, with the section it belongs to. */
-export type RecentNavigationPage = { readonly id: string; readonly title: string; readonly section: PageSection };
+/** Something the person opened lately, with the part of the left side it
+ *  belongs to: a page (in its section), a Space, or a skill or rule that
+ *  lives on the Skills or Rules list without a page of its own. */
+export type RecentNavigationPage = {
+  readonly id: string;
+  readonly title: string;
+  readonly section: PageSection | "spaces";
+  /** A page when left out. */
+  readonly kind?: "page" | "space" | "skill" | "rule";
+};
 /** How many recently opened pages the left side lists. */
 export const SIDEBAR_RECENT_LISTED = 4;
 
@@ -44,8 +52,10 @@ type PrimaryNavigationProps = {
   readonly onNavigateSpaces: (create: boolean) => void;
   /** How many pages each section holds; a section still loading has none. */
   readonly counts?: Partial<Record<PageSection, number>>;
-  /** Pages opened lately, newest first, across the three sections. */
+  /** What was opened lately, newest first, across Docs, Skills, Rules and Spaces. */
   readonly recentPages?: readonly RecentNavigationPage[];
+  /** Opens a recent Space, skill or rule; pages open as pinned pages do. */
+  readonly onOpenRecent?: (item: RecentNavigationPage) => void;
   /** Pages the person pinned, in their order (UX-FIND-6). */
   readonly pinnedPages?: readonly PinnedPage[];
   readonly activePinnedPageId?: string | null;
@@ -105,6 +115,7 @@ export function PrimaryNavigation({
   onNavigateSpaces,
   counts = {},
   recentPages = [],
+  onOpenRecent,
   pinnedPages = [],
   activePinnedPageId = null,
   onOpenPinnedPage,
@@ -130,7 +141,7 @@ export function PrimaryNavigation({
     .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
     .map((key) => ({ key, label: labels[key], ...options[key] }));
   const recent = compact ? [] : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
-  const sectionLabel: Record<PageSection, string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules };
+  const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
 
   return (
     <nav aria-label={labels.navigation} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
@@ -189,22 +200,24 @@ export function PrimaryNavigation({
       {onOpenPinnedPage && recent.length > 0 && (
         <div aria-label={labels.recent} className="notes-recent-pages" role="group">
           {labels.recent && <p aria-hidden="true" className="notes-rail-heading">{labels.recent}</p>}
-          {recent.map((page) => (
-            <button
-              aria-current={activePinnedPageId === page.id ? "page" : undefined}
+          {recent.map((page) => {
+            const isPage = (page.kind ?? "page") === "page";
+            const current = isPage && activePinnedPageId === page.id;
+            return <button
+              aria-current={current ? "page" : undefined}
               aria-label={page.title}
               aria-description={sectionLabel[page.section]}
               className="notes-primary-link notes-recent-page"
-              data-active={activePinnedPageId === page.id ? "true" : undefined}
+              data-active={current ? "true" : undefined}
               data-section={page.section}
-              key={page.id}
-              onClick={() => onOpenPinnedPage(page.id)}
+              key={`${page.kind ?? "page"}:${page.id}`}
+              onClick={() => isPage ? onOpenPinnedPage(page.id) : onOpenRecent?.(page)}
               type="button"
             >
               <span className="notes-pinned-page-title">{page.title}</span>
               <span aria-hidden="true" className="notes-recent-page-kind">{sectionLabel[page.section]}</span>
-            </button>
-          ))}
+            </button>;
+          })}
         </div>
       )}
     </nav>

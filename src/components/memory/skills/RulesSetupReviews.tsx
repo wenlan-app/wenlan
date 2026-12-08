@@ -553,6 +553,7 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   const { answers } = item;
   // A deleted command, agent or skill: remove it everywhere, from this tool only, or put it back.
   if (removesFile(item.card) && answers.includes("revert") && item.card.kind !== "scope") {
+    if (deletedFromOnlyTool(item.card)) return [...(tool ? [t("rulesSetup.need.whyDeletedOnly", { tool })] : []), t("rulesSetup.need.whyDeletedKeepShort")];
     if (answers.includes("all_tools") && answers.includes("tool_only")) {
       return [...(tool ? [t("rulesSetup.need.whyDeletedAll", { tool }), t("rulesSetup.need.whyDeletedAllShort", { tool })] : []), t("rulesSetup.need.whyDeletedAllShortest")];
     }
@@ -595,6 +596,13 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
 export function removesFile(card: Pick<PullbackCard, "files" | "removed">): boolean {
   const removed = card.removed ?? [];
   return removed.length > 0 && card.files.every((file) => removed.includes(file));
+}
+
+/** A deletion of a command or subagent no other tool had: Wenlan only
+ *  reports it, and the answers are keep it removed or put it back. */
+export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed" | "only_in_its_tool">): boolean {
+  const only = card.only_in_its_tool ?? [];
+  return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
 export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: RulesReviewList, overview?: PersonalRulesOverview): string {
@@ -654,14 +662,16 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   const leaving = !removed && !!card.leaves_shared?.includes(source);
   // A command, agent or skill the tool deleted: its answers say remove or put back.
   const deleted = !removed && card.kind !== "scope" && removesFile(card);
+  // Only this tool had it: Wenlan reports the deletion and asks nothing to spread.
+  const onlyHere = deleted && deletedFromOnlyTool(card);
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : deleted ? t("rulesSetup.removeEverywhere") : t("rulesSetup.allTools");
-  const only = removed ? t("rulesSetup.keepRemoved") : deleted ? t("rulesSetup.removeToolOnly", { tool })
+  const only = removed || onlyHere ? t("rulesSetup.keepRemoved") : deleted ? t("rulesSetup.removeToolOnly", { tool })
     : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
   const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
-  const done = (action: PullbackAction) => action !== "tool_only" || removed ? undefined
+  const done = (action: PullbackAction) => action !== "tool_only" || removed || onlyHere ? undefined
     : t(deleted ? "rulesSetup.removedInTool" : leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && card.files.length > 1 ? { file: source } : {}) }, label, done(action));
@@ -675,7 +685,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
       {(!scope || card.reason_code !== "scope_edit") &&
-        <p className="rules-setup-reason">{deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
+        <p className="rules-setup-reason">{onlyHere ? t("rulesSetup.deletedOnlyReason", { tool }) : deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : card.files.length > 1 ? (
         <label className="rules-setup-source">
           {t("rulesSetup.chooseSource")}
