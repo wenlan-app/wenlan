@@ -438,6 +438,55 @@ mod tests {
         assert_eq!(pending().len(), 1);
     }
 
+    /// Each tool keeps its own blank lines after the front matter, so an
+    /// edit of only those lines changes no other copy: it is taken without a
+    /// question, and a plain edit names the files it wrote.
+    #[test]
+    fn ux_skill_45_an_edit_of_only_the_blank_line_after_the_front_matter_asks_nothing() {
+        use crate::rulesync_registry as skills;
+
+        let f = Fixture::new();
+        let skill = |tool: &str| format!("{tool}/skills/example/SKILL.md");
+        let first = "---\nname: example\ndescription: Fixture\n---\n\nReview the changes.\n";
+        for tool in [".claude", ".codex", ".cursor"] {
+            fs::create_dir_all(f.setup.home.join(tool).join("skills/example")).unwrap();
+            f.write(&skill(tool), first);
+        }
+        f.adopt_from_plan();
+        let pending = || {
+            let enrolled = f.setup.enrolled_target_ids().unwrap();
+            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+        };
+
+        let tight = first.replace("---\n\n", "---\n");
+        f.write(&skill(".claude"), &tight);
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(sent.answered);
+        assert!(sent.written.is_empty(), "{:?}", sent.written);
+        assert_eq!(f.text(&skill(".claude")), tight);
+        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(f.text(&skill(".cursor")), first);
+        assert!(pending().is_empty());
+        assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+        let synced = f.sync_with("");
+        assert!(synced.blocked.is_empty(), "{synced:?}");
+        assert!(synced.written.is_empty(), "{synced:?}");
+
+        // A real edit still reaches the others, each keeping its blank line,
+        // and the send names what it wrote.
+        f.write(&skill(".claude"), &tight.replace("Review ", "Compare "));
+        f.sync_with("");
+        let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert!(sent.answered);
+        let second = first.replace("Review ", "Compare ");
+        assert_eq!(f.text(&skill(".codex")), second);
+        assert_eq!(f.text(&skill(".cursor")), second);
+        for tool in [".codex", ".cursor"] {
+            assert!(sent.written.contains(&skill(tool)), "{:?}", sent.written);
+        }
+    }
+
     #[test]
     fn ux_skill_45_an_edit_never_gives_the_skill_to_a_tool_without_it() {
         use crate::rulesync_registry as skills;

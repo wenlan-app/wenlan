@@ -281,28 +281,36 @@ fn send(
         .filter(|&other| other != tool)
         .filter(|&other| changes_for(&preview.files, other, &name).next().is_some())
         .collect();
-    ensure!(!tools.is_empty(), "no other tool holds this skill");
+    ensure!(
+        holders.iter().any(|&other| other != tool),
+        "no other tool holds this skill"
+    );
     // The tools without the skill are not asked about it either.
     if let Some(skill) = store.state.kept.get_mut(&name) {
         skill.shared_reviewed = connected.clone();
     }
-    let at = now();
-    store
-        .state
-        .sent
-        .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
-    store.state.sent.push(SentEdit {
-        id: format!("{ID}{card}"),
-        name,
-        tool,
-        tools,
-        before,
-        before_modes,
-        reviewed: connected,
-        after,
-        after_modes,
-        at,
-    });
+    // An edit of only the blank lines after the front matter changes no
+    // other tool's copy (each keeps its own): it is taken with nothing sent,
+    // so there is nothing to list or undo.
+    if !tools.is_empty() {
+        let at = now();
+        store
+            .state
+            .sent
+            .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
+        store.state.sent.push(SentEdit {
+            id: format!("{ID}{card}"),
+            name,
+            tool,
+            tools,
+            before,
+            before_modes,
+            reviewed: connected,
+            after,
+            after_modes,
+            at,
+        });
+    }
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
