@@ -412,6 +412,14 @@ check "a preview that stopped is started again on the copy it has" \
 mv "$root/state/prs.json" "$root/state/prs.keep"
 run "$root" previews >/dev/null 2>&1 || true
 check "previews stay when GitHub cannot be asked" '[ -d "$pr/51" ] && [ -d "$pr/52" ]'
+PATH="$root/fake-bin:$PATH" serve 7952
+run "$root" previews >/dev/null 2>&1 || true
+check "a stopped preview comes back even when GitHub cannot be asked" '[ -s "$root/state/7952" ]'
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/gh.log"\ncat "%s/state/prs.keep"\n' "$root" "$root" >"$root/fake-bin/gh"
+chmod +x "$root/fake-bin/gh"
+run "$root" previews >/dev/null 2>&1 || true
+check "the open PRs are asked through gh when it is there" 'grep -q "repos/wenlan-app/wenlan/pulls" "$root/state/gh.log"'
+rm "$root/fake-bin/gh"
 printf '[%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b false)" >"$root/state/prs.json"
 run "$root" previews >/dev/null 2>&1 || true
 check "a closed PR's copy stays while its server still answers" '[ -d "$pr/51" ]'
