@@ -481,6 +481,46 @@ async fn step4_review_publishes_only_approved_snapshot_and_retries_once() {
     );
 }
 
+/// A guest limited to the Spaces in their invite has fixed access: `grant`
+/// is refused with a reason and a 422, not a bare 503.
+#[tokio::test]
+async fn granting_a_space_only_guest_is_refused_with_a_reason() {
+    use wenlan_types::team_library::TeamTerminalAction;
+    let (f, _) = profiles().await;
+    let local = wenlan_core::db::MemoryDB::new(
+        &f._dir.path().join("writer"),
+        Arc::new(wenlan_core::events::NoopEmitter),
+    )
+    .await
+    .unwrap();
+    team::ensure_owner(&f.state.team_path, "Host").unwrap();
+    let (guest, _) = team::invite_with_key(
+        &f.state.team_path,
+        "Guest",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Design".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    )
+    .unwrap();
+    let host = f.state.library.as_ref().unwrap();
+    let error = library::terminal_action(
+        host,
+        &f.state,
+        &local,
+        TeamTerminalAction::SetGrant {
+            member_id: guest.id,
+            access: Some(TeamAccess::Write),
+        },
+    )
+    .await
+    .unwrap_err();
+    use axum::response::IntoResponse;
+    let response = library::failure(error).into_response();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 #[tokio::test]
 async fn step4_human_write_recheck_forget_and_withdraw() {
     let (mut f, _) = profiles().await;

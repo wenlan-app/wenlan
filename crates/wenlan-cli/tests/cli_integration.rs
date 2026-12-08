@@ -2344,3 +2344,25 @@ fn stale_plist_cannot_control_a_loaded_foreign_or_running_job() {
         assert!(!runtime.data.path().join("autostart.off").exists());
     }
 }
+
+/// UX-CLI-4: with the daemon down the terminal says the one plain sentence;
+/// the network chain under it shows only with `--verbose`.
+#[test]
+fn ux_cli_4_daemon_down_shows_the_chain_only_with_verbose() {
+    let plain = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:9")
+        .args(["pages"])
+        .assert()
+        .failure();
+    let plain = String::from_utf8_lossy(&plain.get_output().stderr).to_string();
+    assert!(plain.contains("Wenlan is not running at"), "{plain}");
+    assert!(!plain.contains("Caused by"), "{plain}");
+    assert!(!plain.contains("os error"), "{plain}");
+
+    cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:9")
+        .args(["--verbose", "pages"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Caused by"));
+}

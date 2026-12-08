@@ -537,6 +537,14 @@ fn output<T: serde::Serialize>(
     Ok(())
 }
 
+fn read_only_key(issued: &TeamMemberKey) -> TeamMemberKey {
+    let mut key = issued.clone();
+    for space in &mut key.member.spaces {
+        space.access = TeamAccess::Read;
+    }
+    key
+}
+
 fn access_list(spaces: &[TeamSpaceAccess]) -> String {
     if spaces.is_empty() {
         return "no Spaces".to_string();
@@ -715,6 +723,15 @@ fn print_key(
     issued: &TeamMemberKey,
     everyone: Option<&[TeamSpaceAccess]>,
 ) -> Result<()> {
+    // The server records the access that was asked for; a key without a
+    // sign-in can only read, so that is the access shown.
+    let read_only;
+    let issued = if link_only(&issued.member) {
+        read_only = read_only_key(issued);
+        &read_only
+    } else {
+        issued
+    };
     // The link is the point of the command, so --quiet still prints it as
     // the one thing on stdout, never a status line.
     if quiet {
@@ -1164,6 +1181,19 @@ mod tests {
         assert!(!link_only(&member(signed(&["google"], false))));
         // A sign-in invite not used yet: they will sign in to join.
         assert!(!link_only(&member(signed(&[], true))));
+    }
+
+    #[test]
+    fn an_invite_key_without_sign_in_is_shown_with_read_access() {
+        let issued: TeamMemberKey = serde_json::from_value(serde_json::json!({
+            "member": { "id": "m1", "name": "Ilse", "added_at": "2026-11-25T00:00:00Z",
+                        "spaces": [{ "space": "Product", "access": "write" }] },
+            "key": "wlt_x",
+        }))
+        .unwrap();
+        let shown = read_only_key(&issued);
+        assert_eq!(shown.member.spaces[0].access, TeamAccess::Read);
+        assert_eq!(access_list(&shown.member.spaces), "Product (read)");
     }
 
     #[test]

@@ -1292,6 +1292,16 @@ pub(crate) fn join_parts(code: &str, key: Option<&str>) -> Result<(String, Strin
     let (url, key) = match key.map(str::trim).filter(|key| !key.is_empty()) {
         Some(key) => (code.trim().to_string(), key.to_string()),
         None => wenlan_types::team::split_join_code(code).ok_or_else(|| {
+            // A link that ends in what looks like a key, but not a real one.
+            if code
+                .trim()
+                .split_once('#')
+                .is_some_and(|(url, key)| !url.trim().is_empty() && key.trim().starts_with("wlt_"))
+            {
+                return ServerError::ValidationError(
+                    "this invite key is not valid: ask whoever invited you for a new link".into(),
+                );
+            }
             ServerError::ValidationError(
                 "this is not an invite link: it looks like https://…/join#wlt_…".into(),
             )

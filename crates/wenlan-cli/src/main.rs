@@ -44,6 +44,10 @@ struct Cli {
     /// Read across every Space. Invalid for writes and strict WENLAN_SPACE pins.
     #[arg(long, global = true)]
     all_spaces: bool,
+
+    /// Show the technical detail under an error, such as the network failure behind "not running".
+    #[arg(long, global = true)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -398,13 +402,36 @@ fn main() -> anyhow::Result<ExitCode> {
                 .build()?
                 .block_on(async {
                     match parse_cli()? {
-                        Some(cli) => Box::pin(dispatch(cli)).await,
+                        Some(cli) => {
+                            let verbose = cli.verbose;
+                            match Box::pin(dispatch(cli)).await {
+                                Err(error) => Ok(report_error(&error, verbose)),
+                                done => done,
+                            }
+                        }
                         None => Ok(ExitCode::SUCCESS),
                     }
                 })
         })?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Print a failed command's error. When the daemon could not be reached, the
+/// sentence on top says what to do and the network chain under it is shown
+/// only with `--verbose`; every other error keeps its full chain.
+fn report_error(error: &anyhow::Error, verbose: bool) -> ExitCode {
+    let unreachable = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(|e| e.is_connect())
+    });
+    if unreachable && !verbose {
+        eprintln!("Error: {error}");
+    } else {
+        eprintln!("Error: {error:?}");
+    }
+    ExitCode::FAILURE
 }
 
 async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {

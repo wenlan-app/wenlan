@@ -462,6 +462,31 @@ async fn team_library_team_wide_accept_beside_an_empty_space_is_not_delivered() 
     assert!(!before.unwrap_or_default().contains(TEAM_TEXT));
 }
 
+/// Accepting a Space's Rules when its bound repository has no git origin
+/// remote says that, not that no repository is bound.
+#[tokio::test]
+async fn team_library_accept_for_a_repository_without_origin_says_so() {
+    let h = host().await;
+    h.bind(&["Roadmap"]);
+    h.create_space("Roadmap").await;
+    std::fs::write(
+        h.settings().with_file_name("repo-wiki.json"),
+        serde_json::to_vec(&serde_json::json!({ "bindings": [{
+            "space": "Roadmap",
+            "repo_root": h.f._dir.path().join("repo"),
+            "folder": "wiki",
+        }] }))
+        .unwrap(),
+    )
+    .unwrap();
+    let change = h.propose("Roadmap", SPACE_TEXT);
+    let decision = rules::decide_at(h.settings(), &change, true).unwrap();
+    assert_eq!(
+        decision.note.as_deref(),
+        Some(rulesync_team::NO_ORIGIN_NOTE)
+    );
+}
+
 /// An unreadable team library does not stop a hosted Space's Rules from
 /// reaching its checkout; only the host's own review refuses.
 #[tokio::test]

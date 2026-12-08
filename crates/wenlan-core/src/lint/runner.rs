@@ -255,15 +255,26 @@ impl LintRunner {
         let mut execution_failed = self.run_budget_exceeded(profile);
 
         let page_started = self.clock.elapsed();
+        let page_root_missing = page_root.is_some_and(|root| {
+            matches!(
+                std::fs::symlink_metadata(root),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            )
+        });
         let page_scan = if page_projection_enabled && !execution_failed {
             self.observer.observe(LintRunEvent::PageScan);
             let page_scan = match page_root {
+                // A library with no pages folder yet is an empty library.
+                Some(_) if page_root_missing => {
+                    Ok(Some(PageScan::empty(profile == LintProfile::Deep)))
+                }
                 Some(root) => self.scan_pages(root, profile).await.map(Some),
                 None => Ok(None),
             };
             match page_scan {
                 Ok(scan) => scan,
-                Err(_) => {
+                Err(error) => {
+                    log::warn!("[lint] could not scan the pages folder: {error}");
                     execution_failed = true;
                     None
                 }
@@ -333,10 +344,15 @@ impl LintRunner {
             .map(PageScan::normalized_bytes)
             .unwrap_or([0; 32]);
         let (page_after, page_receipt_failed) = match (page_root, page_scan.as_ref()) {
-            (Some(root), Some(scan)) => {
+            (Some(root), Some(scan)) if !page_root_missing => {
                 match self.verify_pages(root, scan, profile, page_elapsed).await {
                     Ok(after) => (after, false),
-                    Err(_) => (page_before, true),
+                    Err(error) => {
+                        log::warn!(
+                            "[lint] could not confirm the pages folder stayed the same: {error}"
+                        );
+                        (page_before, true)
+                    }
                 }
             }
             _ => (page_before, false),

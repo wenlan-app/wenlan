@@ -200,6 +200,19 @@ impl PageScan {
             .collect()
     }
 
+    /// The scan of a library that has no pages folder yet: nothing to check.
+    pub(crate) fn empty(include_body_digests: bool) -> Self {
+        Self {
+            entries: Vec::new(),
+            raw_state: parse_raw_state(None),
+            manifest: parse_manifest(None, false),
+            path_issues: Vec::new(),
+            before_tree: tree_digest(&[]),
+            before_state: None,
+            includes_body_digests: include_body_digests,
+        }
+    }
+
     pub fn normalized_bytes(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(self.before_tree);
