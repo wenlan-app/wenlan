@@ -17,7 +17,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex, RwLock};
 use tokio::task::JoinHandle;
 
@@ -108,6 +108,9 @@ pub struct RemoteLinkSupervisor {
 
 struct Sidecar {
     child: Child,
+    // Holding the only write end open keeps the child alive. EOF means this
+    // supervisor exited; the write end is not inherited by the child.
+    _parent_liveness: ChildStdin,
     identity: ProcessIdentity,
     owner_file: PathBuf,
     port: u16,
@@ -695,25 +698,43 @@ async fn start_session(
         }
         return Err(RenewalError::Relay(RelayError::Unavailable));
     }
-    let active =
-        match reverse_runtime::connect_at(store, client, profile, query.port, write_route.clone())
-            .await
-        {
-            Ok(active) => active,
-            Err(error) => {
-                tracing::warn!("remote link reverse connection setup failed");
-                let write_stopped = if let Some(write) = write {
-                    stop_sidecar(write).await
-                } else {
-                    true
-                };
-                let query_stopped = stop_sidecar(query).await;
-                if !write_stopped || !query_stopped {
-                    return Err(shutdown_error());
-                }
-                return Err(error);
+    let active = match reverse_runtime::connect_at_until_stopped(
+        store,
+        client,
+        profile,
+        query.port,
+        write_route.clone(),
+        stop,
+    )
+    .await
+    {
+        Ok(Some(active)) => active,
+        Ok(None) => {
+            let write_stopped = if let Some(write) = write {
+                stop_sidecar(write).await
+            } else {
+                true
+            };
+            let query_stopped = stop_sidecar(query).await;
+            if !write_stopped || !query_stopped {
+                return Err(shutdown_error());
             }
-        };
+            return Err(RenewalError::Relay(RelayError::Unavailable));
+        }
+        Err(error) => {
+            tracing::warn!("remote link reverse connection setup failed");
+            let write_stopped = if let Some(write) = write {
+                stop_sidecar(write).await
+            } else {
+                true
+            };
+            let query_stopped = stop_sidecar(query).await;
+            if !write_stopped || !query_stopped {
+                return Err(shutdown_error());
+            }
+            return Err(error);
+        }
+    };
     Ok(Session {
         query,
         write,
@@ -804,21 +825,23 @@ async fn monitor_session(
                 Ok(client) => client,
                 Err(error) => return SessionEnd::Retry(error),
             };
-            match reverse_runtime::connect_at(
+            match reverse_runtime::connect_at_until_stopped(
                 Store::in_directory(shared.config.store_dir.clone()),
                 client,
                 profile.clone(),
                 session.query.port,
                 session.write_route.clone(),
+                stop,
             )
             .await
             {
-                Ok(next) => {
+                Ok(Some(next)) => {
                     let old = std::mem::replace(&mut session.reverse, next);
                     publish_active(shared, session).await;
                     let _ = old.connection.shutdown().await;
                     renewal.succeeded(SystemTime::now(), Instant::now());
                 }
+                Ok(None) => return SessionEnd::Stopped,
                 Err(
                     error @ RenewalError::Relay(
                         RelayError::Unavailable | RelayError::RateLimited { .. },
@@ -1015,14 +1038,31 @@ async fn spawn_sidecar(
     }
     #[cfg(not(feature = "review-fixtures"))]
     command.args(args);
+    #[cfg(feature = "review-fixtures")]
+    if review_child.is_none() {
+        command.arg("--watch-parent-stdin");
+    }
+    #[cfg(not(feature = "review-fixtures"))]
+    command.arg("--watch-parent-stdin");
     command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     let child = command
         .spawn()
         .map_err(|_| RenewalError::Relay(RelayError::Unavailable))?;
+    let mut child = child;
+    let Some(parent_liveness) = child.stdin.take() else {
+        return if discard_unowned_child(child).await {
+            Err(RenewalError::Profile(
+                "Remote sidecar parent pipe is unavailable".into(),
+            ))
+        } else {
+            unowned_child_unconfirmed.store(true, Ordering::Release);
+            Err(shutdown_error())
+        };
+    };
     let Some(pid) = child.id() else {
         return if discard_unowned_child(child).await {
             Err(RenewalError::Profile(
@@ -1033,7 +1073,6 @@ async fn spawn_sidecar(
             Err(shutdown_error())
         };
     };
-    let mut child = child;
     let identity = capture_stable_identity(
         || ProcessIdentity::capture(pid),
         || child.try_wait().ok().flatten().is_some(),
@@ -1057,6 +1096,7 @@ async fn spawn_sidecar(
     if write_identity(&owner_file, &identity).is_err() {
         let sidecar = Sidecar {
             child,
+            _parent_liveness: parent_liveness,
             identity,
             owner_file,
             port,
@@ -1071,6 +1111,7 @@ async fn spawn_sidecar(
     }
     Ok(Sidecar {
         child,
+        _parent_liveness: parent_liveness,
         identity,
         owner_file,
         port,

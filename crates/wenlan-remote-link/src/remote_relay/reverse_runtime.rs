@@ -8,6 +8,7 @@ use super::runtime::RenewalError;
 use super::store::{Profile, Store, StoreError};
 use super::{now_ms, RelayClient, RelayError};
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_STATUS_BACKOFF: Duration = Duration::from_millis(100);
@@ -27,6 +28,7 @@ impl std::fmt::Debug for ActiveReverse {
 
 /// Testable lifecycle entrypoint. The store and client are injected so tests
 /// cannot touch the user's profile or the production relay.
+#[cfg(test)]
 pub(crate) async fn connect_at(
     store: Store,
     client: RelayClient,
@@ -34,14 +36,53 @@ pub(crate) async fn connect_at(
     port: u16,
     write_route: WriteRoute,
 ) -> Result<ActiveReverse, RenewalError> {
+    connect_at_inner(store, client, profile, port, write_route, None)
+        .await?
+        .ok_or(RenewalError::Relay(RelayError::Unavailable))
+}
+
+/// Stop-aware supervisor entrypoint. `None` means shutdown won the race.
+/// Enrollment credentials are persisted before observing stop after a prepare
+/// response, so cancellation can never discard a credential the relay returned.
+pub(crate) async fn connect_at_until_stopped(
+    store: Store,
+    client: RelayClient,
+    profile: Profile,
+    port: u16,
+    write_route: WriteRoute,
+    stop: &mut oneshot::Receiver<()>,
+) -> Result<Option<ActiveReverse>, RenewalError> {
+    connect_at_inner(store, client, profile, port, write_route, Some(stop)).await
+}
+
+async fn connect_at_inner(
+    store: Store,
+    client: RelayClient,
+    profile: Profile,
+    port: u16,
+    write_route: WriteRoute,
+    mut stop: Option<&mut oneshot::Receiver<()>>,
+) -> Result<Option<ActiveReverse>, RenewalError> {
     if port == 0 {
         return Err(RenewalError::Relay(RelayError::InvalidInput));
     }
-    let profile = recover_expired_pending(&store, &client, profile).await?;
+    let Some(profile) = recover_expired_pending(&store, &client, profile, &mut stop).await? else {
+        return Ok(None);
+    };
+    if stop_requested(&mut stop) {
+        return Ok(None);
+    }
 
-    same_profile(&store, &profile)
+    let Some(()) = await_or_stop(&mut stop, same_profile(&store, &profile))
         .await
-        .map_err(RenewalError::Profile)?;
+        .transpose()
+        .map_err(RenewalError::Profile)?
+    else {
+        return Ok(None);
+    };
+    if stop_requested(&mut stop) {
+        return Ok(None);
+    }
 
     let (profile, credential) = match profile.device().cloned() {
         Some(device) => (profile, device),
@@ -50,6 +91,9 @@ pub(crate) async fn connect_at(
                 backend_token: profile.backend_token().to_owned(),
                 space: profile.space().to_owned(),
             };
+            // Do not race this request with stop: the relay may have committed
+            // enrollment before its response arrives. Finish the bounded HTTP
+            // request and persist any returned credential before honoring stop.
             let prepared = client
                 .prepare_reverse(&candidate)
                 .await
@@ -73,6 +117,8 @@ pub(crate) async fn connect_at(
             let profile = match attached {
                 Ok(profile) => profile,
                 Err(error) => {
+                    // The relay credential is already known. Keep it recoverable
+                    // if the local attach failed; a bounded revoke is best effort.
                     revoke_pending(&client, &pending).await;
                     return Err(error);
                 }
@@ -85,21 +131,43 @@ pub(crate) async fn connect_at(
         }
     };
 
-    same_profile(&store, &profile)
+    if stop_requested(&mut stop) {
+        return Ok(None);
+    }
+    let Some(()) = await_or_stop(&mut stop, same_profile(&store, &profile))
         .await
-        .map_err(RenewalError::Profile)?;
+        .transpose()
+        .map_err(RenewalError::Profile)?
+    else {
+        return Ok(None);
+    };
 
-    let connection = client
-        .connect_reverse(
+    let Some(connection) = await_or_stop(
+        &mut stop,
+        client.connect_reverse(
             &credential,
             port,
             write_route,
             profile.backend_token().to_owned(),
-        )
-        .await
-        .map_err(RenewalError::Relay)?;
+        ),
+    )
+    .await
+    .transpose()
+    .map_err(RenewalError::Relay)?
+    else {
+        return Ok(None);
+    };
 
-    if let Err(error) = wait_until_ready(&client, &connection, &credential).await {
+    let ready = await_or_stop(
+        &mut stop,
+        wait_until_ready(&client, &connection, &credential),
+    )
+    .await;
+    let Some(ready) = ready else {
+        let _ = connection.shutdown().await;
+        return Ok(None);
+    };
+    if let Err(error) = ready {
         let _ = connection.shutdown().await;
         return Err(error);
     }
@@ -125,14 +193,41 @@ pub(crate) async fn connect_at(
         profile
     };
 
+    if stop_requested(&mut stop) {
+        let _ = connection.shutdown().await;
+        return Ok(None);
+    }
     if let Err(error) = same_profile(&store, &profile).await {
         let _ = connection.shutdown().await;
         return Err(RenewalError::Profile(error));
     }
 
-    Ok(ActiveReverse {
+    Ok(Some(ActiveReverse {
         connection,
         profile,
+    }))
+}
+
+async fn await_or_stop<T, F>(stop: &mut Option<&mut oneshot::Receiver<()>>, future: F) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    if let Some(stop) = stop.as_mut() {
+        tokio::select! {
+            result = future => Some(result),
+            _ = &mut **stop => None,
+        }
+    } else {
+        Some(future.await)
+    }
+}
+
+fn stop_requested(stop: &mut Option<&mut oneshot::Receiver<()>>) -> bool {
+    stop.as_mut().is_some_and(|stop| {
+        matches!(
+            stop.try_recv(),
+            Ok(()) | Err(oneshot::error::TryRecvError::Closed)
+        )
     })
 }
 
@@ -140,23 +235,27 @@ async fn recover_expired_pending(
     store: &Store,
     client: &RelayClient,
     profile: Profile,
-) -> Result<Profile, RenewalError> {
+    stop: &mut Option<&mut oneshot::Receiver<()>>,
+) -> Result<Option<Profile>, RenewalError> {
     let Some(pending_until) = profile.pending_enrollment_until() else {
-        return Ok(profile);
+        return Ok(Some(profile));
     };
     if pending_until > now_ms() {
-        return Ok(profile);
+        return Ok(Some(profile));
     }
     let device = profile
         .device()
         .cloned()
         .ok_or_else(|| RenewalError::Profile(StoreError::Stale.to_string()))?;
-    match client
-        .reverse_enrollment_status(&device)
+    let Some(status) = await_or_stop(stop, client.reverse_enrollment_status(&device))
         .await
+        .transpose()
         .map_err(RenewalError::Relay)?
-    {
-        ReverseEnrollmentStatus::Pending => Ok(profile),
+    else {
+        return Ok(None);
+    };
+    match status {
+        ReverseEnrollmentStatus::Pending => Ok(Some(profile)),
         ReverseEnrollmentStatus::Active => {
             let expected_revision = profile.revision().to_owned();
             let device_id = device.id;
@@ -166,12 +265,16 @@ async fn recover_expired_pending(
             })
             .await
             .map_err(|_| RenewalError::Profile(storage_failure()))?
+            .map(Some)
             .map_err(|error| RenewalError::Profile(error.to_string()))
         }
         ReverseEnrollmentStatus::Expired => {
             // Expired pending credentials have no route and cannot activate.
             // Revoke remotely before clearing the local recovery capability;
             // an outage or refused revoke leaves it saved for the next retry.
+            // Revoke and local clear are one recovery operation. Once the
+            // remote response commits, finish the local clear even if stop
+            // arrived meanwhile, or restart would retain a dead credential.
             client
                 .revoke_device(&device)
                 .await
@@ -184,6 +287,7 @@ async fn recover_expired_pending(
             })
             .await
             .map_err(|_| RenewalError::Profile(storage_failure()))?
+            .map(Some)
             .map_err(|error| RenewalError::Profile(error.to_string()))
         }
     }
@@ -518,6 +622,115 @@ mod tests {
             pending.management_token
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stopping_during_prepare_waits_for_and_saves_the_returned_credential() {
+        let (_directory, store, profile) = configured();
+        let pending = credential(now_ms() + 60_000);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (prepare_seen_tx, prepare_seen_rx) = oneshot::channel();
+        let (release_prepare_tx, release_prepare_rx) = oneshot::channel();
+        let server = tokio::spawn({
+            let listener = listener;
+            let pending = pending.clone();
+            async move {
+                let (mut request, first) = http_request(&listener).await;
+                assert!(first.starts_with("POST /devices/reverse "));
+                prepare_seen_tx.send(()).unwrap();
+                release_prepare_rx.await.unwrap();
+                http_response(&mut request, 201, &prepared(&pending)).await;
+            }
+        });
+        let (stop_tx, mut stop_rx) = oneshot::channel();
+        let store_for_connect = store.clone();
+        let mut connecting = tokio::spawn(async move {
+            connect_at_until_stopped(
+                store_for_connect,
+                client(port),
+                profile,
+                12345,
+                WriteRoute::default(),
+                &mut stop_rx,
+            )
+            .await
+        });
+        prepare_seen_rx.await.unwrap();
+        stop_tx.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut connecting)
+                .await
+                .is_err()
+        );
+        release_prepare_tx.send(()).unwrap();
+        assert!(connecting.await.unwrap().unwrap().is_none());
+        server.await.unwrap();
+        let saved = store.load().unwrap().unwrap();
+        assert_eq!(
+            saved.device().unwrap().management_token,
+            pending.management_token
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_during_committed_revoke_finishes_local_clear() {
+        let (_directory, store, enabled) = configured();
+        let pending_until = now_ms() + 50;
+        let profile = store
+            .attach_pending_device(
+                enabled.revision(),
+                credential(now_ms() + 60_000),
+                pending_until,
+            )
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (revoke_seen_tx, revoke_seen_rx) = oneshot::channel();
+        let (release_revoke_tx, release_revoke_rx) = oneshot::channel();
+        let server = tokio::spawn({
+            let listener = listener;
+            async move {
+                let (mut status_request, status) = http_request(&listener).await;
+                assert!(status.starts_with("GET /devices/reverse/enrollment "));
+                http_response(&mut status_request, 200, r#"{"status":"expired"}"#).await;
+                let (mut revoke_request, revoke) = http_request(&listener).await;
+                assert!(revoke.starts_with("POST /devices/revoke "));
+                revoke_seen_tx.send(()).unwrap();
+                release_revoke_rx.await.unwrap();
+                http_response(&mut revoke_request, 200, r#"{"success":true}"#).await;
+            }
+        });
+
+        let (stop_tx, mut stop_rx) = oneshot::channel();
+        let mut connecting = tokio::spawn({
+            let store = store.clone();
+            async move {
+                connect_at_until_stopped(
+                    store,
+                    client(port),
+                    profile,
+                    12345,
+                    WriteRoute::default(),
+                    &mut stop_rx,
+                )
+                .await
+            }
+        });
+        revoke_seen_rx.await.unwrap();
+        stop_tx.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut connecting)
+                .await
+                .is_err()
+        );
+        release_revoke_tx.send(()).unwrap();
+        assert!(connecting.await.unwrap().unwrap().is_none());
+        server.await.unwrap();
+        let saved = store.load().unwrap().unwrap();
+        assert!(saved.device().is_none());
     }
 
     #[tokio::test]
