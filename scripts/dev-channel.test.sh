@@ -120,6 +120,7 @@ case "\$1" in
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
+      --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
     esac ;;
   checkout)
     ref=\$last
@@ -438,6 +439,18 @@ check "a failed PR build is not tried again at once" '[ "$(wc -l <"$root/state/c
 touch -t 202001010000 "$(dev "$root")/pr/61/failed-sha"
 run "$root" previews >/dev/null 2>&1 || true
 check "a failed PR build is tried again after an hour" '[ "$(wc -l <"$root/state/cargo.log" | tr -d " ")" = 2 ]'
+
+# 15b. A source folder another session made by hand is neither used nor removed.
+root=$(make_fixture previews_foreign)
+echo abcdabcd77 >"$root/state/pr_sha"
+mkdir -p "$(dev "$root")/pr/62/src"
+touch "$(dev "$root")/pr/62/src/.foreign"
+printf '[%s]\n' "$(pr_json 62 abcdabcd77 wenlan-app/wenlan feat/y false)" >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a hand-made source folder is not built in" '[ ! -s "$root/state/7962" ] && [ -f "$(dev "$root")/pr/62/src/.foreign" ]'
+echo '[]' >"$root/state/prs.json"
+run "$root" previews >/dev/null 2>&1 || true
+check "a hand-made source folder is not removed when the PR closes" '[ -f "$(dev "$root")/pr/62/src/.foreign" ]'
 
 # 16. The watcher's `update` also keeps the previews, unless they are off.
 root=$(make_fixture update_previews)

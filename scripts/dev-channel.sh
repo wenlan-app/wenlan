@@ -648,6 +648,20 @@ pr_port() { echo $((7900 + $1 % 90)); }
 
 pr_data() { echo "$DEV_ROOT/pr/$1/home/Library/Application Support/wenlan"; }
 
+# Whether PR $1's source folder is this script's to use and remove: absent,
+# or a worktree of the dev channel's own clone. Another session may have
+# built a folder of its own at the same place by hand.
+pr_src_is_ours() {
+  local src="$DEV_ROOT/pr/$1/src"
+  [[ -e $src ]] || return 0
+  local common ours
+  common=$(git -C "$src" rev-parse --git-common-dir 2>/dev/null) || return 1
+  # Compared as real paths: git may spell the same folder another way.
+  common=$(cd "$src" 2>/dev/null && cd "$common" 2>/dev/null && pwd -P) || return 1
+  ours=$(cd "$SRC/.git" 2>/dev/null && pwd -P) || return 1
+  [[ -n $common && $common == "$ours" ]]
+}
+
 # Whether PR $1's own build answers on its port.
 preview_alive() {
   local base="$DEV_ROOT/pr/$1" port got
@@ -698,6 +712,8 @@ try_run() {
   ensure_src
   local base="$DEV_ROOT/pr/$n" port
   port=$(pr_port "$n")
+  pr_src_is_ours "$n" \
+    || die "$base/src was not made by the dev channel; move it away to get a copy of PR #$n"
   mkdir -p "$base"
   git -C "$SRC" fetch --quiet --force origin "pull/$n/head:refs/dev-channel/pr-$n"
   if [[ ! -d $base/src ]]; then
@@ -865,6 +881,10 @@ if len(prs) < 100:
 preview_remove() {
   local n=$1 why=${2:-is closed} base="$DEV_ROOT/pr/$1"
   [[ $n =~ ^[0-9]+$ && -d $base ]] || return 0
+  if ! pr_src_is_ours "$n"; then
+    say "PR #$n $why, but $base/src was not made by the dev channel; left it in place"
+    return 0
+  fi
   try_stop_quiet "$n"
   if preview_alive "$n"; then
     say "PR #$n $why but its server would not stop; left its copy in place"
