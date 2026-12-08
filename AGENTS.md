@@ -72,8 +72,9 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   rather than saying nothing.
 - The helper's brief says it does not answer the maintainer's messages; the lead does.
   After the connection is closed, the maintainer's messages in the thread reach only
-  the lead. A message the maintainer types into a finished helper's own window is
-  answered into its report file, with a pointer back to the project thread.
+  the lead. If the maintainer types into a finished helper's own window, the helper
+  acts on nothing: it copies the message into its report file and replies only that
+  the project thread will answer.
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
