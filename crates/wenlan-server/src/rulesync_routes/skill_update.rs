@@ -243,16 +243,10 @@ impl Setup {
                         }
                         ensure!(root.read(path, false)? == *seen, "{tool} {TOOL_EDITED}");
                         written.insert(relative.to_owned());
-                        let desired = delivery.files.get(relative).map_or(
-                            Snapshot::Absent,
-                            |bytes| match seen {
-                                Snapshot::File { bytes: current, .. } => with_bytes(
-                                    seen,
-                                    super::keep_tool_blank_lines(relative, bytes, current),
-                                ),
-                                _ => with_bytes(seen, bytes.clone()),
-                            },
-                        );
+                        let desired = delivery
+                            .files
+                            .get(relative)
+                            .map_or(Snapshot::Absent, |bytes| with_bytes(seen, bytes.clone()));
                         if desired != *seen {
                             operations.push(Pending {
                                 path: path.clone(),
