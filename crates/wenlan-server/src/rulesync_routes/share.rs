@@ -482,7 +482,8 @@ impl Setup {
     /// tools: copy it to the managed tools that lack it, the way sharing the
     /// whole setup would, and record those copies with the skill. The folder
     /// it came from is only read. `Ok(false)` when the setup holds no skill
-    /// of this name; an error says in plain words why it stays where it is.
+    /// of this name or cannot share at all (the caller's older path then
+    /// answers); an error says in plain words why it stays where it is.
     pub(crate) fn share_one_skill(
         &self,
         name: &str,

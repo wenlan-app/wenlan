@@ -107,6 +107,9 @@ button.skills-tile-state { cursor: pointer; }
 .skills-detail-title { overflow-wrap: anywhere; }
 /* A held skill only one tool has: the same press, under its tag. */
 .skills-list-tile > .skills-list-use { align-self: flex-start; margin: -8px 16px 16px; }
+/* Its hover highlight covers the whole tile, button included. */
+.skills-list-tile:has(> .skills-list-use):hover { background: var(--mem-hover); }
+.skills-list-tile:has(> .skills-list-use) > .skills-tile-button:hover { background: transparent; }
 .skills-list-tile .skills-list-use { opacity: 0; }
 .skills-list-tile:hover .skills-list-use, .skills-list-tile:focus-within .skills-list-use, .skills-list-use:disabled { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }

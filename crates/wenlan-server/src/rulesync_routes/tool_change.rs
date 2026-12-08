@@ -559,28 +559,39 @@ mod tests {
             "{refused:#}"
         );
         assert!(!g.setup.home.join(".cursor/skills/draft").exists());
+    }
 
-        // Another tool's own identical copy is left alone, and said.
-        g.sync_with("");
-        let own = g.text(".claude/skills/draft/SKILL.md");
-        for tool in g.setup.enrolled_target_ids().unwrap() {
-            let target = wenlan_core::rulesync_personal::PERSONAL_TARGETS
-                .iter()
-                .find(|target| target.id == tool)
-                .unwrap();
-            let folder = g.setup.home.join(target.skills.destination).join("draft");
-            if !folder.exists() {
-                fs::create_dir_all(&folder).unwrap();
-                fs::write(folder.join("SKILL.md"), &own).unwrap();
-            }
+    /// Another tool's own identical copy is left alone, and the press says
+    /// so instead of reporting a copy it did not make.
+    #[test]
+    fn ux_skill_42_use_in_all_tools_leaves_a_tools_own_identical_copy() {
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".codex")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        let text = "---\nname: solo\ndescription: Fixture\n---\nReview.\n";
+        f.write(".claude/skills/solo/SKILL.md", text);
+        f.adopt_from_plan();
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        let mut copies = 0;
+        for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id) && target.id != "claudecode")
+        {
+            let folder = f.setup.home.join(target.skills.destination).join("solo");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("SKILL.md"), text).unwrap();
+            copies += 1;
         }
-        match g.setup.share_one_skill("draft", &fixture_skill_renderer) {
-            Err(refused) => assert!(
-                format!("{refused:#}").contains("draft stays where it is: "),
-                "{refused:#}"
-            ),
-            Ok(done) => panic!("nothing was copied, yet it answered {done}"),
-        }
+        assert!(copies > 0);
+        let refused = f
+            .setup
+            .share_one_skill("solo", &fixture_skill_renderer)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("already have their own copy"),
+            "{refused:#}"
+        );
     }
 
     /// Tools whose skills folder sits in a Git checkout get no copy from one
