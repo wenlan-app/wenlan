@@ -775,6 +775,9 @@ cmd_try() {
   local n=${1:?usage: try <PR number>}
   [[ $n =~ ^[0-9]+$ ]] || die "PR number must be a number"
   lock
+  # A copy tried by hand is yours to keep: `previews` no longer removes it
+  # while the PR stays open.
+  rm -f "$DEV_ROOT/pr/$n/auto"
   try_run "$n"
   try_open "$n"
 }
@@ -881,6 +884,21 @@ cmd_previews() {
     say "could not ask GitHub for the open PRs; previews left as they are"
     exit 0
   fi
+  # Removals first, so a port a closed PR held is free for the build below.
+  if printf '%s\n' "$list" | grep -qx complete; then
+    for dir in "$DEV_ROOT"/pr/*/; do
+      n=$(basename "$dir")
+      [[ $n =~ ^[0-9]+$ ]] || continue
+      if ! printf '%s\n' "$list" | grep -qx "open $n"; then
+        preview_remove "$n" "is closed"
+      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
+        # Still open but no longer previewed (a draft now, untouched for
+        # weeks, or past the newest ones): its server and build folder
+        # must not pile up. A hand-run `try` is left alone.
+        preview_remove "$n" "no longer gets a preview"
+      fi
+    done
+  fi
   local built=0
   while read -r kind n sha; do
     [[ $kind == want && $n =~ ^[0-9]+$ ]] || continue
@@ -914,20 +932,6 @@ cmd_previews() {
       echo "$sha" >"$base/failed-sha"
     fi
   done <<<"$list"
-  if printf '%s\n' "$list" | grep -qx complete; then
-    for dir in "$DEV_ROOT"/pr/*/; do
-      n=$(basename "$dir")
-      [[ $n =~ ^[0-9]+$ ]] || continue
-      if ! printf '%s\n' "$list" | grep -qx "open $n"; then
-        preview_remove "$n" "is closed"
-      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
-        # Still open but no longer previewed (a draft now, untouched for
-        # weeks, or past the newest ones): its server and build folder
-        # must not pile up. A hand-run `try` is left alone.
-        preview_remove "$n" "no longer gets a preview"
-      fi
-    done
-  fi
   previews_list
 }
 

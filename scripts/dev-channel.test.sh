@@ -417,10 +417,13 @@ check "a closed PR's copy stays while its server still answers" '[ -d "$pr/51" ]
 PATH="$root/fake-bin:$PATH" serve 7951
 run "$root" previews >/dev/null 2>&1 || true
 check "a closed PR's preview is removed" '[ ! -e "$pr/51" ] && [ -d "$pr/52" ]'
-printf '[%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b true)" >"$root/state/prs.json"
+mkdir -p "$pr/57"
+printf '[%s,%s]\n' "$(pr_json 52 abcdabcd77 wenlan-app/wenlan feat/b true)" \
+  "$(pr_json 57 abcdabcd77 wenlan-app/wenlan feat/f true)" >"$root/state/prs.json"
 PATH="$root/fake-bin:$PATH" serve 7952
 run "$root" previews >/dev/null 2>&1 || true
 check "a PR turned draft loses its preview" '[ ! -e "$pr/52" ]'
+check "a draft tried by hand keeps its copy" '[ -d "$pr/57" ]'
 check "the real library is untouched by previews" \
   '[ "$(db "$root")" = "real db" ] && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key" && [ "$(served_by "$root")" = "$STABLE_EXE" ]'
 
