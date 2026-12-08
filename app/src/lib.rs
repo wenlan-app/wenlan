@@ -819,6 +819,14 @@ pub fn run() {
         "wenlan app starting; logs tee'd to file"
     );
 
+    // A panic's message goes to stderr, which a Finder or Dock launch sends
+    // nowhere. Put it in the log file too, so an exit by panic says why.
+    let default_panic_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("[app] panic: {info}");
+        default_panic_hook(info);
+    }));
+
     let app_state = AppState::new();
 
     let builder =
@@ -829,7 +837,7 @@ pub fn run() {
             {
                 let running = app.package_info().version.clone();
                 if let Some(newer) = handover::newer_bundle_from_launch(&argv, &running) {
-                    log::info!(
+                    log::warn!(
                         "[handover] Wenlan {} was launched while {running} is running; quitting so {} can take over",
                         newer.version,
                         newer.bundle.display()
@@ -1487,7 +1495,8 @@ pub fn run() {
                     match signal(SignalKind::terminate()) {
                         Ok(mut sigterm) => {
                             sigterm.recv().await;
-                            log::info!("[app] SIGTERM received; stopping the sidecar and exiting");
+                            crate::lifecycle::record_exit_reason("SIGTERM");
+                            log::warn!("[app] SIGTERM received; stopping the sidecar and exiting");
                             tauri::async_runtime::spawn(async move {
                                 sigterm.recv().await;
                                 log::warn!(
@@ -2172,6 +2181,9 @@ pub fn run() {
                     }
                 }
             }
+            // Every orderly exit ends here: tray Quit, AppKit `terminate:`
+            // (logout, an installer's quit), SIGTERM, an update restart.
+            tauri::RunEvent::Exit => lifecycle::log_process_exit(),
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::Destroyed,

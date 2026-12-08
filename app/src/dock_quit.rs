@@ -151,18 +151,26 @@ mod mac {
         };
         match answer {
             QuitAnswer::Exit => {
-                log::info!("[quit] {label} asked to quit; exiting");
+                crate::lifecycle::record_exit_reason(format!("quit Apple event from {label}"));
+                log::warn!("[quit] {label} asked to quit; exiting");
                 NS_TERMINATE_NOW
             }
             QuitAnswer::HideToMenuBar => {
                 let Some(app) = APP.get().cloned() else {
+                    crate::lifecycle::record_exit_reason(format!(
+                        "quit Apple event from {label} before the app handle was set"
+                    ));
+                    log::warn!("[quit] {label} asked to quit before setup finished; exiting");
                     return NS_TERMINATE_NOW;
                 };
-                log::info!("[quit] {label} asked to quit; closing windows, menu bar stays");
+                log::warn!("[quit] {label} asked to quit; closing windows, menu bar stays");
                 // Tauri window calls must not run inside this AppKit callback:
                 // queue them for the event loop.
                 let target = app.clone();
                 if let Err(error) = app.run_on_main_thread(move || super::hide_windows(&target)) {
+                    crate::lifecycle::record_exit_reason(format!(
+                        "quit Apple event from {label}; closing the windows failed ({error})"
+                    ));
                     log::warn!("[quit] could not close the windows ({error}); exiting");
                     return NS_TERMINATE_NOW;
                 }

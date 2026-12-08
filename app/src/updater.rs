@@ -775,6 +775,8 @@ async fn check_once_after_begin(
 /// macOS reopens the bundle through `open` once this process is gone, the same
 /// way a manual upgrade hands over, and the new app is a normal launch.
 fn restart_into_installed_bundle(app: &AppHandle) {
+    crate::lifecycle::record_exit_reason("restarting into the installed update");
+    log::warn!("[updater] update installed; exiting to start the new version");
     #[cfg(target_os = "macos")]
     if let Some(bundle) = std::env::current_exe()
         .ok()
