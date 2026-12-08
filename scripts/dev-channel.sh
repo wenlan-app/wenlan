@@ -58,8 +58,9 @@
 # rebuilt when the PR gets a new commit and started again after a restart.
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
-# PR that merged or closed has its server stopped and its copy, worktree and
-# build removed. When GitHub cannot be asked, nothing is started or removed.
+# PR that merged or closed, or that no longer gets a preview, has its server
+# stopped and its copy, worktree and build removed. When GitHub cannot be
+# asked, nothing is started or removed.
 # All tried PRs share one person key of their own (never the real one), so a
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
@@ -846,17 +847,17 @@ if len(prs) < 100:
 
 # Stops PR $1's server and removes its copy, worktree and build.
 preview_remove() {
-  local n=$1 base="$DEV_ROOT/pr/$1"
+  local n=$1 why=${2:-is closed} base="$DEV_ROOT/pr/$1"
   [[ $n =~ ^[0-9]+$ && -d $base ]] || return 0
   try_stop_quiet "$n"
   if preview_alive "$n"; then
-    say "PR #$n is closed but its server would not stop; left its copy in place"
+    say "PR #$n $why but its server would not stop; left its copy in place"
     return 0
   fi
   git -C "$SRC" worktree remove --force "$base/src" >/dev/null 2>&1 || true
   git -C "$SRC" update-ref -d "refs/dev-channel/pr-$n" >/dev/null 2>&1 || true
   rm -rf "$base"
-  say "PR #$n is closed; its preview was stopped and removed"
+  say "PR #$n $why; its preview was stopped and removed"
 }
 
 previews_list() {
@@ -904,6 +905,8 @@ cmd_previews() {
     set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
       rm -f "$base/failed-sha"
+      # Marks a copy this command made, as opposed to a hand-run `try`.
+      touch "$base/auto"
       notify "PR #$n preview is ready on port $(pr_port "$n")"
     else
       say "PR #$n has no preview for ${sha:0:8}; trying again in an hour or on its next commit"
@@ -915,7 +918,14 @@ cmd_previews() {
     for dir in "$DEV_ROOT"/pr/*/; do
       n=$(basename "$dir")
       [[ $n =~ ^[0-9]+$ ]] || continue
-      printf '%s\n' "$list" | grep -qx "open $n" || preview_remove "$n"
+      if ! printf '%s\n' "$list" | grep -qx "open $n"; then
+        preview_remove "$n" "is closed"
+      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
+        # Still open but no longer previewed (a draft now, untouched for
+        # weeks, or past the newest ones): its server and build folder
+        # must not pile up. A hand-run `try` is left alone.
+        preview_remove "$n" "no longer gets a preview"
+      fi
     done
   fi
   previews_list
