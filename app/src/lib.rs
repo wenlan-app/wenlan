@@ -747,6 +747,52 @@ fn quit_from_tray(app: &tauri::AppHandle) {
 }
 
 #[cfg(not(feature = "review-fixtures"))]
+fn install_tray_icon(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::{tray::TrayIconEvent, Manager};
+
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+    let tray = tauri::tray::TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .icon_as_template(true)
+        .build(app)?;
+
+    let signal = crate::tray_health::spawn_poller(app.clone());
+    app.manage(signal);
+
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::menu::{MenuBuilder, MenuItemBuilder};
+        let show_item = MenuItemBuilder::with_id(tray_menu_ids::SHOW, "Show Wenlan").build(app)?;
+        let quit_item = MenuItemBuilder::with_id(tray_menu_ids::QUIT, "Quit Wenlan").build(app)?;
+        let tray_menu = MenuBuilder::new(app)
+            .item(&show_item)
+            .item(&quit_item)
+            .build()?;
+        let _ = tray.set_menu(Some(tray_menu));
+        let handle_for_menu = app.clone();
+        tray.on_menu_event(move |_tray, event| match event.id().as_ref() {
+            id if id == tray_menu_ids::SHOW => reveal_main_window(&handle_for_menu),
+            id if id == tray_menu_ids::QUIT => quit_from_tray(&handle_for_menu),
+            _ => {}
+        });
+    }
+
+    let handle_for_tray = app.clone();
+    tray.on_tray_icon_event(move |_tray, event| {
+        if let TrayIconEvent::Click {
+            rect, button_state, ..
+        } = event
+        {
+            if button_state == tauri::tray::MouseButtonState::Up {
+                let icon = tray_panel::icon_rect(&handle_for_tray, &rect);
+                tray_panel::toggle(&handle_for_tray, Some(icon));
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(feature = "review-fixtures"))]
 #[tauri::command]
 fn tray_panel_quit(app: tauri::AppHandle) {
     if let Some(win) = tauri::Manager::get_webview_window(&app, tray_panel::LABEL) {
@@ -923,6 +969,10 @@ pub fn run() {
             // Never unlink the lock: another process may already have it open.
             let root = wenlan_core::config::data_root();
             std::fs::create_dir_all(&root)?;
+            // Remove a stale handoff request before publishing our app lock.
+            // A helper that observes the lock after this point can safely
+            // signal the guarded tray quit below.
+            let _ = std::fs::remove_file(root.join("tray.quit"));
             let lock = std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
@@ -931,48 +981,67 @@ pub fn run() {
                 .open(root.join("tray-app.lock"))?;
             fs2::FileExt::try_lock_exclusive(&lock)?;
             app.manage(AppTrayLock(lock));
-            // Wait for the helper to hide before creating the app's own icon.
+            // The helper owns visibility until it has destroyed its tray icon.
+            // Retry in the background so this handoff cannot stall app startup
+            // or create two visible icons when the helper is slow to exit.
             let visible_lock = std::fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
                 .read(true)
                 .write(true)
                 .open(root.join("tray-visible.lock"))?;
-            const TRAY_HANDOFF_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
-            let handoff_deadline = std::time::Instant::now() + TRAY_HANDOFF_LIMIT;
-            let mut owns_visible_lock = false;
-            loop {
-                match fs2::FileExt::try_lock_exclusive(&visible_lock) {
-                    Ok(()) => {
-                        owns_visible_lock = true;
-                        break;
-                    }
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            || fs2::lock_contended_error()
-                                .raw_os_error()
-                                .is_some_and(|raw| error.raw_os_error() == Some(raw)) =>
-                    {
-                        if std::time::Instant::now() >= handoff_deadline {
-                            log::warn!(
-                                "[tray] helper did not release visibility lock within {TRAY_HANDOFF_LIMIT:?}; continuing app startup"
-                            );
+            let tray_app = app.handle().clone();
+            std::thread::Builder::new()
+                .name("tray-visibility-handoff".into())
+                .spawn(move || loop {
+                    match fs2::FileExt::try_lock_exclusive(&visible_lock) {
+                        Ok(()) => {
+                            let app_for_main = tray_app.clone();
+                            if let Err(error) = tray_app.run_on_main_thread(move || {
+                                if let Err(error) = install_tray_icon(&app_for_main) {
+                                    log::error!("[tray] could not install tray icon after handoff: {error}");
+                                }
+                                let _ = fs2::FileExt::unlock(&visible_lock);
+                            }) {
+                                log::error!("[tray] could not schedule tray installation: {error}");
+                            }
                             break;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                || fs2::lock_contended_error()
+                                    .raw_os_error()
+                                    .is_some_and(|raw| error.raw_os_error() == Some(raw)) =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(25));
+                        }
+                        Err(error) => {
+                            log::error!("[tray] visibility handoff failed: {error}");
+                            break;
+                        }
                     }
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
-            tauri::tray::TrayIconBuilder::with_id("main")
-                .icon(icon)
-                .icon_as_template(true)
-                .build(app)?;
-            if owns_visible_lock {
-                fs2::FileExt::unlock(&visible_lock)?;
-            }
+                })?;
             let handle = app.handle().clone();
+
+            #[cfg(not(feature = "review-fixtures"))]
+            {
+                let quit_root = root.clone();
+                let quit_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        if quit_root.join("tray.quit").exists() {
+                            match std::fs::remove_file(quit_root.join("tray.quit")) {
+                                Ok(()) => quit_from_tray(&quit_handle),
+                                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                                    log::warn!("[tray] could not consume forwarded Quit: {error}");
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                });
+            }
 
             #[cfg(target_os = "macos")]
             native_edit_history::install(&handle)?;
@@ -1483,65 +1552,8 @@ pub fn run() {
             // Read it with the `global_shortcut_status` command.
             app.manage(shortcut_status);
 
-            // Tray icon. On macOS and Windows a click on it, either button,
-            // opens the small panel (`tray_panel`), which carries the one
-            // Quit. Linux trays send no clicks, so there the icon keeps a
-            // short menu: Show Wenlan and Quit Wenlan.
-            {
-                use tauri::tray::TrayIconEvent;
-                use tauri::Manager;
-
-                let tray = app
-                    .tray_by_id("main")
-                    .or_else(|| app.tray_by_id("default"));
-                if let Some(tray) = tray {
-                    // Health poller: it updates the icon as the daemon comes
-                    // and goes, and the panel reads the same signal.
-                    let signal = crate::tray_health::spawn_poller(handle.clone());
-                    app.manage(signal);
-
-                    #[cfg(target_os = "linux")]
-                    {
-                        use tauri::menu::{MenuBuilder, MenuItemBuilder};
-
-                        let show_item =
-                            MenuItemBuilder::with_id(tray_menu_ids::SHOW, "Show Wenlan")
-                                .build(app)?;
-                        let quit_item =
-                            MenuItemBuilder::with_id(tray_menu_ids::QUIT, "Quit Wenlan")
-                                .build(app)?;
-                        let tray_menu = MenuBuilder::new(app)
-                            .item(&show_item)
-                            .item(&quit_item)
-                            .build()?;
-                        let _ = tray.set_menu(Some(tray_menu));
-
-                        let handle_for_menu = handle.clone();
-                        tray.on_menu_event(move |_tray, event| match event.id().as_ref() {
-                            id if id == tray_menu_ids::SHOW => {
-                                reveal_main_window(&handle_for_menu);
-                            }
-                            id if id == tray_menu_ids::QUIT => {
-                                quit_from_tray(&handle_for_menu);
-                            }
-                            _ => {}
-                        });
-                    }
-
-                    let handle_for_tray = handle.clone();
-                    tray.on_tray_icon_event(move |_tray, event| {
-                        if let TrayIconEvent::Click {
-                            rect, button_state, ..
-                        } = event
-                        {
-                            if button_state == tauri::tray::MouseButtonState::Up {
-                                let icon = tray_panel::icon_rect(&handle_for_tray, &rect);
-                                tray_panel::toggle(&handle_for_tray, Some(icon));
-                            }
-                        }
-                    });
-                }
-            }
+            // Tray icon and its handlers are installed by the background
+            // visibility handoff once the helper has released its icon.
 
             // Launch wenlan-server daemon as a sidecar process where no
             // LaunchAgent exists (Windows, Linux). If a daemon is already

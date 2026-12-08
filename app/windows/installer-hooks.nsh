@@ -20,13 +20,13 @@
   ${EndIf}
 !macroend
 
-; Remove the per-user tray task and stop its helper while the CLI is still
-; available. `icon off` verifies the data-root ownership receipt before it
-; touches the task. If that check or teardown fails, leave the installation
+; Remove only the per-user tray task whose action points at the helper being
+; uninstalled. The cleanup command verifies its ownership receipt and leaves
+; the user's icon preference intact. If cleanup fails, leave the installation
 ; intact so the user can resolve the registration and retry.
 !macro NSIS_HOOK_PREUNINSTALL
   IfFileExists "$INSTDIR\wenlan.exe" 0 wenlan_tray_cli_missing
-  ExecWait '"$INSTDIR\wenlan.exe" icon off' $0
+  ExecWait '"$INSTDIR\wenlan.exe" icon cleanup --executable "$INSTDIR\wenlan-tray.exe"' $0
   ${If} $0 != 0
     MessageBox MB_ICONSTOP|MB_OK "Wenlan could not safely remove its tray login task (exit code $0). The app was not uninstalled. Close Wenlan and try again."
     Abort

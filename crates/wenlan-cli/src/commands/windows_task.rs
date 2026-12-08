@@ -176,6 +176,49 @@ pub(super) fn tray_task_xml_with_token(
     )
 }
 
+pub(super) fn task_xml_uses_executable(xml: &[u8], executable: &std::path::Path) -> bool {
+    let Ok(xml) = std::str::from_utf8(xml) else {
+        return false;
+    };
+    let Some(start) = xml.find("<Command>") else {
+        return false;
+    };
+    let value = &xml[start + "<Command>".len()..];
+    let Some(end) = value.find("</Command>") else {
+        return false;
+    };
+    let command = value[..end]
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let normalize = |path: &str| {
+        let path = path.trim().trim_matches('"').replace('/', "\\");
+        let path = path.strip_prefix("\\\\?\\").unwrap_or(&path);
+        path.to_ascii_lowercase()
+    };
+    normalize(&command) == normalize(&executable.to_string_lossy())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::task_xml_uses_executable;
+
+    #[test]
+    fn cleanup_matches_only_the_task_executable_path() {
+        let xml = br#"<Task><Actions><Exec><Command>C:\Program Files\Wenlan\wenlan-tray.exe</Command></Exec></Actions></Task>"#;
+        assert!(task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"c:/program files/wenlan/wenlan-tray.exe")
+        ));
+        assert!(!task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"C:\Users\user\npm\wenlan-tray.exe")
+        ));
+    }
+}
+
 #[cfg(windows)]
 pub(super) fn pending_task_matches(actual: &[u8], expected_xml: &str) -> bool {
     let Ok(actual) = std::str::from_utf8(actual) else {

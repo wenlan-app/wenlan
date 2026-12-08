@@ -105,8 +105,9 @@ pub async fn run_background(command: BackgroundCommand) -> Result<()> {
             wait_for_icon_exit(&wenlan_core::config::data_root())?;
             clear_tray_stop(&wenlan_core::config::data_root())?;
             if !icon_off(&wenlan_core::config::data_root()) {
+                let host = tray_host_from_env()?;
                 match find_icon_executable() {
-                    Ok(_) => register_icon()
+                    Ok(_) => register_icon(&host)
                         .context("Wenlan started, but icon login registration failed")?,
                     Err(error)
                         if error
@@ -118,7 +119,7 @@ pub async fn run_background(command: BackgroundCommand) -> Result<()> {
                     }
                     Err(error) => return Err(error.context("finding icon helper")),
                 }
-                if let Err(error) = start_icon() {
+                if let Err(error) = start_icon(&wenlan_core::config::data_root(), &host) {
                     eprintln!("Wenlan started, but the icon could not start: {error:#}");
                 }
             }
@@ -136,6 +137,8 @@ pub enum IconCommand {
     Off,
     /// Show whether the icon is enabled.
     Status,
+    /// Remove this executable's Windows login task without changing icon preference.
+    Cleanup { executable: PathBuf },
 }
 
 fn wait_for_icon_exit(root: &Path) -> Result<()> {
@@ -399,6 +402,24 @@ fn clear_stale_icon_receipts(root: &Path) -> Result<()> {
     remove_pending_icon_receipt(root)
 }
 
+fn tray_host_from_env() -> Result<String> {
+    if std::env::var_os("WENLAN_HOST").is_some() {
+        return Ok(origin_host_from_env());
+    }
+    Ok(tray_host_for_bind(configured_bind_addr()?))
+}
+
+fn tray_host_for_bind(mut address: std::net::SocketAddr) -> String {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        } else {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        });
+    }
+    format!("http://{address}")
+}
+
 #[cfg(not(windows))]
 fn icon_registration_bytes(root: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(icon_registration_file(root)?)?)
@@ -427,7 +448,7 @@ fn unregister_icon() -> Result<()> {
         icon_registration_bytes(&root).context("read icon login registration before removal")?;
     verify_owned_icon(&root, &receipt, &actual)?;
     #[cfg(target_os = "macos")]
-    {
+    let launchd_target = {
         let label = format!("com.wenlan.{}", icon_registration_name(&root));
         let uid = std::process::Command::new("id")
             .arg("-u")
@@ -444,14 +465,8 @@ fn unregister_icon() -> Result<()> {
             .status()
             .context("check whether icon helper is loaded")?
             .success();
-        if loaded {
-            let status = std::process::Command::new("launchctl")
-                .args(["bootout", &target])
-                .status()
-                .context("unload icon helper")?;
-            anyhow::ensure!(status.success(), "launchctl bootout failed for {target}");
-        }
-    }
+        loaded.then_some(target)
+    };
     #[cfg(windows)]
     run_schtasks(
         &["/delete", "/tn", &icon_task_name(&root), "/f"],
@@ -466,6 +481,51 @@ fn unregister_icon() -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
+    #[cfg(target_os = "macos")]
+    if let Some(target) = launchd_target {
+        let status = std::process::Command::new("launchctl")
+            .args(["bootout", &target])
+            .status()
+            .context("unload icon helper after durable registration cleanup")?;
+        anyhow::ensure!(status.success(), "launchctl bootout failed for {target}");
+    }
+    Ok(())
+}
+
+fn cleanup_icon_executable(executable: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let root = std::path::absolute(wenlan_core::config::data_root())?;
+        if !icon_registration_exists(&root)? {
+            return Ok(());
+        }
+        let actual = icon_registration_bytes(&root)?;
+        if !windows_task::task_xml_uses_executable(&actual, executable) {
+            return Ok(());
+        }
+        let receipt_path = icon_receipt(&root);
+        let receipt = match std::fs::read_to_string(&receipt_path) {
+            Ok(receipt) => receipt,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                anyhow::bail!("icon registration has no ownership receipt; refusing to remove it")
+            }
+            Err(error) => return Err(error.into()),
+        };
+        verify_owned_icon(&root, &receipt, &actual)?;
+        std::fs::write(root.join("tray.stop"), b"")?;
+        let wait_result = wait_for_icon_exit(&root);
+        let clear_result = clear_tray_stop(&root);
+        wait_result?;
+        clear_result?;
+        run_schtasks(
+            &["/delete", "/tn", &icon_task_name(&root), "/f"],
+            "remove icon task for uninstalled executable",
+        )?;
+        std::fs::remove_file(receipt_path)?;
+        remove_pending_icon_receipt(&root)?;
+    }
+    #[cfg(not(windows))]
+    let _ = executable;
     Ok(())
 }
 
@@ -536,6 +596,7 @@ fn atomic_icon_write(path: &Path, bytes: &[u8]) -> Result<()> {
 fn refresh_icon_registration(
     root: &Path,
     executable: &Path,
+    host: &str,
     desired: &str,
     previous_receipt: &str,
 ) -> Result<()> {
@@ -543,7 +604,7 @@ fn refresh_icon_registration(
     verify_owned_icon(root, previous_receipt, &old)?;
     #[cfg(not(windows))]
     {
-        let new = icon_registration_contents(root, executable, &origin_host_from_env())?;
+        let new = icon_registration_contents(root, executable, host)?;
         // A pending receipt lets the next run recognize either version if the
         // process ends between the two atomic renames.
         let pending = root.join("tray-registration.pending");
@@ -558,7 +619,6 @@ fn refresh_icon_registration(
     #[cfg(windows)]
     {
         let token = uuid::Uuid::new_v4().to_string();
-        let host = origin_host_from_env();
         let program = executable.to_str().context("icon path is not Unicode")?;
         let expected_root = root.to_str().context("data path is not Unicode")?;
         let xml = windows_task::tray_task_xml_with_token(program, expected_root, &host, &token);
@@ -593,8 +653,9 @@ fn refresh_icon_registration(
     Ok(())
 }
 
-fn register_icon() -> Result<()> {
+fn register_icon(host: &str) -> Result<()> {
     let root = std::path::absolute(wenlan_core::config::data_root())?;
+    std::fs::create_dir_all(&root)?;
     let executable = find_icon_executable()?;
     anyhow::ensure!(
         executable.is_file(),
@@ -604,18 +665,17 @@ fn register_icon() -> Result<()> {
     #[cfg(any(windows, target_os = "linux"))]
     let name = icon_registration_name(&root);
     let desired = registration_digest(
-        serde_json::to_string(&(
-            executable.to_string_lossy(),
-            root.to_string_lossy(),
-            origin_host_from_env(),
-        ))?
-        .as_bytes(),
+        serde_json::to_string(&(executable.to_string_lossy(), root.to_string_lossy(), host))?
+            .as_bytes(),
     );
+    if icon_receipt(&root).exists() && !icon_registration_exists(&root)? {
+        clear_stale_icon_receipts(&root)?;
+    }
     if icon_receipt(&root).exists() {
         let receipt = std::fs::read_to_string(icon_receipt(&root))?;
         verify_owned_icon(&root, &receipt, &icon_registration_bytes(&root)?)?;
         if registration_needs_refresh(&receipt, &desired) {
-            refresh_icon_registration(&root, &executable, &desired, &receipt)?;
+            refresh_icon_registration(&root, &executable, host, &desired, &receipt)?;
         }
         return Ok(());
     }
@@ -636,7 +696,6 @@ fn register_icon() -> Result<()> {
     {
         let task = format!("WenlanTray-{}", name.trim_start_matches("wenlan-tray-"));
         let token = uuid::Uuid::new_v4().to_string();
-        let host = origin_host_from_env();
         let program = executable.to_str().context("icon path is not Unicode")?;
         let expected_root = root.to_str().context("data path is not Unicode")?;
         std::fs::create_dir_all(&root)?;
@@ -663,7 +722,7 @@ fn register_icon() -> Result<()> {
     {
         let path = icon_registration_file(&root)?;
         std::fs::create_dir_all(path.parent().context("missing LaunchAgents directory")?)?;
-        let bytes = icon_registration_contents(&root, &executable, &origin_host_from_env())?;
+        let bytes = icon_registration_contents(&root, &executable, host)?;
         atomic_icon_write(
             &root.join("tray-registration.pending"),
             format!("{}\n{}\n", registration_digest(&bytes), desired).as_bytes(),
@@ -697,7 +756,7 @@ fn register_icon() -> Result<()> {
                 )
                 .replace('\\', "\\\\")
             };
-            let content = icon_registration_contents(&root, &executable, &origin_host_from_env())?;
+            let content = icon_registration_contents(&root, &executable, host)?;
             atomic_icon_write(
                 &root.join("tray-registration.pending"),
                 format!("{}\n{}\n", registration_digest(&content), desired).as_bytes(),
@@ -723,13 +782,15 @@ fn register_icon() -> Result<()> {
     Ok(())
 }
 
-fn start_icon() -> Result<std::process::Child> {
+fn start_icon(root: &Path, host: &str) -> Result<std::process::Child> {
     let executable = find_icon_executable()?;
+    let root = std::path::absolute(root)?;
     std::process::Command::new(&executable)
-        .env(
-            "WENLAN_DATA_DIR",
-            std::path::absolute(wenlan_core::config::data_root())?,
-        )
+        .arg("--data-dir")
+        .arg(&root)
+        .arg("--host")
+        .arg(host)
+        .env("WENLAN_DATA_DIR", &root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -779,12 +840,13 @@ pub fn run_icon(command: IconCommand) -> Result<()> {
     let root = wenlan_core::config::data_root();
     match command {
         IconCommand::On => {
-            register_icon()?;
+            let host = tray_host_from_env()?;
+            register_icon(&host)?;
             std::fs::write(root.join("tray.stop"), b"")?;
             wait_for_icon_exit(&root)?;
             set_icon_enabled(&root, true)?;
             clear_tray_stop(&root)?;
-            let mut child = start_icon()?;
+            let mut child = start_icon(&root, &host)?;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             loop {
                 let status = child.try_wait()?;
@@ -820,6 +882,7 @@ pub fn run_icon(command: IconCommand) -> Result<()> {
             println!("Icon disabled.");
         }
         IconCommand::Status => println!("Icon: {}", if icon_off(&root) { "off" } else { "on" }),
+        IconCommand::Cleanup { executable } => cleanup_icon_executable(&executable)?,
     }
     Ok(())
 }
@@ -1940,7 +2003,10 @@ fn validate_local_daemon_url(configured: &str) -> Result<String> {
         loopback,
         "refusing to stop a daemon outside the local machine at {configured}"
     );
-    anyhow::ensure!(url.port().is_some(), "local daemon URL must include a port");
+    anyhow::ensure!(
+        url.port_or_known_default().is_some(),
+        "local daemon URL must include a port"
+    );
     anyhow::ensure!(
         url.path() == "/"
             && url.query().is_none()
@@ -2165,7 +2231,10 @@ pub async fn restart() -> Result<()> {
         let _ = std::fs::write(root.join("tray.stop"), b"");
         wait_for_icon_exit(&root)?;
         clear_tray_stop(&root)?;
-        if let Err(error) = register_icon().and_then(|()| start_icon().map(|_| ())) {
+        let host = tray_host_from_env()?;
+        if let Err(error) = register_icon(&host)
+            .and_then(|()| start_icon(&wenlan_core::config::data_root(), &host).map(|_| ()))
+        {
             eprintln!("Wenlan restarted, but the icon could not refresh: {error:#}");
         }
     }
@@ -2261,6 +2330,150 @@ pub async fn print_status() -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    static ICON_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(not(windows))]
+    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    #[cfg(not(windows))]
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in self.0.drain(..) {
+                if let Some(value) = value {
+                    std::env::set_var(key, value);
+                } else {
+                    std::env::remove_var(key);
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    struct FakeTrayCleanup(PathBuf);
+
+    #[cfg(not(windows))]
+    impl FakeTrayCleanup {
+        fn stop(&self) -> Result<()> {
+            std::fs::write(self.0.join("tray.stop"), b"")?;
+            let wait_result = wait_for_icon_exit(&self.0);
+            let clear_result = clear_tray_stop(&self.0);
+            wait_result?;
+            clear_result
+        }
+    }
+
+    #[cfg(not(windows))]
+    impl Drop for FakeTrayCleanup {
+        fn drop(&mut self) {
+            let _ = self.stop();
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn set_test_env(values: &[(&'static str, &std::path::Path)]) -> EnvRestore {
+        let previous = values
+            .iter()
+            .map(|(key, _)| (*key, std::env::var_os(key)))
+            .collect();
+        for (key, value) in values {
+            std::env::set_var(key, value);
+        }
+        EnvRestore(previous)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn fake_tray_child_process_entry() {
+        if std::env::var_os("WENLAN_TEST_TRAY_CHILD").is_none() {
+            return;
+        }
+        use fs2::FileExt;
+        let root = wenlan_core::config::data_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let helper = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("tray-helper.lock"))
+            .unwrap();
+        helper.lock_exclusive().unwrap();
+        let visible = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("tray-visible.lock"))
+            .unwrap();
+        visible.lock_exclusive().unwrap();
+        while !root.join("icon.off").exists() && !root.join("tray.stop").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn icon_on_registers_a_fresh_root_and_recovers_a_stale_receipt() {
+        let _lock = ICON_ENV_LOCK.lock().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("new-data-root");
+        let home = scratch.path().join("home");
+        let config = scratch.path().join("config");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let test_binary = std::env::current_exe().unwrap();
+        let quote = |value: &std::path::Path| {
+            format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"))
+        };
+        let launcher = scratch.path().join("fake-tray-launcher");
+        std::fs::write(
+            &launcher,
+            format!(
+                "#!/bin/sh\nWENLAN_TEST_TRAY_CHILD=1 exec {} --exact commands::service::tests::fake_tray_child_process_entry --nocapture\n",
+                quote(&test_binary)
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut values = vec![
+            ("WENLAN_DATA_DIR", root.as_path()),
+            ("WENLAN_TEST_TRAY_EXECUTABLE", launcher.as_path()),
+            ("WENLAN_HOST", std::path::Path::new("http://127.0.0.1:7878")),
+        ];
+        #[cfg(target_os = "macos")]
+        values.push(("HOME", home.as_path()));
+        #[cfg(target_os = "linux")]
+        values.push(("XDG_CONFIG_HOME", config.as_path()));
+        let _restore = set_test_env(&values);
+
+        let cleanup = FakeTrayCleanup(root.clone());
+        run_icon(IconCommand::On).unwrap();
+        assert!(root.is_dir(), "fresh data root is created before receipts");
+        assert!(icon_receipt(&root).is_file());
+        let registration = icon_registration_file(&root).unwrap();
+        assert!(registration.is_file());
+        assert!(lock_is_held(&root, "tray-visible.lock").unwrap());
+        cleanup.stop().unwrap();
+        assert!(!lock_is_held(&root, "tray-visible.lock").unwrap());
+
+        std::fs::remove_file(&registration).unwrap();
+        assert!(
+            icon_receipt(&root).is_file(),
+            "reproduction retains the stale receipt"
+        );
+        run_icon(IconCommand::On).unwrap();
+        assert!(
+            registration.is_file(),
+            "stale receipt is cleared and recreated"
+        );
+        assert!(icon_receipt(&root).is_file());
+        assert!(lock_is_held(&root, "tray-visible.lock").unwrap());
+        cleanup.stop().unwrap();
+        assert!(!lock_is_held(&root, "tray-visible.lock").unwrap());
+    }
+
     #[test]
     fn local_daemon_url_keeps_validated_loopback_origin_exact() {
         assert_eq!(
@@ -2277,6 +2490,22 @@ mod tests {
         );
         assert!(validate_local_daemon_url("http://192.0.2.1:17917").is_err());
         assert!(validate_local_daemon_url("http://localhost:17917/path").is_err());
+        assert_eq!(
+            validate_local_daemon_url("http://localhost").unwrap(),
+            "http://localhost"
+        );
+    }
+
+    #[test]
+    fn tray_endpoint_uses_configured_bind_port_and_loopback_for_wildcard_bind() {
+        assert_eq!(
+            tray_host_for_bind("0.0.0.0:17917".parse().unwrap()),
+            "http://127.0.0.1:17917"
+        );
+        assert_eq!(
+            tray_host_for_bind("[::]:17918".parse().unwrap()),
+            "http://[::1]:17918"
+        );
     }
 
     #[tokio::test]

@@ -784,8 +784,9 @@ try {
         if (-not (Test-Path $hook)) { throw "NSIS hook is missing: $hook" }
         $source = Get-Content $hook -Raw
         if ($Bundled -notcontains "wenlan.exe") { throw "the NSIS bundle contract does not include wenlan.exe" }
-        if ($source -notmatch '(?m)^\s*ExecWait\s+''"\$INSTDIR\\wenlan\.exe"\s+icon off''\s+\$0\s*$') {
-            throw "pre-uninstall hook does not run icon off through the installed wenlan.exe CLI"
+        if ($Bundled -notcontains "wenlan-tray.exe") { throw "the NSIS bundle contract does not include wenlan-tray.exe" }
+        if ($source -notmatch '(?m)^\s*ExecWait\s+''"\$INSTDIR\\wenlan\.exe"\s+icon cleanup --executable "\$INSTDIR\\wenlan-tray\.exe"''\s+\$0\s*$') {
+            throw "pre-uninstall hook does not scope tray cleanup to the installed helper executable"
         }
         if ($source -notmatch '(?m)^\s*Abort\s*$') {
             throw "pre-uninstall hook must abort when ownership-checked tray cleanup fails"

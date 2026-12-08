@@ -1414,6 +1414,18 @@ Show whether the icon is enabled.
 wenlan icon status [OPTIONS]
 ```
 
+#### `wenlan icon cleanup`
+
+Remove this executable's Windows login task without changing icon preference.
+
+```text
+wenlan icon cleanup [OPTIONS] <EXECUTABLE>
+```
+
+Arguments:
+
+- `<EXECUTABLE>`
+
 **More**
 
 ### `wenlan skills`

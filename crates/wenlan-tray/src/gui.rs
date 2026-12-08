@@ -9,7 +9,7 @@ use tao::{
 };
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
-    Icon, TrayIconBuilder,
+    Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
 };
 
 fn options() -> Result<(PathBuf, String), String> {
@@ -63,6 +63,18 @@ fn default_data_root() -> PathBuf {
 
 fn is_default_instance(root: &Path, host: &str) -> bool {
     root == default_data_root() && host == "http://127.0.0.1:7878"
+}
+
+fn configure_app_environment(command: &mut Command, root: &Path, host: &str) {
+    if is_default_instance(root, host) {
+        command
+            .env_remove("WENLAN_DATA_DIR")
+            .env_remove("WENLAN_HOST");
+    } else {
+        command
+            .env("WENLAN_DATA_DIR", root)
+            .env("WENLAN_HOST", host);
+    }
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -143,22 +155,19 @@ fn launch_installed_app(root: &Path, host: &str) -> std::io::Result<bool> {
     }
     #[cfg(target_os = "macos")]
     {
-        return Ok(Command::new("open")
-            .args(["-b", "com.wenlan.desktop"])
-            .status()
-            .is_ok_and(|status| status.success()));
+        let mut command = Command::new("open");
+        command.args(["-b", "com.wenlan.desktop"]);
+        configure_app_environment(&mut command, root, host);
+        return Ok(command.status().is_ok_and(|status| status.success()));
     }
     #[cfg(any(windows, target_os = "linux"))]
     for app in app_candidates(std::env::current_exe().ok().as_deref())
         .into_iter()
         .filter(|p| p.is_file())
     {
-        if Command::new(app)
-            .env("WENLAN_DATA_DIR", root)
-            .env("WENLAN_HOST", host)
-            .spawn()
-            .is_ok()
-        {
+        let mut command = Command::new(app);
+        configure_app_environment(&mut command, root, host);
+        if command.spawn().is_ok() {
             return Ok(true);
         }
     }
@@ -222,6 +231,7 @@ fn reconcile_tray(
     match TrayIconBuilder::new()
         .with_tooltip("Wenlan")
         .with_menu(Box::new(menu.clone()))
+        .with_menu_on_left_click(false)
         .with_icon(icon.clone())
         // Same monochrome image as the app's own icon, so macOS tints it
         // for light and dark menu bars.
@@ -235,6 +245,7 @@ fn reconcile_tray(
 
 enum Message {
     Menu(MenuEvent),
+    PrimaryClick,
     Tick(bool),
     Exit,
 }
@@ -251,6 +262,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     MenuEvent::set_event_handler(Some(move |event| {
         let _ = proxy.send_event(Message::Menu(event));
+    }));
+    let proxy = event_loop.create_proxy();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if matches!(
+            event,
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }
+        ) {
+            let _ = proxy.send_event(Message::PrimaryClick);
+        }
     }));
     let menu = Menu::new();
     let client = reqwest::blocking::Client::builder()
@@ -296,6 +320,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 reconcile_tray(&root, &menu, &icon, &mut tray);
             }
             Event::UserEvent(Message::Exit) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(Message::PrimaryClick) => {
+                if let Err(e) = open_wenlan(&root, &host) {
+                    eprintln!("Cannot open Wenlan: {e}");
+                }
+            }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "open" => {
                 if let Err(e) = open_wenlan(&root, &host) {
                     eprintln!("Cannot open Wenlan: {e}");
@@ -303,6 +332,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "quit" => {
                 if wenlan_tray::app_running(&root).unwrap_or(true) {
+                    if let Err(e) = std::fs::write(root.join("tray.quit"), b"quit\n") {
+                        eprintln!("Could not forward Quit to Wenlan: {e}");
+                    }
                     *control_flow = ControlFlow::Exit;
                     return;
                 }
@@ -331,6 +363,18 @@ mod tests {
             "http://127.0.0.1:7878"
         ));
         assert!(!is_default_instance(&root, "http://127.0.0.1:17917"));
+    }
+
+    #[test]
+    fn opening_default_app_clears_inherited_isolation_environment() {
+        let mut command = Command::new("wenlan-app");
+        configure_app_environment(&mut command, &default_data_root(), "http://127.0.0.1:7878");
+        let env = command
+            .get_envs()
+            .map(|(key, value)| (key.to_string_lossy().into_owned(), value))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(env.get("WENLAN_DATA_DIR"), Some(&None));
+        assert_eq!(env.get("WENLAN_HOST"), Some(&None));
     }
 
     #[test]
