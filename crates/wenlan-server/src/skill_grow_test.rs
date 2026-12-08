@@ -5832,7 +5832,10 @@ async fn ux_skill_14_no_space_without_every_space_is_refused() {
     .await
     .unwrap_err();
     assert!(matches!(refused, ServerError::ValidationError(_)));
-    assert!(refusal_text(refused).contains(saved_rules::RULE_NEEDS_A_SPACE));
+    let text = refusal_text(refused);
+    assert!(text.contains(saved_rules::RULE_NEEDS_A_SPACE));
+    assert!(text.contains("Ask the person which Space"), "{text}");
+    assert!(!text.contains("every_space"), "{text}");
 
     let unknown = save_rule(
         &scratch,

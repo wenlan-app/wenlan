@@ -1833,6 +1833,17 @@ fn join_codes_need_a_key_and_a_safe_address() {
     );
     assert!(join_parts(&format!("http://team.example.com#{key}"), None).is_err());
     assert!(join_parts("https://team.example.com", None).is_err());
+    // A link that ends in a key-shaped but wrong key asks for a new link;
+    // only input that is not a link at all says "not an invite link".
+    let wrong = format!("https://team.example.com/join#wlt_{}", "z".repeat(64));
+    let said = |code: &str| match join_parts(code, None).unwrap_err() {
+        ServerError::ValidationError(text) => text,
+        other => panic!("{other:?}"),
+    };
+    assert!(said(&wrong).contains("not valid"), "{}", said(&wrong));
+    assert!(said(&wrong).contains("new link"));
+    assert!(said("https://team.example.com").contains("not an invite link"));
+    assert!(said("https://team.example.com/join#hello").contains("not an invite link"));
     assert_eq!(
         join_parts("http://100.70.1.2:7879", Some(&key)).unwrap().0,
         "http://100.70.1.2:7879"

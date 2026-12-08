@@ -238,8 +238,17 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return t("activity.natural.revisionDismiss");
     case "contradiction_dismiss":
       return t("activity.natural.contradictionDismiss");
+    case "skill_read":
+    case "skill_reported": {
+      const title = stringField(jsonRecord(item.detail), "page_title");
+      const key = item.action === "skill_read" ? "skillRead" : "skillReported";
+      return title
+        ? t(`activity.natural.${key}`, { title: truncate(title, 40) })
+        : t(`activity.natural.${key}Untitled`);
+    }
     default:
-      return language.startsWith("en") && item.detail
+      // A detail written as JSON is for the program, never for a person.
+      return language.startsWith("en") && item.detail && !jsonRecord(item.detail)
         ? item.detail
         : t("activity.natural.fallback");
   }
@@ -311,6 +320,10 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.revisionDismiss");
     case "contradiction_dismiss":
       return t("activity.actions.contradictionDismiss");
+    case "skill_read":
+      return t("activity.actions.skillRead");
+    case "skill_reported":
+      return t("activity.actions.skillReported");
     default:
       return action;
   }

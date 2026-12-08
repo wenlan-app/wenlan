@@ -15,6 +15,8 @@ import { Button } from "../settings/primitives";
 import { SettingsChanges, reviewItemTools } from "./RulesSetupReviews";
 import { RulesToolsHeader, ToolMark } from "./RulesToolsHeader";
 import { OverflowMenu } from "../page/OverflowMenu";
+import { isWebBuild } from "../../../web/runtime";
+import { CommandText } from "../../../web/CommandText";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
 import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useReviewReadCap, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
@@ -43,6 +45,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   // Rules and Skills each hold one list of what waits for the person, with
   // only their own items in it (UX-SKILL-19, UX-SKILL-42).
   const rulesPage = !onSkills;
+  // Bringing in edits the AI tools' own files, which only the app or the CLI can do.
+  const web = isWebBuild();
   const { spaces, read: spacesRead } = useSpaceRulesWaiting(rulesPage);
   // A status refresh that failed (not busy) leaves an answer that may be out
   // of date: the page says so, and the pill and Sync now don't act on it.
@@ -160,7 +164,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     : !status.adopted || managed.length === 0 ? t("rulesSetup.line.found", { count: tools.length })
     : t("rulesSetup.line.usedBy", { count: managed.length });
   const menu = [
-    ...(status.can_adopt && status.adopted && problems.some((tool) => tool.state === "not_managed")
+    ...(status.can_adopt && !web && status.adopted && problems.some((tool) => tool.state === "not_managed")
       ? [{ key: "adopt", label: t("rulesSetup.adoptOpen"), hint: t("rulesSetup.adoptMenuHint"), onSelect: () => void preview() }] : []),
     ...(status.can_restore
       ? [{ key: "restore", label: t("rulesSetup.restoreOpen"), hint: t("rulesSetup.restoreMenuHint"), onSelect: () => setDialog("restore") }] : []),
@@ -210,7 +214,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       {/* Before the first Bring in it is the only way to start, so it is a button. */}
       {!status.adopted && status.can_adopt && <div className="rules-setup-start">
         <p><strong>{t("rulesSetup.adoptTitle")}</strong><span>{t("rulesSetup.adoptHint")}</span></p>
-        <Button type="button" variant="primary" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</Button>
+        {web ? <CommandText i18nKey="rulesSetup.adoptWeb" command="wenlan rules adopt" className="rules-setup-status" data-testid="rules-adopt-web-pointer" />
+          : <Button type="button" variant="primary" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</Button>}
       </div>}
       {/* One quiet line: which tools use the rules and whether they are current.
           The tools' names and details open on request. */}

@@ -149,13 +149,30 @@ export function skillPathTool(path: string): string | undefined {
   return SKILL_FOLDERS.find(([folder]) => slashed.startsWith(folder))?.[1];
 }
 
+/** `description: >-` or `|` (a YAML block scalar) holds its text in the indented lines
+ *  under it, not on its own line. */
+export const isBlockScalarMarker = (value: string): boolean => /^[>|][+-]?\d*$/u.test(value);
+
+/** The text of a block scalar: the indented lines after its key, as one line. */
+export function blockScalarText(following: readonly string[]): string {
+  const taken: string[] = [];
+  for (const line of following) {
+    if (line.trim() && !/^[ \t]/u.test(line)) break;
+    if (line.trim()) taken.push(line.trim());
+  }
+  return taken.join(" ");
+}
+
 /** What a skill says it does: its `description:` or, without one, the first
  *  sentence of its text, without headings. */
 export function skillSummary(text: string | null | undefined): string {
   if (!text) return "";
   const body = text.replace(/\r\n?/gu, "\n");
   const front = /^---\n([\s\S]*?)\n---\n?/u.exec(body);
-  const described = front ? /^description:[ \t]*(.+)$/mu.exec(front[1])?.[1].trim().replace(/^(["'])(.*)\1$/u, "$2") : undefined;
+  const frontLines = front?.[1].split("\n") ?? [];
+  const at = frontLines.findIndex((line) => line.startsWith("description:"));
+  const value = at < 0 ? "" : frontLines[at].slice("description:".length).trim().replace(/^(["'])(.*)\1$/u, "$2");
+  const described = isBlockScalarMarker(value) ? blockScalarText(frontLines.slice(at + 1)) : value;
   const prose = described || body.slice(front?.[0].length ?? 0).split("\n\n").map((part) => part.trim())
     .find((part) => part && !part.startsWith("#") && !part.startsWith("```")) || "";
   const flat = prose.replace(/\s+/gu, " ").trim();

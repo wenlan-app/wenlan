@@ -808,20 +808,35 @@ fn page_as_text(answer: &Value) -> String {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if !sources.is_empty() {
-        out.push_str("\nSources:\n");
-        for (index, source) in sources.iter().enumerate() {
-            let name = ["title", "content", "source_id", "id"]
+    // The daemon nests each source's memory (`source.memory`); the id is
+    // `source.memory_source_id`. A source with nothing to print is left out.
+    let lines: Vec<String> = sources
+        .iter()
+        .filter_map(|source| {
+            let memory = source.get("memory").unwrap_or(&Value::Null);
+            let id = source.get("source").unwrap_or(&Value::Null);
+            let name = [source, memory, id]
                 .iter()
-                .find_map(|key| source.get(*key).and_then(Value::as_str))
-                .unwrap_or("");
-            let line: String = name
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(100)
-                .collect();
+                .flat_map(|from| {
+                    ["title", "content", "source_id", "memory_source_id", "id"]
+                        .into_iter()
+                        .filter_map(|key| from.get(key).and_then(Value::as_str))
+                })
+                .map(str::trim)
+                .find(|name| !name.is_empty())?;
+            Some(
+                name.lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(100)
+                    .collect(),
+            )
+        })
+        .collect();
+    if !lines.is_empty() {
+        out.push_str("\nSources:\n");
+        for (index, line) in lines.iter().enumerate() {
             out.push_str(&format!("  [{}] {line}\n", index + 1));
         }
     }
@@ -994,6 +1009,25 @@ mod tests {
             text,
             "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n"
         );
+    }
+
+    #[test]
+    fn a_source_nested_under_memory_prints_its_title_and_an_empty_one_is_left_out() {
+        let text = page_as_text(&json!({
+            "page": { "title": "Install notes", "content": "One line.\n" },
+            "sources": [
+                { "source": { "memory_source_id": "mem_1" }, "memory": { "title": "Release checklist" } },
+                { "source": { "memory_source_id": "mem_2" }, "memory": { "title": "" } },
+                {},
+            ],
+        }));
+        assert_eq!(
+            text,
+            "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n  [2] mem_2\n"
+        );
+        let none =
+            page_as_text(&json!({ "page": { "title": "T", "content": "x" }, "sources": [{}] }));
+        assert!(!none.contains("Sources"), "{none}");
     }
 
     #[test]

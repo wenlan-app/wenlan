@@ -22,7 +22,8 @@
   text-align: center;
 }
 
-.web-not-connected code {
+.web-not-connected code,
+.web-command code {
   padding: 1px 5px;
   border-radius: var(--mem-r-4);
   background: var(--mem-hover, transparent);

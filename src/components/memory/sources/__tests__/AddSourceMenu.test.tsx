@@ -18,7 +18,9 @@ const mocks = vi.hoisted(() => ({
   getAiMemoryImport: vi.fn(),
   startAiMemoryImport: vi.fn(),
   stopAiMemoryImport: vi.fn(),
+  web: { on: false },
 }));
+vi.mock("../../../../web/runtime", () => ({ isWebBuild: () => mocks.web.on }));
 
 vi.mock("../../../../lib/tauri", () => ({
   getDaemonVersion: mocks.getDaemonVersion,
@@ -46,6 +48,7 @@ function wrap(ui: React.ReactNode) {
 describe("AddSourceMenu", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.web.on = false;
     mocks.getDaemonVersion.mockResolvedValue("0.11.0");
     mocks.detectVault.mockResolvedValue({ isVault: false, sourceType: "directory", unreadable: false });
     mocks.addSource.mockResolvedValue({ id: "connected", path: "/Users/me/research", source_type: "directory" });
@@ -65,6 +68,18 @@ describe("AddSourceMenu", () => {
     fireEvent.click(screen.getByTestId("source-add-link"));
     expect(await screen.findByRole("dialog", { name: "Add a link with text" })).toBeInTheDocument();
     expect(screen.queryByText("Your daemon needs an update to index files.")).toBeNull();
+  });
+
+  it("in the browser shows a plain pointer instead of folder and file choices that cannot work", async () => {
+    mocks.web.on = true;
+    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    const pointer = await screen.findByTestId("source-add-web-pointer");
+    expect(pointer).toHaveTextContent("Add folders and files from the Wenlan app, or with wenlan sources add in a terminal.");
+    expect(pointer.textContent).not.toContain("`");
+    expect(pointer.querySelector("code")?.textContent).toBe("wenlan sources add");
+    const options = screen.getAllByRole("button").filter((button) => button.classList.contains("source-add-option"));
+    expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["Past AI chats", "Zotero"]);
+    expect(mocks.openDialog).not.toHaveBeenCalled();
   });
 
   it("offers Zotero next to the other sources and opens its import in place", async () => {

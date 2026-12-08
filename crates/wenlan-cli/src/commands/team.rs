@@ -537,6 +537,12 @@ fn output<T: serde::Serialize>(
     Ok(())
 }
 
+fn read_only(spaces: &mut [TeamSpaceAccess]) {
+    for space in spaces {
+        space.access = TeamAccess::Read;
+    }
+}
+
 fn access_list(spaces: &[TeamSpaceAccess]) -> String {
     if spaces.is_empty() {
         return "no Spaces".to_string();
@@ -748,6 +754,11 @@ fn print_key(
                         "No Spaces are open to them yet. Share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>.",
                     );
                 } else {
+                    // The server keeps the access that was asked for; a key
+                    // without a sign-in can only read, so say that here.
+                    if link_only(&issued.member) {
+                        read_only(&mut spaces);
+                    }
                     println!("They can use: {}", access_list(&spaces));
                 }
             }
@@ -1164,6 +1175,21 @@ mod tests {
         assert!(!link_only(&member(signed(&["google"], false))));
         // A sign-in invite not used yet: they will sign in to join.
         assert!(!link_only(&member(signed(&[], true))));
+    }
+
+    #[test]
+    fn an_invite_key_without_sign_in_is_shown_with_read_access() {
+        let issued: TeamMemberKey = serde_json::from_value(serde_json::json!({
+            "member": { "id": "m1", "name": "Ilse", "added_at": "2026-11-25T00:00:00Z",
+                        "spaces": [{ "space": "Product", "access": "write" }] },
+            "key": "wlt_x",
+        }))
+        .unwrap();
+        let mut shown = issued.member.spaces.clone();
+        read_only(&mut shown);
+        assert_eq!(access_list(&shown), "Product (read)");
+        // The key itself is printed as the server gave it.
+        assert_eq!(issued.member.spaces[0].access, TeamAccess::Write);
     }
 
     #[test]
