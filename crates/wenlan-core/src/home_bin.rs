@@ -27,6 +27,7 @@ use std::time::Duration;
 pub const RECORDED_MCP_PATH_REL: &str = ".wenlan/bin/wenlan-mcp.path";
 
 const RUNTIME_STEMS: [&str; 4] = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"];
+const REQUIRED_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
 
 /// Where a desktop install keeps the four runtime binaries next to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,11 +236,11 @@ pub fn default_bundle_candidates(
     }
 }
 
-/// A directory that contains the desktop app and the four runtime binaries,
+/// A directory that contains the desktop app and the required runtime binaries,
 /// and is not `~/.wenlan/bin` itself.
 pub fn dir_is_app_bundle(dir: &Path, host: DesktopHost) -> bool {
     dir.join(app_marker_name(host)).is_file()
-        && RUNTIME_STEMS
+        && REQUIRED_STEMS
             .iter()
             .all(|stem| is_runnable_path(&dir.join(executable_name(stem, host))))
 }
@@ -327,7 +328,7 @@ pub fn inspect_home_bin(
     request: &InspectRequest<'_>,
     version_of: &mut dyn FnMut(&Path) -> Result<Version, String>,
 ) -> BinaryReport {
-    let entries = RUNTIME_STEMS
+    let entries = REQUIRED_STEMS
         .iter()
         .map(|stem| {
             let path = home_bin_dir(request.home).join(executable_name(stem, request.host));
@@ -834,6 +835,10 @@ pub fn sync_home_bin(
     // rollback for all four entries, including separate app/CLI processes.
     RUNTIME_STEMS
         .iter()
+        .filter(|stem| {
+            **stem != "wenlan-tray"
+                || is_runnable_path(&request.bundle_dir.join(executable_name(stem, request.host)))
+        })
         .map(|stem| sync_one(request, stem, version_of))
         .collect()
 }
@@ -1290,6 +1295,34 @@ mod tests {
             write_runnable(&dir.join(executable_name(stem, host)), body);
         }
         fs::write(dir.join(app_marker_name(host)), b"app").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn optional_tray_does_not_prevent_bundle_discovery_or_refresh() {
+        for has_tray in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let dir = tmp.path().join("bundle");
+            let host = DesktopHost::Linux;
+            bundle(&dir, host, "0.20.7\n");
+            if !has_tray {
+                fs::remove_file(dir.join("wenlan-tray")).unwrap();
+            }
+            assert!(dir_is_app_bundle(&dir, host));
+            let actions = sync_fixture(&home, &dir, LinkMode::Symlink, host);
+            assert_eq!(actions.len(), if has_tray { 4 } else { 3 });
+            assert!(actions
+                .iter()
+                .all(|a| matches!(a, EntryAction::Linked { backup: None, .. })));
+            for stem in ["wenlan", "wenlan-server", "wenlan-mcp"] {
+                assert_eq!(
+                    fs::canonicalize(home_bin_dir(&home).join(stem)).unwrap(),
+                    fs::canonicalize(dir.join(stem)).unwrap()
+                );
+            }
+            assert_eq!(home_bin_dir(&home).join("wenlan-tray").exists(), has_tray);
+        }
     }
 
     #[test]
