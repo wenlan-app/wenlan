@@ -12,6 +12,12 @@ test('a long active title keeps its beginning and close control visible beside t
   await installTauriMock(page, { fixture, locale: 'en', rawActions: [] });
   await page.goto('/');
   await openWikiNote(page, title);
+  // A capped title must not keep its full width reserved: the + sits right after the tab.
+  const strip = page.locator('.note-tabs').first();
+  await expect.poll(() => strip.evaluate(node => {
+    const tab = node.querySelector<HTMLElement>('.note-tab:last-child')!.getBoundingClientRect();
+    return Math.round(node.querySelector<HTMLElement>('.note-tab-create')!.getBoundingClientRect().left - tab.right);
+  })).toBeLessThanOrEqual(8);
   await openWikiNote(page, 'Why fixtures stay deterministic');
   await page.getByRole('tab', { name: 'Why fixtures stay deterministic', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move to right group', exact: true }).click();
