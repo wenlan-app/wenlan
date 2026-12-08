@@ -622,6 +622,25 @@ mod tests {
         assert!(pending().is_empty(), "{:?}", pending());
         assert_eq!(f.text(skill), edited);
         assert!(!f.setup.home.join(".agents/skills/ship").exists());
+
+        // Something else under that name in a tool Wenlan can write to:
+        // Wenlan cannot tell that tool lacks the skill, so it still asks.
+        let f = Fixture::new();
+        fs::create_dir_all(f.setup.home.join(".agents/skills")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+        f.write(skill, first);
+        f.adopt_from_plan();
+        f.write(".agents/skills/ship", "Not a skill folder.\n");
+        f.write(skill, &edited);
+        f.sync_with("");
+        assert!(!skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap());
+        let enrolled = f.setup.enrolled_target_ids().unwrap();
+        assert_eq!(
+            skills::pending_skill_reviews(&f.setup.data, &enrolled)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

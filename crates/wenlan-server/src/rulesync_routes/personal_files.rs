@@ -235,7 +235,7 @@ impl SharePlan {
     /// Used in all tools, the change reaches no other tool: none holds a
     /// copy and none can take one.
     pub(super) fn stays_with_its_tool(&self) -> bool {
-        self.operations.len() == 1 && self.blocked.is_empty()
+        self.operations.len() == 1 && self.blocked.is_empty() && self.missing.is_empty()
     }
 
     pub(super) fn describe(&self, draft: &Draft, worktrees: &DeliveryWorktrees) -> String {

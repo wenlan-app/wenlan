@@ -3144,7 +3144,8 @@ and wait for evidence that people need them.
   tools, or when Wenlan cannot tell that another connected tool lacks it
   (its folder is missing or has something else under that name). A tool
   whose skills folder Wenlan may not write (it sits in a Git checkout)
-  lacks the skill when it has no copy of it. Wenlan
+  lacks the skill when that folder can be read and holds nothing under the
+  skill's name. Wenlan
   writes nothing when it keeps such an edit: the files stay byte for byte
   as the person wrote them. A skill the person
   left in its tool (dismissed, or removed from Wenlan) says nothing on

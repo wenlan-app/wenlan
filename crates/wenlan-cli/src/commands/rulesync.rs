@@ -1697,7 +1697,8 @@ fn review_target(
                 .collect::<Vec<_>>()
                 .join(", ")
         },
-        removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved),
+        removed: card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+            || !card.files.is_empty() && card.files.iter().all(|file| card.removed.contains(file)),
         leaving: leaving_file(card, chosen).map(str::to_owned),
     }
 }

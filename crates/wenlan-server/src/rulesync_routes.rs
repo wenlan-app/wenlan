@@ -7908,10 +7908,12 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         });
         {
             let card = cards.last_mut().expect("just pushed");
+            // Several tools changing one file is never "only its tool".
+            let one_file = card.paths.len() == 1;
             card.wire.only_in_its_tool = card
                 .share_plans
                 .iter()
-                .filter(|(_, plan)| plan.stays_with_its_tool())
+                .filter(|(_, plan)| one_file && plan.stays_with_its_tool())
                 .map(|(path, _)| path.display().to_string())
                 .collect();
         }
@@ -11876,6 +11878,10 @@ mod tests {
         );
         // A command other tools hold still offers removing it everywhere.
         assert!(answers(&other.id).contains(&PullbackAction::AllTools));
+        // Two tools deleting the same command is not "only its tool".
+        fs::remove_file(f.setup.home.join(".cursor/commands/standup.md")).unwrap();
+        let both = pullback_file(&f.sync_with(""), shared);
+        assert!(both.only_in_its_tool.is_empty(), "{both:?}");
     }
 
     #[test]
