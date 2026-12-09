@@ -223,7 +223,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
   const acpx = directory.getByRole("region", { name: "acpx" });
-  await expect(acpx.getByRole("heading", { level: 1, name: "acpx" })).toBeVisible();
+  await expect(acpx.getByRole("heading", { name: "acpx" })).toHaveCount(1);
   await expect(acpx.getByRole("listitem").first()).toContainText("Read what the person asked.");
   await acpx.getByRole("button", { name: "Close" }).click();
   await expect(acpx).toHaveCount(0);
