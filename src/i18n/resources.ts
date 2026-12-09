@@ -603,7 +603,7 @@ const en = {
   pages: {
     archive: {"title": "Archived pages", "back": "Back to folders", "restore": "Restore page", "restoreShort": "Restore", "restoreNamed": "Restore {{title}}", "restoring": "Restoring…", "titleLabel": "Page title", "explanation": "The page comes back to your library with its text, sources and history.", "empty": "No archived pages.", "noMatches": "No archived pages match.", "loadError": "Archived pages could not be loaded.", "retry": "Try again", "search": "Search archived pages", "restoreError": "The page could not be restored. Try again.", "titleTaken": "Another page already has this title. Choose a different title.", "titleTakenFixed": "Another page already has this title. Rename that page, then restore this one.", "changed": "This page changed since you opened it. Reload it, then restore.", "notRestorable": "This page cannot be restored.", "restored": "Page restored.", "readOnly": "This page is archived. Restore it to edit.", "filePending": "Page restored. Its file could not be updated yet.", "fileHidden": "Page restored. Its file is not available right now.", "fixedTitle": "Source and imported pages keep their original title.", "reload": "Reload", "busy": "This page is busy. Try again in a moment."},
     groups: { central: "Central pages", right: "Right pages", moveToRight: "Move to right group", moveToCentral: "Move to central group", openBeside: "Open beside", moveBack: "Move back", openInRight: "This page is open on the right.", openInCentral: "This page is open in the central group.", showNote: "Show page", dismiss: "Dismiss" },
-    tabs: { label: "Open pages", close: "Close {{title}}", home: "Home" },
+    tabs: { label: "Open pages", close: "Close {{title}}", home: "Home", keep: "Keep open" },
     folders: {
       filterTree: "Filter pages", filterNothing: "Nothing matches.",
       spaceFoldersAsk: "Keep each Space's pages in a folder of its own?", spaceFoldersHint: "Files move into a folder named after their Space. Drag a file to another Space's folder to move the page there.", spaceFoldersYes: "Yes", spaceFoldersNo: "Not now", spaceFoldersFailed: "Couldn't save that. Try again.",
@@ -4922,7 +4922,7 @@ const zhHans = {
   pages: {
     archive: {"title": "已归档页面", "back": "返回文件夹", "restore": "恢复页面", "restoreShort": "恢复", "restoreNamed": "恢复「{{title}}」", "restoring": "正在恢复…", "titleLabel": "页面名称", "explanation": "页面会连同正文、来源和历史记录回到页面库。", "empty": "没有已归档的页面。", "noMatches": "没有匹配的已归档页面。", "loadError": "未能加载已归档页面。", "retry": "重试", "search": "搜索已归档页面", "restoreError": "未能恢复页面，请重试。", "titleTaken": "已有其他页面使用这个名称，请换一个名称。", "titleTakenFixed": "已有其他页面使用这个名称。请先重命名那个页面，再恢复这一页。", "changed": "这个页面在你打开后有变化，请重新加载后再恢复。", "notRestorable": "这个页面无法恢复。", "restored": "页面已恢复。", "readOnly": "这个页面已归档，恢复后才能编辑。", "filePending": "页面已恢复，但文件暂时未能更新。", "fileHidden": "页面已恢复，但目前无法访问它的文件。", "fixedTitle": "来源页面和导入的页面会保留原名称。", "reload": "重新加载", "busy": "这个页面正在处理中，请稍后再试。"},
     groups: { central: "中央页面", right: "右侧页面", moveToRight: "移至右侧分组", moveToCentral: "移至中央分组", openBeside: "并排打开", moveBack: "移回中央", openInRight: "这个页面已在右侧打开。", openInCentral: "这个页面已在中央打开。", showNote: "查看页面", dismiss: "关闭提示" },
-    tabs: { label: "已打开的页面", close: "关闭 {{title}}", home: "首页" },
+    tabs: { label: "已打开的页面", close: "关闭 {{title}}", home: "首页", keep: "保持打开" },
     folders: {
       filterTree: "筛选页面", filterNothing: "没有符合的页面。",
       spaceFoldersAsk: "把每个空间的页面放进各自的文件夹？", spaceFoldersHint: "文件会搬进以空间命名的文件夹。把文件拖到别的空间文件夹，页面就换到那个空间。", spaceFoldersYes: "好", spaceFoldersNo: "先不要", spaceFoldersFailed: "没能保存，请再试一次。",
@@ -9196,7 +9196,7 @@ const zhHant = {
   pages: {
     archive: {"title": "已封存頁面", "back": "返回資料夾", "restore": "還原頁面", "restoreShort": "還原", "restoreNamed": "還原「{{title}}」", "restoring": "還原中…", "titleLabel": "頁面名稱", "explanation": "頁面會連同內文、來源與歷史記錄回到頁面庫。", "empty": "沒有已封存的頁面。", "noMatches": "沒有符合的已封存頁面。", "loadError": "無法載入已封存頁面。", "retry": "重試", "search": "搜尋已封存頁面", "restoreError": "無法還原頁面，請再試一次。", "titleTaken": "已有其他頁面使用這個名稱，請換一個名稱。", "titleTakenFixed": "已有其他頁面使用這個名稱。請先重新命名那個頁面，再還原這一頁。", "changed": "這個頁面在你開啟後有變更，請重新載入後再還原。", "notRestorable": "這個頁面無法還原。", "restored": "頁面已還原。", "readOnly": "這個頁面已封存，還原後才能編輯。", "filePending": "頁面已還原，但檔案暫時無法更新。", "fileHidden": "頁面已還原，但目前無法存取它的檔案。", "fixedTitle": "來源頁面與匯入的頁面會保留原本的名稱。", "reload": "重新載入", "busy": "這個頁面正在處理中，請稍後再試。"},
     groups: { central: "中央頁面", right: "右側頁面", moveToRight: "移至右側分組", moveToCentral: "移至中央分組", openBeside: "並排開啟", moveBack: "移回中央", openInRight: "這個頁面已在右側開啟。", openInCentral: "這個頁面已在中央開啟。", showNote: "查看頁面", dismiss: "關閉提示" },
-    tabs: { label: "已開啟的頁面", close: "關閉 {{title}}", home: "首頁" },
+    tabs: { label: "已開啟的頁面", close: "關閉 {{title}}", home: "首頁", keep: "保持開啟" },
     folders: {
       filterTree: "篩選頁面", filterNothing: "沒有符合的頁面。",
       spaceFoldersAsk: "把每個空間的頁面放進各自的資料夾？", spaceFoldersHint: "檔案會搬進以空間命名的資料夾。把檔案拖到別的空間資料夾，頁面就換到那個空間。", spaceFoldersYes: "好", spaceFoldersNo: "先不要", spaceFoldersFailed: "沒能儲存，請再試一次。",

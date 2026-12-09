@@ -128,6 +128,26 @@ describe("NoteTabs", () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
+  it("offers Keep open on a preview tab from the keyboard, and not on a kept tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    const { props } = renderTabs({ tabs: preview, onKeep });
+    const first = screen.getByRole("tab", { name: "First page" });
+    first.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const keep = await screen.findByRole("menuitem", { name: "Keep open" });
+    expect(keep).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onKeep).toHaveBeenCalledWith(preview[0]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const second = screen.getByRole("tab", { name: "Second page" });
+    second.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.queryByRole("menuitem", { name: "Keep open" })).not.toBeInTheDocument();
+  });
+
   it("uses a unique content target and supplied tab list label", () => {
     renderTabs({ contentId: "group-two-content", tabListLabel: "Pages in second group" });
 

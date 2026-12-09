@@ -103,8 +103,13 @@ export async function openWikiNote(page: Page, title: string, options: { preview
   if (!note) throw new Error(`No page titled "${title}" is listed under Docs, Rules or Skills`);
   await note.click();
   if (options.preview) return;
-  const tab = page.getByRole("tab", { name: title, exact: true });
-  if (await tab.first().waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) await tab.first().dblclick();
+  // The click selected this page's tab. Keep exactly that tab, and only when it is a preview: never another tab with the same title.
+  const selected = page.locator(".note-tab").filter({ has: page.getByRole("tab", { name: title, exact: true, selected: true }) });
+  await selected.first().waitFor({ state: "visible", timeout: 3000 }).catch(() => {
+    throw new Error(`No selected tab titled "${title}" after opening it`);
+  });
+  const preview = selected.and(page.locator('[data-preview="true"]'));
+  if (await preview.count() > 0) await preview.first().getByRole("tab").dblclick();
 }
 
 /** Open the page titled `title` from the Docs folder at `folder` (null: the top of Docs). */

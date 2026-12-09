@@ -78,6 +78,7 @@ vi.mock("./PageDetail", async () => {
     onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
     onBack?: () => void;
     onDeleted?: (pageId: string) => void;
+    onPageLoadFailed?: (pageId: string) => void;
     onEditDirtyChange?: (dirty: boolean) => void;
     onSavePendingChange?: (pending: boolean) => void;
     pageId: string;
@@ -96,6 +97,9 @@ vi.mock("./PageDetail", async () => {
     return (
     <section data-testid="page-detail" data-editor-intent={props.initialMode}>
       <h1>{props.pageId === "page-two" ? "Second page" : "Pending page"}</h1>
+      <button type="button" onClick={() => props.onPageLoadFailed?.(props.pageId)}>
+        Fail page load
+      </button>
       <button type="button" onClick={() => props.onEditDirtyChange?.(true)}>
         Make page dirty
       </button>
@@ -490,6 +494,14 @@ describe("Main published PageDetail navigation guards", () => {
     rerenderMain({ initialView, initialMemoryId: "memory-two" });
     await waitFor(() => expect(flushHarness.flush).toHaveBeenCalledTimes(2));
     expect(await screen.findByTestId("memory-detail")).toHaveTextContent("memory-two");
+  });
+
+  it("names a tab whose page failed to load 'couldn't be loaded', not 'no longer exists'", async () => {
+    const { user } = renderMain();
+    const tabs = screen.getByRole("tablist", { name: "Open pages" });
+    await user.click(screen.getByRole("button", { name: "Fail page load" }));
+    expect(await within(tabs).findByRole("tab", { name: "Page couldn't be loaded." })).toBeInTheDocument();
+    expect(within(tabs).queryByRole("tab", { name: "This page no longer exists." })).toBeNull();
   });
 
   it("removes a deleted primary page from tabs and does not restore it with Forward", async () => {

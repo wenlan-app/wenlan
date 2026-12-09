@@ -1288,9 +1288,9 @@ export default function Main({
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);
-  // A page that never loads names its tab with the existing "no longer exists" wording instead of staying blank.
+  // A page that never loads names its tab "couldn't be loaded" (the failure may be a stopped daemon, not a deleted page) instead of staying blank.
   const handlePageLoadFailed = useCallback((pageId: string) => {
-    const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.missing") } : tab);
+    const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.loadError") } : tab);
     if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
   }, [t]);
   const handlePageDeleted = useCallback((pageId: string) => {
