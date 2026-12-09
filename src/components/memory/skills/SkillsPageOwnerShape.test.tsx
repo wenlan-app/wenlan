@@ -689,8 +689,9 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(detail).toHaveTextContent("Use when the work calls for orca cli.");
     expect(detail).toHaveTextContent("Taken in from your AI tools.");
     // The text is Markdown read as elements, not a block of source.
-    expect(await within(detail).findByRole("heading", { level: 1, name: "orca-cli" })).toBeInTheDocument();
-    expect(within(detail).getAllByRole("listitem")[0]).toHaveTextContent("Read what the person asked.");
+    expect((await within(detail).findAllByRole("listitem"))[0]).toHaveTextContent("Read what the person asked.");
+    // A first heading that only repeats the name is left out: the panel's title says it once.
+    expect(within(detail).getAllByRole("heading", { name: "orca-cli" })).toHaveLength(1);
     expect(detail.querySelector("pre")).toBeNull();
     expect(detail).not.toHaveTextContent(/^---|name: orca-cli|# orca-cli|\*\*/m);
     expect(detail).toHaveTextContent("It has 1 more file.");
