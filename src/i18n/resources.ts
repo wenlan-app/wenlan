@@ -63,7 +63,7 @@ const en = {
     "showSources": "View details",
     "checkFailed": "Could not check for pending review items.",
     "retry": "Retry",
-    "incomplete": "Some review items could not be checked. Try again.",
+    "incomplete": "Too many review items to show at once. Some are left out.",
     "openQueue": "Open review queue",
     "noLongerPending": "This item was not found in the loaded queue. It may already have been handled."
 },
@@ -4211,7 +4211,7 @@ const zhHans = {
     "showSources": "查看详情",
     "checkFailed": "无法检查待审阅项目。",
     "retry": "重试",
-    "incomplete": "有些审阅项目没能检查，请再试一次。",
+    "incomplete": "审阅项目太多，无法一次显示全部，有些没有列出。",
     "openQueue": "打开审查队列",
     "noLongerPending": "加载的队列中找不到此项目，可能已经处理。"
 },
@@ -8298,7 +8298,7 @@ const zhHant = {
     "showSources": "查看詳情",
     "checkFailed": "無法檢查待審閱項目。",
     "retry": "重試",
-    "incomplete": "有些審閱項目沒能檢查，請再試一次。",
+    "incomplete": "審閱項目太多，無法一次顯示全部，有些沒有列出。",
     "openQueue": "開啟審查佇列",
     "noLongerPending": "載入的佇列中找不到此項目，可能已經處理。"
 },

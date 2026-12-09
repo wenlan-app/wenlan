@@ -435,7 +435,7 @@ describe("DistillReviewPanel review queue", () => {
     })) });
     renderPanel();
 
-    expect(await screen.findByText("Some review items could not be checked. Try again.")).toBeInTheDocument();
+    expect(await screen.findByText("Too many review items to show at once. Some are left out.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "All caught up" })).toBeNull();
     expect(screen.queryByRole("button", { name: /to decide/ })).toBeNull();
   });
