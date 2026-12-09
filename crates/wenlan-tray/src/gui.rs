@@ -2,11 +2,15 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tao::{
     event::{Event, StartCause},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
 };
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
@@ -224,9 +228,13 @@ fn open_wenlan(root: &Path, host: &str) -> std::io::Result<()> {
 /// Opens the browser through `wenlan open`, the same signed-in launch the
 /// terminal uses, so the tab can do what the person can do. Falls back to the
 /// plain address if the command cannot run.
-fn open_in_browser(root: &Path, host: &str) -> std::io::Result<()> {
-    let opened = Command::new(cli())
-        .arg("open")
+fn open_in_browser(root: &Path, host: &str, target: Option<&str>) -> std::io::Result<()> {
+    let mut command = Command::new(cli());
+    command.arg("open");
+    if let Some(target) = target {
+        command.args(["--target", target]);
+    }
+    let opened = command
         .env("WENLAN_DATA_DIR", root)
         .env("WENLAN_HOST", host)
         .status()
@@ -234,12 +242,16 @@ fn open_in_browser(root: &Path, host: &str) -> std::io::Result<()> {
     if opened {
         return Ok(());
     }
-    open::that_detached(format!("{}/", host.trim_end_matches('/')))
+    open::that_detached(format!(
+        "{}/{}",
+        host.trim_end_matches('/'),
+        target.map_or_else(String::new, target_fragment)
+    ))
 }
 
 fn open_wenlan_in(root: &Path, host: &str, web: bool) -> std::io::Result<()> {
     if web {
-        return open_in_browser(root, host);
+        return open_in_browser(root, host, None);
     }
     // The bundled desktop app owns the normal installation. A helper attached
     // to a scratch/custom instance must open that instance's browser instead.
@@ -247,6 +259,32 @@ fn open_wenlan_in(root: &Path, host: &str, web: bool) -> std::io::Result<()> {
         return Ok(());
     }
     open::that_detached(format!("{}/", host.trim_end_matches('/')))
+}
+
+fn target_fragment(target: &str) -> String {
+    format!("#/{target}")
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn cli_target(target: Option<&panel::Target>) -> Option<String> {
+    match target? {
+        panel::Target::Home => None,
+        panel::Target::Page { page_id } if panel::valid_page_id(page_id) => {
+            Some(format!("page/{page_id}"))
+        }
+        panel::Target::Page { .. } => None,
+        panel::Target::Review => Some("review".into()),
+        panel::Target::Search => Some("search".into()),
+    }
+}
+
+fn spawn_open(root: &Path, host: &str) {
+    let (root, host) = (root.to_owned(), host.to_owned());
+    std::thread::spawn(move || {
+        if let Err(e) = open_wenlan(&root, &host) {
+            eprintln!("Cannot open Wenlan: {e}");
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -268,6 +306,9 @@ fn open_panel_target(
     target: Option<panel::Target>,
 ) -> std::io::Result<()> {
     let web = prefers_web(host);
+    if web {
+        return open_in_browser(root, host, cli_target(target.as_ref()).as_deref());
+    }
     if let Some(panel::Target::Page { page_id }) = target {
         if !web && open_page(root, host, &page_id)? {
             return Ok(());
@@ -280,12 +321,22 @@ fn open_panel_target(
 fn open_panel_target(
     root: &Path,
     host: &str,
-    _target: Option<panel::Target>,
+    target: Option<panel::Target>,
 ) -> std::io::Result<()> {
-    open_wenlan(root, host)
+    if prefers_web(host) {
+        open_in_browser(root, host, cli_target(target.as_ref()).as_deref())
+    } else {
+        open_wenlan_in(root, host, false)
+    }
 }
 
-fn quit_wenlan(root: &Path, host: &str, control_flow: &mut ControlFlow) {
+fn quit_wenlan(
+    root: &Path,
+    host: &str,
+    control_flow: &mut ControlFlow,
+    proxy: &EventLoopProxy<Message>,
+    quitting: &Arc<AtomicBool>,
+) {
     if wenlan_tray::app_running(root).unwrap_or(true) {
         if let Err(e) = std::fs::write(root.join("tray.quit"), b"quit\n") {
             eprintln!("Could not forward Quit to Wenlan: {e}");
@@ -293,11 +344,26 @@ fn quit_wenlan(root: &Path, host: &str, control_flow: &mut ControlFlow) {
         *control_flow = ControlFlow::Exit;
         return;
     }
-    match command(root, host, "stop").and_then(|mut c| c.wait()) {
-        Ok(status) if status.success() => *control_flow = ControlFlow::Exit,
-        Ok(status) => eprintln!("Could not stop Wenlan: {status}"),
-        Err(e) => eprintln!("Could not stop Wenlan: {e}"),
+    if quitting.swap(true, Ordering::SeqCst) {
+        return;
     }
+    let (root, host, proxy, quitting) = (
+        root.to_owned(),
+        host.to_owned(),
+        proxy.clone(),
+        Arc::clone(quitting),
+    );
+    std::thread::spawn(move || {
+        match command(&root, &host, "stop").and_then(|mut c| c.wait()) {
+            Ok(status) if status.success() => {
+                let _ = proxy.send_event(Message::StopComplete);
+                return;
+            }
+            Ok(status) => eprintln!("Could not stop Wenlan: {status}"),
+            Err(e) => eprintln!("Could not stop Wenlan: {e}"),
+        }
+        quitting.store(false, Ordering::SeqCst);
+    });
 }
 
 fn healthy(client: &reqwest::blocking::Client, host: &str) -> bool {
@@ -354,6 +420,7 @@ enum Message {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     PanelReady,
     Exit,
+    StopComplete,
 }
 
 #[derive(Clone, Copy)]
@@ -424,6 +491,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut tray_panel: Option<panel::TrayPanel> = None;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let mut last_health = healthy(&client, &host);
+    let quitting = Arc::new(AtomicBool::new(false));
+    let poll_quitting = Arc::clone(&quitting);
     let proxy = event_loop.create_proxy();
     let poll_root = root.clone();
     let poll_host = host.clone();
@@ -431,7 +500,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let panel_proxy = event_loop.create_proxy();
     std::thread::spawn(move || {
         loop {
-            if wenlan_tray::should_exit(&poll_root) {
+            if wenlan_tray::should_exit(&poll_root) && !poll_quitting.load(Ordering::SeqCst) {
                 break;
             }
             let healthy = healthy(&client, &poll_host);
@@ -442,6 +511,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _ = proxy.send_event(Message::Exit);
     });
+    let quit_proxy = event_loop.create_proxy();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(10));
         match event {
@@ -472,6 +542,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     match panel::TrayPanel::new(
                                         target,
                                         panel_proxy.clone(),
+                                        &root,
                                         &host,
                                         healthy,
                                     ) {
@@ -492,7 +563,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-            Event::UserEvent(Message::Exit) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(Message::Exit) if !quitting.load(Ordering::SeqCst) => {
+                *control_flow = ControlFlow::Exit
+            }
+            Event::UserEvent(Message::StopComplete) => *control_flow = ControlFlow::Exit,
             Event::UserEvent(Message::PrimaryClick(rect)) => {
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 {
@@ -500,14 +574,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(panel) = tray_panel.as_mut() {
                             panel.hide();
                         }
-                        if let Err(e) = open_wenlan(&root, &host) {
-                            eprintln!("Cannot open Wenlan: {e}");
-                        }
+                        spawn_open(&root, &host);
                     } else if last_health {
                         if tray_panel.is_none() {
                             match panel::TrayPanel::new(
                                 target,
                                 panel_proxy.clone(),
+                                &root,
                                 &host,
                                 last_health,
                             ) {
@@ -523,19 +596,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 h: r.h,
                             });
                             panel.toggle(icon, target);
-                        } else if let Err(e) = open_wenlan(&root, &host) {
-                            eprintln!("Cannot open Wenlan: {e}");
+                        } else {
+                            spawn_open(&root, &host);
                         }
-                    } else if let Err(e) = open_wenlan(&root, &host) {
-                        eprintln!("Cannot open Wenlan: {e}");
+                    } else {
+                        spawn_open(&root, &host);
                     }
                 }
                 #[cfg(target_os = "linux")]
                 {
                     let _ = (rect, target);
-                    if let Err(e) = open_wenlan(&root, &host) {
-                        eprintln!("Cannot open Wenlan: {e}");
-                    }
+                    spawn_open(&root, &host);
                 }
             }
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -562,19 +633,31 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         });
                     }
                     Some(panel::Ipc::Restart) => {
-                        if let Err(e) = command(&root, &host, "start") {
-                            eprintln!("Cannot start Wenlan: {e}");
-                        }
+                        let (root, host) = (root.clone(), host.clone());
+                        std::thread::spawn(move || {
+                            if let Err(e) =
+                                command(&root, &host, "start").and_then(|mut child| child.wait())
+                            {
+                                eprintln!("Cannot start Wenlan: {e}");
+                            }
+                        });
                     }
                     Some(panel::Ipc::Height(height)) => panel.set_height(height, target),
                     Some(panel::Ipc::Ready) => panel.frontend_ready(),
                     Some(panel::Ipc::Hide) => panel.hide(),
-                    Some(panel::Ipc::Quit) => quit_wenlan(&root, &host, control_flow),
+                    Some(panel::Ipc::Quit) => {
+                        quit_wenlan(&root, &host, control_flow, &quit_proxy, &quitting)
+                    }
                     Some(panel::Ipc::Capture) => {
                         panel.hide();
                         let (root, host) = (root.clone(), host.clone());
                         std::thread::spawn(move || {
-                            if let Err(e) = open_wenlan(&root, &host) {
+                            let result = if prefers_web(&host) {
+                                open_in_browser(&root, &host, Some("capture"))
+                            } else {
+                                open_wenlan_in(&root, &host, false)
+                            };
+                            if let Err(e) = result {
                                 eprintln!("Cannot open Wenlan: {e}");
                             }
                         });
@@ -583,12 +666,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "open" => {
-                if let Err(e) = open_wenlan(&root, &host) {
-                    eprintln!("Cannot open Wenlan: {e}");
-                }
+                spawn_open(&root, &host);
             }
             Event::UserEvent(Message::Menu(event)) if event.id.as_ref() == "quit" => {
-                quit_wenlan(&root, &host, control_flow);
+                quit_wenlan(&root, &host, control_flow, &quit_proxy, &quitting);
             }
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             Event::WindowEvent {
@@ -612,6 +693,37 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn targets_map_to_cli_and_fragments() {
+        assert_eq!(cli_target(None), None);
+        assert_eq!(cli_target(Some(&panel::Target::Home)), None);
+        assert_eq!(
+            cli_target(Some(&panel::Target::Review)).as_deref(),
+            Some("review")
+        );
+        assert_eq!(
+            cli_target(Some(&panel::Target::Search)).as_deref(),
+            Some("search")
+        );
+        assert_eq!(
+            cli_target(Some(&panel::Target::Page {
+                page_id: "abc-1".into()
+            }))
+            .as_deref(),
+            Some("page/abc-1")
+        );
+        assert_eq!(
+            cli_target(Some(&panel::Target::Page {
+                page_id: "a/b".into()
+            })),
+            None
+        );
+        for value in ["review", "search", "capture", "page/abc-1"] {
+            assert_eq!(target_fragment(value), format!("#/{value}"));
+        }
+    }
 
     #[test]
     fn open_in_web_only_when_config_says_web() {

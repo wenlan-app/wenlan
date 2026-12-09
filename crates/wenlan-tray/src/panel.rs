@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
 use tao::{
@@ -7,7 +10,7 @@ use tao::{
     event_loop::{EventLoopProxy, EventLoopWindowTarget},
     window::{Window, WindowBuilder},
 };
-use wry::{PageLoadEvent, WebView, WebViewBuilder};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::gui::Message;
 
@@ -113,6 +116,7 @@ pub fn panel_origin(icon: Rect, area: Rect, w: f64, h: f64, gap: f64, edge: f64)
 pub struct TrayPanel {
     pub window: Window,
     webview: WebView,
+    _web_context: WebContext,
     host: String,
     anchor: Option<Rect>,
     height: f64,
@@ -127,6 +131,7 @@ impl TrayPanel {
     pub fn new(
         target: &EventLoopWindowTarget<Message>,
         proxy: EventLoopProxy<Message>,
+        root: &Path,
         host: &str,
         initially_healthy: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -148,7 +153,10 @@ impl TrayPanel {
         let load_proxy = proxy.clone();
         let origin = format!("{}/", host.trim_end_matches('/'));
         let ipc_origin = origin.clone();
-        let webview = WebViewBuilder::new()
+        let data_dir = root.join("tray-webview");
+        std::fs::create_dir_all(&data_dir)?;
+        let mut web_context = WebContext::new(Some(data_dir));
+        let webview = WebViewBuilder::new_with_web_context(&mut web_context)
             .with_url(format!("{}/#tray-panel", host.trim_end_matches('/')))
             // The panel only ever shows the daemon's own page; it never
             // navigates elsewhere, so no other site can reach the IPC bridge.
@@ -170,6 +178,7 @@ impl TrayPanel {
         Ok(Self {
             window,
             webview,
+            _web_context: web_context,
             host: host.trim_end_matches('/').to_owned(),
             anchor: None,
             height: INITIAL_HEIGHT,
