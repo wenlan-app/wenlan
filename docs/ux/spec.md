@@ -23,8 +23,7 @@ design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 
 ## Product goal
 
-Qi-Xuan's words, 2026-12-09 (kept as said; this section wins when a plan
-or a rule below is unclear):
+Qi-Xuan's words, 2026-12-09:
 
 > I imagine that people can have the single like shared set of like their
 > plugins, skills, MCP servers, and all that, all those within the harness.
@@ -50,11 +49,13 @@ or a rule below is unclear):
 In short:
 
 - One shared harness per person: rules, skills (later plugins, MCP servers)
-  are the same in every AI tool. Tool-only items are rare and need a stated
-  reason.
+  are the same in every AI tool. Tool-only items are rare (his earlier words
+  the same day: "Make tool-specific only if needed and sufficiently
+  justified").
 - Now: rules (AGENTS.md with nested markdown it points to, read when needed)
   and skills.
-- Teams: common rules and skills for members; roles decide who can do what.
+- Teams: common rules and skills for members; the admin has access, and
+  roles decide who can do what.
   A member's own choice wins over a team item, except what the team enforces.
 - Repos: a repo's AGENTS.md applies to its own place (its Space), for
   personal and team use alike.
