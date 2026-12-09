@@ -320,10 +320,10 @@ async fn save_skill_refuses_a_pinned_space_and_unexpected_save_receipt() {
     assert!(local.save_skill_impl(skill_to_save()).await.is_err());
 }
 
-/// UX-SKILL-47: a save the daemon sent on by itself is a saved skill, not an
+/// UX-SKILL-49: a save the daemon sent on by itself is a saved skill, not an
 /// error, and says so.
 #[tokio::test]
-async fn ux_skill_47_a_save_sent_on_by_itself_is_not_a_proposal() {
+async fn ux_skill_49_a_save_sent_on_by_itself_is_not_a_proposal() {
     let mock = MockServer::start().await;
     let local = server(mock.uri(), TransportMode::Stdio);
     Mock::given(method("POST"))

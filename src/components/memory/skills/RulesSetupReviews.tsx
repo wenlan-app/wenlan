@@ -606,7 +606,7 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
   return removesFile(card) && card.files.every((file) => only.includes(file));
 }
 
-/** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-47). */
+/** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-49). */
 export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): string {
   const name = humanName(proposal.name);
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });

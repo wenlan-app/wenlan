@@ -629,7 +629,7 @@ fn check_file_text(path: &str, text: &str) -> Result<(), WebRefusal> {
 }
 
 /// The checks a change made to a skill's files must pass to go on without a
-/// question (UX-SKILL-47): each changed file is readable text that holds no
+/// question (UX-SKILL-49): each changed file is readable text that holds no
 /// key, nothing hidden and nothing that runs, and adds no script or command
 /// the file did not already have.
 pub(crate) fn plain_skill_files(

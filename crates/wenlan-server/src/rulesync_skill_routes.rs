@@ -169,7 +169,7 @@ async fn save_skill(
                 store.save().map_err(failed_store)?;
                 drop(lock);
                 // A plain change to a skill the person holds goes on by
-                // itself and is listed with Undo (UX-SKILL-47).
+                // itself and is listed with Undo (UX-SKILL-49).
                 let session = RenderSession::new(&setup.binary);
                 match sent::flow_agent_save(&setup, &proposal.id, |target, skills| {
                     setup.render_skills(&session, target, skills)
@@ -1086,27 +1086,24 @@ struct SkillState<Content = Vec<u8>> {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     quiet: BTreeSet<String>,
     /// When an AI tool's waiting save arrived, and which other tools saved a
-    /// different version of the same skill (UX-SKILL-47), by card id.
+    /// different version of the same skill (UX-SKILL-49), by card id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     saved: BTreeMap<String, SavedNote>,
     /// A different version of a skill that another AI tool saved (or that a
     /// 0.23.0 stack held with no time), kept beside the one card the skill has
     /// so its only copy is never deleted. Leaving the card out brings the
-    /// newest of them up (UX-SKILL-47).
+    /// newest of them up (UX-SKILL-49).
     #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
     parked: BTreeMap<String, Draft<Content>>,
-    /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-47).
+    /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-49).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
-    /// Texts the person undid: a save of one asks instead of flowing. Kept
-    /// 180 days and 50 for each skill.
+    /// Texts the person undid or left out: a save of one asks instead of
+    /// flowing. Each is a short fingerprint, so the list is not capped; a
+    /// skill's texts are forgotten when the skill is removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     declined: Vec<DeclinedText>,
 }
-
-/// How long, and how many for each skill, an undone text is remembered.
-const DECLINED_FOR: u64 = 180 * 24 * 60 * 60;
-const DECLINED_PER_SKILL: usize = 50;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DeclinedText {
@@ -1124,6 +1121,10 @@ struct SavedNote {
     /// The other versions parked beside this card, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     others: Vec<String>,
+    /// This card came up from the parked versions after the card before it
+    /// was left out: it always asks and is never sent on alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_parked: bool,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1243,13 +1244,14 @@ impl SkillState<Vec<u8>> {
 
     /// File an AI tool's save. A skill has one waiting card: this save
     /// replaces the same tool's earlier ones, and another tool's different
-    /// version is kept beside it (UX-SKILL-47).
+    /// version is kept beside it (UX-SKILL-49).
     fn propose_agent(&mut self, draft: Draft) -> Result<SkillProposal> {
         // The person's interrupted review of this skill must be finished
         // first: a new save cannot take its place.
         ensure!(
             !self.review_holds.contains_key(&draft.name),
-            "This skill is in the middle of a review. Finish the review listed by `{PENDING_SKILLS_COMMAND}` before saving it again."
+            "The person is in the middle of reviewing {}. Ask them to finish it in Wenlan's Skills page or `{PENDING_SKILLS_COMMAND}`, then save again.",
+            draft.name
         );
         let id = fingerprint(&draft)?;
         if let Some(parked) = self.parked.remove(&id) {
@@ -1261,6 +1263,7 @@ impl SkillState<Vec<u8>> {
                 ensure!(
                     self.proposals
                         .values()
+                        .chain(self.parked.values())
                         .filter(|draft| matches!(draft.source, Candidate::Agent { .. }))
                         .count()
                         < MAX_AGENT_PROPOSALS,
@@ -1274,7 +1277,9 @@ impl SkillState<Vec<u8>> {
         // The newest save is the later one, also within the same millisecond.
         let latest = self.saved.values().map(|note| note.at).max().unwrap_or(0);
         let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
-        self.saved.entry(id).or_default().at = now.max(latest + 1);
+        let note = self.saved.entry(id).or_default();
+        note.at = now.max(latest + 1);
+        note.from_parked = false;
         self.collapse_agent_drafts();
         Ok(proposal)
     }
@@ -1380,6 +1385,7 @@ impl SkillState<Vec<u8>> {
             }
             if let Some(draft) = self.parked.remove(&card) {
                 self.proposals.insert(card.clone(), draft);
+                self.saved.entry(card.clone()).or_default().from_parked = true;
             }
             for (_, id, _) in &keep {
                 if let Some(draft) = self.proposals.remove(id) {
@@ -1402,28 +1408,7 @@ impl SkillState<Vec<u8>> {
     fn saved_alone_with_a_time(&self, id: &str) -> bool {
         self.saved
             .get(id)
-            .is_some_and(|note| note.at > 0 && note.others.is_empty())
-    }
-
-    /// Undone texts are kept 180 days and 50 for each skill.
-    fn forget_old_declined(&mut self, now: u64) {
-        self.declined
-            .retain(|old| now.saturating_sub(old.at) < DECLINED_FOR);
-        let mut seen = BTreeMap::<String, usize>::new();
-        // Newest first, so the oldest of a skill's texts go.
-        let mut keep: Vec<bool> = self
-            .declined
-            .iter()
-            .rev()
-            .map(|old| {
-                let count = seen.entry(old.name.clone()).or_default();
-                *count += 1;
-                *count <= DECLINED_PER_SKILL
-            })
-            .collect();
-        keep.reverse();
-        let mut keep = keep.into_iter();
-        self.declined.retain(|_| keep.next().unwrap_or(false));
+            .is_some_and(|note| note.at > 0 && note.others.is_empty() && !note.from_parked)
     }
 
     /// How many proposals wait for an answer: quiet drafts ask nothing.
@@ -1439,7 +1424,7 @@ impl SkillState<Vec<u8>> {
     fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
         let mut proposal = self.show_one(id, draft, enrolled)?;
         // Another tool's different version waits beside the card: shown as a
-        // change of its own, so the person can see it (UX-SKILL-47).
+        // change of its own, so the person can see it (UX-SKILL-49).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
             if let Some(other_draft) = self.parked.get(other) {
                 let version = self.show_one(other, other_draft, enrolled)?;
@@ -1463,7 +1448,7 @@ impl SkillState<Vec<u8>> {
             return Ok(proposal);
         };
         // A change to a skill Wenlan holds shows only what it changes, also
-        // when an AI tool on this computer saved it (UX-SKILL-47).
+        // when an AI tool on this computer saved it (UX-SKILL-49).
         if draft.web.is_some() {
             proposal.reaches_tools = rulesync_personal::PERSONAL_TARGETS
                 .iter()
@@ -1549,6 +1534,24 @@ impl SkillState<Vec<u8>> {
                     }
                 }
             }
+            // Leaving an AI tool's card out remembers its text: the same text
+            // saved again asks instead of going on by itself.
+            if let Candidate::Agent { files, .. } = &draft.source {
+                if draft.web.is_none() && self.kept.contains_key(&name) {
+                    let key = sent::text_key(&name, files)?;
+                    if !self
+                        .declined
+                        .iter()
+                        .any(|old| old.name == name && old.key == key)
+                    {
+                        self.declined.push(DeclinedText {
+                            name: name.clone(),
+                            key,
+                            at: sent::now(),
+                        });
+                    }
+                }
+            }
             self.proposals.remove(&id);
             return Ok(name);
         }
@@ -1624,6 +1627,14 @@ impl SkillState<Vec<u8>> {
             skill.written_in = Some(folder);
         }
         self.proposals.remove(&id);
+        // Other versions were drafted on the skill as it was: they go.
+        self.parked.retain(|_, draft| draft.name != name);
+        let parked = &self.parked;
+        self.saved
+            .retain(|id, _| parked.contains_key(id) || self.proposals.contains_key(id));
+        for note in self.saved.values_mut() {
+            note.others.retain(|id| parked.contains_key(id));
+        }
         Ok(name)
     }
 
@@ -1715,6 +1726,7 @@ impl SkillState<Vec<u8>> {
         }
         self.proposals.retain(|_, draft| draft.name != name);
         self.parked.retain(|_, draft| draft.name != name);
+        self.declined.retain(|old| old.name != name);
         Ok(true)
     }
 }
@@ -2995,7 +3007,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_47_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
+    fn ux_skill_49_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
         let scratch = tempfile::tempdir().unwrap();
         let (data, _home) = make_test_dirs(&scratch);
         let mut store = SkillStore::open(&data).unwrap();
@@ -3041,7 +3053,7 @@ mod tests {
             .state
             .propose_agent(draft("Gemini", "Third.\n"))
             .unwrap_err();
-        assert!(refused.to_string().contains("middle of a review"));
+        assert!(refused.to_string().contains("middle of reviewing"));
         assert_eq!(store.state.proposals.len(), 2);
     }
 

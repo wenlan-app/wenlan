@@ -7,7 +7,7 @@
 //! question or a line (UX-SKILL-46).
 //! A plain change an AI tool on this computer saved for a skill the person
 //! holds goes the same way, with one line and an Undo that restores the text
-//! from before the first such save (UX-SKILL-47).
+//! from before the first such save (UX-SKILL-49).
 
 use std::sync::Mutex;
 
@@ -38,7 +38,7 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     pub at: u64,
 }
 
-/// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-47). One
+/// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-49). One
 /// record for each skill: later saves keep the oldest `before`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
@@ -71,7 +71,7 @@ const MOST_REFUSED: usize = 256;
 /// Cards Wenlan tried to send and could not; they stay questions.
 static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -209,7 +209,7 @@ pub(crate) fn send_tool_edits(
     setup: &Setup,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<crate::rulesync_routes::PlainEditsSent> {
-    // Each card, and whether an AI tool saved it (UX-SKILL-47).
+    // Each card, and whether an AI tool saved it (UX-SKILL-49).
     let cards: Vec<(String, bool)> = {
         let _lock = setup.lock_quick()?;
         let state = SkillStore::open(&setup.data)?.state;
@@ -629,7 +629,7 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
 
 /// Which saved copy of a skill an AI tool's text is, for "undone before": a
 /// text differing only in trailing spaces or blank lines is the same text.
-fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
+pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
     let plain: BTreeMap<&PathBuf, Vec<u8>> = files
         .iter()
         .map(|(path, bytes)| {
@@ -650,7 +650,7 @@ fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
 }
 
 /// Answer an AI tool's save `card` for all tools, with no question, when it
-/// is a plain change (UX-SKILL-47): this computer's own AI tool saved it, the
+/// is a plain change (UX-SKILL-49): this computer's own AI tool saved it, the
 /// skill is one the person already holds and every connected tool that has
 /// it gets it the same way, the skill is not from an author, only files it
 /// has change, nothing can run, nothing looks like a key or hides, the text
@@ -695,7 +695,11 @@ pub(crate) fn flow_agent_save_where(
     );
     ensure!(
         store.state.saved_alone_with_a_time(card),
-        "this save has no recorded time, or another version waits beside it"
+        "this save has no recorded time, or another version waits beside it, or it came up after another was left out"
+    );
+    ensure!(
+        draft.base == store.state.revision(&name)?,
+        "the saved skill changed after this save"
     );
     let text = text_key(&name, &files)?;
     ensure!(
@@ -910,7 +914,6 @@ fn undo_flowed(
             key,
             at,
         }));
-    store.state.forget_old_declined(at);
     store.state.mark_reviewed(
         &flowed.name,
         SavedSkillScope::Shared,

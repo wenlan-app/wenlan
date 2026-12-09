@@ -305,7 +305,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(await screen.findByText("The other tools have the earlier weekly-report again. Your change stays in Codex.")).toBeInTheDocument();
   });
 
-  it("UX-SKILL-47: an AI tool's save sent on by itself is on its tile and Undo restores it", async () => {
+  it("UX-SKILL-49: an AI tool's save sent on by itself is on its tile and Undo restores it", async () => {
     const fixture = createOwnerRulesFixture();
     mount(async (command, args, web) => {
       const result = await fixture(command, args, web);

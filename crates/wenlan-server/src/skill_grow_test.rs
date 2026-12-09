@@ -8393,11 +8393,11 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
     assert!(tools_reached(&status, &holding(&["claude.md"]), &held, true).is_empty());
 }
 
-/// UX-SKILL-47 through the real route: an AI tool's save of a skill nobody
+/// UX-SKILL-49 through the real route: an AI tool's save of a skill nobody
 /// holds is a question, a second tool's different version is kept on the
 /// same card, and a save during an interrupted review is refused.
 #[tokio::test]
-async fn ux_skill_47_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
+async fn ux_skill_49_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
@@ -8453,7 +8453,7 @@ async fn ux_skill_47_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
     let (status, refused) = save("codex", "Hand job three to a helper.\n").await;
     assert_eq!(status, axum::http::StatusCode::CONFLICT, "{refused}");
     assert!(
-        refused.to_string().contains("middle of a review"),
+        refused.to_string().contains("middle of reviewing"),
         "{refused}"
     );
     let waiting = crate::rulesync_registry::pending_skill_reviews(&setup.data, &enrolled).unwrap();

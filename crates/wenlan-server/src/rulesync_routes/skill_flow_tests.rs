@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! UX-SKILL-47: a plain change an AI tool on this computer saved for a skill
+//! UX-SKILL-49: a plain change an AI tool on this computer saved for a skill
 //! the person holds goes to every tool by itself, with Undo. Anything else
 //! stays one question for each skill.
 
@@ -90,7 +90,7 @@ fn save(f: &Fixture, agent: &str, body: &str) {
 }
 
 #[test]
-fn ux_skill_47_five_saves_in_a_row_are_one_item_and_one_line() {
+fn ux_skill_49_five_saves_in_a_row_are_one_item_and_one_line() {
     let f = held();
     for n in 1..=5 {
         save(&f, "wenlan-cli", &format!("Hand job {n} to a helper.\n"));
@@ -121,7 +121,7 @@ fn ux_skill_47_five_saves_in_a_row_are_one_item_and_one_line() {
 /// Saves stored by 0.23.0 carry no time: which is newest is unknown, so
 /// nothing is sent. They are one question, and every text stays reachable.
 #[test]
-fn ux_skill_47_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
+fn ux_skill_49_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
     let f = held();
     let bodies: Vec<String> = (1..=5)
         .map(|n| format!("Hand job {n} to a helper.\n"))
@@ -162,7 +162,7 @@ fn ux_skill_47_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
 
 /// Leaving the shown version out brings the other one up: the way to pick.
 #[test]
-fn ux_skill_47_leaving_a_version_out_brings_the_other_up() {
+fn ux_skill_49_leaving_a_version_out_brings_the_other_up() {
     let f = held();
     save(&f, "codex", "Hand job one to a helper.\n");
     save(&f, "claude-code", "Hand job two to a helper.\n");
@@ -187,10 +187,87 @@ fn ux_skill_47_leaving_a_version_out_brings_the_other_up() {
         .diff
         .as_deref()
         .is_some_and(|diff| diff.contains("Hand job one"))));
+    // The version that came up asks: it is never sent on by itself, on this
+    // load or the next, and the skill is as it was.
+    assert!(!flow(&f));
+    assert!(!flow(&f));
+    assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+    assert_eq!(pending(&f).len(), 1);
+}
+
+fn review(f: &Fixture, id: &str, action: wenlan_types::rulesync_skill::SkillReviewAction) {
+    use wenlan_types::rulesync_skill::{SaveSkillResult, SkillReviewAction, SkillReviewRequest};
+    let ask = |action, token| {
+        skills::review_and_settle(
+            &f.setup,
+            SkillReviewRequest {
+                id: id.into(),
+                action,
+                scope: None,
+                token,
+            },
+            |_| Ok(()),
+            fixture_skill_renderer,
+        )
+        .unwrap()
+    };
+    let token = if action == SkillReviewAction::Accept {
+        match ask(SkillReviewAction::Preview, None) {
+            SaveSkillResult::ReviewPreview { delivery, .. } => Some(delivery.token),
+            other => panic!("{other:?}"),
+        }
+    } else {
+        None
+    };
+    ask(action, token);
+}
+
+/// Accepting the card drops the other version drafted on the old skill:
+/// nothing is sent over what the person accepted.
+#[test]
+fn ux_skill_49_accepting_the_card_clears_the_other_versions_and_sends_nothing() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    save(&f, "codex", "Hand job one to a helper.\n");
+    save(&f, "claude-code", "Hand job two to a helper.\n");
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.other_versions.len(), 1);
+    review(&f, &card.id, Accept);
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+    assert!(!flow(&f));
+    assert!(!flow(&f));
+    assert!(pending(&f).is_empty());
+    assert!(lines(&f).is_empty());
+    assert!(copy(&f).contains("Hand job two to a helper."));
+}
+
+/// Leaving an AI tool's card out remembers its text: saved again, it asks.
+#[test]
+fn ux_skill_49_leaving_a_card_out_makes_the_same_text_ask_next_time() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    let text = "Hand job one to a helper.\n";
+    // A save with no time never flows, so make the card by a second tool.
+    save(&f, "codex", text);
+    save(&f, "claude-code", "Hand job two to a helper.\n");
+    let [card] = pending(&f).try_into().unwrap();
+    review(&f, &card.id, Dismiss);
+    let [next] = pending(&f).try_into().unwrap();
+    review(&f, &next.id, Dismiss);
+    assert!(pending(&f).is_empty());
+    // The same text again is a question.
+    save(&f, "codex", text);
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(copy(&f).contains(FIRST));
+    // A different text still goes on by itself.
+    save(&f, "codex", "Hand job three to a helper.\n");
+    assert!(flow(&f));
 }
 
 #[test]
-fn ux_skill_47_undo_restores_the_oldest_text_and_the_undone_text_asks() {
+fn ux_skill_49_undo_restores_the_oldest_text_and_the_undone_text_asks() {
     let f = held();
     let (one, two) = ("Hand job one to a helper.\n", "Hand job two to a helper.\n");
     save(&f, "wenlan-cli", one);
@@ -220,7 +297,7 @@ fn ux_skill_47_undo_restores_the_oldest_text_and_the_undone_text_asks() {
 }
 
 #[test]
-fn ux_skill_47_two_tools_with_the_same_text_are_one_item() {
+fn ux_skill_49_two_tools_with_the_same_text_are_one_item() {
     let f = held();
     let body = "Hand job one to a helper.\n";
     save(&f, "codex", body);
@@ -234,7 +311,7 @@ fn ux_skill_47_two_tools_with_the_same_text_are_one_item() {
 }
 
 #[test]
-fn ux_skill_47_two_tools_with_different_text_are_one_question() {
+fn ux_skill_49_two_tools_with_different_text_are_one_question() {
     let f = held();
     save(&f, "codex", "Hand job one to a helper.\n");
     save(&f, "claude-code", "Hand job two to a helper.\n");
@@ -257,7 +334,7 @@ fn ux_skill_47_two_tools_with_different_text_are_one_question() {
 }
 
 #[test]
-fn ux_skill_47_a_web_save_stays_a_question() {
+fn ux_skill_49_a_web_save_stays_a_question() {
     let f = held();
     let registry = f.setup.home.join("registry");
     let md = skill_md("Hand job one to a helper.\n");
@@ -284,7 +361,7 @@ fn ux_skill_47_a_web_save_stays_a_question() {
 
 /// One refusal for each rare case that must stay a question.
 #[test]
-fn ux_skill_47_unsafe_saves_stay_questions() {
+fn ux_skill_49_unsafe_saves_stay_questions() {
     let key = "Use Authorization: Bearer Z8sm1sFz7dJ5dKwS9E4nyP2g to call it.\n";
     let cases: [(&str, SaveSkillRequest); 5] = [
         (
@@ -313,7 +390,7 @@ fn ux_skill_47_unsafe_saves_stay_questions() {
 }
 
 #[test]
-fn ux_skill_47_a_new_skill_stays_a_question() {
+fn ux_skill_49_a_new_skill_stays_a_question() {
     let f = held();
     let mut new = request("Do the new thing.\n", &[]);
     new.name = "brand-new".into();
@@ -323,7 +400,7 @@ fn ux_skill_47_a_new_skill_stays_a_question() {
 }
 
 #[test]
-fn ux_skill_47_a_save_during_an_interrupted_review_is_refused_and_the_held_draft_stays() {
+fn ux_skill_49_a_save_during_an_interrupted_review_is_refused_and_the_held_draft_stays() {
     let f = held();
     let held_card = skills::propose_for_test(
         &f.setup,
@@ -339,7 +416,7 @@ fn ux_skill_47_a_save_during_an_interrupted_review_is_refused_and_the_held_draft
     )
     .unwrap_err()
     .to_string();
-    assert!(refused.contains("middle of a review"), "{refused}");
+    assert!(refused.contains("middle of reviewing"), "{refused}");
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].id, held_card.id);
@@ -349,7 +426,7 @@ fn ux_skill_47_a_save_during_an_interrupted_review_is_refused_and_the_held_draft
 }
 
 #[test]
-fn ux_skill_47_the_same_name_in_another_scope_is_its_own_card() {
+fn ux_skill_49_the_same_name_in_another_scope_is_its_own_card() {
     let f = held();
     save(&f, "codex", "Hand job one to a helper.\n");
     let mut own = request("Hand job two to a helper.\n", &[]);
@@ -365,7 +442,7 @@ fn ux_skill_47_the_same_name_in_another_scope_is_its_own_card() {
 /// A text the person undid asks again when it comes back with trailing
 /// spaces or other blank lines.
 #[test]
-fn ux_skill_47_an_undone_text_with_trailing_spaces_still_asks() {
+fn ux_skill_49_an_undone_text_with_trailing_spaces_still_asks() {
     let f = held();
     let one = "Hand job one to a helper.\n";
     save(&f, "wenlan-cli", one);
@@ -385,7 +462,7 @@ fn ux_skill_47_an_undone_text_with_trailing_spaces_still_asks() {
 }
 
 #[test]
-fn ux_skill_47_a_skill_from_an_author_stays_a_question() {
+fn ux_skill_49_a_skill_from_an_author_stays_a_question() {
     let f = held();
     let mut manifest = f.setup.load().unwrap().unwrap();
     manifest
@@ -412,7 +489,7 @@ fn ux_skill_47_a_skill_from_an_author_stays_a_question() {
 }
 
 #[test]
-fn ux_skill_47_a_tool_that_keeps_its_own_version_stays_a_question() {
+fn ux_skill_49_a_tool_that_keeps_its_own_version_stays_a_question() {
     let f = held();
     let own = wenlan_core::rulesync_skill::uploaded_files(&request("Own version.\n", &[])).unwrap();
     skills::keep_for_test(
@@ -432,7 +509,7 @@ fn ux_skill_47_a_tool_that_keeps_its_own_version_stays_a_question() {
 }
 
 #[test]
-fn ux_skill_47_a_daemon_listening_beyond_this_computer_sends_nothing() {
+fn ux_skill_49_a_daemon_listening_beyond_this_computer_sends_nothing() {
     let f = held();
     let card = skills::propose_for_test(
         &f.setup,
@@ -456,7 +533,7 @@ fn ux_skill_47_a_daemon_listening_beyond_this_computer_sends_nothing() {
 
 /// A key or a hidden character in a file other than SKILL.md stays a question.
 #[test]
-fn ux_skill_47_a_key_or_hidden_character_in_another_file_stays_a_question() {
+fn ux_skill_49_a_key_or_hidden_character_in_another_file_stays_a_question() {
     let key = "Bearer Z8sm1sFz7dJ5dKwS9E4nyP2g\n";
     let f = held_with_notes();
     skills::propose_for_test(
@@ -503,7 +580,7 @@ fn ux_skill_47_a_key_or_hidden_character_in_another_file_stays_a_question() {
 /// A skill Wenlan has not saved yet, only brought in from the tools: it goes
 /// on only while every tool still holds exactly the text brought in.
 #[test]
-fn ux_skill_47_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
+fn ux_skill_49_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
     let brought_in = |edit_a_copy: bool| {
         let f = Fixture::new();
         let original = format!(".claude/skills/{NAME}/SKILL.md");

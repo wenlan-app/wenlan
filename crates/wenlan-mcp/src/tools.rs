@@ -8444,7 +8444,7 @@ impl WenlanMcpServer {
                 }
             }
             // A plain change to a skill the person already keeps went on to
-            // their tools by itself (UX-SKILL-47).
+            // their tools by itself (UX-SKILL-49).
             // The daemon says what happened: sent on, or already the same.
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { delivery, .. }) => {
                 saved = true;

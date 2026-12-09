@@ -1351,7 +1351,7 @@ export interface RulesSkillProposal {
   base_conflict?: boolean;
   /** The AI tools the skill reaches once accepted. */
   reaches_tools?: string[];
-  /** Other AI tools that saved a different version while this one waits (UX-SKILL-47). */
+  /** Other AI tools that saved a different version while this one waits (UX-SKILL-49). */
   also_saved_by?: string[];
   /** Those other versions, each as its own change; leaving the card out brings the newest up. */
   other_versions?: RulesSkillProposal[];
@@ -1438,7 +1438,7 @@ export interface ToolChangeSentLine {
   tool: string;
   /** The tools that got it, by display name. */
   tools: string[];
-  /** An AI tool's save Wenlan sent on by itself (UX-SKILL-47): `tool` is empty. */
+  /** An AI tool's save Wenlan sent on by itself (UX-SKILL-49): `tool` is empty. */
   from_ai_tool?: boolean;
   at: number;
 }

@@ -105,7 +105,7 @@ pub struct SkillProposal {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reaches_tools: Vec<String>,
     /// Other AI tools that saved a different version of this skill while this
-    /// one waits: the person decides between the versions (UX-SKILL-47).
+    /// one waits: the person decides between the versions (UX-SKILL-49).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_saved_by: Vec<String>,
     /// Those other versions, each as a change of its own, so the person can

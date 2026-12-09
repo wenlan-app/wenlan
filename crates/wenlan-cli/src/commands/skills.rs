@@ -1593,10 +1593,10 @@ mod tests {
         assert!(!complete_skill_preview(&files));
     }
 
-    /// UX-SKILL-47: a waiting skill is one plain line with the start of its
+    /// UX-SKILL-49: a waiting skill is one plain line with the start of its
     /// ID and no text.
     #[test]
-    fn ux_skill_47_a_waiting_skill_is_one_plain_line() {
+    fn ux_skill_49_a_waiting_skill_is_one_plain_line() {
         let mut proposal = SkillProposal {
             id: "0123456789abcdef".repeat(4),
             name: "muse-delegate".into(),
