@@ -206,7 +206,10 @@ impl<'a> PointedFiles<'a> {
         let mut kept = String::with_capacity(text.len());
         let mut copied_to = 0;
         for (range, line) in crate::skill_grow::lines_outside_code_fences(text) {
-            let found = pointers(line);
+            let found: Vec<_> = pointers(line)
+                .into_iter()
+                .filter(|pointer| pointer.ends_sentence)
+                .collect();
             if found.is_empty() {
                 continue;
             }
@@ -433,6 +436,9 @@ struct Pointer<'l> {
     sentence: Range<usize>,
     when: &'l str,
     target: &'l str,
+    /// No other clause or path follows the path in its sentence. Only such a
+    /// pointer is followed; the others stay text but can still lead nowhere.
+    ends_sentence: bool,
 }
 
 /// Words a "when" before a comma starts with: "Before a merge, read
@@ -519,23 +525,25 @@ fn abbreviation(text: &str) -> bool {
 /// read <path>" or "<when>: see <path>", or the same with a comma when the
 /// "when" starts with one of [`COMMA_WHEN_WORDS`]; the path bare, in
 /// backticks or as a Markdown link, and words after it in its sentence that
-/// only qualify it ("first"), never another clause or another path.
-/// An `@path` is a Claude import and a URL is a link; neither is a pointer.
+/// only qualify it ("first"); with another clause or path after it the
+/// pointer is not [`Pointer::ends_sentence`]. An `@path` is a Claude import and a URL is a link; neither is a pointer.
 fn pointers(line: &str) -> Vec<Pointer<'_>> {
     sentences(line, list_item_start(line))
         .into_iter()
         .filter_map(|sentence| {
-            let (when, target) = pointer_sentence(line[sentence.clone()].trim_end())?;
+            let (when, (target, ends_sentence)) =
+                pointer_sentence(line[sentence.clone()].trim_end())?;
             Some(Pointer {
                 sentence,
                 when,
                 target,
+                ends_sentence,
             })
         })
         .collect()
 }
 
-fn pointer_sentence(sentence: &str) -> Option<(&str, &str)> {
+fn pointer_sentence(sentence: &str) -> Option<(&str, (&str, bool))> {
     let after = |separator: char| {
         sentence.match_indices(separator).find_map(|(at, _)| {
             let when = sentence[..at].trim();
@@ -553,8 +561,9 @@ fn pointer_sentence(sentence: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// The Markdown path right after "read " or "see " at the start of `rest`.
-fn verb_target(rest: &str) -> Option<&str> {
+/// The Markdown path right after "read " or "see " at the start of `rest`,
+/// and whether nothing but words qualifying it follow it.
+fn verb_target(rest: &str) -> Option<(&str, bool)> {
     let rest = ["read ", "see "].iter().find_map(|verb| {
         rest.get(..verb.len())
             .filter(|start| start.eq_ignore_ascii_case(verb))
@@ -576,9 +585,8 @@ fn verb_target(rest: &str) -> Option<&str> {
         .trim()
         .trim_end_matches(['.', ',', ';', ':', '!', '?'])
         .trim();
-    if tail.contains([',', ';', ':', '`', '(', '[']) || tail.to_ascii_lowercase().contains(".md") {
-        return None;
-    }
+    let ends_sentence = !tail.contains([',', ';', ':', '`', '(', '['])
+        && !tail.to_ascii_lowercase().contains(".md");
     let markdown = Path::new(target)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -586,7 +594,7 @@ fn verb_target(rest: &str) -> Option<&str> {
         && !target.starts_with('@')
         && !target.contains("://")
         && !target.contains(char::is_whitespace))
-    .then_some(target)
+    .then_some((target, ends_sentence))
 }
 
 /// A pointer in saved rules that leads nowhere for some tools: Bring in
@@ -808,6 +816,7 @@ mod tests {
     fn found(line: &str) -> Vec<(&str, &str, &str)> {
         pointers(line)
             .into_iter()
+            .filter(|pointer| pointer.ends_sentence)
             .map(|pointer| (pointer.when, pointer.target, &line[pointer.sentence]))
             .collect()
     }
@@ -901,6 +910,30 @@ mod tests {
         ] {
             assert!(found(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn rulesync_dead_pointers_include_lines_left_as_text() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".codex/rules")).unwrap();
+        std::fs::write(home.path().join(".codex/rules/muse.md"), "Use Muse.\n").unwrap();
+        // Words after the path keep this line as text in Bring in, but status
+        // still names it where the file is not there.
+        let text = "- Before using Muse, read `rules/muse.md`; use the current host's tools.\n";
+        assert!(found(text.trim_end()).is_empty());
+        let dead = dead_pointers(
+            home.path(),
+            [(
+                text,
+                vec![
+                    ("Claude Code", Path::new(".claude")),
+                    ("Codex", Path::new(".codex")),
+                ],
+            )],
+        );
+        assert_eq!(dead.len(), 1, "{dead:?}");
+        assert_eq!(dead[0].target, "rules/muse.md");
+        assert_eq!(dead[0].tools, BTreeSet::from(["Claude Code".to_string()]));
     }
 
     #[test]
