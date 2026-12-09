@@ -2,7 +2,8 @@
 # Committed Cargo settings for every checkout of this repository.
 #
 # Settings for one computer only go in .cargo/local.toml next to this file; git
-# ignores it. Examples: `[build] rustc-wrapper = "sccache"`, or the low-disk build
-# stop described in docs/build-folders.md. A checkout nested inside another (such
-# as .claude/worktrees/*) also reads the outer checkout's local.toml.
+# ignores it. Example: `[build] rustc-wrapper = "sccache"`. A checkout nested
+# inside another (such as .claude/worktrees/*) also reads the outer checkout's
+# local.toml. The low-disk build stop lives in ~/.cargo/config.toml instead, so it
+# reaches every checkout (docs/build-folders.md).
 include = [{ path = "local.toml", optional = true }]

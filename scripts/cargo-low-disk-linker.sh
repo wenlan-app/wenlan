@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Optional linker for macOS and Linux builds of this repository, set per computer
-# in .cargo/local.toml (docs/build-folders.md). Before each link it checks the disk
+# Optional linker for macOS and Linux Rust builds, set once per computer in
+# ~/.cargo/config.toml (docs/build-folders.md). Before each link it checks the disk
 # holding the output; under WENLAN_BUILD_MIN_FREE_GB (default 10) GB free it stops
 # the build, otherwise it hands every argument to cc, the linker Rust uses by
 # default. It only acts at links, so it slows a filling disk, it does not cap it.
@@ -21,7 +21,7 @@ if [ "$min" -gt 0 ]; then
   '' | *[!0-9]*) ;;
   *)
     if [ $((kb / 1048576)) -lt "$min" ]; then
-      echo "Build stopped: only $((kb / 1048576)) GB free on the disk this build writes to; Wenlan builds stop below $min GB." >&2
+      echo "Build stopped: only $((kb / 1048576)) GB free on the disk this build writes to; builds on this computer stop below $min GB." >&2
       echo "Next: free space (for example delete the target folder of a worktree you no longer use), then build again. To build anyway, set WENLAN_BUILD_MIN_FREE_GB=0." >&2
       exit 1
     fi

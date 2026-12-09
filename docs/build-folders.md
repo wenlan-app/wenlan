@@ -47,29 +47,38 @@ every later link checks again. It acts only at links: incremental data written
 before the next link, or several links passing the check at once, can still use
 the last gigabytes.
 
-It is switched on per computer, in `.cargo/local.toml` of the main checkout, with
-an absolute path to that checkout's copy:
+It is switched on once per computer, for every checkout, in the user-level Cargo
+config, pointing at one copy kept outside any checkout:
 
-```toml
-[target.aarch64-apple-darwin]   # your host triple: the `host:` line of `rustc -vV`
-linker = "/Users/<you>/Repos/wenlan/scripts/cargo-low-disk-linker.sh"
+```sh
+install -m 755 scripts/cargo-low-disk-linker.sh ~/.cargo/low-disk-linker.sh
 ```
 
-It takes effect only while the main checkout has the committed `.cargo/config.toml`,
-which reads `local.toml`; on an older branch both the stop and anything else in
-`local.toml` (such as sccache) are silently off.
+```toml
+# ~/.cargo/config.toml
+[target.aarch64-apple-darwin]   # your host triple: the `host:` line of `rustc -vV`
+linker = "/Users/<you>/.cargo/low-disk-linker.sh"
+```
 
-Checkouts nested inside it (`.claude/worktrees/*`) read the same file, so they get
-the same path. It is not committed: a committed relative path becomes a different
-absolute path in each checkout. Cargo's rebuild check and sccache's cache key both
-include the linker path: on 2026-12-09, in a test with two checkouts sharing a build
-folder, a third-party crate rebuilt each time the other checkout built, and in an
-sccache test a different linker path was a cache miss.
+Cargo looks for config from the folder a build runs in up to the home folder, so a
+setting inside one checkout never reaches sibling checkouts (`~/Repos/wenlan-*`) or
+Codex worktrees (`~/.codex/worktrees/*`); the user-level file does. It also applies
+to other Rust projects on the computer: they link exactly as before, except that
+they too stop below the floor. A project whose own config sets a linker keeps it.
+After setting it, each project rebuilds once, because the linker is part of Cargo's
+rebuild check.
+
+It is not committed: a committed relative path becomes a different absolute path in
+each checkout. Cargo's rebuild check and sccache's cache key both include the linker
+path: on 2026-12-09, in a test with two checkouts sharing a build folder, a
+third-party crate rebuilt each time the other checkout built, and in an sccache test
+a different linker path was a cache miss. One absolute path avoids both. Copy the
+script again when it changes.
 
 - `WENLAN_BUILD_MIN_FREE_GB=0` turns the stop off for one command.
 - `CARGO_TARGET_<TRIPLE>_LINKER` in the environment replaces it.
-- Not covered: Windows, checkouts outside the main checkout (Codex worktrees,
-  dev-channel clones, which have their own 40 GB check), and CI.
+- Not covered: Windows, and CI (no user-level setting there). dev-channel clones
+  also have their own 40 GB check before building.
 
 ## Freeing space
 
