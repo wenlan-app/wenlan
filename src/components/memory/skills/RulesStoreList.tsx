@@ -66,7 +66,7 @@ export function ruleGroups(text: string): RuleGroup[] {
 function isBareLabel(group: RuleGroup): boolean {
   if (group.rules > 0 || group.body.includes("\n") || /^\s*(?:`{3,}|~{3,})/.test(group.body)) return false;
   // Chinese and Japanese have no spaces between words: there a label is a few characters.
-  if (/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/u.test(group.body)) return group.body.length <= 8 && !/[。！？：]$/.test(group.body);
+  if (/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u.test(group.body)) return group.body.length <= 8 && !/[。！？：]$/.test(group.body);
   return group.body.split(/\s+/).length <= 4 && group.body.length <= 32 && !/[.!?:。！？：]$/.test(group.body);
 }
 
@@ -233,10 +233,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // The search reads a tile's title, its tag and every rule in it.
   const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
   // A chosen chip (a Space, Pages, Shared, Only some tools) that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
+  // The same number that shows or hides the chip decides it.
   const placeCount = place.kind === "space" ? (spaceNames.includes(place.name) ? 1 : 0)
-    : place.kind === "pages" ? entries.filter(isPageOnly).length
-    : place.kind === "everywhere" ? entries.filter((entry) => entry.where === null).length
-    : place.kind === "some" ? entries.filter(isSome).length : 1;
+    : place.kind === "pages" ? ruleTotal(entries.filter(isPageOnly))
+    : place.kind === "everywhere" ? ruleTotal(entries.filter((entry) => entry.where === null))
+    : place.kind === "some" ? ruleTotal(entries.filter(isSome)) : 1;
   const shownPlace = placeCount === 0 ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.has(filter) ? filter : null;
