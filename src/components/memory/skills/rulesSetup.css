@@ -410,3 +410,6 @@
 .rules-setup-diff-area > .rules-setup-review.is-embedded { display: block; }
 .rules-setup-diff-area > .rules-setup-review.is-embedded > * + * { margin-top: 8px; }
 .rules-setup-diff-area > .rules-setup-review.is-embedded > :not(p) { clear: both; }
+/* The line Wenlan leaves after it changed rules by itself (UX-SKILL-51): quiet, not a row. */
+.rules-applied { display: grid; gap: 2px; margin: 0 0 12px; }
+.rules-applied p { margin: 0; }
