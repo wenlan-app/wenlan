@@ -53,6 +53,9 @@ pub fn host() -> String {
         .to_string()
 }
 
+/// Shown until the first health check answers.
+pub const CHECKING_TEXT: &str = "Checking Wenlan…";
+
 pub fn status_text(healthy: bool) -> &'static str {
     if healthy {
         "Wenlan is running"

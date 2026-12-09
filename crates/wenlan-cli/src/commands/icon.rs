@@ -1,380 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Icon helper registration and lifecycle commands.
+//! The menu bar icon from the command line. The daemon runs the icon helper
+//! itself (`wenlan-server`'s `icon_supervisor`), so this file only holds what
+//! `wenlan start` and `wenlan stop` do around it: the markers and locks in the
+//! data root, and the cleanup of the login registration 0.23.x versions made.
 
 use anyhow::{Context, Result};
-use serde::Serialize;
 #[cfg(target_os = "macos")]
 use service_manager::ServiceLabel;
 use std::path::{Path, PathBuf};
+use wenlan_core::menubar::{
+    self, IconState, APP_LOCK, HELPER_LOCK, ICON_OFF_MARKER, TRAY_STOP_FILE, VISIBLE_LOCK,
+};
 
-use crate::client::origin_host_from_env;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[cfg(not(windows))]
-    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
-
-    #[cfg(not(windows))]
-    impl Drop for EnvRestore {
-        fn drop(&mut self) {
-            for (key, value) in self.0.drain(..) {
-                if let Some(value) = value {
-                    std::env::set_var(key, value);
-                } else {
-                    std::env::remove_var(key);
-                }
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    struct FakeTrayCleanup(PathBuf);
-
-    #[cfg(not(windows))]
-    impl FakeTrayCleanup {
-        fn stop(&self) -> Result<()> {
-            std::fs::write(self.0.join("tray.stop"), b"")?;
-            let wait_result = wait_for_icon_exit(&self.0);
-            let clear_result = clear_tray_stop(&self.0);
-            wait_result?;
-            clear_result
-        }
-    }
-
-    #[cfg(not(windows))]
-    impl Drop for FakeTrayCleanup {
-        fn drop(&mut self) {
-            let _ = self.stop();
-        }
-    }
-
-    #[cfg(not(windows))]
-    fn set_test_env(values: &[(&'static str, &std::path::Path)]) -> EnvRestore {
-        let previous = values
-            .iter()
-            .map(|(key, _)| (*key, std::env::var_os(key)))
-            .collect();
-        for (key, value) in values {
-            std::env::set_var(key, value);
-        }
-        EnvRestore(previous)
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn fake_tray_child_process_entry() {
-        if std::env::var_os("WENLAN_TEST_TRAY_CHILD").is_none() {
-            return;
-        }
-        use fs2::FileExt;
-        let root = wenlan_core::config::data_root();
-        std::fs::create_dir_all(&root).unwrap();
-        let helper = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(root.join("tray-helper.lock"))
-            .unwrap();
-        helper.lock_exclusive().unwrap();
-        let visible = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(root.join("tray-visible.lock"))
-            .unwrap();
-        visible.lock_exclusive().unwrap();
-        while !root.join("icon.off").exists() && !root.join("tray.stop").exists() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-    #[cfg(not(windows))]
-    #[test]
-    fn icon_on_registers_a_fresh_root_and_recovers_a_stale_receipt() {
-        if std::env::var_os("WENLAN_ICON_REGISTRATION_TEST_CHILD").is_none() {
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "commands::icon::tests::icon_on_registers_a_fresh_root_and_recovers_a_stale_receipt", "--nocapture"])
-                .env("WENLAN_ICON_REGISTRATION_TEST_CHILD", "1")
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-            return;
-        }
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("new-data-root");
-        let home = scratch.path().join("home");
-        let config = scratch.path().join("config");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&config).unwrap();
-        let test_binary = std::env::current_exe().unwrap();
-        let quote = |value: &std::path::Path| {
-            format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"))
-        };
-        let launcher = scratch.path().join("fake-tray-launcher");
-        std::fs::write(
-            &launcher,
-            format!(
-                "#!/bin/sh\nWENLAN_TEST_TRAY_CHILD=1 exec {} --exact commands::icon::tests::fake_tray_child_process_entry --nocapture\n",
-                quote(&test_binary)
-            ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut values = vec![
-            ("WENLAN_DATA_DIR", root.as_path()),
-            ("WENLAN_TEST_TRAY_EXECUTABLE", launcher.as_path()),
-            ("WENLAN_HOST", std::path::Path::new("http://127.0.0.1:7878")),
-        ];
-        #[cfg(target_os = "macos")]
-        values.push(("HOME", home.as_path()));
-        #[cfg(target_os = "linux")]
-        values.push(("XDG_CONFIG_HOME", config.as_path()));
-        let _restore = set_test_env(&values);
-
-        let cleanup = FakeTrayCleanup(root.clone());
-        run_icon(IconCommand::On).unwrap();
-        assert!(root.is_dir(), "fresh data root is created before receipts");
-        assert!(icon_receipt(&root).is_file());
-        let registration = icon_registration_file(&root).unwrap();
-        assert!(registration.is_file());
-        assert!(lock_is_held(&root, "tray-visible.lock").unwrap());
-        cleanup.stop().unwrap();
-        assert!(!lock_is_held(&root, "tray-visible.lock").unwrap());
-
-        std::fs::remove_file(&registration).unwrap();
-        assert!(
-            icon_receipt(&root).is_file(),
-            "reproduction retains the stale receipt"
-        );
-        run_icon(IconCommand::On).unwrap();
-        assert!(
-            registration.is_file(),
-            "stale receipt is cleared and recreated"
-        );
-        assert!(icon_receipt(&root).is_file());
-        assert!(lock_is_held(&root, "tray-visible.lock").unwrap());
-        cleanup.stop().unwrap();
-        assert!(!lock_is_held(&root, "tray-visible.lock").unwrap());
-    }
-    #[test]
-    fn tray_endpoint_uses_configured_bind_port_and_loopback_for_wildcard_bind() {
-        assert_eq!(
-            tray_host_for_bind("0.0.0.0:17917".parse().unwrap()),
-            "http://127.0.0.1:17917"
-        );
-        assert_eq!(
-            tray_host_for_bind("[::]:17918".parse().unwrap()),
-            "http://[::1]:17918"
-        );
-    }
-    #[test]
-    fn icon_preference_and_stop_are_independent() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        assert!(!icon_off(root));
-        set_icon_enabled(root, false).unwrap();
-        std::fs::write(root.join("tray.stop"), b"").unwrap();
-        wait_for_icon_exit(root).unwrap();
-        clear_tray_stop(root).unwrap();
-        assert!(icon_off(root));
-        set_icon_enabled(root, true).unwrap();
-        assert!(!icon_off(root));
-    }
-    #[test]
-    fn icon_registration_atomic_write_replaces_content() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("registration");
-        std::fs::write(&path, b"old").unwrap();
-        atomic_icon_write(&path, b"new").unwrap();
-        assert_eq!(std::fs::read(path).unwrap(), b"new");
-    }
-    #[test]
-    fn icon_registration_receipt_rejects_modified_registration() {
-        let receipt = registration_digest(b"owned registration");
-        assert!(verify_icon_registration(&receipt, b"owned registration").is_ok());
-        assert!(verify_icon_registration(&receipt, b"modified registration").is_err());
-    }
-    #[test]
-    fn receipt_match_clears_leftover_transition_marker() {
-        let root = tempfile::tempdir().unwrap();
-        let actual = b"registered bytes";
-        let receipt = registration_digest(actual);
-        let pending = root.path().join("tray-registration.pending");
-        std::fs::write(&pending, b"leftover marker").unwrap();
-
-        verify_owned_icon(root.path(), &receipt, actual).unwrap();
-
-        assert!(!pending.exists());
-    }
-    #[test]
-    fn missing_icon_registration_clears_only_its_stale_receipts() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(icon_receipt(root.path()), b"stale receipt").unwrap();
-        std::fs::write(
-            root.path().join("tray-registration.pending"),
-            b"partial write",
-        )
-        .unwrap();
-        std::fs::write(root.path().join("unrelated"), b"keep").unwrap();
-
-        clear_stale_icon_receipts(root.path()).unwrap();
-
-        assert!(!icon_receipt(root.path()).exists());
-        assert!(!root.path().join("tray-registration.pending").exists());
-        assert_eq!(
-            std::fs::read(root.path().join("unrelated")).unwrap(),
-            b"keep"
-        );
-    }
-    #[test]
-    fn icon_registration_names_separate_data_roots() {
-        assert_ne!(
-            icon_registration_name(Path::new("/one")),
-            icon_registration_name(Path::new("/two"))
-        );
-    }
-    #[test]
-    fn changed_icon_registration_requires_refresh() {
-        assert!(!registration_needs_refresh(
-            "old-digest\npath-a\n",
-            "path-a"
-        ));
-        assert!(registration_needs_refresh("old-digest\npath-a\n", "path-b"));
-    }
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn desktop_exec_serialization_escapes_backslashes_for_both_layers() {
-        let bytes = icon_registration_contents(
-            Path::new("/tmp/root"),
-            Path::new("/tmp/dir\\with\\slashes"),
-            "http://127.0.0.1:7878",
-        )
-        .unwrap();
-        let content = String::from_utf8(bytes).unwrap();
-        assert!(content.contains("Exec=\"/tmp/dir\\\\\\\\with\\\\\\\\slashes\" --data-dir"));
-    }
-    #[cfg(unix)]
-    #[test]
-    fn icon_helper_starts_outside_the_terminal_process_group() {
-        let mut command = std::process::Command::new("sleep");
-        command.arg("5");
-        super::detach_from_terminal(&mut command);
-        let mut child = command.spawn().unwrap();
-        let pgid = |pid: u32| {
-            let out = std::process::Command::new("ps")
-                .args(["-o", "pgid=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        let own = pgid(std::process::id());
-        let helper = pgid(child.id());
-        let _ = child.kill();
-        let _ = child.wait();
-        assert_eq!(helper, child.id().to_string());
-        assert_ne!(helper, own);
-    }
-
-    #[test]
-    fn readiness_prioritizes_visible_owner_before_child_exit() {
-        assert_eq!(icon_readiness(true, false, true), IconReadiness::App);
-        assert_eq!(icon_readiness(false, true, true), IconReadiness::Visible);
-        assert_eq!(icon_readiness(false, false, true), IconReadiness::Exited);
-        assert_eq!(icon_readiness(false, false, false), IconReadiness::Waiting);
-    }
-}
+/// Only the Windows uninstaller runs this (`wenlan icon cleanup <exe>`); it is
+/// not part of the visible command line.
 #[derive(clap::Subcommand)]
 pub enum IconCommand {
-    /// Choose where links from the icon open: the app, web, or the automatic default.
-    OpenIn {
-        /// Omit to show the current destination.
-        #[arg(value_enum)]
-        target: Option<OpenInTarget>,
-    },
-    /// Show the icon.
-    On,
-    /// Hide the icon.
-    Off,
-    /// Show whether the icon is enabled.
-    Status,
     /// Remove this executable's Windows login task without changing icon preference.
     Cleanup { executable: PathBuf },
 }
 
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OpenInTarget {
-    App,
-    Web,
-    Auto,
-}
-
-/// Read or update where links opened from Wenlan's icon go.
-pub async fn run_open_in(
-    client: &crate::client::WenlanClient,
-    target: Option<OpenInTarget>,
-    format: crate::output::ResolvedFormat,
-    quiet: bool,
-) -> Result<()> {
-    use crate::client::{IconOpenInConfig, IconOpenInPreference, IconOpenInSelection};
-
-    let config: IconOpenInConfig = match target {
-        Some(target) => {
-            let selection = match target {
-                OpenInTarget::App => IconOpenInSelection::App,
-                OpenInTarget::Web => IconOpenInSelection::Web,
-                OpenInTarget::Auto => IconOpenInSelection::Auto,
-            };
-            client.set_icon_open_in(selection).await?
-        }
-        None => client.icon_open_in().await?,
-    };
-    let value = match config.open_in {
-        Some(IconOpenInPreference::App) => OpenInTarget::App,
-        Some(IconOpenInPreference::Web) => OpenInTarget::Web,
-        None => OpenInTarget::Auto,
-    };
-    if quiet {
-        return Ok(());
-    }
-    match format {
-        crate::output::ResolvedFormat::Json => {
-            crate::output::print_json(&OpenInOutput { open_in: value })
-        }
-        crate::output::ResolvedFormat::Table => {
-            println!("Open in: {}", value.label());
-            Ok(())
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct OpenInOutput {
-    open_in: OpenInTarget,
-}
-
-impl OpenInTarget {
-    fn label(self) -> &'static str {
-        match self {
-            Self::App => "App",
-            Self::Web => "Web",
-            Self::Auto => "Automatic (the app when installed, otherwise the web)",
-        }
-    }
-}
-
-pub(super) fn wait_for_icon_exit(root: &Path) -> Result<()> {
-    if !root.join("tray.stop").exists() && !icon_off(root) {
+pub(super) fn wait_for_icon_exit(root: &Path, timeout: std::time::Duration) -> Result<()> {
+    if !root.join(TRAY_STOP_FILE).exists() && !icon_off(root) {
         return Ok(());
     }
     use fs2::FileExt;
@@ -384,8 +31,8 @@ pub(super) fn wait_for_icon_exit(root: &Path) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("tray-helper.lock"))?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        .open(root.join(HELPER_LOCK))?;
+    let deadline = std::time::Instant::now() + timeout;
     loop {
         match lock.try_lock_exclusive() {
             Ok(()) => {
@@ -401,24 +48,27 @@ pub(super) fn wait_for_icon_exit(root: &Path) -> Result<()> {
 }
 
 pub(super) fn clear_tray_stop(root: &Path) -> Result<()> {
-    match std::fs::remove_file(root.join("tray.stop")) {
+    match std::fs::remove_file(root.join(TRAY_STOP_FILE)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
 
+/// Ask a helper an older version left running to quit. The daemon's own
+/// helper is stopped by the daemon.
 pub(super) fn request_tray_stop(root: &Path) -> Result<()> {
-    std::fs::write(root.join("tray.stop"), b"")?;
+    std::fs::create_dir_all(root)?;
+    std::fs::write(root.join(TRAY_STOP_FILE), b"")?;
     Ok(())
 }
 
 pub(super) fn icon_off(root: &Path) -> bool {
-    root.join("icon.off").exists()
+    root.join(ICON_OFF_MARKER).exists()
 }
 
-fn set_icon_enabled(root: &Path, enabled: bool) -> Result<()> {
-    let marker = root.join("icon.off");
+pub(super) fn set_icon_enabled(root: &Path, enabled: bool) -> Result<()> {
+    let marker = root.join(ICON_OFF_MARKER);
     if enabled {
         match std::fs::remove_file(&marker) {
             Ok(()) => Ok(()),
@@ -431,30 +81,99 @@ fn set_icon_enabled(root: &Path, enabled: bool) -> Result<()> {
     }
 }
 
-pub(super) fn find_icon_executable() -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("WENLAN_TEST_TRAY_EXECUTABLE") {
-        return Ok(PathBuf::from(path));
+/// Before a start: take down what 0.23.x left behind, its login registration
+/// (removed only when it still matches the receipt it wrote) and a helper
+/// still running. From here on the daemon runs the icon itself. A leftover
+/// that cannot be removed is reported, and the start goes on.
+pub(super) fn clear_leftover_icon(root: &Path) {
+    if let Err(error) = unregister_icon() {
+        eprintln!(
+            "Wenlan could not remove the old {} login item: {error:#}",
+            menubar::icon_noun(false)
+        );
     }
-    let name = if cfg!(windows) {
-        "wenlan-tray.exe"
-    } else {
-        "wenlan-tray"
-    };
-    let sibling = std::env::current_exe()?.with_file_name(name);
-    if sibling.is_file() {
-        return Ok(sibling);
+    let stopped = request_tray_stop(root)
+        .and_then(|()| wait_for_icon_exit(root, std::time::Duration::from_secs(15)));
+    if let Err(error) = clear_tray_stop(root).and(stopped) {
+        eprintln!(
+            "Wenlan could not stop the old {}: {error:#}",
+            menubar::icon_noun(false)
+        );
     }
-    if let Some(home) = dirs::home_dir() {
-        let installed = home.join(".wenlan/bin").join(name);
-        if installed.is_file() {
-            return Ok(installed);
+}
+
+/// How long `wenlan start` waits for the icon to show.
+const ICON_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Poll the icon locks every 100 ms until one says who shows the icon. An
+/// icon that is not up by the deadline is still starting, never an error.
+fn wait_for_icon_state(root: &Path, timeout: std::time::Duration) -> IconState {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let held = |name| menubar::lock_is_held(root, name).unwrap_or(false);
+        if let Some(state) = menubar::icon_state(
+            held(APP_LOCK),
+            held(VISIBLE_LOCK),
+            std::time::Instant::now() >= deadline,
+        ) {
+            return state;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// The line `wenlan start` ends with about the icon, or none where this
+/// computer cannot show one. Call it once the daemon answers.
+pub(super) async fn start_line(root: &Path) -> Option<String> {
+    let noun = |sentence_start| menubar::icon_noun(sentence_start);
+    match menubar::start_icon_plan(
+        menubar::has_desktop_session(),
+        menubar::autostart_disabled_from_env(),
+        menubar::find_helper_executable().is_some(),
+    ) {
+        menubar::StartIconPlan::Skip => None,
+        menubar::StartIconPlan::NoHelper => {
+            Some(format!("This copy of Wenlan has no {}.", noun(false)))
+        }
+        menubar::StartIconPlan::Wait => {
+            let root = root.to_path_buf();
+            let state = tokio::task::spawn_blocking(move || wait_for_icon_state(&root, ICON_WAIT))
+                .await
+                .unwrap_or(IconState::Starting);
+            Some(match state {
+                IconState::Visible => format!("{} is on.", noun(true)),
+                IconState::App => format!("The Wenlan app shows the {}.", noun(false)),
+                IconState::Starting => format!("{} is starting.", noun(true)),
+            })
         }
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        "icon helper not found next to wenlan or in ~/.wenlan/bin",
-    )
-    .into())
+}
+
+/// What `wenlan status` says about the icon.
+pub(super) fn status_line(root: &Path) -> String {
+    let held = |name| menubar::lock_is_held(root, name).unwrap_or(false);
+    let status = menubar::icon_status(
+        held(VISIBLE_LOCK),
+        held(APP_LOCK),
+        icon_off(root),
+        menubar::find_helper_executable().is_some(),
+    );
+    format!("{}: {}", menubar::icon_noun(true), status.word())
+}
+
+/// What `wenlan start --no-menubar` says once the helper's icon is gone. The
+/// desktop app keeps its own icon for as long as it is open.
+pub(super) fn hidden_line(root: &Path) -> String {
+    let app_shows_one = menubar::lock_is_held(root, APP_LOCK).unwrap_or(false);
+    hidden_sentence(menubar::icon_noun(true), app_shows_one)
+}
+
+fn hidden_sentence(noun: &str, app_shows_one: bool) -> String {
+    if app_shows_one {
+        format!("{noun} is hidden. The Wenlan app still shows its own while it is open.")
+    } else {
+        format!("{noun} is hidden. `wenlan start` shows it again.")
+    }
 }
 
 // A root-specific name prevents separate Wenlan stores from replacing each
@@ -474,26 +193,6 @@ fn icon_receipt(root: &Path) -> PathBuf {
 fn registration_digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
-}
-
-fn registration_needs_refresh(receipt: &str, desired: &str) -> bool {
-    receipt.lines().nth(1) != Some(desired)
-}
-
-#[cfg(target_os = "linux")]
-fn desktop_exec_arg(value: &str) -> String {
-    let shell_quoted = format!(
-        "\"{}\"",
-        value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('`', "\\`")
-            .replace('$', "\\$")
-            .replace('%', "%%")
-    );
-    // Desktop Entry parsing adds another string-escape layer before Exec
-    // parsing. Escape the command-line string for that outer layer as well.
-    shell_quoted.replace('\\', "\\\\")
 }
 
 fn lock_contended(error: &std::io::Error) -> bool {
@@ -639,24 +338,6 @@ fn clear_stale_icon_receipts(root: &Path) -> Result<()> {
     remove_pending_icon_receipt(root)
 }
 
-pub(super) fn tray_host_from_env() -> Result<String> {
-    if std::env::var_os("WENLAN_HOST").is_some() {
-        return Ok(origin_host_from_env());
-    }
-    Ok(tray_host_for_bind(super::service::configured_bind_addr()?))
-}
-
-fn tray_host_for_bind(mut address: std::net::SocketAddr) -> String {
-    if address.ip().is_unspecified() {
-        address.set_ip(if address.is_ipv4() {
-            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-        } else {
-            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
-        });
-    }
-    format!("http://{address}")
-}
-
 #[cfg(not(windows))]
 fn icon_registration_bytes(root: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(icon_registration_file(root)?)?)
@@ -751,7 +432,7 @@ fn cleanup_icon_executable(executable: &Path) -> Result<()> {
         };
         verify_owned_icon(&root, &receipt, &actual)?;
         std::fs::write(root.join("tray.stop"), b"")?;
-        let wait_result = wait_for_icon_exit(&root);
+        let wait_result = wait_for_icon_exit(&root, std::time::Duration::from_secs(15));
         let clear_result = clear_tray_stop(&root);
         wait_result?;
         clear_result?;
@@ -767,369 +448,303 @@ fn cleanup_icon_executable(executable: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn icon_registration_contents(root: &Path, executable: &Path, host: &str) -> Result<Vec<u8>> {
-    #[cfg(target_os = "macos")]
-    {
-        let mut environment = plist::Dictionary::new();
-        environment.insert(
-            "WENLAN_DATA_DIR".into(),
-            plist::Value::String(root.to_string_lossy().into_owned()),
-        );
-        environment.insert("WENLAN_HOST".into(), plist::Value::String(host.into()));
-        let mut job = plist::Dictionary::new();
-        job.insert(
-            "Label".into(),
-            plist::Value::String(format!("com.wenlan.{}", icon_registration_name(root))),
-        );
-        job.insert(
-            "ProgramArguments".into(),
-            plist::Value::Array(vec![plist::Value::String(
-                executable.to_string_lossy().into_owned(),
-            )]),
-        );
-        job.insert(
-            "EnvironmentVariables".into(),
-            plist::Value::Dictionary(environment),
-        );
-        job.insert("RunAtLoad".into(), plist::Value::Boolean(true));
-        let mut output = Vec::new();
-        plist::Value::Dictionary(job).to_writer_xml(&mut output)?;
-        Ok(output)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        Ok(format!(
-            "[Desktop Entry]\nType=Application\nName=Wenlan\nExec={} --data-dir {} --host {}\n",
-            desktop_exec_arg(&executable.to_string_lossy()),
-            desktop_exec_arg(&root.to_string_lossy()),
-            desktop_exec_arg(host)
-        )
-        .into_bytes())
-    }
-}
-
-fn atomic_icon_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let mut temp =
-        tempfile::NamedTempFile::new_in(path.parent().context("missing parent directory")?)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|error| error.error)?;
-    Ok(())
-}
-
-fn refresh_icon_registration(
-    root: &Path,
-    executable: &Path,
-    host: &str,
-    desired: &str,
-    previous_receipt: &str,
-) -> Result<()> {
-    let old = icon_registration_bytes(root)?;
-    verify_owned_icon(root, previous_receipt, &old)?;
-    #[cfg(not(windows))]
-    {
-        let new = icon_registration_contents(root, executable, host)?;
-        // A pending receipt lets the next run recognize either version if the
-        // process ends between the two atomic renames.
-        let pending = root.join("tray-registration.pending");
-        atomic_icon_write(&pending, registration_digest(&new).as_bytes())?;
-        atomic_icon_write(&icon_registration_file(root)?, &new)?;
-        atomic_icon_write(
-            &icon_receipt(root),
-            format!("{}\n{}\n", registration_digest(&new), desired).as_bytes(),
-        )?;
-        std::fs::remove_file(pending)?;
-    }
-    #[cfg(windows)]
-    {
-        let token = uuid::Uuid::new_v4().to_string();
-        let program = executable.to_str().context("icon path is not Unicode")?;
-        let expected_root = root.to_str().context("data path is not Unicode")?;
-        let xml = super::service::windows_task::tray_task_xml_with_token(
-            program,
-            expected_root,
-            &host,
-            &token,
-        );
-        atomic_icon_write(
-            &root.join("tray-registration.pending"),
-            serde_json::to_string(&(token.as_str(), xml.as_str()))?.as_bytes(),
-        )?;
-        let definition = super::service::windows_task::write_task_definition(&xml)?;
-        let path = definition
-            .to_str()
-            .context("task definition path is not Unicode")?;
-        let validation = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; $s=New-Object -ComObject Schedule.Service; $s.Connect(); $t=$s.NewTask(0); $t.XmlText=[IO.File]::ReadAllText($env:WENLAN_TRAY_TASK_DEFINITION)"])
-            .env("WENLAN_TRAY_TASK_DEFINITION", path)
-            .status()?;
-        anyhow::ensure!(
-            validation.success(),
-            "icon task definition failed validation: {validation}"
-        );
-        super::service::run_schtasks(
-            &["/create", "/tn", &icon_task_name(root), "/xml", path, "/f"],
-            "update icon task",
-        )?;
-        let actual = icon_registration_bytes(root)?;
-        atomic_icon_write(
-            &icon_receipt(root),
-            format!("{}\n{}\n", registration_digest(&actual), desired).as_bytes(),
-        )?;
-        remove_pending_icon_receipt(root)?;
-        remove_pending_icon_receipt(root)?;
-    }
-    Ok(())
-}
-
-pub(super) fn register_icon(host: &str) -> Result<()> {
-    let root = std::path::absolute(wenlan_core::config::data_root())?;
-    std::fs::create_dir_all(&root)?;
-    let executable = find_icon_executable()?;
-    anyhow::ensure!(
-        executable.is_file(),
-        "icon helper not found at {}",
-        executable.display()
-    );
-    #[cfg(any(windows, target_os = "linux"))]
-    let name = icon_registration_name(&root);
-    let desired = registration_digest(
-        serde_json::to_string(&(executable.to_string_lossy(), root.to_string_lossy(), host))?
-            .as_bytes(),
-    );
-    if icon_receipt(&root).exists() && !icon_registration_exists(&root)? {
-        clear_stale_icon_receipts(&root)?;
-    }
-    if icon_receipt(&root).exists() {
-        let receipt = std::fs::read_to_string(icon_receipt(&root))?;
-        verify_owned_icon(&root, &receipt, &icon_registration_bytes(&root)?)?;
-        if registration_needs_refresh(&receipt, &desired) {
-            refresh_icon_registration(&root, &executable, host, &desired, &receipt)?;
-        }
-        return Ok(());
-    }
-    if icon_registration_exists(&root)? {
-        let actual = icon_registration_bytes(&root)?;
-        if pending_icon_registration_matches(&root, &actual) {
-            std::fs::write(
-                icon_receipt(&root),
-                format!("{}\n{}\n", registration_digest(&actual), desired),
-            )?;
-            remove_pending_icon_receipt(&root)?;
-            return Ok(());
-        }
-        anyhow::bail!("icon registration has no ownership receipt; refusing to replace it");
-    }
-    remove_pending_icon_receipt(&root)?;
-    #[cfg(windows)]
-    {
-        let task = format!("WenlanTray-{}", name.trim_start_matches("wenlan-tray-"));
-        let token = uuid::Uuid::new_v4().to_string();
-        let program = executable.to_str().context("icon path is not Unicode")?;
-        let expected_root = root.to_str().context("data path is not Unicode")?;
-        std::fs::create_dir_all(&root)?;
-        let xml = super::service::windows_task::tray_task_xml_with_token(
-            program,
-            expected_root,
-            &host,
-            &token,
-        );
-        atomic_icon_write(
-            &root.join("tray-registration.pending"),
-            serde_json::to_string(&(token.as_str(), xml.as_str()))?.as_bytes(),
-        )?;
-        let definition = super::service::windows_task::write_task_definition(&xml)?;
-        super::service::run_schtasks(
-            &[
-                "/create",
-                "/tn",
-                &task,
-                "/xml",
-                definition
-                    .to_str()
-                    .context("task definition path is not Unicode")?,
-            ],
-            "create icon task",
-        )?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let path = icon_registration_file(&root)?;
-        std::fs::create_dir_all(path.parent().context("missing LaunchAgents directory")?)?;
-        let bytes = icon_registration_contents(&root, &executable, host)?;
-        atomic_icon_write(
-            &root.join("tray-registration.pending"),
-            format!("{}\n{}\n", registration_digest(&bytes), desired).as_bytes(),
-        )?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        use std::io::Write;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let dir = dirs::config_dir()
-            .context("config directory unavailable")?
-            .join("autostart");
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{name}.desktop"));
-        {
-            use std::io::Write;
-            let content = icon_registration_contents(&root, &executable, host)?;
-            atomic_icon_write(
-                &root.join("tray-registration.pending"),
-                format!("{}\n{}\n", registration_digest(&content), desired).as_bytes(),
-            )?;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)?;
-            file.write_all(&content)?;
-            file.sync_all()?;
-        }
-    }
-    std::fs::create_dir_all(&root)?;
-    std::fs::write(
-        icon_receipt(&root),
-        format!(
-            "{}\n{}\n",
-            registration_digest(&icon_registration_bytes(&root)?),
-            desired
-        ),
-    )?;
-    remove_pending_icon_receipt(&root)?;
-    Ok(())
-}
-
-pub(super) fn start_icon(root: &Path, host: &str) -> Result<std::process::Child> {
-    let executable = find_icon_executable()?;
-    let root = std::path::absolute(root)?;
-    let mut command = std::process::Command::new(&executable);
-    command
-        .arg("--data-dir")
-        .arg(&root)
-        .arg("--host")
-        .arg(host)
-        .env("WENLAN_DATA_DIR", &root)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    detach_from_terminal(&mut command);
-    command
-        .spawn()
-        .with_context(|| format!("start {}", executable.display()))
-}
-
-/// The icon outlives the terminal that turned it on: closing that window
-/// hangs up its process groups, so the helper starts in a group of its own.
-fn detach_from_terminal(command: &mut std::process::Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum IconReadiness {
-    App,
-    Visible,
-    Exited,
-    Waiting,
-}
-
-fn icon_readiness(app: bool, visible: bool, exited: bool) -> IconReadiness {
-    if app {
-        IconReadiness::App
-    } else if visible {
-        IconReadiness::Visible
-    } else if exited {
-        IconReadiness::Exited
-    } else {
-        IconReadiness::Waiting
-    }
-}
-
-fn lock_is_held(root: &Path, name: &str) -> Result<bool> {
-    use fs2::FileExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join(name))?;
-    match file.try_lock_exclusive() {
-        Ok(()) => {
-            FileExt::unlock(&file)?;
-            Ok(false)
-        }
-        Err(error) if lock_contended(&error) => Ok(true),
-        Err(error) => Err(error.into()),
-    }
-}
-
 pub fn run_icon(command: IconCommand) -> Result<()> {
-    let root = wenlan_core::config::data_root();
     match command {
-        IconCommand::OpenIn { .. } => {
-            anyhow::bail!("open-in requires the daemon-backed icon preference command")
-        }
-        IconCommand::On => {
-            let host = tray_host_from_env()?;
-            register_icon(&host)?;
-            std::fs::write(root.join("tray.stop"), b"")?;
-            wait_for_icon_exit(&root)?;
-            set_icon_enabled(&root, true)?;
-            clear_tray_stop(&root)?;
-            let mut child = start_icon(&root, &host)?;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let status = child.try_wait()?;
-                match icon_readiness(
-                    lock_is_held(&root, "tray-app.lock")?,
-                    lock_is_held(&root, "tray-visible.lock")?,
-                    status.is_some(),
-                ) {
-                    IconReadiness::App => {
-                        println!("the app shows the icon");
-                        break;
-                    }
-                    IconReadiness::Visible => {
-                        println!("icon is showing");
-                        break;
-                    }
-                    IconReadiness::Exited => {
-                        anyhow::bail!("the icon could not start: {}", status.unwrap())
-                    }
-                    IconReadiness::Waiting if std::time::Instant::now() >= deadline => {
-                        anyhow::bail!("the icon could not start: timed out after 5 seconds")
-                    }
-                    IconReadiness::Waiting => {
-                        std::thread::sleep(std::time::Duration::from_millis(100))
-                    }
+        IconCommand::Cleanup { executable } => cleanup_icon_executable(&executable),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[cfg(not(windows))]
+    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    #[cfg(not(windows))]
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in self.0.drain(..) {
+                if let Some(value) = value {
+                    std::env::set_var(key, value);
+                } else {
+                    std::env::remove_var(key);
                 }
             }
         }
-        IconCommand::Off => {
-            set_icon_enabled(&root, false)?;
-            wait_for_icon_exit(&root)?;
-            unregister_icon()?;
-            println!("Icon disabled.");
-        }
-        IconCommand::Status => println!("Icon: {}", if icon_off(&root) { "off" } else { "on" }),
-        IconCommand::Cleanup { executable } => cleanup_icon_executable(&executable)?,
     }
-    Ok(())
+
+    #[cfg(not(windows))]
+    fn set_test_env(values: &[(&'static str, &std::ffi::OsStr)]) -> EnvRestore {
+        let previous = values
+            .iter()
+            .map(|(key, _)| (*key, std::env::var_os(key)))
+            .collect();
+        for (key, value) in values {
+            std::env::set_var(key, value);
+        }
+        EnvRestore(previous)
+    }
+
+    /// Stands in for a helper an older version left running: it holds the
+    /// helper and visible locks until a marker asks it to go.
+    #[cfg(not(windows))]
+    #[test]
+    fn fake_tray_child_process_entry() {
+        if std::env::var_os("WENLAN_TEST_TRAY_CHILD").is_none() {
+            return;
+        }
+        use fs2::FileExt;
+        let root = wenlan_core::config::data_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let helper = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("tray-helper.lock"))
+            .unwrap();
+        helper.lock_exclusive().unwrap();
+        let visible = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("tray-visible.lock"))
+            .unwrap();
+        visible.lock_exclusive().unwrap();
+        while !root.join("icon.off").exists() && !root.join("tray.stop").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// `wenlan start` first takes down what 0.23.x left: its login
+    /// registration (checked against the receipt it wrote) and a running
+    /// helper. Runs in a child process because it points HOME and the data
+    /// root at scratch folders.
+    #[cfg(not(windows))]
+    #[test]
+    fn start_removes_a_leftover_registration_and_stops_a_leftover_helper() {
+        if std::env::var_os("WENLAN_ICON_REGISTRATION_TEST_CHILD").is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "commands::icon::tests::start_removes_a_leftover_registration_and_stops_a_leftover_helper", "--nocapture"])
+                .env("WENLAN_ICON_REGISTRATION_TEST_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("new-data-root");
+        let home = scratch.path().join("home");
+        let config = scratch.path().join("config");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let mut values: Vec<(&'static str, std::ffi::OsString)> =
+            vec![("WENLAN_DATA_DIR", root.clone().into_os_string())];
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            values.push(("HOME", home.clone().into_os_string()));
+            // `launchctl print` answers "not loaded" without asking launchd.
+            let bin = scratch.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let launchctl = bin.join("launchctl");
+            std::fs::write(&launchctl, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&launchctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut path = std::ffi::OsString::from(&bin);
+            path.push(":");
+            path.push(std::env::var_os("PATH").unwrap_or_default());
+            values.push(("PATH", path));
+        }
+        #[cfg(target_os = "linux")]
+        values.push(("XDG_CONFIG_HOME", config.clone().into_os_string()));
+        let values: Vec<(&'static str, &std::ffi::OsStr)> = values
+            .iter()
+            .map(|(key, value)| (*key, value.as_os_str()))
+            .collect();
+        let _restore = set_test_env(&values);
+
+        // The registration and receipt exactly as 0.23.x left them.
+        std::fs::create_dir_all(&root).unwrap();
+        let registration = icon_registration_file(&root).unwrap();
+        std::fs::create_dir_all(registration.parent().unwrap()).unwrap();
+        let bytes = b"legacy login item";
+        std::fs::write(&registration, bytes).unwrap();
+        std::fs::write(
+            icon_receipt(&root),
+            format!("{}\nlegacy\n", registration_digest(bytes)),
+        )
+        .unwrap();
+        let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "commands::icon::tests::fake_tray_child_process_entry",
+                "--nocapture",
+            ])
+            .env("WENLAN_TEST_TRAY_CHILD", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !menubar::lock_is_held(&root, VISIBLE_LOCK).unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the leftover helper never showed its icon"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        clear_leftover_icon(&root);
+
+        assert!(!registration.exists(), "the login registration is removed");
+        assert!(!icon_receipt(&root).exists(), "and so is its receipt");
+        assert!(!menubar::lock_is_held(&root, VISIBLE_LOCK).unwrap());
+        assert!(!menubar::lock_is_held(&root, HELPER_LOCK).unwrap());
+        assert!(
+            !root.join(TRAY_STOP_FILE).exists(),
+            "the stop request is cleared once the helper is gone"
+        );
+        assert!(helper.wait().unwrap().success());
+
+        // A receipt whose registration is gone is a stale one.
+        std::fs::write(icon_receipt(&root), b"stale receipt").unwrap();
+        clear_leftover_icon(&root);
+        assert!(!icon_receipt(&root).exists());
+    }
+
+    #[test]
+    fn icon_preference_and_stop_are_independent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(!icon_off(root));
+        set_icon_enabled(root, false).unwrap();
+        std::fs::write(root.join("tray.stop"), b"").unwrap();
+        wait_for_icon_exit(root, std::time::Duration::from_secs(1)).unwrap();
+        clear_tray_stop(root).unwrap();
+        assert!(icon_off(root));
+        set_icon_enabled(root, true).unwrap();
+        assert!(!icon_off(root));
+    }
+
+    #[test]
+    fn a_stop_request_works_in_a_data_root_that_does_not_exist_yet() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fresh");
+        request_tray_stop(&root).unwrap();
+        assert!(root.join("tray.stop").is_file());
+    }
+
+    #[test]
+    fn the_icon_wait_reports_what_the_locks_say_and_starting_at_the_deadline() {
+        use fs2::FileExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let short = std::time::Duration::from_millis(150);
+        assert_eq!(wait_for_icon_state(root, short), IconState::Starting);
+
+        let hold = |name: &str| {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(root.join(name))
+                .unwrap();
+            file.lock_exclusive().unwrap();
+            file
+        };
+        let _visible = hold(VISIBLE_LOCK);
+        assert_eq!(wait_for_icon_state(root, short), IconState::Visible);
+        let _app = hold(APP_LOCK);
+        assert_eq!(wait_for_icon_state(root, short), IconState::App);
+    }
+
+    #[test]
+    fn hiding_the_icon_says_when_the_app_still_shows_its_own() {
+        assert_eq!(
+            hidden_sentence("Menu bar icon", false),
+            "Menu bar icon is hidden. `wenlan start` shows it again."
+        );
+        assert_eq!(
+            hidden_sentence("Tray icon", true),
+            "Tray icon is hidden. The Wenlan app still shows its own while it is open."
+        );
+
+        use fs2::FileExt;
+        let temp = tempfile::tempdir().unwrap();
+        let noun = menubar::icon_noun(true);
+        assert_eq!(
+            hidden_line(temp.path()),
+            format!("{noun} is hidden. `wenlan start` shows it again.")
+        );
+        let app = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(temp.path().join(APP_LOCK))
+            .unwrap();
+        app.lock_exclusive().unwrap();
+        assert_eq!(
+            hidden_line(temp.path()),
+            format!("{noun} is hidden. The Wenlan app still shows its own while it is open.")
+        );
+    }
+
+    #[test]
+    fn icon_registration_receipt_rejects_modified_registration() {
+        let receipt = registration_digest(b"owned registration");
+        assert!(verify_icon_registration(&receipt, b"owned registration").is_ok());
+        assert!(verify_icon_registration(&receipt, b"modified registration").is_err());
+    }
+
+    #[test]
+    fn receipt_match_clears_leftover_transition_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let actual = b"registered bytes";
+        let receipt = registration_digest(actual);
+        let pending = root.path().join("tray-registration.pending");
+        std::fs::write(&pending, b"leftover marker").unwrap();
+
+        verify_owned_icon(root.path(), &receipt, actual).unwrap();
+
+        assert!(!pending.exists());
+    }
+
+    #[test]
+    fn missing_icon_registration_clears_only_its_stale_receipts() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(icon_receipt(root.path()), b"stale receipt").unwrap();
+        std::fs::write(
+            root.path().join("tray-registration.pending"),
+            b"partial write",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("unrelated"), b"keep").unwrap();
+
+        clear_stale_icon_receipts(root.path()).unwrap();
+
+        assert!(!icon_receipt(root.path()).exists());
+        assert!(!root.path().join("tray-registration.pending").exists());
+        assert_eq!(
+            std::fs::read(root.path().join("unrelated")).unwrap(),
+            b"keep"
+        );
+    }
+
+    #[test]
+    fn icon_registration_names_separate_data_roots() {
+        assert_ne!(
+            icon_registration_name(Path::new("/one")),
+            icon_registration_name(Path::new("/two"))
+        );
+    }
 }

@@ -58,6 +58,23 @@ These flags control ignored, target-Mac profiling tests; they are not daemon run
 | `WENLAN_FILES_MIRROR` | Set to `0` to stop `files_mirror.rs` from keeping `<data root>/files-mirror/`. When unset, from two minutes after start the daemon brings `files-mirror/files/` up to date at most every two minutes after the database changed (longer when a refresh is slow: at most a tenth of the time goes to refreshing), writing only the files that changed (read from one snapshot of the database, no copy). Once a day, and only after a change, from ten minutes after start, it also copies the database (`VACUUM INTO`), refreshes the files from the copy and rebuild-checks them. At start, when `memorydb/origin_memory.db` is missing or empty and the copy has a manifest, the daemon rebuilds the database from it (`store/restore.rs`) and moves the files it read to `files-mirror/files-restored-<time>/`. Every change to a table the files hold is first appended to `files-mirror/log/` and synced (`store/write_log.rs`, installed through a SQLite auto extension on each connection to the database file); a commit whose log line cannot be written is refused. Each refresh records how far into the log its files go (`files/log-position.json`) and removes the log segments they hold; a restore applies the lines after that position, and at start the last logged transaction is applied when the database lost it. With it off, nothing is logged, refreshed or restored (a missing database with a copy present is logged); `/api/status` then reports `files_mirror.state: off`. |
 | `WENLAN_FILES_MIRROR_REFRESH_SECS` | For process tests: seconds before the first `files-mirror/` refresh and the least gap between two refreshes, in place of two minutes (`files_mirror.rs`). `tests/delete_database_rebuild.rs` sets it to `1` so a saved page and memory reach the files within seconds. Unset in normal use. |
 
+## Menu bar icon supervisor (`icon_supervisor.rs`)
+
+The daemon owns the icon: a task started with the other workers runs the separate `wenlan-tray` binary as its child and stops it at shutdown (and from `exit_daemon`, which ends in `_exit`). The child gets `--data-dir <absolute data root> --host <this daemon's loopback URL>`, `WENLAN_DATA_DIR`, null stdio and its own process group (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`). The task checks every two seconds and starts the helper only when all of these hold; the pure rules are in `wenlan_core::menubar`.
+
+- A desktop session: macOS `launchctl managername` prints `Aqua`; Linux `DISPLAY` or `WAYLAND_DISPLAY` is non-empty; Windows is assumed (untested).
+- No `icon.off` marker and no `tray.stop` file in the data root. The daemon deletes a stale `tray.stop` at start.
+- `tray-helper.lock` is not held by another process.
+- A `wenlan-tray` binary sits next to the daemon executable or in `~/.wenlan/bin`.
+- `WENLAN_NO_AUTOSTART` is unset or empty.
+
+A helper that exits within 30 seconds counts as a failure; after three in a row the supervisor stops trying until `icon.off` changes or the daemon restarts, and a longer run resets the count. The `tray-app.lock` and `tray-visible.lock` handoff with the desktop app is the helper's own and is unchanged.
+
+| Flag | Contract |
+|---|---|
+| `WENLAN_NO_AUTOSTART` | Any non-empty value keeps the daemon from starting the icon helper (the CLI reads it to skip starting the daemon). Every test harness that starts a real daemon must set it so a run never starts an installed helper. |
+| `WENLAN_TEST_TRAY_EXECUTABLE` | Test-only path of a stand-in for the `wenlan-tray` binary (`wenlan_core::menubar::find_helper_executable`). Unset in normal use. |
+
 ## Remote-link and relay environment
 
 | Flag | Contract |

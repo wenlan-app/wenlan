@@ -474,11 +474,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()?;
-    let status = MenuItem::new(
-        wenlan_tray::status_text(healthy(&client, &host)),
-        false,
-        None,
-    );
+    // No health check before the icon exists: a slow daemon must not hold
+    // the icon back. The poll thread below reports health right away.
+    let status = MenuItem::new(wenlan_tray::CHECKING_TEXT, false, None);
     let open = MenuItem::with_id("open", "Open Wenlan", true, None);
     let quit = MenuItem::with_id("quit", "Quit Wenlan", true, None);
     menu.append_items(&[&status, &open, &quit])?;
@@ -490,7 +488,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let mut tray_panel: Option<panel::TrayPanel> = None;
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let mut last_health = healthy(&client, &host);
+    let mut last_health = false;
     let quitting = Arc::new(AtomicBool::new(false));
     let poll_quitting = Arc::clone(&quitting);
     let proxy = event_loop.create_proxy();

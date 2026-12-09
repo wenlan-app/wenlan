@@ -1,11 +1,148 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Open the personal daemon's embedded browser UI.
 
+use crate::client::recovery::{autostart_allowed_from_env, connect_failure_hint, poll_health};
 use crate::client::WenlanClient;
 use anyhow::Context;
+use serde::Serialize;
 use wenlan_core::browser_open::{self, OpenTarget};
 
+/// Where the menu bar icon opens Wenlan from now on.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenInTarget {
+    App,
+    Web,
+    Auto,
+}
+
+impl OpenInTarget {
+    /// The setting only drives the icon's Open item; `wenlan open` always
+    /// opens the browser, so the line says whose choice it is.
+    fn sentence(self) -> String {
+        let icon = wenlan_core::menubar::icon_noun(false);
+        let place = match self {
+            Self::App => "in the desktop app from now on.",
+            Self::Web => "in your browser from now on.",
+            Self::Auto => "in the desktop app when it is installed, otherwise in your browser.",
+        };
+        format!("The {icon} will open Wenlan {place}")
+    }
+}
+
+#[derive(Serialize)]
+struct OpenInOutput {
+    open_in: OpenInTarget,
+}
+
+/// `wenlan open --default <where>`: save the setting and open nothing.
+pub async fn run_default(
+    client: &WenlanClient,
+    target: OpenInTarget,
+    format: crate::output::ResolvedFormat,
+    quiet: bool,
+) -> anyhow::Result<()> {
+    use crate::client::{IconOpenInConfig, IconOpenInPreference, IconOpenInSelection};
+
+    let selection = match target {
+        OpenInTarget::App => IconOpenInSelection::App,
+        OpenInTarget::Web => IconOpenInSelection::Web,
+        OpenInTarget::Auto => IconOpenInSelection::Auto,
+    };
+    let config: IconOpenInConfig = client.set_icon_open_in(selection).await?;
+    let saved = match config.open_in {
+        Some(IconOpenInPreference::App) => OpenInTarget::App,
+        Some(IconOpenInPreference::Web) => OpenInTarget::Web,
+        None => OpenInTarget::Auto,
+    };
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        crate::output::ResolvedFormat::Json => {
+            crate::output::print_json(&OpenInOutput { open_in: saved })
+        }
+        crate::output::ResolvedFormat::Table => {
+            println!("{}", saved.sentence());
+            Ok(())
+        }
+    }
+}
+
+/// What `wenlan open` does about a daemon that may not be running.
+#[derive(Debug, PartialEq, Eq)]
+enum DaemonStep {
+    /// It answers: open the page.
+    Open,
+    /// It is off, it is the one this computer's service starts, and starting
+    /// it is allowed.
+    Start,
+    /// It is off and this run must not or cannot start it.
+    Refuse,
+}
+
+/// `is_service`: the address probed is the one the service starts. Another
+/// daemon `WENLAN_HOST` points at is never started by starting the service.
+fn daemon_step(answers: bool, is_service: bool, autostart_allowed: bool) -> DaemonStep {
+    if answers {
+        DaemonStep::Open
+    } else if is_service && autostart_allowed {
+        DaemonStep::Start
+    } else {
+        DaemonStep::Refuse
+    }
+}
+
+const COULD_NOT_START: &str =
+    "Wenlan could not start. Run `wenlan start` to see why, or `wenlan doctor`.";
+
+/// Whether something answers at `base_url`. Only a refused connection means
+/// the daemon is off: one that is slow to answer is still there, and starting
+/// it again would restart it.
+async fn answers(base_url: &str) -> bool {
+    let Ok(http) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+    else {
+        return true;
+    };
+    match http.get(format!("{base_url}/api/health")).send().await {
+        Ok(_) => true,
+        Err(error) => !error.is_connect(),
+    }
+}
+
+/// Bring the daemon up if it is off, so the page that opens has a Wenlan
+/// behind it. Honors `icon.off`: this starts the daemon, never the icon choice.
+async fn ensure_running(client: &WenlanClient) -> anyhow::Result<()> {
+    let base_url = client.base_url();
+    match daemon_step(
+        answers(base_url).await,
+        super::service::is_service_url(base_url),
+        autostart_allowed_from_env(true),
+    ) {
+        DaemonStep::Open => Ok(()),
+        DaemonStep::Refuse => anyhow::bail!(connect_failure_hint(base_url)),
+        DaemonStep::Start => {
+            println!("Starting Wenlan…");
+            let started = super::service::start_background()
+                .await
+                .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
+            if !matches!(started, super::service::Started::Running { .. }) {
+                poll_health(
+                    &format!("{base_url}/api/health"),
+                    std::time::Duration::from_secs(30),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
+            }
+            Ok(())
+        }
+    }
+}
+
 pub async fn run(client: &WenlanClient, target: Option<&OpenTarget>) -> anyhow::Result<()> {
+    ensure_running(client).await?;
     let plain = browser_open::browser_url(client.base_url(), target);
     // Only the person's own terminal asks for a pass; anything else opens
     // the page as an unnamed caller, which can do all but the person's
@@ -81,6 +218,44 @@ fn can_open_a_browser(has_var: impl Fn(&str) -> bool, version_text: &str) -> boo
 
 #[cfg(test)]
 mod tests {
+    use super::{daemon_step, DaemonStep, OpenInTarget};
+
+    #[test]
+    fn open_starts_wenlan_only_when_it_is_off_here_and_starting_is_allowed() {
+        // Healthy wins over everything else.
+        assert_eq!(daemon_step(true, true, true), DaemonStep::Open);
+        assert_eq!(daemon_step(true, false, false), DaemonStep::Open);
+        assert_eq!(daemon_step(false, true, true), DaemonStep::Start);
+        // WENLAN_NO_AUTOSTART, or a daemon the service does not start (another
+        // computer, or another port): never started.
+        assert_eq!(daemon_step(false, true, false), DaemonStep::Refuse);
+        assert_eq!(daemon_step(false, false, true), DaemonStep::Refuse);
+        assert_eq!(daemon_step(false, false, false), DaemonStep::Refuse);
+    }
+
+    #[test]
+    fn each_saved_default_says_the_icon_opens_wenlan_there() {
+        let icon = if cfg!(target_os = "macos") {
+            "menu bar icon"
+        } else {
+            "tray icon"
+        };
+        assert_eq!(
+            OpenInTarget::Web.sentence(),
+            format!("The {icon} will open Wenlan in your browser from now on.")
+        );
+        assert_eq!(
+            OpenInTarget::App.sentence(),
+            format!("The {icon} will open Wenlan in the desktop app from now on.")
+        );
+        assert_eq!(
+            OpenInTarget::Auto.sentence(),
+            format!(
+                "The {icon} will open Wenlan in the desktop app when it is installed, otherwise in your browser."
+            )
+        );
+    }
+
     #[test]
     fn ux_cli_9_a_headless_linux_session_opens_no_browser() {
         let none = |_: &str| false;
