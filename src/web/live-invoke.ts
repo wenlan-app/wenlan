@@ -8,6 +8,7 @@ import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/page
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";
 import { isTeamMemberMode, readTeamKey, resetTeamMe, teamCallAllowed, TeamCallUnavailable, teamCredential, TEAM_GATE_PREFIX } from "./team";
+import { isTrayHost, TRAY_HOST_HANDLERS } from "./trayHost";
 
 declare const __WENLAN_SOURCE_PREVIEW__: boolean;
 const sourcePreviewEnabled = () => isWebBuild()
@@ -2059,8 +2060,7 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "local_setup_completed", "open_quick_capture", "position_quick_capture", "quick_capture",
   "quit_wenlan_full", "restart_daemon", "restart_daemon_to_move_pages", "set_editor_composing",
   "set_run_at_login", "set_traffic_lights_visible", "start_daemon_sidecar", "take_open_link",
-  "take_remote_pairing_link", "tray_panel_daemon_state", "tray_panel_hide", "tray_panel_open_main",
-  "tray_panel_quit", "tray_panel_set_height", "active_theme_image", "add_source", "add_watch_path",
+  "take_remote_pairing_link", "active_theme_image", "add_source", "add_watch_path",
   "attach_bytes_to_page", "attach_file_to_page", "attach_image_url_to_page", "connect_source",
   "delete_uploaded_file", "detect_obsidian_vaults", "disconnect_source", "get_avatar_data_url",
   "get_index_status", "get_system_info", "import_chat_export", "import_theme_image",
@@ -2162,6 +2162,10 @@ const TEAM_LOCAL_ANSWERS: Record<string, () => unknown> = {
 };
 
 export async function liveInvoke(cmd: string, args?: Args): Promise<unknown> {
+  if (isWebBuild() && Object.prototype.hasOwnProperty.call(TRAY_HOST_HANDLERS, cmd)) {
+    if (!isTrayHost()) throw unsupportedWebCommand(cmd);
+    return TRAY_HOST_HANDLERS[cmd](args);
+  }
   if (isTeamMemberMode() && cmd in TEAM_LOCAL_ANSWERS) return TEAM_LOCAL_ANSWERS[cmd]();
   // A member's custom themes live in this browser only; no server call.
   if (isTeamMemberMode() && cmd in MEMBER_THEME_COMMANDS) return MEMBER_THEME_COMMANDS[cmd](args ?? {});
