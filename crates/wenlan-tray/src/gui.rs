@@ -218,9 +218,32 @@ fn open_in_is_web(config: &serde_json::Value) -> bool {
 }
 
 fn open_wenlan(root: &Path, host: &str) -> std::io::Result<()> {
+    open_wenlan_in(root, host, prefers_web(host))
+}
+
+/// Opens the browser through `wenlan open`, the same signed-in launch the
+/// terminal uses, so the tab can do what the person can do. Falls back to the
+/// plain address if the command cannot run.
+fn open_in_browser(root: &Path, host: &str) -> std::io::Result<()> {
+    let opened = Command::new(cli())
+        .arg("open")
+        .env("WENLAN_DATA_DIR", root)
+        .env("WENLAN_HOST", host)
+        .status()
+        .is_ok_and(|status| status.success());
+    if opened {
+        return Ok(());
+    }
+    open::that_detached(format!("{}/", host.trim_end_matches('/')))
+}
+
+fn open_wenlan_in(root: &Path, host: &str, web: bool) -> std::io::Result<()> {
+    if web {
+        return open_in_browser(root, host);
+    }
     // The bundled desktop app owns the normal installation. A helper attached
     // to a scratch/custom instance must open that instance's browser instead.
-    if !prefers_web(host) && launch_installed_app(root, host)? {
+    if launch_installed_app(root, host)? {
         return Ok(());
     }
     open::that_detached(format!("{}/", host.trim_end_matches('/')))
@@ -244,12 +267,13 @@ fn open_panel_target(
     host: &str,
     target: Option<panel::Target>,
 ) -> std::io::Result<()> {
+    let web = prefers_web(host);
     if let Some(panel::Target::Page { page_id }) = target {
-        if !prefers_web(host) && open_page(root, host, &page_id)? {
+        if !web && open_page(root, host, &page_id)? {
             return Ok(());
         }
     }
-    open_wenlan(root, host)
+    open_wenlan_in(root, host, web)
 }
 
 #[cfg(target_os = "windows")]
@@ -333,6 +357,7 @@ enum Message {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 struct ClickRect {
     x: f64,
     y: f64,
@@ -402,6 +427,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let poll_root = root.clone();
     let poll_host = host.clone();
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let panel_proxy = event_loop.create_proxy();
     std::thread::spawn(move || {
         loop {
@@ -506,7 +532,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 #[cfg(target_os = "linux")]
                 {
-                    let _ = rect;
+                    let _ = (rect, target);
                     if let Err(e) = open_wenlan(&root, &host) {
                         eprintln!("Cannot open Wenlan: {e}");
                     }
@@ -526,8 +552,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 match panel::parse_ipc(&raw) {
                     Some(panel::Ipc::Open(target)) => {
                         panel.hide();
-                        if let Err(e) = open_panel_target(&root, &host, target) {
-                            eprintln!("Cannot open Wenlan: {e}");
+                        // Opening may wait on the daemon and on `open`; keep
+                        // the icon responsive.
+                        let (root, host) = (root.clone(), host.clone());
+                        std::thread::spawn(move || {
+                            if let Err(e) = open_panel_target(&root, &host, target) {
+                                eprintln!("Cannot open Wenlan: {e}");
+                            }
+                        });
+                    }
+                    Some(panel::Ipc::Restart) => {
+                        if let Err(e) = command(&root, &host, "start") {
+                            eprintln!("Cannot start Wenlan: {e}");
                         }
                     }
                     Some(panel::Ipc::Height(height)) => panel.set_height(height, target),
@@ -536,9 +572,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Some(panel::Ipc::Quit) => quit_wenlan(&root, &host, control_flow),
                     Some(panel::Ipc::Capture) => {
                         panel.hide();
-                        if let Err(e) = open_wenlan(&root, &host) {
-                            eprintln!("Cannot open Wenlan: {e}");
-                        }
+                        let (root, host) = (root.clone(), host.clone());
+                        std::thread::spawn(move || {
+                            if let Err(e) = open_wenlan(&root, &host) {
+                                eprintln!("Cannot open Wenlan: {e}");
+                            }
+                        });
                     }
                     None => eprintln!("Ignoring invalid tray panel IPC message"),
                 }

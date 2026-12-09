@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tao::{
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+    dpi::{PhysicalPosition, PhysicalSize},
     event_loop::{EventLoopProxy, EventLoopWindowTarget},
     window::{Window, WindowBuilder},
 };
@@ -47,6 +47,7 @@ pub enum Ipc {
     Hide,
     Quit,
     Capture,
+    Restart,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +59,7 @@ enum IpcMessage {
     Hide,
     Quit,
     Capture,
+    Restart,
 }
 
 pub fn parse_ipc(body: &str) -> Option<Ipc> {
@@ -77,6 +79,7 @@ pub fn parse_ipc(body: &str) -> Option<Ipc> {
         IpcMessage::Hide => Some(Ipc::Hide),
         IpcMessage::Quit => Some(Ipc::Quit),
         IpcMessage::Capture => Some(Ipc::Capture),
+        IpcMessage::Restart => Some(Ipc::Restart),
     }
 }
 
@@ -144,6 +147,7 @@ impl TrayPanel {
         let ipc_proxy = proxy.clone();
         let load_proxy = proxy.clone();
         let origin = format!("{}/", host.trim_end_matches('/'));
+        let ipc_origin = origin.clone();
         let webview = WebViewBuilder::new()
             .with_url(format!("{}/#tray-panel", host.trim_end_matches('/')))
             // The panel only ever shows the daemon's own page; it never
@@ -152,7 +156,10 @@ impl TrayPanel {
             .with_transparent(true)
             .with_background_color((0, 0, 0, 0))
             .with_ipc_handler(move |request| {
-                let _ = ipc_proxy.send_event(Message::Panel(request.body().clone()));
+                // Only the daemon's own page may talk to the helper.
+                if same_origin(&request.uri().to_string(), &ipc_origin) {
+                    let _ = ipc_proxy.send_event(Message::Panel(request.body().clone()));
+                }
             })
             .with_on_page_load_handler(move |event, _url| {
                 if matches!(event, PageLoadEvent::Finished) {
@@ -334,7 +341,10 @@ impl TrayPanel {
 #[cfg(target_os = "macos")]
 fn work_area(monitor: &tao::monitor::MonitorHandle) -> Rect {
     use objc2_app_kit::NSScreen;
-    use tao::{dpi::LogicalPosition, platform::macos::MonitorHandleExtMacOS};
+    use tao::{
+        dpi::{LogicalPosition, LogicalSize},
+        platform::macos::MonitorHandleExtMacOS,
+    };
 
     let full = monitor.position();
     let full_size = monitor.size();
@@ -453,6 +463,7 @@ mod tests {
     #[test]
     fn ipc_accepts_only_bounded_ascii_page_ids_and_clamps_height() {
         assert_eq!(parse_ipc(r#"{"cmd":"ready"}"#), Some(Ipc::Ready));
+        assert_eq!(parse_ipc(r#"{"cmd":"restart"}"#), Some(Ipc::Restart));
         assert_eq!(
             parse_ipc(r#"{"cmd":"open","target":{"kind":"page","pageId":"abc-1.x_y"}}"#),
             Some(Ipc::Open(Some(Target::Page {
