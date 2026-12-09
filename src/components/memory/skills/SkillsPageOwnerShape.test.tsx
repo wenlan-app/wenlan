@@ -77,7 +77,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount();
     const list = await needList();
     expect(titles(list)).toEqual([
-      "Claude Code changed the skill Harness retro", "Claude Code deleted the command Standup", "New skill: Ship", "3 skills have new versions",
+      "Claude Code changed the skill Harness retro", "The command Standup is missing from Claude Code", "New skill: Ship", "3 skills have new versions",
     ]);
     // Two skills only Claude Code has are counted and listed, and ask nothing.
     expect(await screen.findByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
@@ -88,6 +88,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
+    // The chips add up to All: Shared 29 and Only some tools 10, and no skill is in neither.
+    const chips = within(skillTiles().getByRole("group", { name: "Filter by where it applies" })).getAllByRole("button")
+      .filter((chip) => /· \d+$/.test(chip.textContent ?? "") && !/^All ·/.test(chip.textContent ?? ""));
+    expect(chips.map((chip) => chip.textContent)).toEqual(["Shared · 29", "Only some tools · 10"]);
+    expect(chips.reduce((sum, chip) => sum + Number(/(\d+)$/.exec(chip.textContent ?? "")![1]), 0)).toBe(39);
     // The tags reflect where the skills reached on disk.
     expect(openSkill("acpx").querySelector(".skills-tile-where")).toBeNull();
     expect(openSkill("acpx").closest("li")).toHaveAttribute("data-reach", "shared");
@@ -221,7 +226,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(row).toHaveTextContent("Remove it from all tools, from Claude Code only, or put it back.");
     await userEvent.click(within(row).getByRole("button", { name: "Review" }));
     const card = await within(row).findByRole("article");
-    expect(card).toHaveTextContent("Claude Code deleted this file. Your other tools still have it.");
+    expect(card).toHaveTextContent("This file is missing from Claude Code. Your other tools still have it.");
     expect(card).not.toHaveTextContent(/A command or agent changed|No puts/);
     expect(within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? "")).map((button) => button.textContent))
       .toEqual(["Remove from all tools", "Remove from Claude Code only", "Put it back"]);
@@ -239,11 +244,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     });
     const list = await needList();
     const row = rowOf(list, "item:owner-standup");
-    expect(row).toHaveTextContent("Claude Code deleted the command Standup");
+    expect(row).toHaveTextContent("The command Standup is missing from Claude Code");
     expect(row).toHaveTextContent("Only Claude Code had it. Keep it removed, or put it back.");
     await userEvent.click(within(row).getByRole("button", { name: "Review" }));
     const card = await within(row).findByRole("article");
-    expect(card).toHaveTextContent("Claude Code deleted this file. No other tool had it. Wenlan kept a copy, so you can put it back.");
+    expect(card).toHaveTextContent("This file is missing from Claude Code. No other tool had it. Wenlan kept a copy, so you can put it back.");
     expect(card).not.toHaveTextContent("Your other tools still have it");
     const buttons = within(card).getAllByRole("button").filter((button) => !["Plain", "Exact"].includes(button.textContent ?? ""));
     expect(buttons.map((button) => button.textContent)).toEqual(["Keep it removed", "Put it back"]);
@@ -259,7 +264,7 @@ describe("UX-SKILL-42: the Skills page", () => {
       diff: "--- standup.md\n+++ standup.md\n@@ -1,3 +0,0 @@\n-# Standup\n-\n-Say what changed.\n" };
     const item = (edit: PullbackCard): RulesReviewItem => ({ id: edit.id, kind: "tool_edit", answers: ["tool_only", "all_tools", "revert"], card: edit });
     expect(reviewItemTitles(i18n.t, item(card), review)[0]).toBe("Claude Code changed the command Standup");
-    expect(reviewItemTitles(i18n.t, item({ ...card, removed: [file] }), review)[0]).toBe("Claude Code deleted the command Standup");
+    expect(reviewItemTitles(i18n.t, item({ ...card, removed: [file] }), review)[0]).toBe("The command Standup is missing from Claude Code");
   });
 
   it("UX-SKILL-42: Rules keeps its own pill and none of the skill rows", async () => {

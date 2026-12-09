@@ -2183,7 +2183,8 @@ and wait for evidence that people need them.
   rules apply: a shared tile (every tool, every Space) carries no chip,
   as shared is the normal case and only exceptions are marked; the Space's
   name for a rules page of one Space (the Space the page list reads from the
-  page). A rules page with no Space carries the tag Page and no chip. A tile
+  page). A rules page with no Space carries the tag Page and no chip, and sits
+  under the Pages filter. A tile
   whose rules only some tools get shows those tools' logos (a tool with no
   logo by its name), with "Only in Claude Code" on hover and in the tile's
   accessible name, and a Read when needed tile keeps those words and shows the
@@ -2191,8 +2192,9 @@ and wait for evidence that people need them.
   text?" 2026-12-09).
   Filter chips show "All", which the page opens on, "Shared", "Only some
   tools" (the tool tiles and the read-when-needed items for some tools; shown
-  when there is one) and each Space
-  that has a rules page, with rule counts; a "Tools" chip opens a second row
+  when there is one), "Pages" (rules pages in no Space, shown when there is
+  one) and each Space that has a rules page, with rule counts, so the chips
+  after All always add up to All; a "Tools" chip opens a second row
   with All tools and each managed tool with tile counts, and the chips behave
   as on the Skills page (UX-SKILL-42), including the line shown when they
   leave no tile. A search box above the chips
@@ -2214,6 +2216,10 @@ and wait for evidence that people need them.
   rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
+  A group whose whole text is one short label with no rule ("PR proof") is no
+  tile: it joins the group after it, or before it when it is last; a text of
+  nothing but such a line keeps it as its tile. Tiles in a
+  row keep one height with their chips right under the text, not at the foot.
   Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of
   a skill, command or agent, a new version): they are rows on Skills
@@ -2350,7 +2356,7 @@ and wait for evidence that people need them.
   takes the steps too, so the card of a removed file a step puts back folds
   into the plan's row and is not listed twice, while another removed file of
   that tool keeps its own row. A deleted rules file reads the same as the
-  plan step that would put it back ("Put back Muse Code’s deleted rules
+  plan step that would put it back ("Put back Muse Code’s missing rules
   file", "If you leave it, Muse Code gets no rules.") and is answered on its
   row: Put it back or Leave it. A new skill found in a tool ("New skill:
   Ship") shows the first sentence of what it says it does, then what Use in
@@ -2370,7 +2376,7 @@ and wait for evidence that people need them.
   every tool" names up to three rules on its row, and opens more behind
   "See the N rules" (or a line kept back for a key); "Move them" answers. Like
   a plan's Apply, Move them takes its "Also does" steps, so the row lists them
-  ("Puts back Codex’s deleted rules file") and the card of a removed file a
+  ("Puts back Codex’s missing rules file") and the card of a removed file a
   step puts back folds into it, listed once. It
   is listed unless a tool blocks it outright: a tool that needs review first
   is skipped and the others still get the rules, so the row stays and says
@@ -2994,7 +3000,7 @@ and wait for evidence that people need them.
   as out of date. Every other reason to review still skips the tool. Only the
   person answers, in the terminal or the AI tool's question box. The steps run
   only for a client that says it showed them. The app shows them, one line
-  each in the person's language ("Puts back Codex’s deleted rules file", the
+  each in the person's language ("Puts back Codex’s missing rules file", the
   daemon's own line with paths hidden for a step it does not know), on the
   row of every change that takes them, the move of page rules included, and
   its Apply or Move them takes them (UX-SKILL-25); it offers no "Apply without these", so a
@@ -3041,10 +3047,10 @@ and wait for evidence that people need them.
   the one list under it, with no tool rows and no banner. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
   edit of a skill, command or agent ("Claude Code changed the skill Harness
-  retro"; "Claude Code deleted the command Standup" only when the daemon says the
-  file is gone, never for a cut of its first lines; a deleted one reads
+  retro"; "The command Standup is missing from Claude Code" only when the daemon says the
+  file is gone, never for a cut of its first lines; a missing one reads
   "Remove it from all tools, from Claude Code only, or put it back." and its
-  card says "Claude Code deleted this file. Your other tools still have it."
+  card says "This file is missing from Claude Code. Your other tools still have it."
   with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
   that Wenlan does not hold yet is never in that list and never counted in
   the pill (the person's approved direction, 2026-12-02: a new skill in one
@@ -3206,6 +3212,10 @@ and wait for evidence that people need them.
   them) is only reported: "Only <tool> had it. Keep it removed, or put it
   back.", with neither answer pushed as the main one, and never "your other
   tools still have it".
+  Wenlan only sees that a file it delivered is missing, not who removed it
+  (the person, a script or another app may have), so no line names the tool as
+  the one that deleted it: "The command Standup is missing from Claude Code",
+  "Put back Claude Code’s missing rules file", in all three languages.
   Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
   2026-12-02.
   Tests named `ux_skill_44_*`.

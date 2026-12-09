@@ -3039,7 +3039,7 @@ fn a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file() {
             report
                 .blocked
                 .iter()
-                .any(|line| line.contains("pr-proof.md") && line.contains("deleted")),
+                .any(|line| line.contains("pr-proof.md") && line.contains("removed outside Wenlan")),
             "{report:?}"
         );
         assert!(!body.exists());
