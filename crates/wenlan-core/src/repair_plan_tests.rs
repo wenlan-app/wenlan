@@ -3499,3 +3499,45 @@ async fn page_projection_invalid_pending_with_changed_target_fails_closed() {
     assert_eq!(std::fs::read(second_path).unwrap(), user_edit);
     assert!(pending_path.exists());
 }
+
+#[test]
+fn review_issue_and_citation_summary_are_plain_sentences() {
+    use wenlan_types::lint::LintSemanticReasonCode as R;
+    let words_ok = |text: &str| {
+        let camel = text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+            w.chars().skip(1).any(char::is_uppercase)
+                && w.chars().next().is_some_and(char::is_uppercase)
+        });
+        !camel
+            && !text.contains("basis points")
+            && !text.contains("unevaluated")
+            && !text.contains("lifecycle")
+    };
+    for reason in [
+        R::ClassificationMismatch,
+        R::PotentialContradiction,
+        R::PotentialStaleness,
+        R::MentionWithoutLink,
+        R::ExistingLinkMismatch,
+        R::SharedContextWithoutRelation,
+        R::ExistingRelationMismatch,
+        R::PotentialUnfaithfulClaim,
+        R::PotentialInadequateProvenance,
+        R::ClaimOverlapWithoutEvidence,
+        R::ExistingEvidenceMismatch,
+        R::PotentialRetrievalMiss,
+        R::DanglingOwner,
+        R::TemporalEvolution,
+        R::RelatedButNotEvidence,
+    ] {
+        for disagree in [false, true] {
+            let issue = super::plain_review_issue(reason, disagree);
+            assert!(words_ok(&issue), "{issue}");
+            assert!(issue.ends_with('.'), "{issue}");
+        }
+    }
+    let summary =
+        crate::citations::plain_citation_summary(2, 1, 16, crate::citations::SOURCE_CHANGED_NOTE);
+    assert!(words_ok(&summary), "{summary}");
+    assert!(summary.contains("16 not checked yet"));
+}
