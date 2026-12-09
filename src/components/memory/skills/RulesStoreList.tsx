@@ -48,7 +48,7 @@ export function ruleGroups(text: string): RuleGroup[] {
     .map(({ heading, lines: body, rules }) => ({ heading, body: body.join("\n").trim(), rules }))
     .filter((group) => group.body.length > 0);
   // A bare label ("PR proof") is no tile: it joins the group after it, or the one before it
-  // when it is last, and a text of nothing else shows no tile.
+  // when it is last; a text of nothing else keeps its groups as they are.
   const merged: RuleGroup[] = [];
   let carried = "";
   for (const group of filled) {
@@ -57,13 +57,16 @@ export function ruleGroups(text: string): RuleGroup[] {
     carried = "";
   }
   if (carried && merged.length > 0) merged[merged.length - 1] = { ...merged[merged.length - 1], body: `${merged[merged.length - 1].body}\n\n${carried}` };
-  return merged;
+  // A text that is nothing but short lines still shows: a one-line rule ("Use pnpm") is never lost.
+  return merged.length > 0 ? merged : filled;
 }
 
 /** A group with no rule whose whole text is one short line of a few words, with
  *  no sentence in it: a label, not something to read. */
 function isBareLabel(group: RuleGroup): boolean {
   if (group.rules > 0 || group.body.includes("\n") || /^\s*(?:`{3,}|~{3,})/.test(group.body)) return false;
+  // Chinese and Japanese have no spaces between words: there a label is a few characters.
+  if (/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/u.test(group.body)) return group.body.length <= 8 && !/[。！？：]$/.test(group.body);
   return group.body.split(/\s+/).length <= 4 && group.body.length <= 32 && !/[.!?:。！？：]$/.test(group.body);
 }
 
@@ -229,8 +232,12 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const isSome = isSomeTools;
   // The search reads a tile's title, its tag and every rule in it.
   const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
-  // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
-  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  // A chosen chip (a Space, Pages, Shared, Only some tools) that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
+  const placeCount = place.kind === "space" ? (spaceNames.includes(place.name) ? 1 : 0)
+    : place.kind === "pages" ? entries.filter(isPageOnly).length
+    : place.kind === "everywhere" ? entries.filter((entry) => entry.where === null).length
+    : place.kind === "some" ? entries.filter(isSome).length : 1;
+  const shownPlace = placeCount === 0 ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.has(filter) ? filter : null;
   const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)

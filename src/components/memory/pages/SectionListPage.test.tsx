@@ -950,7 +950,10 @@ describe("rule count from the shared store", () => {
     expect(after.map((group) => group.heading)).toEqual(["Checks"]);
     expect(after[0].body).toContain("PR proof");
     // Text of nothing else but a label shows no tile, and a sentence still does.
-    expect(ruleGroups("PR proof\n")).toEqual([]);
+    // A text of nothing but one short line keeps it: a one-line rule is never lost.
+    expect(ruleGroups("Use pnpm\n").map((group) => group.body)).toEqual(["Use pnpm"]);
+    // A Chinese rule with no full stop is a rule, not a label.
+    expect(ruleGroups("## 測試\n\n提交前必須執行全部測試並截圖給審閱者看\n\n## Checks\n\n- Run the tests.\n").map((group) => group.heading)).toEqual(["測試", "Checks"]);
     expect(ruleGroups("## Proof\n\nShow the screenshots before asking for review.\n").map((group) => group.heading)).toEqual(["Proof"]);
     expect(ruleGroups("## Proof\n\n- PR proof\n").map((group) => group.rules)).toEqual([1]);
     // A heading with nothing under it is skipped.

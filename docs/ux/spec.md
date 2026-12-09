@@ -2217,7 +2217,8 @@ and wait for evidence that people need them.
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
   A group whose whole text is one short label with no rule ("PR proof") is no
-  tile: it joins the group after it, or before it when it is last. Tiles in a
+  tile: it joins the group after it, or before it when it is last; a text of
+  nothing but such a line keeps it as its tile. Tiles in a
   row keep one height with their chips right under the text, not at the foot.
   Skills never show on the Rules page,
   and neither does anything waiting on a skill (a new skill, a tool's edit of

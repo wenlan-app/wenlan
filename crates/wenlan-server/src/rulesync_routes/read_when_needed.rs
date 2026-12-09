@@ -142,7 +142,7 @@ pub(super) fn plan(
         {
             let refusal = if live == Snapshot::Absent {
                 // Like a rule file deleted by hand: left absent, with a notice.
-                Some("left absent because it was removed outside Wenlan after Wenlan delivered it.")
+                Some("left absent because it was removed outside Wenlan after it was delivered.")
             } else if !edited(&live, observed.as_ref().unwrap_or(delivered)) {
                 None
             } else if text(delivered).ok() != Some(wanted_text.as_str()) {
