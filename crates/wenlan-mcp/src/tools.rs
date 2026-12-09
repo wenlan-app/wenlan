@@ -14953,7 +14953,7 @@ mod tests {
         // Even past the end of the list the asked-for item is shown.
         let far = text_of(
             &server
-                .brief_impl(brief_params(Some("item-0000"), Some(399)))
+                .brief_impl(brief_params(Some("item-0000"), Some(400)))
                 .await
                 .unwrap(),
         );
@@ -14964,6 +14964,12 @@ mod tests {
         let brief = projected.brief.unwrap();
         assert!(brief.backlog[0].text.starts_with("Work item 0:"));
         assert_eq!(brief.backlog[0].details.as_deref(), Some("DETAILS-0000"));
+        // Past the end of the list too.
+        let far = query_output::project_brief(&response, 400, Some("item-0000"))
+            .unwrap()
+            .brief
+            .unwrap();
+        assert_eq!(far.backlog[0].details.as_deref(), Some("DETAILS-0000"));
         assert_eq!(
             brief
                 .backlog

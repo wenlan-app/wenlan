@@ -110,6 +110,6 @@ json.dump(body, open(sys.argv[1], "w"))
 PY
 big=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
 printf '%s' "$big" | grep -Fq 'recently-changed: changed last'
-! printf '%s' "$big" | grep -Fq 'old-000'
+if printf '%s' "$big" | grep -Fq 'old-000'; then echo "oldest line was not the one cut" >&2; exit 1; fi
 [ "$(printf '%s' "$big" | wc -c | tr -d ' ')" -le 8000 ]
 printf '8 passed, 0 failed\n'
