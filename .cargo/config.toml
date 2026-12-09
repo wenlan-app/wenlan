@@ -1,0 +1,22 @@
+# Committed Cargo settings for every checkout of this repository.
+#
+# Builds on macOS and Linux link through scripts/cargo-low-disk-linker.sh, which
+# stops the build when the disk is nearly full and otherwise runs cc, the linker
+# Rust would use anyway. See AGENTS.md "Build folders". Windows is not covered.
+# An explicit CARGO_TARGET_<TRIPLE>_LINKER in the environment still wins.
+#
+# Settings for one computer only (for example `[build] rustc-wrapper = "sccache"`)
+# go in .cargo/local.toml next to this file; git ignores it.
+include = [{ path = "local.toml", optional = true }]
+
+[target.aarch64-apple-darwin]
+linker = "scripts/cargo-low-disk-linker.sh"
+
+[target.x86_64-apple-darwin]
+linker = "scripts/cargo-low-disk-linker.sh"
+
+[target.x86_64-unknown-linux-gnu]
+linker = "scripts/cargo-low-disk-linker.sh"
+
+[target.aarch64-unknown-linux-gnu]
+linker = "scripts/cargo-low-disk-linker.sh"
