@@ -392,6 +392,13 @@ impl Setup {
             self.record_auto(undo)?;
             return Ok(done);
         }
+        if change.target == AutoTarget::SpaceLines {
+            // Lines kept off the tools only ever sat on their Spaces' pages:
+            // Undo lifts the hold and nothing else moves.
+            let _lock = self.lock()?;
+            self.record_auto(undo)?;
+            return Ok(done);
+        }
         let (snapshot, remove) = match change.op {
             // The inverse of an addition takes its lines out of shared; the
             // inverse of a removal puts them back.
@@ -432,6 +439,78 @@ impl Setup {
             render,
         )?;
         Ok(done)
+    }
+
+    /// Keep lines of Spaces' rules pages off the tools because nothing shows
+    /// they are the person's, as one change with one Undo: lines join the
+    /// change still shown, if there is one. False when there is no adopted
+    /// setup to hold the record, so the caller keeps the lines off the page.
+    pub(crate) fn hold_back_blocking(&self, lines: Vec<AutoLine>) -> Result<bool> {
+        let _lock = self.lock()?;
+        let Some(manifest) = self.load_if_present()? else {
+            return Ok(false);
+        };
+        if !manifest.adopted || manifest.settings_only {
+            return Ok(false);
+        }
+        let at = now();
+        let mut record = manifest
+            .auto_changes
+            .iter()
+            .find(|change| change.target == AutoTarget::SpaceLines && change.shown(at))
+            .cloned()
+            .unwrap_or_else(|| AutoChange {
+                id: Uuid::new_v4().simple().to_string(),
+                at,
+                caller: AutoCaller::SpaceNight,
+                op: AutoOp::Remove,
+                target: AutoTarget::SpaceLines,
+                lines: Vec::new(),
+                state: AutoState::Applied,
+                skipped_tools: Vec::new(),
+            });
+        for line in lines {
+            let key = wenlan_core::skill_grow::normalized(&line.text);
+            if !record.lines.iter().any(|old| {
+                old.page_id == line.page_id && wenlan_core::skill_grow::normalized(&old.text) == key
+            }) {
+                record.lines.push(line);
+            }
+        }
+        record.at = at;
+        self.record_auto(AutoUpdate {
+            by_wenlan: true,
+            record: Some(record),
+            undo: None,
+            undo_kept: BTreeSet::new(),
+        })?;
+        Ok(true)
+    }
+
+    /// The Space lines kept off the tools right now: the page each was taken
+    /// from and its normalised text, so the same sentence on another page,
+    /// whose evidence passes, is not held with it.
+    pub(crate) fn held_back_lines(&self) -> Result<BTreeSet<(String, String)>> {
+        Ok(self
+            .load_if_present()?
+            .map(|manifest| {
+                manifest
+                    .auto_changes
+                    .iter()
+                    .filter(|change| {
+                        change.target == AutoTarget::SpaceLines
+                            && change.state == AutoState::Applied
+                    })
+                    .flat_map(|change| change.lines.iter())
+                    .map(|line| {
+                        (
+                            line.page_id.clone().unwrap_or_default(),
+                            wenlan_core::skill_grow::normalized(&line.text),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     /// The first move of page rules into shared when no line needs
@@ -618,6 +697,22 @@ pub(crate) async fn apply_by_wenlan(
 ) -> Result<AutoOutcome, ServerError> {
     let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
     apply_by_wenlan_with(generated, request).await
+}
+
+/// Keep these Space lines off the tools (see [`Setup::hold_back_blocking`]).
+pub(crate) async fn hold_back(lines: Vec<AutoLine>) -> Result<bool, ServerError> {
+    tokio::task::spawn_blocking(move || rendering_setup()?.hold_back_blocking(lines))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)
+}
+
+/// The Space lines kept off the tools (see [`Setup::held_back_lines`]).
+pub(crate) async fn held_back_lines() -> Result<BTreeSet<(String, String)>, ServerError> {
+    tokio::task::spawn_blocking(|| data_only_setup().held_back_lines())
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)
 }
 
 /// One line of a page, with what it rests on, as a change records it.
@@ -926,4 +1021,20 @@ pub(crate) fn record_the_library_yes_after_cleanup(
         crate::skill_grow::record_library_answer(true)?;
     }
     Ok(())
+}
+
+/// A setup that is adopted and holds nothing, for a test of what is recorded.
+#[cfg(test)]
+pub(crate) fn adopt_for_test() {
+    let setup = Setup::system().unwrap();
+    std::fs::create_dir_all(&setup.data).unwrap();
+    std::fs::create_dir_all(&setup.home).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&setup.data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut manifest = empty_manifest();
+    manifest.adopted = true;
+    setup.save(&manifest).unwrap();
 }

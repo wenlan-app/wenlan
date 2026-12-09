@@ -1066,3 +1066,80 @@ fn undo_refuses_when_a_line_became_the_persons_after_the_read() {
     let error = applied::recheck_undo(&stored, &change, Some(&stale)).unwrap_err();
     assert!(error.to_string().contains("Try Undo again"), "{error}");
 }
+
+/// Lines of Spaces the person was not shown, kept off the tools for want of
+/// evidence, are one change with one Undo; every Space's lines join it, the
+/// tools read none of them, and Undo lifts the hold and moves nothing else.
+#[test]
+fn space_lines_kept_off_the_tools_are_one_change_and_undo_lifts_the_hold() {
+    let f = page_rules_moved_fixture();
+    let line = |text: &str, page: &str| {
+        let rule = page_rule(text, page, 2);
+        auto_line(&rule, &Evidence::default())
+    };
+    assert!(f
+        .setup
+        .hold_back_blocking(vec![line("Read widely.", "reading")])
+        .unwrap());
+    assert!(f
+        .setup
+        .hold_back_blocking(vec![
+            line("Read widely.", "reading"),
+            line("Take notes.", "reading"),
+            line("Sketch first.", "design"),
+        ])
+        .unwrap());
+    let stored = manifest(&f);
+    let held: Vec<_> = stored
+        .auto_changes
+        .iter()
+        .filter(|change| change.target == wenlan_core::rule_auto::AutoTarget::SpaceLines)
+        .collect();
+    assert_eq!(held.len(), 1, "one change for every Space");
+    assert_eq!(held[0].lines.len(), 3, "a repeated sentence counts once");
+    let shown = applied::result_lines(&stored);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        (shown[0].kind, shown[0].count),
+        (AppliedChangeKind::TakenOut, 3)
+    );
+    assert_eq!(f.setup.held_back_lines().unwrap().len(), 3);
+    let shared_before = stored.master.shared.clone();
+    let id = held[0].id.clone();
+
+    let undone = f
+        .setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(undone.count, 3);
+    let after = manifest(&f);
+    assert_eq!(
+        after.master.shared, shared_before,
+        "nothing moved into shared"
+    );
+    assert!(f.setup.held_back_lines().unwrap().is_empty());
+    assert!(
+        after.auto_undone.is_empty(),
+        "putting back remembers nothing"
+    );
+    assert!(applied::result_lines(&after).is_empty());
+}
+
+/// Without an adopted setup to hold the record, nothing is claimed as held:
+/// the caller keeps those lines off the page instead of hiding them.
+#[test]
+fn holding_lines_back_says_no_without_a_setup_to_record_it() {
+    let f = super::adopted_fixture();
+    let mut stored = manifest(&f);
+    stored.adopted = false;
+    f.setup.save(&stored).unwrap();
+    let rule = page_rule("Read widely.", "reading", 2);
+    assert!(!f
+        .setup
+        .hold_back_blocking(vec![auto_line(&rule, &Evidence::default())])
+        .unwrap());
+}

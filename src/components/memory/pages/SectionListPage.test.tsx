@@ -619,7 +619,7 @@ describe("section list page", () => {
     const user = userEvent.setup();
     const list = await screen.findByRole("region", { name: "To review" });
     const row = (await within(list).findByText("New rules from your pages, in 1 Space")).closest("li")!;
-    expect(within(row).getByText("Each one applies only inside its own Space.")).toBeInTheDocument();
+    expect(within(row).getByText("Rules apply only in their own Space.")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Go through them" }));
     const tile = within(row).getByText("Wenlan", { selector: ".skills-tile-title" }).closest("li")!;

@@ -7926,6 +7926,82 @@ async fn after_the_library_yes_a_line_an_ai_wrote_does_not_reach_every_tool_unse
     );
 }
 
+/// The person accepts one Space for the whole library. Another Space still
+/// waiting is not asked again and is not lost: its page keeps its lines, the
+/// ones an AI wrote without evidence are counted as kept off the tools in the
+/// one change with one Undo, and no AI tool reads them until Undo.
+#[tokio::test]
+async fn accepting_one_space_settles_the_waiting_ones_and_counts_what_the_evidence_refuses() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let state_dir = scratch._temp.path().join("dev-state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let _rulesync = EnvGuard::set(&[
+        ("WENLAN_RULESYNC", Path::new("1")),
+        ("WENLAN_DEV_STATE_DIR", state_dir.as_path()),
+    ]);
+    crate::rulesync_routes::personal_rules::applied::adopt_for_test();
+    let first = scratch.db.create_space("First", None, false).await.unwrap();
+    let second = scratch
+        .db
+        .create_space("Second", None, false)
+        .await
+        .unwrap();
+    create_person_page(&scratch.db, &scratch.pages, "First", "Rules", SOURCE_QUOTE).await;
+    let ai_page = create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Second",
+        "Checks",
+        "Placeholder to fill in.",
+    )
+    .await;
+    scratch
+        .db
+        .update_page_content(&ai_page, SOURCE_QUOTE, &[], "agent_refresh")
+        .await
+        .unwrap();
+    let model = GrowModel::new();
+    assert_eq!(refresh(&scratch, &model).await.suggestions, 2);
+
+    let _ = handle_accept_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(first.id.clone()),
+        Query(SpaceAnswerScope::default()),
+    )
+    .await
+    .unwrap();
+
+    let waiting = scratch
+        .db
+        .space_rules_state(&second.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        waiting.status,
+        SpaceRulesStatus::Accepted,
+        "not left behind"
+    );
+    assert_eq!(waiting.lines.len(), 1, "the page keeps its line");
+    let setup = crate::rulesync_routes::personal_rules::applied::held_back_lines()
+        .await
+        .unwrap();
+    assert_eq!(setup.len(), 1, "counted as kept off the tools: {setup:?}");
+    assert!(
+        texts(&read_rules_as_codex(&scratch, Some("Second")).await).is_empty(),
+        "no AI tool reads it from the page"
+    );
+    assert_eq!(
+        texts(&read_rules_as_codex(&scratch, Some("First")).await),
+        vec![RULE_TEXT]
+    );
+}
+
 async fn seed_memory_for_preferences(
     db: &MemoryDB,
     id: &str,

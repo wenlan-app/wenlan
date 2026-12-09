@@ -2995,7 +2995,7 @@ fn with_spaces_item(
         .collect::<Vec<_>>()
         .join(", ");
     let item = format!(
-        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer counts for every Space.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
+        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer is remembered for all Spaces.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
         plural(spaces.len(), "Space")
     );
     if review.items.is_empty() {
@@ -3763,7 +3763,7 @@ mod tests {
         let text = with_spaces_item(review_for_a_person(&empty), &empty, &spaces);
         assert_eq!(
             text,
-            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer counts for every Space.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
+            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer is remembered for all Spaces.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
         );
         assert_eq!(
             with_spaces_item(review_for_a_person(&empty), &empty, &[]),

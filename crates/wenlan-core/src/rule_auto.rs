@@ -41,6 +41,10 @@ pub enum AutoTarget {
     ReadWhenNeeded { name: String },
     /// A line kept for one Space.
     SpaceLine { space_id: String },
+    /// Lines of Spaces' rules pages Wenlan keeps out of the tools because
+    /// nothing shows they are the person's (UX-SKILL-51): one record for
+    /// every Space, so there is one line and one Undo.
+    SpaceLines,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

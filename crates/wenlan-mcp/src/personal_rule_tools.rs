@@ -1435,8 +1435,12 @@ pub(crate) fn applied_changes_text(
         for text in &line.texts {
             out.push_str(&format!("\n  - {}", text.trim()));
         }
+        // The id sits only in the command, never in the sentence above.
+        out.push_str(&format!(
+            "\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review {} undo`.",
+            line.id
+        ));
     }
-    out.push_str("\nThe person can undo this in Wenlan or with `wenlan rules review`.");
     Some(out)
 }
 
@@ -1447,7 +1451,7 @@ mod applied_tests {
 
     fn line(kind: AppliedChangeKind, texts: &[&str], waiting: bool) -> AppliedChangeLine {
         AppliedChangeLine {
-            id: "x".into(),
+            id: "c0ffee".into(),
             kind,
             count: texts.len(),
             at: 1,
@@ -1474,7 +1478,12 @@ mod applied_tests {
         assert!(text.contains("1 rule added from the person's pages\n  - Check the build."));
         assert!(text.contains("1 rule taken out of the person's tools: no evidence"));
         assert!(!text.contains("Held back."), "{text}");
-        assert!(text.ends_with("The person can undo this in Wenlan or with `wenlan rules review`."));
-        assert!(!text.contains("Undo:"));
+        assert!(
+            text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person can press Undo in Wenlan or run `wenlan rules review c0ffee undo`.")
+        );
+        // The summary sentence carries no id.
+        assert!(!text
+            .lines()
+            .any(|line| line.starts_with("- ") && line.contains("c0ffee")));
     }
 }

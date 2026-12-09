@@ -1079,6 +1079,17 @@ async fn read_rules_for_space(
 ) -> Result<SpaceRulesResponse, ServerError> {
     let mut response = read_personal_rules_for_space(db, own, space).await?;
     if wenlan_core::rulesync_personal::enabled() {
+        // Lines kept off the tools for want of evidence stay on their page,
+        // and no AI tool reads them here.
+        let held = crate::rulesync_routes::personal_rules::applied::held_back_lines().await?;
+        if !held.is_empty() {
+            response.lines.retain(|line| {
+                !held.contains(&(
+                    line.source_page_id.clone(),
+                    wenlan_core::skill_grow::normalized(&line.text),
+                ))
+            });
+        }
         crate::repo_wiki_routes::include_reviewed_project_rules(db, space, &mut response.lines)
             .await?;
         let name = space.name.clone();
@@ -3233,6 +3244,83 @@ async fn apply_space_lines_by_wenlan(
     }
 }
 
+/// A Space nobody looked at, accepted under the library's one yes. Its page
+/// keeps every line, so none vanishes; the tools get only those that pass the
+/// evidence bar, and the rest are counted as kept off the tools, with Undo.
+/// Where that cannot be recorded the page keeps only the lines that pass.
+/// True when the page was written.
+async fn accept_unseen_space(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    state: &mut SpaceRulesState,
+    space: &wenlan_types::Space,
+    lines: Vec<SkillLine>,
+) -> Result<bool, ServerError> {
+    let passing = lines_that_pass_the_evidence_bar(db, lines.clone()).await?;
+    let held: Vec<SkillLine> = lines
+        .iter()
+        .filter(|line| !passing.iter().any(|pass| pass.id == line.id))
+        .cloned()
+        .collect();
+    let recorded = !held.is_empty()
+        && crate::rulesync_routes::personal_rules::applied::hold_back(
+            held.iter().map(held_line).collect(),
+        )
+        .await?;
+    state.lines = if recorded { lines } else { passing };
+    if state.lines.is_empty() {
+        return Ok(false);
+    }
+    accept_space(db, page_root, state, space.clone()).await?;
+    apply_space_lines_by_wenlan(db, page_root, state).await;
+    Ok(true)
+}
+
+fn held_line(line: &SkillLine) -> wenlan_core::rule_auto::AutoLine {
+    wenlan_core::rule_auto::AutoLine {
+        text: line.text.clone(),
+        wenlan_worded: false,
+        person_made: false,
+        page_id: Some(line.source_page_id.clone()),
+        line: 0,
+        source_text: String::new(),
+        rule_id: Some(line.id.clone()),
+        memory_ids: Vec::new(),
+        session_ids: Vec::new(),
+    }
+}
+
+/// After the person's own yes for a Space and the library's, every other
+/// Space still waiting is handled now, not at the next night: its lines no
+/// longer have an ask to wait on, and none may vanish unseen.
+async fn settle_waiting_spaces(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    except_space_id: &str,
+) -> Result<(), ServerError> {
+    for mut waiting in db.space_rules_states().await? {
+        if waiting.space_id == except_space_id
+            || waiting.status != SpaceRulesStatus::Suggested
+            || waiting.lines.is_empty()
+        {
+            continue;
+        }
+        let Some(space) = db
+            .list_spaces()
+            .await?
+            .into_iter()
+            .find(|space| space.id == waiting.space_id)
+        else {
+            continue;
+        };
+        let lines = eligible_lines(db, &space.id, &waiting.lines).await?;
+        if let Err(error) = accept_unseen_space(db, page_root, &mut waiting, &space, lines).await {
+            tracing::debug!(%error, space = %space.name, "[rules] Space lines wait for the next night");
+        }
+    }
+    Ok(())
+}
+
 async fn process_space(
     db: &MemoryDB,
     page_root: Option<&Path>,
@@ -3274,12 +3362,7 @@ async fn process_space(
                 // accept this Space without asking again (UX-SKILL-1). Nobody
                 // sees these lines first, so only those that trace to the
                 // person go (F4).
-                state.lines = lines_that_pass_the_evidence_bar(db, lines).await?;
-                if !state.lines.is_empty() {
-                    accept_space(db, page_root, &mut state, space.clone()).await?;
-                    updated = true;
-                    apply_space_lines_by_wenlan(db, page_root, &state).await;
-                }
+                updated = accept_unseen_space(db, page_root, &mut state, space, lines).await?;
             } else {
                 state.lines = lines;
                 suggested = !state.lines.is_empty();
@@ -3880,6 +3963,19 @@ pub async fn handle_accept_space_rules(
         )
     };
     let (mut rules, space) = state_and_space(&db, &id).await?;
+    if rules.status == SpaceRulesStatus::Accepted
+        && library_answered()
+        && rules.rules_page_id.is_some()
+    {
+        // The library's yes settled this Space already (an Accept all that
+        // reaches it after another Space's answer): say so, change nothing.
+        return Ok(Json(SpaceRulesActionResponse {
+            space_id: id,
+            status: "accepted".into(),
+            rules_page_id: rules.rules_page_id,
+            undo_available: false,
+        }));
+    }
     if !matches!(
         rules.status,
         SpaceRulesStatus::Suggested | SpaceRulesStatus::Accepting
@@ -3921,6 +4017,11 @@ pub async fn handle_accept_space_rules(
     let page_id = accept_space(&db, page_root.as_deref(), &mut rules, space).await?;
     if !scope.this_space_only {
         record_library_answer(true)?;
+        // The person's yes covers the lines they were shown for this Space.
+        // The others were not shown: they follow the evidence bar now.
+        if let Err(error) = settle_waiting_spaces(&db, page_root.as_deref(), &id).await {
+            tracing::debug!(%error, "[rules] the other Spaces wait for the next night");
+        }
     }
     if moved {
         const ACCEPTED: &str = "The Space rules were accepted, but shared rules did not change";

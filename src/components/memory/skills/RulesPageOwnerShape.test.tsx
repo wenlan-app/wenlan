@@ -170,19 +170,19 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     ["en", [
       ["Claude Code proposes new rules", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
       ["Put back Muse Code’s missing rules file", "If you leave it, Muse Code gets no rules."],
-      ["New rules from your pages, in 20 Spaces", "Each set applies only in its own Space, except rules marked Every Space."],
+      ["New rules from your pages, in 20 Spaces", "Rules apply only in their own Space unless tagged Every Space."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
       ["Claude Code 提议了新规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 里缺少的规则文件", "不放回的话，Muse Code 就收不到规则。"],
-      ["你的页面有新规则，涉及 20 个空间", "每组规则只用在自己的空间，标为“所有空间”的除外。"],
+      ["你的页面有新规则，涉及 20 个空间", "规则只在各自的空间生效，除非标为“所有空间”。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
       ["Claude Code 提議了新規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 裡缺少的規則檔", "不放回的話，Muse Code 就收不到規則。"],
-      ["你的頁面有新規則，涉及 20 個空間", "每組規則只用在自己的空間，標為「所有空間」的除外。"],
+      ["你的頁面有新規則，涉及 20 個空間", "規則只在各自的空間生效，除非標為「所有空間」。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
     ]],
   ] as const)("UX-SKILL-25: every closed row says what yes does and, in one line, its outcome or where it came from, in %s", async (locale, expected) => {
@@ -320,8 +320,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount();
     const user = userEvent.setup();
     const spaces = row(await needList(), "New rules from your pages, in 20 Spaces");
-    expect(within(spaces).getByText("Each set applies only in its own Space, except rules marked Every Space.")).toBeInTheDocument();
-    expect(within(spaces).getByText("Your answer counts for every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByText("Rules apply only in their own Space unless tagged Every Space.")).toBeInTheDocument();
+    expect(within(spaces).getByText("Your answer is remembered for all Spaces.")).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Accept all" })).toBeInTheDocument();
     expect(within(spaces).getByRole("button", { name: "Go through them" })).toBeInTheDocument();
     expect(within(spaces).queryByRole("list")).toBeNull();

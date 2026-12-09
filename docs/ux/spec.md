@@ -3533,8 +3533,8 @@ and wait for evidence that people need them.
   is tried again, and a tool skipped one by one gets the lines once it is
   answered. `wenlan rules status` prints the same line, `wenlan rules review`
   lists it with its way to undo, and `read_personal_rules` lists the changes
-  Wenlan made, with the next step ("The person can undo this in Wenlan or with
-  `wenlan rules review`"), without an Undo for the AI tool. A shared AI skill
+  Wenlan made, with the full command to undo each one (`wenlan rules review
+  <id> undo`, the id only in that command), without an Undo for the AI tool. A shared AI skill
   proposal no longer marks every tool as needing review; each tool that does
   needs review says why, by a reason of its own. After an Undo the web app and
   the terminal say it in the past tense and the same words ("Put 7 rules back in
@@ -3542,9 +3542,16 @@ and wait for evidence that people need them.
   that reason under a tool that needs review, as the web app does. A rule tile
   whose rules Wenlan took out of the tools and nobody put back says "Not sent to
   your tools"; it stays listed and counted. The Spaces ask says "Your answer
-  counts for every Space." (an Accept answers for the whole library, and the
+  is remembered for all Spaces." with "Rules apply only in their own Space
+  unless tagged Every Space." (an Accept answers for the whole library, and the
   other Spaces' cards go at once); `wenlan rules review` lists the waiting
-  Spaces as one item with the same line and `accept-all` or `no`.
+  Spaces as one item with the same line and `accept-all` or `no`. His Accept of
+  a Space is his own yes for the rules he was shown there only. The other
+  waiting Spaces are settled at once: each keeps all its lines on its page, the
+  tools get those that pass the evidence bar, and the rest are counted in the
+  one "taken out of your tools: no evidence" line, with one Undo, and their
+  tiles say "Not sent to your tools". No AI tool reads them from that page
+  until Undo.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
   `repeat_covered_by_persons_line_adds_nothing`,
@@ -3552,6 +3559,7 @@ and wait for evidence that people need them.
   `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,
   `undo_refused_for_ai_caller`,
   `thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line`,
+  `space_lines_kept_off_the_tools_are_one_change_and_undo_lifts_the_hold`,
   `a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_why`,
   `ux_skill_51_review_answers_undo_and_accept_all_parse`,
   `ux_skill_51_result_lines_name_the_count_and_the_undo`,
