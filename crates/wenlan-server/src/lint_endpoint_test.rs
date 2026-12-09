@@ -396,6 +396,21 @@ async fn lint_check_failure_stays_inside_incomplete_report() {
 }
 
 #[tokio::test]
+async fn lint_missing_default_pages_root_is_a_complete_empty_report() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let missing = root.path().join("default-pages");
+    let fixture = Fixture::new_default_page_root(missing.clone()).await;
+
+    let (status, _, decoded) = report(&fixture, "/api/lint").await;
+
+    let decoded = decoded.expect("shared LintReport");
+    assert_eq!(status, StatusCode::OK);
+    assert!(decoded.complete());
+    assert_eq!(decoded.totals().incomplete(), 0);
+    assert!(!missing.exists(), "lint must not create the pages folder");
+}
+
+#[tokio::test]
 async fn lint_registered_scope_is_applied_by_core() {
     let fixture = Fixture::new(Vec::new(), None).await;
     fixture

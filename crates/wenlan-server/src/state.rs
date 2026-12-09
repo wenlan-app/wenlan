@@ -23,6 +23,7 @@ use wenlan_types::sources::Source;
 pub struct LintServerConfig {
     sources: Vec<Source>,
     page_root: Option<PathBuf>,
+    page_root_is_default: bool,
     clock_epoch_seconds: Option<i64>,
 }
 
@@ -31,18 +32,27 @@ impl LintServerConfig {
         Self {
             sources,
             page_root,
+            page_root_is_default: false,
             clock_epoch_seconds: None,
         }
     }
 
     fn capture() -> Self {
         let config = wenlan_core::config::load_config();
+        let page_root_is_default = config.knowledge_path.is_none();
         let page_root = config.knowledge_path_or_default();
-        Self::new(config.sources, Some(page_root)).with_clock_epoch_seconds(
-            std::env::var("WENLAN_TEST_LINT_EPOCH")
-                .ok()
-                .and_then(|value| value.parse().ok()),
-        )
+        Self::new(config.sources, Some(page_root))
+            .with_page_root_is_default(page_root_is_default)
+            .with_clock_epoch_seconds(
+                std::env::var("WENLAN_TEST_LINT_EPOCH")
+                    .ok()
+                    .and_then(|value| value.parse().ok()),
+            )
+    }
+
+    pub(crate) const fn with_page_root_is_default(mut self, value: bool) -> Self {
+        self.page_root_is_default = value;
+        self
     }
 
     pub(crate) const fn with_clock_epoch_seconds(mut self, value: Option<i64>) -> Self {
@@ -63,6 +73,10 @@ impl LintServerConfig {
 
     pub(crate) fn page_root(&self) -> Option<&std::path::Path> {
         self.page_root.as_deref()
+    }
+
+    pub(crate) const fn page_root_is_default(&self) -> bool {
+        self.page_root_is_default
     }
 }
 
@@ -263,6 +277,7 @@ impl ServerState {
     /// Override the Page projection root for an isolated server instance.
     pub fn with_page_root(mut self, page_root: PathBuf) -> Self {
         self.lint_config.page_root = Some(page_root);
+        self.lint_config.page_root_is_default = false;
         self
     }
 
@@ -286,3 +301,18 @@ impl ServerState {
 
 /// The shared state type threaded through all Axum handlers.
 pub type SharedState = Arc<RwLock<ServerState>>;
+
+#[cfg(test)]
+mod page_root_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_page_root_clears_default_flag() {
+        let mut state = ServerState::default();
+        state.lint_config = state.lint_config.with_page_root_is_default(true);
+        let root = PathBuf::from("explicit-pages");
+        let state = state.with_page_root(root.clone());
+        assert_eq!(state.lint_config.page_root(), Some(root.as_path()));
+        assert!(!state.lint_config.page_root_is_default());
+    }
+}

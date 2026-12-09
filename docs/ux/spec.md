@@ -3297,7 +3297,15 @@ and wait for evidence that people need them.
   原文：「background 要改名？感覺像是 restart 就挺直觀的。」（2026-11-15 21:35Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
 - **UX-CLI-4** `shipped` When something fails, the terminal says what happened
   in plain words and names the next command to run. A refusal shows Wenlan's
-  own sentence, not a status code or an address.
+  own sentence, not a status code or an address. When Wenlan on this
+  computer cannot be reached, the terminal prints one line: Wenlan is not
+  running, at which local address when the command knows it, and `wenlan
+  start`. The operating-system error under it is left out. For Wenlan on
+  another host the cause stays, and the line does not say Wenlan is not
+  running. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
+  `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
+  `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line` and
+  `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
 - **UX-CLI-5** `shipped` The repository is the Space. Inside a git
   repository, `wenlan init` sets it up in one step: it makes a Space named
@@ -3411,6 +3419,41 @@ and wait for evidence that people need them.
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
   `ux_cli_11_status_lists_the_tools_that_get_rules_on_request` and
   `heading_card_can_be_kept_from_the_terminal`.
+- **UX-CLI-12** `shipped` A tool connected after setup gets your rules
+  without a second step. `wenlan connect <tool>`, when not run from an AI
+  session, sends the rules already brought in to that tool in the same step
+  and says "Your rules are now in <tool>." When they did not arrive (the
+  tool's file is out of date, blocked, over its limit or its folder is
+  missing, or the send failed) it says they are not there yet and names
+  `wenlan rules status`; a quiet connect, as from setup or init, says that in
+  one line on stderr. Only this tool's own state is reported, never another
+  tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
+  nothing about rules. From an AI session nothing is sent: the line says that
+  if your rules are not in the tool yet, run `wenlan rules sync` from your own
+  terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
+  yet, connect keeps its note on how to bring it in.
+  原文：真實環境測試 2026-12，維護者同意「a tool connected after setup gets your rules without a second step」（2026-12-09 00:11Z）。
+  Tests `ux_cli_12_connect_sends_adopted_rules_in_the_same_step`,
+  `ux_cli_12_connect_says_when_the_rules_did_not_arrive`,
+  `ux_cli_12_connect_says_when_this_tools_file_is_blocked`,
+  `ux_cli_12_connect_reports_only_this_tools_delivery_row`,
+  `ux_cli_12_connecting_a_tool_that_gets_no_rule_file_says_nothing_about_rules`,
+  `ux_cli_12_quiet_connect_syncs_without_output`,
+  `ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive`,
+  `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
+  `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
+  `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
+- **UX-CLI-13** `shipped` `wenlan lint` on a new library is clean. With no
+  pages folder yet and no page in the library, the pages check is complete
+  and empty and the command exits zero. A missing pages folder with pages in
+  the library, or a pages folder the person chose themselves, still reports
+  the check as incomplete.
+  原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
+  Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
+  `missing_default_pages_root_is_a_clean_empty_library`,
+  `missing_default_pages_root_with_active_pages_stays_incomplete`,
+  `missing_default_pages_root_through_symlink_stays_incomplete` and
+  `explicit_page_root_clears_default_flag`.
 
 ## Adding to Wenlan
 
