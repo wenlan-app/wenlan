@@ -1716,7 +1716,18 @@ and wait for evidence that people need them.
   Wenlan never turns sync on by itself. A member given only some Spaces gets
   no team-wide Rules. The computer that hosts a team keeps none of its own
   team's received Rules, so its owner's shared rules are not written twice.
-  Tests `real_setup_new_user_homes_come_in_sync_and_go_back`,
+  On the web Rules page each received rule is a read-only tile beside the
+  person's own, under All only and outside the counts, with the chip "Team: "
+  and the team's name with "Everywhere" or the Space's name and "only", and
+  tags only where true ("Off on this computer", "No copy of this repository
+  here", and "Last updated" with a time that can be read); one plain line says
+  when tool sync is off, and nothing there turns it on. An Everywhere rule's
+  tab holds that team's one switch, "Use these on this computer", sent as the
+  person; after it the tab says the next sync applies it and offers Sync now,
+  and a refusal shows the reason and the terminal command. A received tile
+  offers no edit, share or remove.
+  Tests `UX-RULE-SHARE-3` in `RulesPageOwnerShape.test.tsx`,
+  `real_setup_new_user_homes_come_in_sync_and_go_back`,
   `real_setup_lines_around_the_team_part_stay_the_persons`,
   `real_setup_a_damaged_team_part_is_refused_and_left_alone`,
   `real_setup_a_tool_only_version_takes_team_part_changes`,
