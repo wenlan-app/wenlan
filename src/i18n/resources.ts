@@ -2283,7 +2283,7 @@ const en = {
       runAtLoginTitle: "Run Wenlan in background at login",
       runAtLoginDescription:
         "Keeps the Wenlan service and tray icon running after you close the window, and starts them at login. To stop the service right now, use 'Quit and stop background service' in the tray menu.",
-      openInTitle: "Menu bar panel opens",
+      openInTitle: "Open in",
       openInDescription: "Where Open Wenlan and the panel's pages go. Automatic uses the app when it is installed, otherwise your browser.",
       openInAuto: "Automatic",
       openInApp: "App",
@@ -6410,7 +6410,7 @@ const zhHans = {
       runAtLoginTitle: "登录时在后台运行文澜",
       runAtLoginDescription:
         "关闭窗口后，仍保持文澜服务与托盘图标运行，并在登录时启动。若要立即停止服务，请使用托盘菜单中的「Quit and stop background service」。",
-      openInTitle: "菜单栏面板打开位置",
+      openInTitle: "打开位置",
       openInDescription: "“打开文澜”和面板里的页面在哪里打开。自动：装了应用就用应用，否则用浏览器。",
       openInAuto: "自动",
       openInApp: "应用",
@@ -10504,7 +10504,7 @@ const zhHant = {
       runAtLoginTitle: "登入時在背景執行文瀾",
       runAtLoginDescription:
         "關閉視窗後，仍保持文瀾服務與選單列圖示執行，並在登入時啟動。若要立即停止服務，請使用選單列中的「Quit and stop background service」。",
-      openInTitle: "選單列面板開啟位置",
+      openInTitle: "開啟位置",
       openInDescription: "「開啟文瀾」和面板裡的頁面在哪裡開啟。自動：裝了應用程式就用應用程式，否則用瀏覽器。",
       openInAuto: "自動",
       openInApp: "應用程式",

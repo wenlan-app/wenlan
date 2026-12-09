@@ -169,7 +169,7 @@ describe("GeneralSection app card merge", () => {
   it("lets the person choose where the menu bar panel opens", async () => {
     renderGeneralSection();
 
-    const select = await screen.findByRole("combobox", { name: "Menu bar panel opens" });
+    const select = await screen.findByRole("combobox", { name: "Open in" });
     expect(select).toHaveValue("auto");
     expect(screen.getByRole("option", { name: "Automatic" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "App" })).toBeInTheDocument();
