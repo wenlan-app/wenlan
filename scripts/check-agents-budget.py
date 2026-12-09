@@ -51,7 +51,7 @@ def tracked_agents_files(root: Path) -> dict[str, int]:
     return {
         path: (root / path).stat().st_size
         for path in listed
-        if path and PurePosixPath(path).name == "AGENTS.md"
+        if path  # every match counts, as in the Rust test
     }
 
 
