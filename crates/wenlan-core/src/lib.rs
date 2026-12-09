@@ -108,6 +108,7 @@ pub mod rulesync_rule_plan;
 pub mod rulesync_settings;
 pub mod rulesync_skill;
 pub mod rulesync_team;
+pub mod rulesync_team_part;
 pub mod said_lines;
 pub mod saved_rules;
 pub mod schema;

@@ -634,6 +634,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/team/members/{id}/key", "/api/team/spaces", "/api/team/join",
     "/api/team/start", "/api/team/stop", "/api/team/membership",
     "/api/team/firewall",
+    // Switching one team's Everywhere rules in or out of this computer's
+    // AI tools' files: answers the team's name and address. No rule text.
+    "/api/team/rules/everywhere",
     // Sign-in invites and what the owner does about a member's sign-in:
     // a link shown once, letting in an account that waits, and ending every
     // credential of a member whose account was taken over. Names and

@@ -845,8 +845,10 @@ pub struct TeamMemberRulesScope {
 }
 
 /// Answer to `GET /api/team/rules/received` on a member's computer: the
-/// team Rules this computer last received from each team it is on. Nothing
-/// here is written into AI tools' files yet.
+/// team Rules this computer last received from each team it is on. A
+/// team's Everywhere rules go into the person's AI tools' own rule files
+/// unless switched off; each project's rules go into the local rule files
+/// Wenlan keeps for a copy of that project's repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRulesReceived {
     pub teams: Vec<TeamRulesReceivedTeam>,
@@ -854,6 +856,10 @@ pub struct TeamRulesReceived {
     /// nothing from its own team; its Rules are the host's own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosts_team: bool,
+    /// Tool sync is off on this computer, so no team rules reach the AI
+    /// tools' files. Wenlan never turns it on by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_sync_off: bool,
 }
 
 /// One team's Rules as this computer last received them.
@@ -875,6 +881,36 @@ pub struct TeamRulesReceivedTeam {
     /// Pages this computer did not take, with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<TeamRulesRefusedScope>,
+    /// The person switched this team's Everywhere rules off on this
+    /// computer: they are still received and listed, but kept out of the
+    /// AI tools' files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everywhere_off: bool,
+}
+
+/// `PUT /api/team/rules/everywhere`: keep one team's Everywhere rules in
+/// this computer's AI tools' files, or keep them out. `team` is the team's
+/// name or address; it may be left out when this computer is on one team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesEverywhereRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    pub on: bool,
+}
+
+/// What `PUT /api/team/rules/everywhere` changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesEverywhereAnswer {
+    /// The team's name, as the server last said. `None` until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The team server's address.
+    pub url: String,
+    pub on: bool,
+    /// Tool sync is off on this computer, so nothing reaches the AI tools'
+    /// files either way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_sync_off: bool,
 }
 
 /// One received Rules page and where its rules apply.

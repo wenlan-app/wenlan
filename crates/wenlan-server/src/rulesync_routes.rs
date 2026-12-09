@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::{
     extract::{Query, State},
     http::HeaderMap,
@@ -3083,7 +3083,9 @@ impl Setup {
         if let Some(own) = adoption.overlays.get_mut(tool) {
             master.overlays.insert(tool.to_owned(), own.clone());
             let written_before = manifest.kept_written_parts.get(tool).map(String::as_str);
-            master.settle_written_part(tool, &generated, written_before, &self.home);
+            master
+                .settle_written_part(tool, &generated, written_before, &self.home)
+                .map_err(|error| anyhow!("{}: {error}", path.display()))?;
             own.clone_from(&master.overlays[tool]);
         }
         let source = master.rule_text(tool, &generated, &self.home)?;
@@ -3140,7 +3142,12 @@ impl Setup {
         for tool in tools {
             view.overlays
                 .insert(tool.clone(), master.overlays[&tool].clone());
-            view.settle_written_part(&tool, generated, None, &self.home);
+            view.settle_written_part(&tool, generated, None, &self.home)
+                .map_err(|error| {
+                    let file = personal_target(&tool)
+                        .map_or(tool.as_str(), |target| target.rules.destination);
+                    anyhow!("{file}: {error}")
+                })?;
             master
                 .overlays
                 .insert(tool.clone(), view.overlays[&tool].clone());
@@ -5227,7 +5234,15 @@ impl Setup {
                 .unwrap_or(&delivery.delivered)
                 .clone();
             let actual = root.read(&path, false)?;
-            if let (Ok(expected), Ok(current)) = (text(&seen), text(&actual)) {
+            // The file as read with the team part last, where its review
+            // left it (the person's lines after it moved above it).
+            let placed = match team_part_in(&delivery.kind, &actual) {
+                TeamPart::Placed(placed) => Some(placed),
+                TeamPart::InPlace | TeamPart::Damaged => None,
+            };
+            if let (Ok(expected), Ok(current)) =
+                (text(&seen), text(placed.as_ref().unwrap_or(&actual)))
+            {
                 if expected.replace("\r\n", "\n") == current.replace("\r\n", "\n") {
                     seen = actual;
                 }
@@ -5244,7 +5259,11 @@ impl Setup {
                         result,
                         &path,
                         Code::RuleConflict,
-                        format!("{}: {error}", path.display()),
+                        format!(
+                            "{}: {error}. Wenlan left this file as it is. Edit it to the lines you \
+                             want, then answer its card with `{TO_REVIEW_COMMAND}`.",
+                            path.display()
+                        ),
                     );
                     continue;
                 }
@@ -6284,7 +6303,7 @@ impl Setup {
                     .context("file is no longer managed")?;
                 let expected = delivery.observed.as_ref().unwrap_or(&delivery.delivered);
                 ensure!(
-                    root.read(&scope.path, false)? == *expected,
+                    read_rule(&root, &scope.path, Some(&delivery.kind))? == *expected,
                     "the tool edited this file again. Run {SYNC_COMMAND}"
                 );
                 let Kind::Rule {
@@ -6342,7 +6361,7 @@ impl Setup {
                     .unwrap_or(&delivery.delivered)
                     .clone();
                 ensure!(
-                    root.read(&scope.path, false)? == expected,
+                    read_rule(&root, &scope.path, Some(&delivery.kind))? == expected,
                     "the tool edited this file again. Run {SYNC_COMMAND}"
                 );
                 let Kind::Rule { target, .. } = &delivery.kind else {
@@ -6401,8 +6420,9 @@ impl Setup {
         let all_tools = action == PullbackAction::AllTools;
         if all_tools {
             for draft in reviewed() {
+                let kind = manifest.delivered.get(&draft.path).map(|it| &it.kind);
                 ensure!(
-                    root.read(&draft.path, false)? == draft.current,
+                    read_rule(&root, &draft.path, kind)? == draft.current,
                     "the tool edited {} again. Run {SYNC_COMMAND}",
                     draft.path.display()
                 );
@@ -8264,6 +8284,57 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
     })
 }
 
+/// What became of the team part Wenlan last delivered into a rule file
+/// (UX-RULE-SHARE-3).
+enum TeamPart {
+    /// The file has none to find, or has it last and whole already.
+    InPlace,
+    /// The file as it is, with the person's lines found after or between
+    /// the team sections moved above them, and the part last, as delivered.
+    Placed(Snapshot),
+    /// A tool changed or partly removed the part: the file is refused.
+    Damaged,
+}
+
+/// Finds the team part `kind` delivered in `current` by its exact text
+/// ([`wenlan_core::rulesync_team_part::place_last`]), never by a heading.
+fn team_part_in(kind: &Kind, current: &Snapshot) -> TeamPart {
+    use wenlan_core::rulesync_team_part::{part_of_generated, place_last, Placed};
+    let Kind::Rule {
+        base,
+        authored_ends: Some([_, authored]),
+        ..
+    } = kind
+    else {
+        return TeamPart::InPlace;
+    };
+    let Some(part) = base.get(*authored..).and_then(part_of_generated) else {
+        return TeamPart::InPlace;
+    };
+    if !matches!(current, Snapshot::File { .. }) {
+        return TeamPart::InPlace;
+    }
+    let Ok(live) = text(current) else {
+        return TeamPart::InPlace;
+    };
+    match place_last(live, part) {
+        Placed::Last { text, .. } if text == live => TeamPart::InPlace,
+        Placed::Last { text, .. } => TeamPart::Placed(with_bytes(current, text.into_bytes())),
+        Placed::Damaged => TeamPart::Damaged,
+    }
+}
+
+/// A delivered rule file as review compares it with what inspection saw:
+/// with the person's lines after the team part read as written above it
+/// ([`team_part_in`]).
+fn read_rule(root: &FileRoot, path: &Path, kind: Option<&Kind>) -> Result<Snapshot> {
+    let actual = root.read(path, false)?;
+    Ok(match kind.map(|kind| team_part_in(kind, &actual)) {
+        Some(TeamPart::Placed(placed)) => placed,
+        _ => actual,
+    })
+}
+
 fn inspect_rule(
     data: &Path,
     path: &Path,
@@ -8292,8 +8363,29 @@ fn inspect_rule(
             }));
         }
     }
-    let (Ok(before), Ok(after)) = (text(baseline), text(&current)) else {
+    let (Ok(before), Ok(_)) = (text(baseline), text(&current)) else {
         blocked.insert(path.to_owned(), (Code::RuleEncoding, "The rules file is missing or is not UTF-8. Restore it as a UTF-8 text file and sync again.".into()));
+        return Ok(None);
+    };
+    // The team part is Wenlan's (UX-RULE-SHARE-3), found by the exact text
+    // it delivered. The person's lines after it are read as written above
+    // it, so the normal own-edit flow sees them; a changed part is refused
+    // and the file left as it is.
+    let current = match team_part_in(&delivery.kind, &current) {
+        TeamPart::InPlace => current,
+        TeamPart::Placed(placed) => placed,
+        TeamPart::Damaged => {
+            blocked.insert(
+                path.to_owned(),
+                (
+                    Code::SharedRuleChanged,
+                    wenlan_core::rulesync_team_part::DAMAGED_TEAM_PART.into(),
+                ),
+            );
+            return Ok(None);
+        }
+    };
+    let Ok(after) = text(&current) else {
         return Ok(None);
     };
     if before.replace("\r\n", "\n") == after.replace("\r\n", "\n") {
@@ -8596,7 +8688,9 @@ fn materialize_tool_overrides(master: &PersonalMaster, home: &Path) -> PersonalM
         else {
             continue;
         };
-        let overlay = normalized.authored_overlay(tool, &local.base, &effective);
+        let Ok(overlay) = normalized.authored_overlay(tool, &local.base, &effective) else {
+            continue;
+        };
         let mut candidate = normalized.clone();
         candidate.overlays.insert(tool.clone(), overlay);
         candidate.overrides.remove(tool);
@@ -8934,7 +9028,7 @@ fn current_rule_source(
     source: &str,
 ) -> Result<String> {
     match master.overrides.get(target) {
-        Some(local) => merge_rule_text(&local.base, &local.edited, base),
+        Some(local) => wenlan_core::rulesync_personal::merge_tool_version(local, base),
         None => Ok(source.to_owned()),
     }
 }
@@ -17040,8 +17134,9 @@ mod tests {
         let layer = rulesync_team::load_layers(settings)
             .unwrap()
             .into_iter()
+            .chain(rulesync_team::load_project_layers(settings).unwrap())
             .find(|layer| {
-                layer.project.is_none()
+                (layer.project.is_none() || expected_page.is_some())
                     && expected_page.is_none_or(|page| {
                         rulesync_team::queued_proposal_path(
                             settings,
@@ -17158,7 +17253,7 @@ mod tests {
 
     #[tokio::test]
     async fn rulesync_literal_0228_upload_refusal_requires_new_confirmation() {
-        use crate::rulesync_layers::tests::{hosted_fixture, APPROVED, REMOTE};
+        use crate::rulesync_layers::tests::{hosted_fixture, APPROVED, PROJECT, REMOTE};
         use axum::{
             body::Body,
             http::{Request, Response, StatusCode},
@@ -17183,10 +17278,8 @@ mod tests {
         )
         .await
         .unwrap();
-        db.create_space(rulesync_team::SPACE, None, false)
-            .await
-            .unwrap();
-        let scope = Scope::Space(rulesync_team::SPACE.into());
+        db.create_space(PROJECT, None, false).await.unwrap();
+        let scope = Scope::Space(PROJECT.into());
         let share = shared_space::share_settings_at(&settings, &scope)
             .unwrap()
             .unwrap();
@@ -17195,11 +17288,11 @@ mod tests {
             share.member_id.clone_from(&owner.id);
         })
         .unwrap();
-        let pages = db.shared_folder_pages(rulesync_team::SPACE).await.unwrap();
+        let pages = db.shared_folder_pages(PROJECT).await.unwrap();
         let list = rulesync_team::hosted_file_list(
             &settings.with_file_name(wenlan_core::team::TEAM_FILE),
             &settings,
-            rulesync_team::SPACE,
+            PROJECT,
             &folder,
             TeamAccess::Read,
             &pages,
@@ -17259,15 +17352,13 @@ mod tests {
             } else {
                 BTreeMap::new()
             };
-            let layers = rulesync_team::load_layers(&settings).unwrap();
             let project = rulesync_team::load_project_layers(&settings).unwrap();
             assert_eq!(
                 project[0].project.as_ref().unwrap().repo_id.as_deref(),
                 rulesync_team::repo_identity(REMOTE).as_deref()
             );
-            let authorized = layers
+            let authorized = project
                 .iter()
-                .chain(&project)
                 .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
                 .collect();
             let mut result = report("Checked the local tool setup");
@@ -17277,7 +17368,6 @@ mod tests {
                 &settings,
                 &repo,
                 &project,
-                &layers,
                 &authorized,
                 &mut claude,
                 &mut codex,
@@ -17306,12 +17396,13 @@ mod tests {
             .iter()
             .all(|line| !line.contains("CLAUDE.local.md")));
         let checkout_file = repo.join("CLAUDE.local.md");
-        // Both the team and the project section carry the approved text; edit
-        // only the team one, whose page is the host's master page.
-        let team_layer = rulesync_team::load_layers(&settings)
+        // The project section, whose page is the host's master page. The
+        // team-wide rules are in the person's own tool files, not here
+        // (UX-RULE-SHARE-3).
+        let team_layer = rulesync_team::load_project_layers(&settings)
             .unwrap()
             .into_iter()
-            .find(|layer| layer.project.is_none())
+            .find(|layer| layer.project.is_some())
             .unwrap();
         let team_section = crate::rulesync_layers::tests::render_fixture_section(&team_layer);
         let before = fs::read_to_string(&checkout_file).unwrap();
@@ -17442,7 +17533,7 @@ mod tests {
                 host: Some(HostLink {
                     key: "fake-key".into(),
                     url,
-                    space: rulesync_team::SPACE.into(),
+                    space: PROJECT.into(),
                     space_id: None,
                 }),
                 rules_edit_proposals: &[
@@ -17496,7 +17587,8 @@ mod tests {
         else {
             panic!("reconfirmation did not queue a proposal")
         };
-        rulesync_team::decide_local_proposal(&settings, &new_proposal, true).unwrap();
+        rulesync_team::decide_local_space_proposal(&settings, PROJECT, &new_proposal, true)
+            .unwrap();
         let delivered = checkout_sync();
         assert!(
             !delivered
@@ -17505,7 +17597,9 @@ mod tests {
                 .any(|line| line.contains("CLAUDE.local.md")),
             "{delivered:?}"
         );
-        let current = rulesync_team::load_layers(&settings).unwrap().remove(0);
+        let current = rulesync_team::load_project_layers(&settings)
+            .unwrap()
+            .remove(0);
         let content = fs::read_to_string(checkout_file).unwrap();
         assert!(content.contains(&current.revision));
         assert!(content.contains("Use the refused checklist."));

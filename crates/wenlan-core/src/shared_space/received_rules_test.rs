@@ -371,3 +371,174 @@ fn received_rules_have_their_own_file() {
             .unwrap_or(true)
     );
 }
+
+/// UX-RULE-SHARE-3: the team-wide page is the team's Everywhere layer,
+/// named after the team, until the person switches it off here; it is
+/// still received and listed while off. Each Space's page is a project
+/// layer with the same id a Space link to the team gives it.
+#[test]
+fn everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts() {
+    let m = member();
+    m.answer(
+        Ok(rules(vec![
+            scope(rulesync_team::SPACE, "- Write the test first.\n", None),
+            scope("Roadmap", "- Ship behind a flag.\n", Some(REMOTE)),
+        ])),
+        "2026-12-09T10:00:00Z",
+    );
+    let layers = everywhere_layers(&m.settings).unwrap();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers[0].name, "Fixture team");
+    assert_eq!(layers[0].id, "team-1");
+    assert_eq!(layers[0].markdown, "- Write the test first.\n");
+    assert!(layers[0].project.is_none());
+
+    let projects = project_layers(&m.settings).unwrap();
+    assert_eq!(projects.len(), 1, "{projects:?}");
+    let project = projects[0].project.as_ref().unwrap();
+    assert_eq!(project.space, "Roadmap");
+    assert_eq!(project.repo_id, rulesync_team::repo_identity(REMOTE));
+    assert_eq!(
+        projects[0].id,
+        rulesync_team::layer_id("team-1", Some(project))
+    );
+    // Through the checkout path that reads project layers.
+    assert!(rulesync_team::load_project_layers(&m.settings)
+        .unwrap()
+        .iter()
+        .any(|layer| layer.markdown == "- Ship behind a flag.\n"));
+    assert!(rulesync_team::load_layers(&m.settings)
+        .unwrap()
+        .iter()
+        .all(|layer| layer.markdown != "- Write the test first.\n"));
+
+    // Off: no layer, still received and listed as off. By name or address.
+    assert!(everywhere_on(&m.settings, URL).unwrap());
+    let off = set_everywhere(&m.settings, Some("fixture team"), false).unwrap();
+    assert_eq!(
+        (off.team.as_deref(), off.url.as_str(), off.on),
+        (Some("Fixture team"), URL, false)
+    );
+    assert!(!everywhere_on(&m.settings, URL).unwrap());
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert_eq!(project_layers(&m.settings).unwrap().len(), 1);
+    let team = m.team();
+    assert!(team.everywhere_off && team.scopes.len() == 2, "{team:?}");
+    let off_file = std::fs::read_to_string(m.settings.with_file_name(EVERYWHERE_OFF)).unwrap();
+    assert!(!off_file.contains("team.test"), "{off_file}");
+    set_everywhere(&m.settings, Some(URL), true).unwrap();
+    assert_eq!(everywhere_layers(&m.settings).unwrap().len(), 1);
+    assert!(!m.settings.with_file_name(EVERYWHERE_OFF).exists());
+    // One team: no name needed. A name of no team is refused.
+    assert!(set_everywhere(&m.settings, None, true).is_ok());
+    let error = set_everywhere(&m.settings, Some("Other team"), false).unwrap_err();
+    assert!(
+        error.to_string().contains("no team of that name"),
+        "{error}"
+    );
+}
+
+/// The computer that hosts a team keeps none of that team's received
+/// rules as its own (no duplicates of the owner's rules), and a Space-only
+/// member, whose answer has no team-wide page, gets no Everywhere layer.
+#[test]
+fn the_host_and_a_space_only_member_get_no_everywhere_layer() {
+    let m = member();
+    m.answer(
+        Ok(rules(vec![scope(
+            "Roadmap",
+            "- Ship behind a flag.\n",
+            None,
+        )])),
+        "t1",
+    );
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+
+    m.answer(
+        Ok(rules(vec![scope(
+            rulesync_team::SPACE,
+            "- Write the test first.\n",
+            None,
+        )])),
+        "t2",
+    );
+    assert_eq!(everywhere_layers(&m.settings).unwrap().len(), 1);
+    // This computer is the team's server.
+    std::fs::write(
+        rulesync_team::team_path(&m.settings),
+        serde_json::json!({"format": 1, "id": "team-1", "members": []}).to_string(),
+    )
+    .unwrap();
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert!(project_layers(&m.settings).unwrap().is_empty());
+}
+
+/// A computer that reaches a team only through a Space linked to the team
+/// server (no membership kept) gets that team's Everywhere rules in its
+/// tools' files too, under the same switch: they no longer go to checkouts,
+/// so they must not silently disappear (UX-RULE-SHARE-3).
+#[test]
+fn a_space_linked_team_without_membership_gets_its_everywhere_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join(super::super::SETTINGS_FILE);
+    let layer = |markdown: &str| {
+        serde_json::json!({
+            "id": rulesync_team::layer_id("team-1", None),
+            "name": "Linked team",
+            "markdown": markdown,
+            "revision": "c".repeat(64),
+            "synced_at": "2026-12-08T00:00:00Z",
+        })
+    };
+    let write = |markdown: &str| {
+        std::fs::write(
+            &settings,
+            serde_json::json!({
+                "spaces": {"Team": {
+                    "member_id": "m1",
+                    "member_name": "Reader",
+                    "folder": "/tmp/team",
+                    "host": {"url": URL, "key": KEY, "space": rulesync_team::SPACE},
+                }},
+                "team_rules": {URL: {rulesync_team::SPACE: layer(markdown)}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    write("- Linked rule.\n");
+    let layers = everywhere_layers(&settings).unwrap();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers[0].name, "Linked team");
+    assert!(layers[0].markdown.contains("Linked rule."), "{layers:?}");
+    // Its rules go to no checkout as a project's rules.
+    assert!(project_layers(&settings).unwrap().is_empty());
+    // The same switch turns it off and on, by its name.
+    set_everywhere(&settings, Some("Linked team"), false).unwrap();
+    assert!(everywhere_layers(&settings).unwrap().is_empty());
+    // It is listed among the received teams, with the switch it has.
+    let listed = received_rules_at(&settings, &BTreeSet::new()).unwrap();
+    assert_eq!(listed.teams.len(), 1, "{listed:?}");
+    let team = &listed.teams[0];
+    assert_eq!(team.team.as_deref(), Some("Linked team"));
+    assert_eq!(team.url, URL);
+    assert!(team.everywhere_off, "{team:?}");
+    assert_eq!(team.scopes.len(), 1, "{team:?}");
+    assert_eq!(team.scopes[0].place, TeamRulesPlace::Everywhere);
+    assert!(team.scopes[0].markdown.contains("Linked rule."), "{team:?}");
+    set_everywhere(&settings, None, true).unwrap();
+    assert_eq!(everywhere_layers(&settings).unwrap().len(), 1);
+    assert!(
+        !received_rules_at(&settings, &BTreeSet::new())
+            .unwrap()
+            .teams[0]
+            .everywhere_off
+    );
+    // An empty page gives no section.
+    write("  \n");
+    assert!(everywhere_layers(&settings).unwrap().is_empty());
+    assert!(received_rules_at(&settings, &BTreeSet::new())
+        .unwrap()
+        .teams
+        .is_empty());
+}

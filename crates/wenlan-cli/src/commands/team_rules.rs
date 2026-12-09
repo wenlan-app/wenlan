@@ -2,7 +2,9 @@
 //! `wenlan team rules` — the team host's person reviews the Rules pages
 //! this computer keeps for its team: the team-wide page (`everyone`) and
 //! each Space's page. On a teammate's computer, `received` shows the team
-//! Rules it got. Only a person at their own terminal; no AI tool.
+//! Rules it got, and `everywhere on|off` keeps one team's Everywhere rules
+//! in or out of the AI tools' files there. Only a person at their own
+//! terminal; no AI tool.
 
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
@@ -11,7 +13,8 @@ use anyhow::{ensure, Result};
 use clap::Subcommand;
 use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
-    TeamRulesHostProposal, TeamRulesPlace, TeamRulesReceived, TeamRulesRefusal, TeamRulesRepository,
+    TeamRulesEverywhereAnswer, TeamRulesHostProposal, TeamRulesPlace, TeamRulesReceived,
+    TeamRulesRefusal, TeamRulesRepository,
 };
 
 use crate::client::WenlanClient;
@@ -24,6 +27,15 @@ pub enum TeamRulesCmd {
     Shared,
     /// Show the team Rules this computer received from each team you are on.
     Received,
+    /// Keep a team's Everywhere rules in your AI tools' rule files on this
+    /// computer (on, the default), or keep them out (off).
+    Everywhere {
+        #[arg(value_enum)]
+        switch: EverywhereSwitch,
+        /// The team's name or address; needed when you are on more than one team.
+        #[arg(long, value_name = "NAME")]
+        team: Option<String>,
+    },
     /// Share one `##` group of your own rules with the team, after you type yes.
     Share {
         /// The group's heading, without `##`.
@@ -55,6 +67,13 @@ pub enum TeamRulesCmd {
         /// A Markdown file with the whole new Rules text.
         file: PathBuf,
     },
+}
+
+/// `on` or `off` for `wenlan team rules everywhere`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum EverywhereSwitch {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -137,6 +156,18 @@ pub async fn run(
                 match format {
                     ResolvedFormat::Json => print_json(&received)?,
                     ResolvedFormat::Table => print!("{}", describe_received(&received)),
+                }
+            }
+            Ok(())
+        }
+        TeamRulesCmd::Everywhere { switch, team } => {
+            let answer = client
+                .team_rules_everywhere(team, switch == EverywhereSwitch::On)
+                .await?;
+            if !quiet {
+                match format {
+                    ResolvedFormat::Json => print_json(&answer)?,
+                    ResolvedFormat::Table => print!("{}", describe_everywhere(&answer)),
                 }
             }
             Ok(())
@@ -368,11 +399,12 @@ fn describe_received(received: &TeamRulesReceived) -> String {
         out.push_str(ON_THE_HOST);
         out.push('\n');
     }
+    if received.tool_sync_off {
+        out.push_str(TOOL_SYNC_OFF);
+        out.push('\n');
+    }
     for team in &received.teams {
-        let name = team
-            .team
-            .as_deref()
-            .map_or_else(|| format!("the team at {}", one_line(&team.url)), one_line);
+        let name = team_name(team.team.as_deref(), &team.url);
         out.push_str(&format!("Team: {name}\n"));
         match &team.fetched_at {
             Some(at) => out.push_str(&format!("  Last received: {}\n", one_line(at))),
@@ -386,6 +418,22 @@ fn describe_received(received: &TeamRulesReceived) -> String {
             });
         } else if team.fetched_at.is_some() && team.scopes.is_empty() && team.refused.is_empty() {
             out.push_str("  The team has no rules for you yet.\n");
+        }
+        if team.everywhere_off {
+            out.push_str(&format!(
+                "  Everywhere rules: off on this computer, so they are not in your AI tools' files. Turn them on with: wenlan team rules everywhere on --team {}\n",
+                command_name(team.team.as_deref(), &team.url)
+            ));
+        } else if !received.tool_sync_off
+            && team
+                .scopes
+                .iter()
+                .any(|scope| scope.place == TeamRulesPlace::Everywhere)
+        {
+            out.push_str(&format!(
+                "  Everywhere rules: in your AI tools' own rule files, after your own rules, which win when they disagree. Keep them out with: wenlan team rules everywhere off --team {}\n",
+                command_name(team.team.as_deref(), &team.url)
+            ));
         }
         for scope in &team.scopes {
             out.push_str(&format!("\n  {}\n", place(&scope.place)));
@@ -416,7 +464,46 @@ fn describe_received(received: &TeamRulesReceived) -> String {
         }
         out.push('\n');
     }
-    out.push_str("These rules are not in your AI tools' files yet.\n");
+    out.push_str(PROJECT_RULES_GO);
+    out
+}
+
+const TOOL_SYNC_OFF: &str = "Tool sync is off on this computer, so no team rules are in your AI tools' files. Turn it on with: wenlan rules on\n";
+
+const PROJECT_RULES_GO: &str = "A project's rules go into the local rule files Wenlan keeps for a copy of its repository (wenlan repo rules-checkout).\n";
+
+/// A team's name, or its address before it is named.
+fn team_name(team: Option<&str>, url: &str) -> String {
+    team.map_or_else(|| format!("the team at {}", one_line(url)), one_line)
+}
+
+/// How to name a team in a command: its name, quoted when it has spaces,
+/// or its address.
+fn command_name(team: Option<&str>, url: &str) -> String {
+    let name = team.map_or_else(|| one_line(url), one_line);
+    if name.contains(char::is_whitespace) {
+        format!("\"{}\"", name.replace('"', "\\\""))
+    } else {
+        name
+    }
+}
+
+/// What the Everywhere switch did, and when the tool files change.
+fn describe_everywhere(answer: &TeamRulesEverywhereAnswer) -> String {
+    let name = team_name(answer.team.as_deref(), &answer.url);
+    let mut out = if answer.on {
+        format!("The Everywhere rules of {name} are on for this computer: they go into your AI tools' rule files at the next sync, after your own rules, which win when they disagree.\n")
+    } else {
+        format!("The Everywhere rules of {name} are off for this computer: the next sync takes them out of your AI tools' rule files. They are still received; see them with: wenlan team rules received\n")
+    };
+    if answer.tool_sync_off {
+        out.push_str(TOOL_SYNC_OFF);
+    } else {
+        out.push_str(&format!(
+            "Sync now with: {}\n",
+            wenlan_types::rulesync::SYNC_COMMAND
+        ));
+    }
     out
 }
 
@@ -648,14 +735,17 @@ mod share_command_tests {
             "Not kept: the rules for the project \"Deploy\", because a line looks like a password or key.",
             "Team: the team at http://other.test:7879",
             "Nothing received yet.",
-            "These rules are not in your AI tools' files yet.",
+            "Everywhere rules: in your AI tools' own rule files, after your own rules, which win when they disagree. Keep them out with: wenlan team rules everywhere off --team \"Fixture team\"",
+            "A project's rules go into the local rule files Wenlan keeps",
         ] {
             assert!(said.contains(expected), "{expected:?} in\n{said}");
         }
+        assert!(!said.contains("Tool sync is off"), "{said}");
         assert_eq!(
             describe_received(&TeamRulesReceived {
                 teams: Vec::new(),
-                hosts_team: false
+                hosts_team: false,
+                tool_sync_off: false,
             }),
             "This computer is on no team, so it has received no team rules.\n"
         );
@@ -689,6 +779,73 @@ mod share_command_tests {
             said.contains("Not kept: the rules for one of the team's projects (its name looks like a password or key too), because"),
             "{said}"
         );
+    }
+
+    /// UX-RULE-SHARE-3: `everywhere on|off` is the person's only, names
+    /// its team, and `received` says when a team's are off or tool sync is.
+    #[test]
+    fn everywhere_parses_needs_the_person_and_is_listed() {
+        let cli =
+            Cli::try_parse_from(["rules", "everywhere", "off", "--team", "Fixture team"]).unwrap();
+        let TeamRulesCmd::Everywhere { switch, team } = &cli.command else {
+            panic!("everywhere");
+        };
+        assert_eq!(*switch, EverywhereSwitch::Off);
+        assert_eq!(team.as_deref(), Some("Fixture team"));
+        assert!(!cli.command.names_a_space());
+        assert!(cli.command.require_person(true).is_err());
+        assert!(cli.command.require_person(false).is_ok());
+        let cli = Cli::try_parse_from(["rules", "everywhere", "on"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            TeamRulesCmd::Everywhere {
+                switch: EverywhereSwitch::On,
+                team: None
+            }
+        ));
+        assert!(Cli::try_parse_from(["rules", "everywhere", "maybe"]).is_err());
+
+        let received: TeamRulesReceived = serde_json::from_value(serde_json::json!({
+            "tool_sync_off": true,
+            "teams": [{"team": "Fixture", "url": "http://team.test:7879", "reachable": true,
+                "fetched_at": "2026-12-09T10:00:00Z", "everywhere_off": true,
+                "scopes": [{"place": {"kind": "everywhere"}, "markdown": "- One.\n"}]}]
+        }))
+        .unwrap();
+        let said = describe_received(&received);
+        assert!(
+            said.starts_with("Tool sync is off on this computer"),
+            "{said}"
+        );
+        assert!(
+            said.contains("Everywhere rules: off on this computer, so they are not in your AI tools' files. Turn them on with: wenlan team rules everywhere on --team Fixture"),
+            "{said}"
+        );
+        let said = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Fixture".into()),
+            url: "http://team.test:7879".into(),
+            on: false,
+            tool_sync_off: false,
+        });
+        assert!(said.contains("are off for this computer"), "{said}");
+        assert!(said.contains("still received"), "{said}");
+        let sync_now = format!("Sync now with: {}", wenlan_types::rulesync::SYNC_COMMAND);
+        assert!(said.contains(&sync_now), "{said}");
+        let on = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Fixture".into()),
+            url: "http://team.test:7879".into(),
+            on: true,
+            tool_sync_off: false,
+        });
+        assert!(on.contains(&sync_now), "{on}");
+        // With tool sync off, a sync would not change the files.
+        let off_here = describe_everywhere(&TeamRulesEverywhereAnswer {
+            team: Some("Fixture".into()),
+            url: "http://team.test:7879".into(),
+            on: true,
+            tool_sync_off: true,
+        });
+        assert!(!off_here.contains(&sync_now), "{off_here}");
     }
 
     #[test]

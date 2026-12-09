@@ -92,7 +92,13 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
-pub use received_rules::received_rules_at;
+#[cfg(any(test, feature = "scratch-config"))]
+pub use received_rules::keep_received_for_test;
+pub(crate) use received_rules::project_layers as received_project_layers;
+pub use received_rules::{
+    everywhere_layers, everywhere_on, received_rules_at, set_everywhere, EverywhereSwitch,
+    EVERYWHERE_OFF,
+};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
@@ -398,6 +404,27 @@ pub(crate) fn cached_team_rule_layers(path: &Path) -> Result<Vec<TeamRuleLayer>,
         .filter_map(|share| share.host.as_ref())
         .filter(|host| rule_grant_matches(&store, host))
         .filter_map(|host| store.team_rules.get(&host.url)?.get(&host.space).cloned())
+        .collect())
+}
+
+/// The team-wide layer of each team reached through a Space linked to its
+/// server, with that server's address.
+pub(crate) fn linked_team_wide_layers(
+    path: &Path,
+) -> Result<Vec<(String, TeamRuleLayer)>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .spaces
+        .values()
+        .filter_map(|share| share.host.as_ref())
+        .filter(|host| rule_grant_matches(&store, host))
+        .filter_map(|host| {
+            let layer = store.team_rules.get(&host.url)?.get(&host.space)?;
+            layer
+                .project
+                .is_none()
+                .then(|| (host.url.clone(), layer.clone()))
+        })
         .collect())
 }
 
