@@ -21,6 +21,46 @@ documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
 
+## Product goal
+
+Qi-Xuan's words, 2026-12-09:
+
+> I imagine that people can have the single like shared set of like their
+> plugins, skills, MCP servers, and all that, all those within the harness.
+> And for now, we're focusing on the skills and rules like agents.md with
+> their, progressive disclosure, like nested agents, like nested markdown,
+> which point from agents.md to their own places. The most important thing
+> here is that user can use the the shared set of harness. Again, focus on
+> rules, skills, and that they're shared across tools, and for some cases,
+> some tool may have their own stuff, but that's rare. Most of the cases,
+> they're just shared, right? And I think And consider the team cases where
+> they have the common rules and skills shared across with the team members,
+> and admin can have the access. Each team has their own role to determine
+> what behavior and what scope they can do. On top of that, I think that's
+> the main idea, that member can share the things from the team, but they
+> have the higher priority to do whatever they wanted to do on their own,
+> except for certain permissions issues and a team enforce on them. But most
+> of the case, they have the higher priority. And for the repo, I believe the
+> repo has their own agents.md scoped to that certain places, scoped to their
+> spaces, and they should work work with a team or work for the personal. I
+> think they should all work. [...] I think the memories, they're also very
+> important.
+
+In short:
+
+- One shared harness per person: rules, skills (later plugins, MCP servers)
+  are the same in every AI tool. Tool-only items are rare (his earlier words
+  the same day: "Make tool-specific only if needed and sufficiently
+  justified").
+- Now: rules (AGENTS.md with nested markdown it points to, read when needed)
+  and skills.
+- Teams: common rules and skills for members; the admin has access, and
+  roles decide who can do what.
+  A member's own choice wins over a team item, except what the team enforces.
+- Repos: a repo's AGENTS.md applies to its own place (its Space), for
+  personal and team use alike.
+- Memories matter too.
+
 ## The whole experience
 
 You only think, in your own AI tool. Wenlan steeps the conversations into
