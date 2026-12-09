@@ -343,6 +343,11 @@ describe("personal rules setup in the section lists", () => {
     expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
     expect(tiles.getByRole("button", { name: "Open draft-guide" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Writing$/);
     expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    // A Space with a skill has its own chip, and choosing it shows only that Space's skills.
+    await userEvent.click(tiles.getByRole("button", { name: "Writing · 1" }));
+    expect(tiles.getAllByRole("listitem")).toHaveLength(1);
+    expect(tiles.getByRole("button", { name: "Open draft-guide" })).toBeVisible();
+    await userEvent.click(tiles.getByRole("button", { name: /^All · \d+$/ }));
     expect(tiles.getByRole("button", { name: "Open undelivered" })).toHaveTextContent(/Not in any tool['’]s folder/);
     expect(tiles.getByText("deploy-notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
@@ -352,6 +357,7 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.queryByRole("button", { name: "Use pr-review in all tools" })).toBeNull();
     expect(screen.queryByText(/isn’t in Wenlan/)).toBeNull();
     expect(screen.queryByText("No skills yet")).not.toBeInTheDocument();
+    await userEvent.click(tiles.getByRole("button", { name: "Tools" }));
     await userEvent.click(tiles.getByRole("button", { name: /^Codex · \d+$/ }));
     // Each tool chip counts the tiles it shows.
     expect(tiles.getByRole("button", { pressed: true, name: /^Codex/ })).toHaveAccessibleName(`Codex · ${tiles.getAllByRole("listitem").length}`);
@@ -685,6 +691,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(working).toHaveAttribute("aria-expanded", "false");
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
@@ -770,6 +777,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(store).getByRole("region", { name: "Before opening a pull request" })).toHaveTextContent("Link the test run.");
     expect(store.querySelector('[data-page-id="Git rules"]')).not.toBeNull();
     expect(store.querySelector('[data-page-id="How I work — Wenlan"]')).not.toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
@@ -861,6 +869,7 @@ describe("rules every tool gets on the Rules page", () => {
     expect(within(list).getByRole("button", { name: /^Tone/ })).toHaveTextContent("Write the way you talk.");
     expect(within(list).getByRole("button", { name: /^Tone/ })).not.toHaveTextContent("rules");
     expect(storeRuleCount(store)).toBe(7);
+    await userEvent.click(within(list).getByRole("button", { name: "Tools" }));
     expect(within(list).getByRole("button", { name: /^Codex · \d+$/ })).toBeInTheDocument();
   });
 

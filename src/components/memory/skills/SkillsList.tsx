@@ -19,7 +19,7 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { targetDisplayName } from "./RulesToolsHeader";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
-import { ToolFilterChips } from "./ToolFilterChips";
+import { ALL_PLACES, inPlace, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { SkillText } from "./RulesNeedYou";
 import { toolList } from "./rulesSetupText";
 import { dropAnswered, readHealth, refreshRulesSetup, useRulesSetupReview } from "./useRulesSetup";
@@ -30,6 +30,14 @@ import "./findSkills.css";
 /** Where a skill is listed: the tools that hold it on disk when the daemon
  *  says so, otherwise where it is kept. */
 const placed = (skill: HeldSkill) => skill.placed ?? skill.scope;
+/** Where a held skill applies, as its chip says: a Space's name, null for
+ *  Everywhere, or undefined when no tool's folder has it (no chip). */
+function skillWhere(skill: HeldSkill): string | null | undefined {
+  const where = placed(skill);
+  if (skill.scope.kind === "space") return skill.scope.name;
+  if (where.kind === "space") return where.name;
+  return where.kind === "every" || toolNames(skill).length > 0 ? null : undefined;
+}
 /** The distinct tool names a skill is listed in. */
 const toolNames = (skill: HeldSkill) => {
   const where = placed(skill);
@@ -54,6 +62,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(null);
+  const [place, setPlace] = useState<WhereFilter>(ALL_PLACES);
   const [query, setQuery] = useState("");
   const [used, setUsed] = useState<readonly string[]>([]);
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
@@ -96,7 +105,15 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
     return where.kind === "every" || (where.kind === "tools" && toolNames(entry.skill).includes(tool));
   };
   // The search reads a skill's name and what it says it does.
-  const visible = (filter ? entries.filter(has(filter)) : entries)
+  // The same answer the tile's chip gives: null for Everywhere, a Space, or undefined for no chip.
+  const whereOf = (entry: typeof entries[number]) => entry.kind === "held" ? skillWhere(entry.skill) : undefined;
+  const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
+  // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
+  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  // The same for a chosen tool that no longer has a chip.
+  const shownFilter = filter !== null && tools.some(([name]) => name === filter) ? filter : null;
+  const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
+    .filter((entry) => inPlace(shownPlace, whereOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
@@ -128,6 +145,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
       const name = takeRequestedPlace("skill");
       if (!name) return;
       setFilter(null);
+      setPlace(ALL_PLACES);
       setQuery("");
       setOpen(name);
       setScrollTo(name);
@@ -141,7 +159,9 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
       {usedNotes}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.skillList.search")} />
-      <ToolFilterChips all={entries.length} active={filter} onChange={setFilter} label={t("rulesSetup.skillList.filterLabel")}
+      <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+        everywhere={entries.filter((entry) => whereOf(entry) === null).length} place={shownPlace} onPlace={setPlace}
+        spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
         tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => entry.kind === "held"
@@ -149,10 +169,10 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
             source={canUse ? shareable.find((skill) => skill.name === entry.skill.name && !skill.tooLarge) : undefined} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />
           : <LocalSkillItem key={`local-${entry.skill.name}-${entry.skill.tool ?? ""}`} skill={entry.skill} waiting={waiting(entry.skill.name)} canUse={canUse} onUsed={() => setUsed((names) => [...names, entry.skill.name])} />)}
       </ul>
-      {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.skillList.searchNone", { query: query.trim() })}</p>}
+      {visible.length === 0 && entries.length > 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
       {after}
     </section>
-      {!filter && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
+      {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
         {otherUpdates.map((line) => <li key={line.id} className="skills-list-tile">
           <div className="skills-tile-content"><span className="skills-tile-title">{line.name}</span></div>
           <TileUpdate line={line} onNote={setNote} />
@@ -181,7 +201,7 @@ function SkillItem({ skill, open, onToggle, waiting, updated, onNote, source, on
   // Wenlan's own sentence on why the skill stays, when it gave one.
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   // The chip says where the skill applies; the tag, which tools hold it when not all do.
-  const space = skill.scope.kind === "space" ? skill.scope.name : where.kind === "space" ? where.name : null;
+  const applies = skillWhere(skill);
   const tag = where.kind === "every" || where.kind === "space" ? null
     : names.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] })
     : names.length === 2 ? toolList(i18n.resolvedLanguage, names)
@@ -195,7 +215,7 @@ function SkillItem({ skill, open, onToggle, waiting, updated, onNote, source, on
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onToggle}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span id={`${detailId}-tag`} className="skills-tile-tags">{(space !== null || where.kind === "every" || names.length > 0) && <WhereChip where={space} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</span>
+        <span id={`${detailId}-tag`} className="skills-tile-tags">{applies !== undefined && <WhereChip where={applies} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</span>
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>

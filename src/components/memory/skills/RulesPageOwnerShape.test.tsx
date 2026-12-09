@@ -89,6 +89,18 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(chip).toHaveTextContent(/^research$/);
     expect(chip).toHaveAttribute("data-where", "space");
   });
+  it("UX-SKILL-19: a chosen Space that no longer has a rules page falls back to All", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (id: string, title: string) => ({ id, title, content: "- Cite the source.", space: null }) as unknown as Page;
+    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
+      spacePages={spaces.map((space) => ({ page: page(space, `How I work — ${space}`), label: space, space }))} /></QueryClientProvider>;
+    const view = render(list(["research", "writing"]));
+    await userEvent.click(screen.getByRole("button", { name: "research · 1" }));
+    expect(document.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(1);
+    view.rerender(list(["writing"]));
+    expect(screen.getByRole("button", { name: "All · 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector('[data-page-id="writing"]')).not.toBeNull();
+  });
   it("UX-SKILL-19: the search narrows the rule tiles by title and by the rules inside, and says when nothing matches", async () => {
     mount();
     const section = await rulesTileSection();
@@ -346,6 +358,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(working).toHaveAttribute("aria-expanded", "false");
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
@@ -353,6 +366,21 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tileRuleSum(store)).toBe(claudeCount);
     expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: "All tools" }));
+    expect(tileRuleSum(store)).toBe(allCount);
+    // The first row filters by where the rules apply: Everywhere, or one Space.
+    await userEvent.click(within(store).getByRole("button", { name: /^Everywhere · \d+$/ }));
+    expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].map((tile) => tile.getAttribute("data-page-id"))).toEqual(["owner-how-research"]);
+    // A Space and a tool that share nothing say so, and the chip naming the tool clears it.
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code · \d+$/ }));
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(0);
+    expect(within(store).getByRole("status")).toHaveTextContent("Nothing matches these filters.");
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code$/ }));
+    expect(within(store).queryByRole("button", { name: "All tools" })).toBeNull();
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).not.toBeNull();
     await userEvent.click(all);
     expect(tileRuleSum(store)).toBe(allCount);
 

@@ -803,7 +803,7 @@ const en = {
     empty: { docs: "No pages yet", skills: "No skills yet", rules: "No rules yet" },
   },
   rulesSetup: {
-    where: { everywhere: "Everywhere", everywhereHint: "Applies in every Space", spaceHint: "Applies only in {{space}}" },
+    where: { everywhere: "Everywhere", tools: "Tools", allTools: "All tools", none: "Nothing matches these filters.", placeLabel: "Filter by where it applies", everywhereHint: "Applies in every Space", spaceHint: "Applies only in {{space}}" },
     skillList: {
       otherUpdates: "Other updates", needsAnswer: "Needs your answer", needsAnswerNamed: "{{name}} needs your answer", updatedToday: "Updated today", updatedDays_one: "Updated {{count}} day ago", updatedDays_other: "Updated {{count}} days ago", updatedSummary_one: "Wenlan updated {{count}} skill today", updatedSummary_other: "Wenlan updated {{count}} skills today",
       all: "All · {{count}}",
@@ -4929,7 +4929,7 @@ const zhHans = {
     empty: { docs: "还没有页面", skills: "还没有技能", rules: "还没有规则" },
   },
   rulesSetup: {
-    where: { everywhere: "所有地方", everywhereHint: "在每个空间都适用", spaceHint: "只在 {{space}} 适用" },
+    where: { everywhere: "所有地方", tools: "工具", allTools: "全部工具", none: "没有符合这些筛选的内容。", placeLabel: "按适用的地方筛选", everywhereHint: "在每个空间都适用", spaceHint: "只在 {{space}} 适用" },
     skillList: {
       otherUpdates: "其他更新", needsAnswer: "需要你决定", needsAnswerNamed: "{{name}}需要你决定", updatedToday: "今天已更新", updatedDays_one: "{{count}} 天前更新", updatedDays_other: "{{count}} 天前更新", updatedSummary_one: "Wenlan 今天更新了 {{count}} 个技能", updatedSummary_other: "Wenlan 今天更新了 {{count}} 个技能",
       all: "全部 · {{count}}",
@@ -9010,7 +9010,7 @@ const zhHant = {
     empty: { docs: "還沒有頁面", skills: "還沒有技能", rules: "還沒有規則" },
   },
   rulesSetup: {
-    where: { everywhere: "所有地方", everywhereHint: "在每個空間都適用", spaceHint: "只在 {{space}} 適用" },
+    where: { everywhere: "所有地方", tools: "工具", allTools: "全部工具", none: "沒有符合這些篩選的內容。", placeLabel: "依適用的地方篩選", everywhereHint: "在每個空間都適用", spaceHint: "只在 {{space}} 適用" },
     skillList: {
       otherUpdates: "其他更新", needsAnswer: "需要你決定", needsAnswerNamed: "{{name}}需要你決定", updatedToday: "今天已更新", updatedDays_one: "{{count}} 天前更新", updatedDays_other: "{{count}} 天前更新", updatedSummary_one: "Wenlan 今天更新了 {{count}} 個技能", updatedSummary_other: "Wenlan 今天更新了 {{count}} 個技能",
       all: "全部 · {{count}}",

@@ -12,7 +12,7 @@ import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsH
 import { toolList } from "./rulesSetupText";
 import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
-import { ToolFilterChips } from "./ToolFilterChips";
+import { ALL_PLACES, inPlace, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
 import "./findSkills.css";
@@ -172,6 +172,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
   const [filter, setFilter] = useState<string | null>(null);
+  const [place, setPlace] = useState<WhereFilter>(ALL_PLACES);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const health = readHealth(overview);
@@ -191,6 +192,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       const key = takeRequestedPlace("rule");
       if (!key) return;
       setFilter(null);
+      setPlace(ALL_PLACES);
       setQuery("");
       setOpen(key);
       setScrollTo(key);
@@ -229,7 +231,13 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
   // The search reads a tile's title, its tag and every rule in it.
-  const visible = (filter ? entries.filter((entry) => matches(entry, filter)) : entries)
+  const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
+  // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
+  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  // The same for a chosen tool that no longer has a chip.
+  const shownFilter = filter !== null && tools.has(filter) ? filter : null;
+  const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
+    .filter((entry) => inPlace(shownPlace, entry.where))
     .filter((entry) => matchesQuery(query, entry.title, entry.where ?? t("rulesSetup.where.everywhere"), entry.tag, entry.body));
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
@@ -239,7 +247,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     {status}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.store.search")} />
-      <ToolFilterChips all={ruleTotal(entries)} active={filter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.store.filterLabel")}
+      <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
+        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} place={shownPlace} onPlace={(value) => { setPlace(value); setOpen(null); }}
+        spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
@@ -253,7 +263,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
             }} openPage={openPage} openMenu={openMenu} />;
         })}
       </ul>
-      {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.store.searchNone", { query: query.trim() })}</p>}
+      {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
     </section>}
   </>;
 }

@@ -91,10 +91,14 @@ describe("UX-SKILL-42: the Skills page", () => {
     mount();
     await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
     const all = skillTiles().getByRole("button", { name: "All · 39", pressed: true });
+    await userEvent.click(skillTiles().getByRole("button", { name: "Tools" }));
     const codex = skillTiles().getByRole("button", { name: /^Codex · \d+$/, pressed: false });
     await userEvent.click(codex);
     expect(codex).toHaveAttribute("aria-pressed", "true");
-    expect(all).toHaveAttribute("aria-pressed", "false");
+    // A tool narrows the tiles; the first row still says All places.
+    const allTools = skillTiles().getByRole("button", { name: "All tools" });
+    expect(allTools).toHaveAttribute("aria-pressed", "false");
+    expect(all).toHaveAttribute("aria-pressed", "true");
     for (const name of ["acpx", "orca-cli", "orchestration"]) {
       expect(openSkill(name)).toBeVisible();
     }
@@ -108,8 +112,19 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getByText("last30days")).toBeVisible();
     expect(skillTiles().queryByRole("button", { name: "Open orchestration" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Skills · 39" })).toBeInTheDocument();
+    await userEvent.click(allTools);
+    expect(allTools).toHaveAttribute("aria-pressed", "true");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
+    // Everywhere leaves out what Wenlan does not hold yet and what no tool's folder has.
+    const everywhere = skillTiles().getByRole("button", { name: /^Everywhere · \d+$/ });
+    await userEvent.click(everywhere);
+    expect(everywhere).toHaveAttribute("aria-pressed", "true");
+    expect(all).toHaveAttribute("aria-pressed", "false");
+    const shown = skillTiles().getAllByRole("listitem");
+    expect(shown).toHaveLength(Number(/(\d+)$/.exec(everywhere.textContent ?? "")![1]));
+    expect(shown.every((tile) => tile.querySelector('.skills-tile-where[data-where="everywhere"]'))).toBe(true);
+    expect(skillTiles().queryByText("last30days")).toBeNull();
     await userEvent.click(all);
-    expect(all).toHaveAttribute("aria-pressed", "true");
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
   });
 
@@ -138,6 +153,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(openSkill("harness-retro")).toBeVisible();
     await userEvent.clear(box);
     // With a tool chosen, the search stays inside that tool's skills.
+    await userEvent.click(skillTiles().getByRole("button", { name: "Tools" }));
     await userEvent.click(skillTiles().getByRole("button", { name: /^Codex · \d+$/ }));
     await userEvent.type(box, "harness-retro");
     expect(skillTiles().queryByRole("button", { name: "Open harness-retro" })).toBeNull();

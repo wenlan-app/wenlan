@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The filter chips above the Skills and Rules tiles: "All · N" and one chip
-// per tool with its logo and count. One chip is active at a time; the page
-// keeps which, and nothing remembers it.
+// The filter chips above the Skills and Rules tiles. The first row says where
+// things apply: "All · N", "Everywhere · N" and one chip per Space. A last
+// chip, "Tools", opens a second row with one chip per tool, with its logo and
+// count. One chip per row is active; the page keeps which, and nothing
+// remembers it.
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { targetAgentId, ToolMark } from "./RulesToolsHeader";
 import "./findSkills.css";
@@ -15,23 +18,59 @@ export interface ToolChip {
   readonly count: number;
 }
 
-export function ToolFilterChips({ all, tools, active, onChange, label }: {
-  /** How many tiles "All" shows. */
+/** What the first row filters by: everything, what applies everywhere, or one Space. */
+export type WhereFilter = { readonly kind: "all" } | { readonly kind: "everywhere" } | { readonly kind: "space"; readonly name: string };
+export const ALL_PLACES: WhereFilter = { kind: "all" };
+
+/** Whether a tile shows under the chosen place. `where` is the tile's chip:
+ *  null for Everywhere, a Space's name, or undefined for a tile with no chip,
+ *  which shows only under All. */
+export function inPlace(filter: WhereFilter, where: string | null | undefined): boolean {
+  if (filter.kind === "all") return true;
+  if (filter.kind === "everywhere") return where === null;
+  return where === filter.name;
+}
+
+export function ToolFilterChips({ all, everywhere, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
+  /** How many "All" shows. */
   readonly all: number;
+  /** How many apply everywhere. */
+  readonly everywhere: number;
+  /** Each Space that has something, with how many. */
+  readonly spaces: readonly { readonly name: string; readonly count: number }[];
+  readonly place: WhereFilter;
+  readonly onPlace: (place: WhereFilter) => void;
   readonly tools: readonly ToolChip[];
-  /** The active tool's name, or null for All. */
+  /** The active tool's name, or null for every tool. */
   readonly active: string | null;
   readonly onChange: (tool: string | null) => void;
-  /** What the chips filter, for screen readers. */
+  /** What the first row filters, for screen readers. */
   readonly label: string;
+  /** What the tools row filters, for screen readers. */
+  readonly toolsLabel: string;
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  // A chosen tool keeps its row showing, so the person sees what narrows the tiles.
+  // Pressing the chip then clears the tool and closes the row.
+  const showTools = open || active !== null;
   return (
-    <div className="skills-list-filters" role="group" aria-label={label}>
-      <button type="button" aria-pressed={active === null} onClick={() => onChange(null)}>{t("rulesSetup.skillList.all", { count: all })}</button>
-      {tools.map((tool) => <button key={tool.name} type="button" aria-pressed={active === tool.name} onClick={() => onChange(tool.name)}>
-        <ToolMark id={targetAgentId(tool.id)} badge={tool.name.slice(0, 1)} />{t("rulesSetup.skillList.toolChip", { name: tool.name, count: tool.count })}
-      </button>)}
-    </div>
+    <>
+      <div className="skills-list-filters" role="group" aria-label={label}>
+        <button type="button" aria-pressed={place.kind === "all"} onClick={() => onPlace(ALL_PLACES)}>{t("rulesSetup.skillList.all", { count: all })}</button>
+        {everywhere > 0 && <button type="button" aria-pressed={place.kind === "everywhere"} onClick={() => onPlace({ kind: "everywhere" })}>
+          {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.everywhere"), count: everywhere })}</button>}
+        {spaces.map((space) => <button key={space.name} type="button" aria-pressed={place.kind === "space" && place.name === space.name} onClick={() => onPlace({ kind: "space", name: space.name })}>
+          {t("rulesSetup.skillList.toolChip", { name: space.name, count: space.count })}</button>)}
+        {tools.length > 0 && <button type="button" className="skills-list-tools-toggle" aria-expanded={showTools}
+          onClick={() => { if (active !== null) { onChange(null); setOpen(false); } else setOpen(!open); }}>{active ?? t("rulesSetup.where.tools")}<span aria-hidden="true">▾</span></button>}
+      </div>
+      {showTools && tools.length > 0 && <div className="skills-list-filters skills-list-tools" role="group" aria-label={toolsLabel}>
+        <button type="button" aria-pressed={active === null} onClick={() => onChange(null)}>{t("rulesSetup.where.allTools")}</button>
+        {tools.map((tool) => <button key={tool.name} type="button" aria-pressed={active === tool.name} onClick={() => onChange(tool.name)}>
+          <ToolMark id={targetAgentId(tool.id)} badge={tool.name.slice(0, 1)} />{t("rulesSetup.skillList.toolChip", { name: tool.name, count: tool.count })}
+        </button>)}
+      </div>}
+    </>
   );
 }

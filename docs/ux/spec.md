@@ -2183,8 +2183,11 @@ and wait for evidence that people need them.
   Space (the Space the page list reads from the page). A rules page with no
   Space carries the tag Page and no chip. A tile whose rules not every tool
   gets also carries one tag: Only in a tool, or Read when needed (choice card "All, then build", 2026-12-09).
-  Filter chips show All
-  and each managed tool with tile counts. A search box above the chips
+  Filter chips show All, which the page opens on, Everywhere, and each Space
+  that has a rules page, with rule counts; a "Tools" chip opens a second row
+  with All tools and each managed tool with tile counts, and the chips behave
+  as on the Skills page (UX-SKILL-42), including the line shown when they
+  leave no tile. A search box above the chips
   narrows the tiles as the person types, by a tile's title, its tag and the
   rules inside it, the same way as on the Skills page (UX-SKILL-42); when
   nothing fits the page says "No rule matches “<words>”." Shared and unrestricted
@@ -3082,7 +3085,14 @@ and wait for evidence that people need them.
   any tool's folder"; a skill every tool has carries no tag (choice card
   "All, then build", 2026-12-09, on the brief "Where each rule applies").
   Filter chips above
-  it show "All · N" and one chip with its logo for each tool that has skills.
+  it say where: "All · N", which the page opens on, "Everywhere · N", and one
+  chip for each Space that has a skill; a tile with no chip shows only under
+  All. A last chip, "Tools", opens a second row with "All tools" and one chip
+  with its logo for each tool that has skills; while a tool is chosen that
+  chip shows the tool's name and the row stays, and pressing it clears the
+  tool and closes the row. When the chosen chips together leave no tile, the
+  page says "Nothing matches these filters."; a chosen Space that no longer
+  has anything falls back to All.
   A tool's chip shows the skills it has, including every-tool skills. A
   search box above the chips narrows the tiles as the person types, by a
   skill's name and description: every word must be there, in any order and

@@ -194,6 +194,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await orchestration.click();
   await expect(tiles.getByRole("region", { name: "orchestration" })).toHaveCount(0);
 
+  await tiles.getByRole("button", { name: "Tools", exact: true }).click();
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
   const claudeCount = Number((await claude.innerText()).match(/\d+$/)?.[0]);
   expect(claudeCount).toBeGreaterThan(0);
@@ -207,7 +208,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
     await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Everywhere");
   }
-  await all.click();
+  await tiles.getByRole("button", { name: "All tools", exact: true }).click();
   await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
   await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
