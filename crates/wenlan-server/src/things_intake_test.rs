@@ -2854,6 +2854,22 @@ async fn a_kept_lesson_written_out_again_is_recorded_as_seen_again() {
             .unwrap()
     };
     assert_eq!(again().await, 0);
+    // Written out again from what an assistant typed for the person: it may
+    // only be applying the kept lesson, so it is no new evidence.
+    let mut typed_for = found.clone();
+    for conversation in typed_for.values_mut() {
+        conversation.on_behalf = true;
+    }
+    night_with(
+        &db,
+        &due,
+        &typed_for,
+        &[LESSON_AGAIN_NIGHT],
+        &keep,
+        &no_teams(),
+    )
+    .await;
+    assert_eq!(again().await, 0);
     for _ in 0..2 {
         night_with(&db, &due, &found, &[LESSON_AGAIN_NIGHT], &keep, &no_teams()).await;
         assert_eq!(again().await, 1);
