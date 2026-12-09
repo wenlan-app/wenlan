@@ -444,6 +444,14 @@ fn skill_review_for_a_person(
     if let Some(changes) = &proposal.changes {
         push_skill_changes(&mut out, changes);
     }
+    // Another AI tool's different version waits beside this one.
+    for other in &proposal.other_versions {
+        out.push_str("\nAnother AI tool saved a different version\n");
+        push_skill_preview_files(&mut out, &other.files);
+        if let Some(changes) = &other.changes {
+            push_skill_changes(&mut out, changes);
+        }
+    }
     if let Some(delivery) = delivery {
         if !delivery.files.is_empty() {
             out.push_str("\nTool paths affected\n");
@@ -607,16 +615,10 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
         }
     };
     let mut line = format!("{}  {name}: {what}\n", one_line(&id));
-    if !proposal.also_saved_by.is_empty() {
-        line.push_str(&format!(
-            "  {} saved a different version too: you choose.\n",
-            proposal
-                .also_saved_by
-                .iter()
-                .map(|agent| one_line(agent))
-                .collect::<Vec<_>>()
-                .join(" and ")
-        ));
+    if !proposal.other_versions.is_empty() || !proposal.also_saved_by.is_empty() {
+        line.push_str(
+            "  Another AI tool saved a different version: you choose. `wenlan rules review <id>` shows it; leaving this one out brings it up.\n",
+        );
     }
     line
 }
@@ -1612,6 +1614,7 @@ mod tests {
             base_conflict: false,
             reaches_tools: Vec::new(),
             also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
             from_web: false,
         };
         assert_eq!(
@@ -1619,14 +1622,18 @@ mod tests {
             "01234567  muse-delegate: change suggested by an AI tool on this computer\n"
         );
         proposal.also_saved_by = vec!["codex".into()];
+        proposal.other_versions = vec![proposal.clone()];
         proposal.from_web = true;
         proposal.changes = None;
         let line = skill_proposal_line(&proposal);
         assert!(
             line.starts_with("01234567  muse-delegate: new skill suggested from a web AI app\n")
         );
-        assert!(line.contains("codex saved a different version too"));
-        assert!(!line.contains("wenlan-cli"));
+        assert!(line.contains("Another AI tool saved a different version"));
+        assert!(!line.contains("codex") && !line.contains("wenlan-cli"));
+        let detail = skill_review_for_a_person(&proposal, None);
+        assert!(detail.contains("Another AI tool saved a different version\n"));
+        assert!(!detail.contains("codex"));
     }
 
     #[test]
@@ -1645,6 +1652,7 @@ mod tests {
             base_conflict: false,
             reaches_tools: Vec::new(),
             also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
             from_web: false,
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],

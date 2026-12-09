@@ -3207,9 +3207,18 @@ and wait for evidence that people need them.
   newest save replaces the older ones, also the ones stored before this rule,
   so the Skills page, the "need you" count, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and
-  agree on the number. The same text from two tools is one item. Two tools'
-  different texts are one question that says another AI tool saved a
-  different version. A change to a held skill reads "<Skill name>: change
+  agree on the number. The same text from two tools is one item. Saves are
+  grouped by skill name and scope. Two tools' different texts are one
+  question that says another AI tool saved a different version: the card
+  shows the newest, keeps the other version on the card (See changes in the
+  app, the detail in the terminal), and leaving the shown one out brings the
+  other up. A different version from another tool is never deleted; the same
+  tool's older save is replaced. Saves stored with no recorded time (by
+  0.23.0) cannot be told apart by age, so they always ask: they are one card,
+  every distinct text stays on it, and none is sent on by itself. A skill
+  under an interrupted review keeps its held card as it is, and an AI tool's
+  new save of it is refused with a plain reason until the review is
+  finished. A change to a held skill reads "<Skill name>: change
   suggested by an AI tool" and shows only the lines that change ("Will be
   added", "Will be removed"); where it came from reads "Saved by an AI tool
   on this computer." or "Saved from a web AI app.", never a tool's internal
@@ -3222,14 +3231,19 @@ and wait for evidence that people need them.
   already has, with no file added, deleted or given other permissions; it
   holds nothing that can run, nothing that looks like a key and no hidden or
   direction-changing character, by the checks a web app's suggestion passes;
-  and no other tool saved a different version. A new skill, a save from a web
+  and no other version waits beside it; a skill brought in from the tools
+  and not yet saved by Wenlan goes on only while every tool still holds the
+  text brought in. A new skill, a save from a web
   app, and a save while Wenlan listens beyond this computer stay questions as
   before, and so does a text the person undid. The review list records what
   Wenlan did and the skill tile reads "<Skill name> updated" with Undo, for
   fourteen days; several saves in a row are one line. Only the person undoes
   (as in UX-SKILL-44): Undo gives every tool the skill's text from before
   the first of those saves, and a later save of any of those texts asks
-  instead of going on. An AI tool's read of the list does not show these
+  instead of going on, also when it differs only in trailing spaces or blank
+  lines (remembered 180 days, 50 for each skill). The tool name an AI tool
+  gives is its own word, a guard against mistakes and not a security
+  boundary. An AI tool's read of the list does not show these
   lines. `save_skill`'s description and its reply say whether a save went on
   by itself or waits for the person.
   Qi-Xuan chose "Build all of it" (rule and skill changes flow by

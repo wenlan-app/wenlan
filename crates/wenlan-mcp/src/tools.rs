@@ -8445,11 +8445,14 @@ impl WenlanMcpServer {
             }
             // A plain change to a skill the person already keeps went on to
             // their tools by itself (UX-SKILL-47).
-            Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { .. }) => {
+            // The daemon says what happened: sent on, or already the same.
+            Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { delivery, .. }) => {
                 saved = true;
-                result.content.push(ContentBlock::text(
-                    "Sent on to the person's AI tools by itself, because it is a plain text change to a skill they already keep. They can undo it on the Skills page in Wenlan.",
-                ));
+                let said = delivery
+                    .map(|report| report.message)
+                    .filter(|message| !message.is_empty())
+                    .unwrap_or_else(|| "Saved.".into());
+                result.content.push(ContentBlock::text(said));
             }
             _ => {}
         }

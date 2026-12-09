@@ -627,9 +627,26 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
     })
 }
 
-/// Which saved copy of a skill an AI tool's text is, for "undone before".
+/// Which saved copy of a skill an AI tool's text is, for "undone before": a
+/// text differing only in trailing spaces or blank lines is the same text.
 fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
-    fingerprint(&(name, files))
+    let plain: BTreeMap<&PathBuf, Vec<u8>> = files
+        .iter()
+        .map(|(path, bytes)| {
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes(),
+                Err(_) => bytes.clone(),
+            };
+            (path, text)
+        })
+        .collect();
+    fingerprint(&(name, plain))
 }
 
 /// Answer an AI tool's save `card` for all tools, with no question, when it
@@ -637,17 +654,26 @@ fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
 /// skill is one the person already holds and every connected tool that has
 /// it gets it the same way, the skill is not from an author, only files it
 /// has change, nothing can run, nothing looks like a key or hides, the text
-/// was not undone before, and no other tool saved a different version.
+/// was not undone before, and no other version waits beside it. A save with
+/// no recorded time (stored by 0.23.0) always asks.
 /// `None` when the save is the skill as it already is: the card goes away.
 pub(crate) fn flow_agent_save(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Option<Vec<String>>> {
-    ensure!(
-        listens_only_here(),
-        "this daemon listens beyond this computer"
-    );
+    flow_agent_save_where(setup, card, listens_only_here(), render)
+}
+
+/// `flow_agent_save` with whether the daemon listens only on this computer
+/// given, so that the refusal can be tested.
+pub(crate) fn flow_agent_save_where(
+    setup: &Setup,
+    card: &str,
+    only_here: bool,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<Vec<String>>> {
+    ensure!(only_here, "this daemon listens beyond this computer");
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -668,16 +694,16 @@ pub(crate) fn flow_agent_save(
         "this skill is under review"
     );
     ensure!(
-        store
-            .state
-            .saved
-            .get(card)
-            .is_none_or(|note| note.also.is_empty()),
-        "two tools saved different versions"
+        store.state.saved_alone_with_a_time(card),
+        "this save has no recorded time, or another version waits beside it"
     );
     let text = text_key(&name, &files)?;
     ensure!(
-        !store.state.declined.contains(&text),
+        !store
+            .state
+            .declined
+            .iter()
+            .any(|old| old.name == name && old.key == text),
         "the person undid this text"
     );
     ensure!(
@@ -702,12 +728,18 @@ pub(crate) fn flow_agent_save(
                 skill.shared_modes.clone(),
             )
         }
-        None => (
-            setup
+        None => {
+            let before = setup
                 .adopted_skill_source(&name)?
-                .context("not a skill of your own that every tool shares")?,
-            SkillModes::default(),
-        ),
+                .context("not a skill of your own that every tool shares")?;
+            // Every tool must still hold exactly the text it was given, or a
+            // copy a tool changed would be written over without a word.
+            ensure!(
+                holders_hold(setup, &store.state, &name, &before, &render)?,
+                "a tool's copy is not the one brought in"
+            );
+            (before, SkillModes::default())
+        }
     };
     if crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &files) {
         store.state.proposals.remove(card);
@@ -786,6 +818,34 @@ pub(crate) fn flow_agent_save(
     }))
 }
 
+/// Every connected tool that has the skill holds exactly `files`.
+fn holders_hold(
+    setup: &Setup,
+    state: &SkillState,
+    name: &str,
+    files: &SkillFiles,
+    render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<bool> {
+    let enrolled = setup.enrolled_target_ids()?;
+    let sources = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| enrolled.contains(target.id))
+        .map(|target| {
+            let mut approved = ApprovedSkills::default();
+            approved.files.insert(name.to_owned(), files.clone());
+            (target.tool, approved)
+        })
+        .collect();
+    let plan =
+        setup.plan_skill_review(&sources, &state.approved_local, &BTreeSet::new(), render)?;
+    // A tool without the skill would only be given it; a copy that differs
+    // would be changed or blocked.
+    Ok(plan.report.blocked.is_empty()
+        && plan.changes().iter().all(|change| {
+            change.before.is_none() || change.before.as_ref().is_some_and(|file| file.directory)
+        }))
+}
+
 /// Give every tool the text from before an AI tool's saves went on by
 /// themselves, and remember those texts as declined.
 fn undo_flowed(
@@ -841,7 +901,16 @@ fn undo_flowed(
         only_replaces_plain_files(&delivery.changes()),
         "A tool no longer has the skill, so {NOT_UNDOABLE}"
     );
-    store.state.declined.extend(flowed.texts);
+    let at = now();
+    store
+        .state
+        .declined
+        .extend(flowed.texts.into_iter().map(|key| DeclinedText {
+            name: flowed.name.clone(),
+            key,
+            at,
+        }));
+    store.state.forget_old_declined(at);
     store.state.mark_reviewed(
         &flowed.name,
         SavedSkillScope::Shared,

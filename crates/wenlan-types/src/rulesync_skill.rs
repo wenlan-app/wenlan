@@ -108,6 +108,10 @@ pub struct SkillProposal {
     /// one waits: the person decides between the versions (UX-SKILL-47).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_saved_by: Vec<String>,
+    /// Those other versions, each as a change of its own, so the person can
+    /// see them. Leaving this card out brings the newest of them up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_versions: Vec<SkillProposal>,
     /// A web AI app suggested it, not an AI tool on this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_web: bool,

@@ -52,6 +52,8 @@ const MAX_QUIET_DRAFTS: usize = 200;
 pub(crate) mod ai_tool;
 #[path = "rulesync_skill_sent.rs"]
 mod sent;
+#[cfg(test)]
+pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
     is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
 };
@@ -106,6 +108,10 @@ enum Submitter {
     Agent(String),
 }
 
+/// Who is saving. `x-agent-name` is declared by the caller itself: it names
+/// the tool in the person's list and guards against mistakes, it is not a
+/// security boundary (any local program can send any name; the person's own
+/// answer is what makes a change take effect for a skill that asks).
 fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     if crate::memory_routes::caller_is_person(headers) {
         return Ok(Submitter::Person);
@@ -190,7 +196,20 @@ async fn save_skill(
                     }
                     Err(error) => {
                         tracing::debug!(%error, "An AI tool's skill save stays a question");
-                        SaveSkillResult::Proposed { proposal }
+                        // The question as the person sees it, with any other
+                        // version waiting beside it.
+                        let shown = SkillStore::open(&setup.data)
+                            .and_then(|store| {
+                                let enrolled = setup.enrolled_target_ids()?;
+                                let draft = store
+                                    .state
+                                    .proposals
+                                    .get(&proposal.id)
+                                    .context("this skill proposal is no longer current")?;
+                                store.state.show(&proposal.id, draft, &enrolled)
+                            })
+                            .unwrap_or(proposal);
+                        SaveSkillResult::Proposed { proposal: shown }
                     }
                 }
             }
@@ -954,6 +973,7 @@ impl Draft {
             base_conflict: self.web.is_some_and(|web| web.base_conflict),
             reaches_tools: Vec::new(),
             also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
             from_web: self.web.is_some(),
         })
     }
@@ -1069,21 +1089,41 @@ struct SkillState<Content = Vec<u8>> {
     /// different version of the same skill (UX-SKILL-47), by card id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     saved: BTreeMap<String, SavedNote>,
+    /// A different version of a skill that another AI tool saved (or that a
+    /// 0.23.0 stack held with no time), kept beside the one card the skill has
+    /// so its only copy is never deleted. Leaving the card out brings the
+    /// newest of them up (UX-SKILL-47).
+    #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
+    parked: BTreeMap<String, Draft<Content>>,
     /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-47).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
-    /// Texts the person undid: a save of one asks instead of flowing.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    declined: BTreeSet<String>,
+    /// Texts the person undid: a save of one asks instead of flowing. Kept
+    /// 180 days and 50 for each skill.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    declined: Vec<DeclinedText>,
+}
+
+/// How long, and how many for each skill, an undone text is remembered.
+const DECLINED_FOR: u64 = 180 * 24 * 60 * 60;
+const DECLINED_PER_SKILL: usize = 50;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DeclinedText {
+    name: String,
+    key: String,
+    /// Seconds since 1970.
+    at: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SavedNote {
     /// Milliseconds since 1970, raised when needed so a later save is later.
+    /// 0 for a save stored before the time was kept: it always asks.
     at: u64,
-    /// Tools whose waiting version differs from this card's.
+    /// The other versions parked beside this card, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    also: Vec<String>,
+    others: Vec<String>,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1098,8 +1138,9 @@ impl<Content> Default for SkillState<Content> {
             released: BTreeSet::new(),
             quiet: BTreeSet::new(),
             saved: BTreeMap::new(),
+            parked: BTreeMap::new(),
             flowed: Vec::new(),
-            declined: BTreeSet::new(),
+            declined: Vec::new(),
         }
     }
 }
@@ -1201,9 +1242,19 @@ impl SkillState<Vec<u8>> {
     }
 
     /// File an AI tool's save. A skill has one waiting card: this save
-    /// replaces the earlier ones (UX-SKILL-47).
+    /// replaces the same tool's earlier ones, and another tool's different
+    /// version is kept beside it (UX-SKILL-47).
     fn propose_agent(&mut self, draft: Draft) -> Result<SkillProposal> {
+        // The person's interrupted review of this skill must be finished
+        // first: a new save cannot take its place.
+        ensure!(
+            !self.review_holds.contains_key(&draft.name),
+            "This skill is in the middle of a review. Finish the review listed by `{PENDING_SKILLS_COMMAND}` before saving it again."
+        );
         let id = fingerprint(&draft)?;
+        if let Some(parked) = self.parked.remove(&id) {
+            self.proposals.insert(id.clone(), parked);
+        }
         let proposal = match self.proposals.get(&id) {
             Some(current) => current.preview(id.clone())?,
             None => {
@@ -1228,57 +1279,151 @@ impl SkillState<Vec<u8>> {
         Ok(proposal)
     }
 
-    /// One waiting card for each skill an AI tool saved: the newest save
-    /// stays, the older ones are dropped. A dropped save from another tool
-    /// with different text is remembered, so the card says two tools saved
-    /// different versions. Saves stored before the time was kept count as the
-    /// oldest, in id order.
+    /// One waiting card for each skill and scope an AI tool saved. Among
+    /// saves with a time the newest is the card; the same tool's older saves
+    /// are dropped, and another tool's different version is parked beside the
+    /// card, never deleted. Saves with no time (stored by 0.23.0) cannot be
+    /// ordered: one is the card, every other distinct text is parked, and the
+    /// card always asks. A held proposal (an interrupted review), a web app's
+    /// suggestion and a quiet draft are left as they are.
     fn collapse_agent_drafts(&mut self) {
-        let proposals = &self.proposals;
-        self.saved.retain(|id, _| proposals.contains_key(id));
-        let mut by_name = BTreeMap::<&str, Vec<&String>>::new();
-        for (id, draft) in &self.proposals {
-            if matches!(draft.source, Candidate::Agent { .. }) {
-                by_name.entry(&draft.name).or_default().push(id);
+        let held: BTreeSet<String> = self
+            .review_holds
+            .values()
+            .map(|hold| hold.proposal.clone())
+            .collect();
+        let agent_files = |draft: &Draft| match &draft.source {
+            Candidate::Agent { agent, files } if draft.web.is_none() => {
+                Some((agent.clone(), files.clone()))
+            }
+            _ => None,
+        };
+        // Every movable save, by skill and scope.
+        let mut groups: Vec<(String, SavedSkillScope, Vec<String>)> = Vec::new();
+        for (id, draft) in self.proposals.iter().chain(self.parked.iter()) {
+            // A skill under an interrupted review is left whole: the held
+            // card is not touched, and nothing is brought up beside it.
+            if held.contains(id)
+                || self.review_holds.contains_key(&draft.name)
+                || self.quiet.contains(id)
+                || agent_files(draft).is_none()
+            {
+                continue;
+            }
+            match groups
+                .iter_mut()
+                .find(|(name, scope, _)| *name == draft.name && *scope == draft.scope)
+            {
+                Some((_, _, ids)) => ids.push(id.clone()),
+                None => groups.push((draft.name.clone(), draft.scope, vec![id.clone()])),
             }
         }
-        let mut groups: Vec<Vec<String>> = by_name
-            .into_values()
-            .filter(|ids| ids.len() > 1)
-            .map(|ids| ids.into_iter().cloned().collect())
-            .collect();
-        for ids in &mut groups {
-            ids.sort_by_key(|id| (self.saved.get(id).map_or(0, |note| note.at), id.clone()));
-            let newest = ids.pop().expect("a group has two cards");
-            let Some(Candidate::Agent {
-                agent: newest_agent,
-                files: newest_files,
-            }) = self.proposals.get(&newest).map(|draft| &draft.source)
-            else {
+        for (_, _, ids) in groups {
+            let mut saves: Vec<(u64, String, String, SkillFiles)> = ids
+                .into_iter()
+                .filter_map(|id| {
+                    let draft = self.proposals.get(&id).or_else(|| self.parked.get(&id))?;
+                    let (agent, files) = agent_files(draft)?;
+                    let at = self.saved.get(&id).map_or(0, |note| note.at);
+                    Some((at, id, agent, files))
+                })
+                .collect();
+            // Oldest first; the newest is last.
+            saves.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+            let Some((card_at, card, card_agent, card_files)) = saves.pop() else {
                 continue;
             };
-            let (newest_agent, newest_files) = (newest_agent.clone(), newest_files.clone());
-            let mut also: BTreeSet<String> = self
-                .saved
-                .get(&newest)
-                .map(|note| note.also.iter().cloned().collect())
-                .unwrap_or_default();
-            for id in ids.iter() {
-                if let Some(Candidate::Agent { agent, files }) =
-                    self.proposals.remove(id).map(|draft| draft.source)
-                {
-                    if agent != newest_agent && files != newest_files {
-                        also.insert(agent);
+            let mut keep: Vec<(u64, String, SkillFiles)> = Vec::new();
+            let mut dropped: Vec<String> = Vec::new();
+            if card_at > 0 {
+                let mut by_agent: BTreeMap<String, Vec<(u64, String, SkillFiles)>> =
+                    BTreeMap::new();
+                for (at, id, agent, files) in saves {
+                    if agent == card_agent || files == card_files {
+                        dropped.push(id);
+                    } else {
+                        by_agent.entry(agent).or_default().push((at, id, files));
                     }
                 }
-                if let Some(note) = self.saved.remove(id) {
-                    also.extend(note.also);
+                for (_, versions) in by_agent {
+                    // Saves with a time are newer than any without one.
+                    if versions.iter().any(|(at, ..)| *at > 0) {
+                        let newest = versions.len() - 1;
+                        for (index, (at, id, files)) in versions.into_iter().enumerate() {
+                            if index == newest && at > 0 {
+                                keep.push((at, id, files));
+                            } else {
+                                dropped.push(id);
+                            }
+                        }
+                    } else {
+                        keep.extend(versions);
+                    }
+                }
+            } else {
+                // Nothing here has a time: keep one of each distinct text.
+                let mut seen = vec![card_files.clone()];
+                for (at, id, _, files) in saves {
+                    if seen.contains(&files) {
+                        dropped.push(id);
+                    } else {
+                        seen.push(files.clone());
+                        keep.push((at, id, files));
+                    }
                 }
             }
-            also.remove(&newest_agent);
-            let note = self.saved.entry(newest).or_default();
-            note.also = also.into_iter().collect();
+            keep.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
+            for id in &dropped {
+                self.proposals.remove(id);
+                self.parked.remove(id);
+                self.saved.remove(id);
+            }
+            if let Some(draft) = self.parked.remove(&card) {
+                self.proposals.insert(card.clone(), draft);
+            }
+            for (_, id, _) in &keep {
+                if let Some(draft) = self.proposals.remove(id) {
+                    self.parked.insert(id.clone(), draft);
+                }
+            }
+            self.saved.entry(card).or_default().others =
+                keep.into_iter().map(|(_, id, _)| id).collect();
         }
+        let (proposals, parked) = (&self.proposals, &self.parked);
+        self.saved
+            .retain(|id, _| proposals.contains_key(id) || parked.contains_key(id));
+        for note in self.saved.values_mut() {
+            note.others.retain(|id| parked.contains_key(id));
+        }
+    }
+
+    /// Whether this card is one an AI tool saved with a time and no other
+    /// version waits: the only kind that may go on without a question.
+    fn saved_alone_with_a_time(&self, id: &str) -> bool {
+        self.saved
+            .get(id)
+            .is_some_and(|note| note.at > 0 && note.others.is_empty())
+    }
+
+    /// Undone texts are kept 180 days and 50 for each skill.
+    fn forget_old_declined(&mut self, now: u64) {
+        self.declined
+            .retain(|old| now.saturating_sub(old.at) < DECLINED_FOR);
+        let mut seen = BTreeMap::<String, usize>::new();
+        // Newest first, so the oldest of a skill's texts go.
+        let mut keep: Vec<bool> = self
+            .declined
+            .iter()
+            .rev()
+            .map(|old| {
+                let count = seen.entry(old.name.clone()).or_default();
+                *count += 1;
+                *count <= DECLINED_PER_SKILL
+            })
+            .collect();
+        keep.reverse();
+        let mut keep = keep.into_iter();
+        self.declined.retain(|_| keep.next().unwrap_or(false));
     }
 
     /// How many proposals wait for an answer: quiet drafts ask nothing.
@@ -1292,13 +1437,31 @@ impl SkillState<Vec<u8>> {
     /// A card as the person sees it. A web app's card also shows what it
     /// changes against the saved skill and which tools accepting it reaches.
     fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
+        let mut proposal = self.show_one(id, draft, enrolled)?;
+        // Another tool's different version waits beside the card: shown as a
+        // change of its own, so the person can see it (UX-SKILL-47).
+        for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
+            if let Some(other_draft) = self.parked.get(other) {
+                let version = self.show_one(other, other_draft, enrolled)?;
+                if let SkillProposalOrigin::Agent { agent } = &version.origin {
+                    proposal.also_saved_by.push(agent.clone());
+                }
+                proposal.other_versions.push(version);
+            }
+        }
+        Ok(proposal)
+    }
+
+    fn show_one(
+        &self,
+        id: &str,
+        draft: &Draft,
+        enrolled: &BTreeSet<&str>,
+    ) -> Result<SkillProposal> {
         let mut proposal = draft.preview(id.to_owned())?;
         let Candidate::Agent { files, .. } = &draft.source else {
             return Ok(proposal);
         };
-        if let Some(note) = self.saved.get(id) {
-            proposal.also_saved_by = note.also.clone();
-        }
         // A change to a skill Wenlan holds shows only what it changes, also
         // when an AI tool on this computer saved it (UX-SKILL-47).
         if draft.web.is_some() {
@@ -1551,6 +1714,7 @@ impl SkillState<Vec<u8>> {
             }
         }
         self.proposals.retain(|_, draft| draft.name != name);
+        self.parked.retain(|_, draft| draft.name != name);
         Ok(true)
     }
 }
@@ -1584,12 +1748,11 @@ struct StoredSkillState<Content> {
     state: SkillState<Content>,
 }
 
-fn map_skill_state<From, To>(
-    state: SkillState<From>,
+fn map_drafts<From, To>(
+    drafts: BTreeMap<String, Draft<From>>,
     map: &mut impl FnMut(From) -> Result<To>,
-) -> Result<SkillState<To>> {
-    let proposals = state
-        .proposals
+) -> Result<BTreeMap<String, Draft<To>>> {
+    drafts
         .into_iter()
         .map(|(id, draft)| {
             let source = match draft.source {
@@ -1628,7 +1791,15 @@ fn map_skill_state<From, To>(
                 },
             ))
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
+
+fn map_skill_state<From, To>(
+    state: SkillState<From>,
+    map: &mut impl FnMut(From) -> Result<To>,
+) -> Result<SkillState<To>> {
+    let proposals = map_drafts(state.proposals, map)?;
+    let parked = map_drafts(state.parked, map)?;
     let kept = state
         .kept
         .into_iter()
@@ -1708,6 +1879,7 @@ fn map_skill_state<From, To>(
         released: state.released,
         quiet: state.quiet,
         saved: state.saved,
+        parked,
         flowed,
         declined: state.declined,
     })
@@ -1782,7 +1954,8 @@ impl SkillStore {
             Snapshot::Absent => SkillState::default(),
             _ => bail!("unexpected personal skill store file type"),
         };
-        // 0.23.0 stored one card for every save of the same skill.
+        // 0.23.0 stored one card for every save of the same skill, with no
+        // save time: they become one card that asks.
         state.collapse_agent_drafts();
         Ok(Self { root, seen, state })
     }
@@ -2031,6 +2204,25 @@ pub(crate) fn propose_for_test(
     })?;
     store.save()?;
     Ok(proposal)
+}
+
+/// Put the skill of this waiting card under an interrupted review, as a crash
+/// in the middle of the person's answer leaves it.
+#[cfg(test)]
+pub(crate) fn hold_for_test(setup: &Setup, card: &str) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let draft = store.state.proposals.get(card).context("no such card")?;
+    let (name, scope) = (draft.name.clone(), draft.scope);
+    store.state.review_holds.insert(
+        name,
+        ReviewHold {
+            proposal: card.into(),
+            scope,
+        },
+    );
+    store.save()?;
+    Ok(())
 }
 
 /// Store AI tool saves as 0.23.0 did: one card for each save, kept apart.
@@ -2738,27 +2930,33 @@ mod tests {
             SkillModes::default(),
         );
         let base = store.state.revision(name).unwrap();
-        let mut propose = |body| {
-            store
-                .state
-                .propose_agent(Draft {
-                    name: name.into(),
-                    scope,
-                    base: base.clone(),
-                    source: Candidate::Agent {
-                        agent: "Codex".into(),
-                        files: files(body),
-                    },
-
-                    web: None,
-                })
-                .unwrap()
-                .id
+        let pending = store
+            .state
+            .propose_agent(Draft {
+                name: name.into(),
+                scope,
+                base: base.clone(),
+                source: Candidate::Agent {
+                    agent: "Codex".into(),
+                    files: files("Pending review.\n"),
+                },
+                web: None,
+            })
+            .unwrap()
+            .id;
+        // A second card of this skill that does not collapse into the first:
+        // a delivery for one tool.
+        let other_draft = Draft {
+            name: name.into(),
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::Codex,
+            },
+            base,
+            source: Candidate::Delivery,
+            web: None,
         };
-        // A skill has one waiting card (UX-SKILL-47): the newer save replaces
-        // the older, which can no longer be answered.
-        let other = propose("Another review.\n");
-        let pending = propose("Pending review.\n");
+        let other = fingerprint(&other_draft).unwrap();
+        store.state.proposals.insert(other.clone(), other_draft);
         store.state.review_holds.insert(
             name.into(),
             ReviewHold {
@@ -2794,6 +2992,57 @@ mod tests {
             .state
             .review(&home, pending, SkillReviewAction::Dismiss, None, |_| Ok(()))
             .is_ok());
+    }
+
+    #[test]
+    fn ux_skill_47_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (data, _home) = make_test_dirs(&scratch);
+        let mut store = SkillStore::open(&data).unwrap();
+        let name = "held-skill";
+        let scope = SavedSkillScope::Shared;
+        let files = |body: &str| BTreeMap::from([("SKILL.md".into(), body.as_bytes().to_vec())]);
+        store
+            .state
+            .keep(name, scope, files("Current.\n"), SkillModes::default());
+        let base = store.state.revision(name).unwrap();
+        let draft = |agent: &str, body: &str| Draft {
+            name: name.into(),
+            scope,
+            base: base.clone(),
+            source: Candidate::Agent {
+                agent: agent.into(),
+                files: files(body),
+            },
+            web: None,
+        };
+        let held = store
+            .state
+            .propose_agent(draft("Codex", "Held.\n"))
+            .unwrap()
+            .id;
+        store.state.review_holds.insert(
+            name.into(),
+            ReviewHold {
+                proposal: held.clone(),
+                scope,
+            },
+        );
+        // A save that got in some other way (a stack from 0.23.0).
+        let other = draft("Claude", "Other.\n");
+        let other_id = fingerprint(&other).unwrap();
+        store.state.proposals.insert(other_id.clone(), other);
+        store.state.collapse_agent_drafts();
+        assert!(store.state.proposals.contains_key(&held));
+        assert!(store.state.proposals.contains_key(&other_id));
+        assert!(store.state.parked.is_empty());
+        // And a new save is refused while the hold lasts.
+        let refused = store
+            .state
+            .propose_agent(draft("Gemini", "Third.\n"))
+            .unwrap_err();
+        assert!(refused.to_string().contains("middle of a review"));
+        assert_eq!(store.state.proposals.len(), 2);
     }
 
     #[test]

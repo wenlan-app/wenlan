@@ -615,7 +615,7 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): 
 /** Where an AI tool's waiting skill came from, in plain words with no tool ids; more when two tools saved different versions. */
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
   if (proposal.origin.kind !== "agent") return [];
-  const others = proposal.also_saved_by ?? [];
+  const others = proposal.other_versions?.length ? proposal.other_versions : (proposal.also_saved_by ?? []);
   return [
     t(proposal.from_web ? "rulesSetup.need.savedByWeb" : "rulesSetup.need.savedByLocal"),
     ...(others.length ? [t("rulesSetup.need.alsoSavedBy", { count: others.length })] : []),
@@ -775,6 +775,13 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}</RulesSetupDiffArea>
         : proposal.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
           : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />) : null}
+      {proposal?.other_versions?.map((other) => (
+        <div key={other.id} className="rules-setup-other-version">
+          <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
+          {other.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact />
+            : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact />)}
+        </div>
+      ))}
       {proposal?.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
       {!!proposal?.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
       <div className="rules-setup-actions">

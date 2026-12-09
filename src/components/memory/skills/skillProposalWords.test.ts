@@ -21,8 +21,12 @@ describe("UX-SKILL-47: a waiting skill is worded plainly", () => {
   });
   it("says another tool saved a different version", () => {
     expect(skillSavedLines(t, proposal({ also_saved_by: ["codex"] }))).toEqual([
-      "Saved by an AI tool on this computer.", "Another AI tool saved a different version. Pick the one you want.",
+      "Saved by an AI tool on this computer.", "Another AI tool saved a different version. See it below, or leave this one out to bring it up.",
     ]);
+  });
+  it("counts the other versions kept on the card", () => {
+    const other = proposal({});
+    expect(skillSavedLines(t, proposal({ other_versions: [other] }))).toHaveLength(2);
   });
   it("is worded in Traditional Chinese too", () => {
     const hant = i18n.getFixedT("zh-Hant");

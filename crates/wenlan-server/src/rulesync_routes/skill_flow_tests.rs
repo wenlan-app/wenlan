@@ -50,6 +50,22 @@ fn held() -> Fixture {
     f
 }
 
+/// A held skill that also has a `notes.md` file.
+fn held_with_notes() -> Fixture {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    let original = format!(".claude/skills/{NAME}/SKILL.md");
+    fs::create_dir_all(f.setup.home.join(&original).parent().unwrap()).unwrap();
+    f.write(&original, &skill_md(FIRST));
+    f.write(&format!(".claude/skills/{NAME}/notes.md"), "Notes.\n");
+    f.sync_with("");
+    let (shared, _) =
+        skills::share_tool_skills(&f.setup, vec![NAME.into()], fixture_skill_renderer);
+    assert_eq!(shared.imported, [NAME], "{shared:?}");
+    assert!(f.sync_with("").blocked.is_empty());
+    f
+}
+
 fn copy(f: &Fixture) -> String {
     f.text(&format!(".agents/skills/{NAME}/SKILL.md"))
 }
@@ -74,30 +90,24 @@ fn save(f: &Fixture, agent: &str, body: &str) {
 }
 
 #[test]
-fn ux_skill_47_five_stacked_saves_are_one_item_and_one_line() {
+fn ux_skill_47_five_saves_in_a_row_are_one_item_and_one_line() {
     let f = held();
-    let bodies: Vec<String> = (1..=5)
-        .map(|n| format!("Hand job {n} to a helper.\n"))
-        .collect();
-    let requests: Vec<_> = bodies.iter().map(|body| request(body, &[])).collect();
-    let saves: Vec<_> = requests
-        .iter()
-        .map(|request| ("wenlan-cli", request))
-        .collect();
-    skills::stack_for_test(&f.setup, &saves).unwrap();
-
+    for n in 1..=5 {
+        save(&f, "wenlan-cli", &format!("Hand job {n} to a helper.\n"));
+    }
     // Every listing sees one card for the skill.
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert!(waiting[0].other_versions.is_empty());
     assert_eq!(skills::skill_proposal_ids(&f.setup.data).unwrap().len(), 1);
     let queue = super::review_list::local_queue(&f.setup).unwrap();
     assert_eq!(queue.items.len(), 1, "{:?}", queue.items);
 
-    // It goes on by itself, as one line.
+    // The newest goes on by itself, as one line.
     assert!(flow(&f));
     assert!(pending(&f).is_empty());
     assert!(!skills::has_pending_skill_reviews(&f.setup.data).unwrap());
-    assert!(bodies.iter().any(|body| copy(&f).contains(body.as_str())));
+    assert!(copy(&f).contains("Hand job 5 to a helper."));
     let listed = lines(&f);
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert!(listed[0].from_ai_tool && listed[0].name == NAME);
@@ -106,6 +116,77 @@ fn ux_skill_47_five_stacked_saves_are_one_item_and_one_line() {
     queue.sent = listed;
     super::review_list::for_an_ai_tool(&mut queue);
     assert!(queue.sent.is_empty());
+}
+
+/// Saves stored by 0.23.0 carry no time: which is newest is unknown, so
+/// nothing is sent. They are one question, and every text stays reachable.
+#[test]
+fn ux_skill_47_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
+    let f = held();
+    let bodies: Vec<String> = (1..=5)
+        .map(|n| format!("Hand job {n} to a helper.\n"))
+        .collect();
+    let requests: Vec<_> = bodies.iter().map(|body| request(body, &[])).collect();
+    let saves: Vec<_> = requests
+        .iter()
+        .map(|request| ("wenlan-cli-0.23", request))
+        .collect();
+    skills::stack_for_test(&f.setup, &saves).unwrap();
+
+    let waiting = pending(&f);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(skills::skill_proposal_ids(&f.setup.data).unwrap().len(), 1);
+    let queue = super::review_list::local_queue(&f.setup).unwrap();
+    assert_eq!(queue.items.len(), 1, "{:?}", queue.items);
+    // The other four texts are kept on the card, not deleted.
+    assert_eq!(waiting[0].other_versions.len(), 4, "{waiting:?}");
+    let texts: Vec<String> = std::iter::once(&waiting[0])
+        .chain(&waiting[0].other_versions)
+        .flat_map(|version| version.files.iter())
+        .filter_map(|file| file.diff.clone().or(file.text.clone()))
+        .collect();
+    for body in &bodies {
+        let line = body.trim_end();
+        assert!(
+            texts.iter().any(|text| text.contains(line)),
+            "{line} is not reachable: {texts:?}"
+        );
+    }
+    // Nothing is sent, on this load or the next.
+    assert!(!flow(&f));
+    assert!(!flow(&f));
+    assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+    assert_eq!(pending(&f).len(), 1);
+}
+
+/// Leaving the shown version out brings the other one up: the way to pick.
+#[test]
+fn ux_skill_47_leaving_a_version_out_brings_the_other_up() {
+    let f = held();
+    save(&f, "codex", "Hand job one to a helper.\n");
+    save(&f, "claude-code", "Hand job two to a helper.\n");
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.other_versions.len(), 1);
+    skills::review_and_settle(
+        &f.setup,
+        wenlan_types::rulesync_skill::SkillReviewRequest {
+            id: card.id.clone(),
+            action: wenlan_types::rulesync_skill::SkillReviewAction::Dismiss,
+            scope: None,
+            token: None,
+        },
+        |_| Ok(()),
+        fixture_skill_renderer,
+    )
+    .unwrap();
+    let [next] = pending(&f).try_into().unwrap();
+    assert_ne!(next.id, card.id);
+    assert!(next.other_versions.is_empty());
+    assert!(next.files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("Hand job one"))));
 }
 
 #[test]
@@ -160,6 +241,12 @@ fn ux_skill_47_two_tools_with_different_text_are_one_question() {
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].also_saved_by, ["codex"]);
+    // The other tool's version is kept on the card, not deleted.
+    assert_eq!(waiting[0].other_versions.len(), 1);
+    assert!(waiting[0].other_versions[0].files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("Hand job one"))));
     // The question shows what changes, not the whole text.
     assert!(waiting[0].files.iter().all(|file| file.diff.is_some()));
     assert!(waiting[0].changes.is_some());
@@ -233,4 +320,219 @@ fn ux_skill_47_a_new_skill_stays_a_question() {
     skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
     assert!(!flow(&f));
     assert_eq!(pending(&f).len(), 1);
+}
+
+#[test]
+fn ux_skill_47_a_save_during_an_interrupted_review_is_refused_and_the_held_draft_stays() {
+    let f = held();
+    let held_card = skills::propose_for_test(
+        &f.setup,
+        "codex",
+        &request("Hand job held to a helper.\n", &[]),
+    )
+    .unwrap();
+    skills::hold_for_test(&f.setup, &held_card.id).unwrap();
+    let refused = skills::propose_for_test(
+        &f.setup,
+        "claude-code",
+        &request("Hand job two to a helper.\n", &[]),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("middle of a review"), "{refused}");
+    let waiting = pending(&f);
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].id, held_card.id);
+    // Nothing goes on by itself under the hold.
+    assert!(!flow(&f));
+    assert!(copy(&f).contains(FIRST));
+}
+
+#[test]
+fn ux_skill_47_the_same_name_in_another_scope_is_its_own_card() {
+    let f = held();
+    save(&f, "codex", "Hand job one to a helper.\n");
+    let mut own = request("Hand job two to a helper.\n", &[]);
+    own.scope = SavedSkillScope::Tool {
+        tool: wenlan_types::rulesync_skill::SavedSkillTool::Codex,
+    };
+    skills::propose_for_test(&f.setup, "claude-code", &own).unwrap();
+    let waiting = pending(&f);
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    assert!(waiting.iter().all(|card| card.other_versions.is_empty()));
+}
+
+/// A text the person undid asks again when it comes back with trailing
+/// spaces or other blank lines.
+#[test]
+fn ux_skill_47_an_undone_text_with_trailing_spaces_still_asks() {
+    let f = held();
+    let one = "Hand job one to a helper.\n";
+    save(&f, "wenlan-cli", one);
+    assert!(flow(&f));
+    let listed = lines(&f);
+    skills::undo_sent_edit(&f.setup, &listed[0].id, fixture_skill_renderer).unwrap();
+    for body in [
+        "Hand job one to a helper.  \n",
+        "Hand job one to a helper.\n\n\n",
+        "\nHand job one to a helper.\t\n",
+    ] {
+        save(&f, "wenlan-cli", body);
+        assert!(!flow(&f), "{body:?} went on by itself");
+        assert_eq!(pending(&f).len(), 1);
+        assert!(copy(&f).contains(FIRST));
+    }
+}
+
+#[test]
+fn ux_skill_47_a_skill_from_an_author_stays_a_question() {
+    let f = held();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .skills
+        .push(wenlan_core::rulesync_adopt::AdoptedSkill {
+            name: NAME.into(),
+            shared: true,
+            targets: Default::default(),
+            locations: Default::default(),
+            files: wenlan_core::rulesync_skill::uploaded_files(&request(FIRST, &[])).unwrap(),
+            upstream: Some(wenlan_types::rulesync::SkillUpstream::Npm {
+                package: "muse".into(),
+                version: "1.0.0".into(),
+                directory: String::new(),
+            }),
+        });
+    f.setup.save(&manifest).unwrap();
+    save(&f, "wenlan-cli", "Hand job author to a helper.\n");
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+}
+
+#[test]
+fn ux_skill_47_a_tool_that_keeps_its_own_version_stays_a_question() {
+    let f = held();
+    let own = wenlan_core::rulesync_skill::uploaded_files(&request("Own version.\n", &[])).unwrap();
+    skills::keep_for_test(
+        &f.setup,
+        NAME,
+        SavedSkillScope::Tool {
+            tool: wenlan_types::rulesync_skill::SavedSkillTool::ClaudeCode,
+        },
+        own,
+    )
+    .unwrap();
+    save(&f, "wenlan-cli", "Hand job own to a helper.\n");
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+}
+
+#[test]
+fn ux_skill_47_a_daemon_listening_beyond_this_computer_sends_nothing() {
+    let f = held();
+    let card = skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request("Hand job one to a helper.\n", &[]),
+    )
+    .unwrap();
+    let error = skills::flow_agent_save_where(&f.setup, &card.id, false, fixture_skill_renderer)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("beyond this computer"), "{error}");
+    assert!(copy(&f).contains(FIRST));
+    assert_eq!(pending(&f).len(), 1);
+    // The same save goes on where the daemon listens only here.
+    assert!(
+        skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// A key or a hidden character in a file other than SKILL.md stays a question.
+#[test]
+fn ux_skill_47_a_key_or_hidden_character_in_another_file_stays_a_question() {
+    let key = "Bearer Z8sm1sFz7dJ5dKwS9E4nyP2g\n";
+    let f = held_with_notes();
+    skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request(FIRST, &[("notes.md", key)]),
+    )
+    .unwrap();
+    assert!(!flow(&f), "a key went on by itself");
+    assert_eq!(pending(&f).len(), 1);
+    assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+    // A hidden character is also refused when the file is saved; the check
+    // that lets a change go on by itself refuses it as well.
+    let files = |notes: &str| -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        [
+            ("SKILL.md".into(), skill_md(FIRST).into_bytes()),
+            ("notes.md".into(), notes.as_bytes().to_vec()),
+        ]
+        .into()
+    };
+    let check = |notes: &str| {
+        super::web_suggestions::plain_skill_files(NAME, &files("Notes.\n"), &files(notes))
+    };
+    assert!(check("Notes\u{200b}.\n").is_err());
+    assert!(check("Notes\u{202e}.\n").is_err());
+    assert!(check(key).is_err());
+    assert!(check("More notes.\n").is_ok());
+    // A plain edit of the same file goes on.
+    let f = held_with_notes();
+    skills::propose_for_test(
+        &f.setup,
+        "wenlan-cli",
+        &request(FIRST, &[("notes.md", "More notes.\n")]),
+    )
+    .unwrap();
+    assert!(flow(&f));
+    assert_eq!(
+        f.text(&format!(".agents/skills/{NAME}/notes.md")),
+        "More notes.\n"
+    );
+}
+
+/// A skill Wenlan has not saved yet, only brought in from the tools: it goes
+/// on only while every tool still holds exactly the text brought in.
+#[test]
+fn ux_skill_47_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
+    let brought_in = |edit_a_copy: bool| {
+        let f = Fixture::new();
+        let original = format!(".claude/skills/{NAME}/SKILL.md");
+        fs::create_dir_all(f.setup.home.join(&original).parent().unwrap()).unwrap();
+        f.write(&original, &skill_md(FIRST));
+        f.adopt_from_plan();
+        assert!(f.sync_with("").blocked.is_empty());
+        assert!(f.setup.adopted_skill_source(NAME).unwrap().is_some());
+        if edit_a_copy {
+            f.write(
+                &format!(".claude/skills/{NAME}/SKILL.md"),
+                &skill_md("A tool edited its own copy.\n"),
+            );
+        }
+        skills::propose_for_test(
+            &f.setup,
+            "wenlan-cli",
+            &request("Hand job one to a helper.\n", &[]),
+        )
+        .unwrap();
+        f
+    };
+    let claude = |f: &Fixture| f.text(&format!(".claude/skills/{NAME}/SKILL.md"));
+    let f = brought_in(false);
+    assert!(flow(&f), "an unchanged copy should go on");
+    assert!(claude(&f).contains("Hand job one"));
+    let f = brought_in(true);
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(claude(&f).contains("A tool edited its own copy."));
+    assert!(!claude(&f).contains("Hand job one"));
 }
