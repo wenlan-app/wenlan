@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 ## Why Wenlan
 
-Each AI tool keeps its own memory and rules. Wenlan writes your docs, skills and rules from what you settle as you work, keeps them current, and gives every tool the same copy.
+Each AI tool keeps its own memory and rules. Wenlan writes your docs, skills and rules from what you settle as you work, keeps them current, and gives your AI tools the same copy.
 
 Free and open source, for people who use several AI tools daily, and small teams, all engineers or mixed.
 
@@ -119,7 +119,7 @@ Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP
 ## What you can bring in
 
 - **Files and folders:** Markdown, text, text-based PDFs, and DOCX. Import once, or have Wenlan watch the folder.
-- **Obsidian and Logseq:** keep in sync or import once. Notes you wrote start on **Ask me first**.
+- **Obsidian and Logseq:** keep in sync or import once. Notes you wrote start on **Never**: AI reads them but does not change them.
 - **Web links:** paste a link into a page and it becomes a source.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** your AI tool reads them and saves what matters, with a link.
 - **AI chats:** decisions and findings are saved as memories. ChatGPT and Claude export ZIPs work too.
@@ -163,7 +163,7 @@ OKF folders work too. Scanned PDFs need text extraction first. [Import guide](do
 Your AI tool turns what you bring in into linked, cited Markdown pages and keeps them current.
 
 <p align="center">
-  <img src="./docs/assets/wenlan-updates-history.animated.svg" alt="Illustrative flow: AI chats, documents and folders (including Obsidian), code, and web content go into Steep. It writes a new page from several memories, merges duplicate pages, and updates a page with a citation it checks against the source; a page set to Ask me first waits for approval. It also finds a new link and resolves a contradiction by keeping the newer statement, with the older one restorable from history. Next time you ask, your AI tool cites the updated page." width="100%">
+  <img src="./docs/assets/wenlan-updates-history.animated.svg" alt="Illustrative flow: AI chats, documents and folders (including Obsidian), code, and web content go into Steep. It writes a new page from several memories, merges duplicate pages, and updates a page with a citation it checks against the source; a locked page waits for approval. It also finds a new link and resolves a contradiction by keeping the newer statement, with the older one restorable from history. Next time you ask, your AI tool cites the updated page." width="100%">
 </p>
 <p>Illustration based on current update behavior; not an App screenshot.</p>
 
@@ -171,7 +171,7 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 - **Kept current:** When a source, memory, or cited code changes, pages relying on it are flagged.
 - **You decide what AI may change:** Lock a page and every AI change waits for your OK. Restore any earlier version.
 - **Two ways to run it:** your AI tool as it works (default), or a background model you pick. [Steep guide](docs/steep.md).
-- **Skills:** Take in the ones you have. Edit a shared skill in one tool and the others get it, with undo.
+- **Skills:** Take in the ones you have. A plain edit to a shared skill in one tool reaches the others, with undo; bigger changes ask you first.
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
 - **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI. In the browser, add folders and files from the app or `wenlan sources add`.
 

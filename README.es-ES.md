@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=b82bc67bf2fd86a9550cedcf88686d3d46056daa107b372d757b512160e5e2a1 -->
+<!-- README_SYNC: source=README.md sha256=ba86c4f9c40ccaa7e8db3b9fe7bf1d2f6b9b1411d4a92380425eac2d3f476fa3 -->
 
 <p align="center">
   <picture>
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 ## Por qué Wenlan
 
-Cada IA guarda su memoria y sus reglas. Wenlan escribe tus docs, skills y reglas a partir de lo que decides mientras trabajas, los mantiene al día y da a cada herramienta la misma copia.
+Cada IA guarda su memoria y sus reglas. Wenlan escribe tus docs, skills y reglas a partir de lo que decides mientras trabajas, los mantiene al día y da a tus herramientas de IA la misma copia.
 
 Gratis y open source, para quien usa varias herramientas de IA cada día, y equipos pequeños, solo de ingenieros o mixtos.
 
@@ -121,7 +121,7 @@ Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramienta
 ## Qué puedes traer
 
 - **Archivos y carpetas:** Markdown, texto, PDF con texto y DOCX. Una vez, o Wenlan vigila la carpeta.
-- **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Ask me first**.
+- **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Never**: la IA las lee pero no las cambia.
 - **Enlaces web:** pega un enlace en una página y se convierte en fuente.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** tu IA los lee y guarda lo importante, con enlace al original.
 - **Chats de IA:** decisiones y hallazgos se guardan como memorias. También los ZIP de ChatGPT y Claude.
@@ -184,7 +184,7 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 - **Al día:** Si cambia una fuente, una memoria o el código citado, se marcan las páginas afectadas.
 - **Tú decides qué cambia la IA:** Bloquea una página y cada cambio de la IA espera tu OK. Restauras cualquier versión.
 - **Dos formas:** tu IA mientras trabaja (por defecto) o un modelo en segundo plano. [Guía de Steep](docs/steep.md).
-- **Skills:** Trae las que ya tienes o busca nuevas. Edita una skill compartida en una herramienta y las demás reciben el cambio, con deshacer.
+- **Skills:** Trae las que ya tienes o busca nuevas. Un cambio de texto en una skill compartida llega a las demás herramientas, con deshacer; un cambio mayor te pregunta antes.
 - **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
 - **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA. En el navegador, añade carpetas y archivos desde la app o con `wenlan sources add`.
 
