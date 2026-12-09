@@ -522,6 +522,7 @@ async fn ux_chat_5_a_nights_reading_keeps_what_the_work_settled() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -612,6 +613,7 @@ async fn ux_chat_5_a_nights_reading_keeps_what_the_work_settled() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -731,6 +733,7 @@ async fn ux_chat_5_a_night_connects_its_points_in_the_one_call() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -793,6 +796,7 @@ async fn ux_graph_7_a_night_merges_what_says_the_same_and_undo_takes_it_back() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -940,6 +944,7 @@ async fn ux_chat_5_old_points_are_connected_once_and_can_be_taken_back() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -1051,6 +1056,7 @@ async fn ux_chat_5_a_night_keeps_its_lines_and_says_what_it_could_not_read() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -1137,6 +1143,7 @@ async fn ux_chat_5_conversations_wait_only_while_the_night_has_no_model() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -1427,6 +1434,7 @@ async fn a_night_reads_each_spaces_conversations_apart() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -1488,6 +1496,7 @@ async fn a_point_not_kept_leaves_its_conversation_for_the_next_night() {
         &keep,
         None,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -1648,6 +1657,7 @@ async fn night_over_read_notes_in(
         writer,
         pages_folder,
         &no_teams(),
+        12345,
     )
     .await
     .unwrap();
@@ -2352,6 +2362,7 @@ async fn night_with(
         writer,
         None,
         facts,
+        12345,
     )
     .await
     .unwrap();
@@ -2608,6 +2619,7 @@ async fn a_team_note_is_not_touched_from_a_conversation_nothing_ties_to_the_team
         &keep,
         None,
         &facts_in(dir.path(), &settings),
+        12345,
     )
     .await
     .unwrap();
@@ -2652,6 +2664,7 @@ async fn a_team_note_is_not_touched_from_a_conversation_nothing_ties_to_the_team
         &keep,
         None,
         &facts_in(other.path(), &settings),
+        12345,
     )
     .await
     .unwrap();
@@ -2750,6 +2763,49 @@ async fn preferences_tool_problems_and_lessons_are_kept_with_their_source_and_no
     assert!(db.thing_dream(&thing).await.unwrap().is_none());
     assert_eq!(night.prompts.lock().unwrap().len(), 1, "no conclusion call");
     assert!(db.undo_thing_dream(&thing).await.unwrap().is_empty());
+
+    // The other conversation says the preference again: a later night names
+    // it, and the night after writes it out again. One conversation, so one
+    // record; the conversation it first came from never counts.
+    let again = || async {
+        db.seen_again_count("mem_0", &ReadScope::Global)
+            .await
+            .unwrap()
+    };
+    assert_eq!(again().await, 0);
+    night_with(
+        &db,
+        &due,
+        &found,
+        &[r#"{"again":[{"kept":"W2","from":"C1","line":"L2"}]}"#],
+        &keep,
+        &no_teams(),
+    )
+    .await;
+    assert_eq!(again().await, 1);
+    night_with(&db, &due, &found, &[SAID_AGAIN_NIGHT], &keep, &no_teams()).await;
+    assert_eq!(again().await, 1);
+}
+
+const SAID_AGAIN_NIGHT: &str = r#"{"working": [{"text": "Answer me in short sentences.",
+    "kind": "preference", "from": "C1", "line": "L2"}]}"#;
+
+/// A night that writes out a kept preference again, without naming it as a
+/// repeat, still records that the other conversation said it.
+#[tokio::test]
+async fn a_kept_preference_written_out_again_is_recorded_as_said_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let (found, due) = one_thing_two_conversations(&db, "home", "home").await;
+    let keep = Keep(&db, Default::default());
+    night_with(&db, &due, &found, &[WORKING_NIGHT], &keep, &no_teams()).await;
+    night_with(&db, &due, &found, &[SAID_AGAIN_NIGHT], &keep, &no_teams()).await;
+    assert_eq!(
+        db.seen_again_count("mem_0", &ReadScope::Global)
+            .await
+            .unwrap(),
+        1
+    );
 }
 
 /// A night that writes points too is the night: its Undo forgets the working
@@ -3704,7 +3760,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             "ses_2"
         )
         .await,
-        Kept::Already
+        Kept::Already(_)
     ));
     // A shorter restatement starts the same way: the store refuses it, the
     // night counts it as kept and writes nothing.
@@ -3716,7 +3772,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             "ses_2"
         )
         .await,
-        Kept::Already
+        Kept::Already(_)
     ));
     assert!(db
         .live_copies_of("We ship the new release on Friday", "fact")
@@ -3773,7 +3829,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             "ses_4"
         )
         .await,
-        Kept::Already
+        Kept::Already(_)
     ));
 }
 

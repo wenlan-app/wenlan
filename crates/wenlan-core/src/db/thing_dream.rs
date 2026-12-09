@@ -176,6 +176,118 @@ impl MemoryDB {
         Ok(())
     }
 
+    /// Migration 173: `preference_seen_again`, one row for each standing
+    /// preference and each other conversation the person said it again in.
+    /// Created only when missing, so a crash before the version bump replays
+    /// cleanly.
+    pub(super) async fn migrate_173_preference_seen_again(
+        &self,
+        prior_version: i64,
+    ) -> Result<(), WenlanError> {
+        self.backup_before_migration(173, prior_version).await?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS preference_seen_again (
+                 memory_id TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 tool TEXT NOT NULL,
+                 external_id TEXT NOT NULL,
+                 seen_at INTEGER NOT NULL,
+                 line TEXT,
+                 PRIMARY KEY (memory_id, session_id)
+             )",
+            (),
+        )
+        .await
+        .map_err(db_err("m173 create"))?;
+        conn.execute("PRAGMA user_version = 173", ())
+            .await
+            .map_err(db_err("m173 bump"))?;
+        log::info!("[migration] Migration 173 applied: preferences said again");
+        Ok(())
+    }
+
+    /// Record that the person said preference `memory_id` again in
+    /// `conversation`, with the line they typed. One row per preference and
+    /// conversation, however often it is said there. Nothing is written,
+    /// and `false` returned, when the memory is not a preference or this is
+    /// the conversation it first came from.
+    pub async fn record_seen_again(
+        &self,
+        memory_id: &str,
+        conversation: &DueConversation,
+        seen_at: i64,
+        line: Option<&str>,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let written = conn
+            .execute(
+                "INSERT OR IGNORE INTO preference_seen_again
+                        (memory_id, session_id, tool, external_id, seen_at, line)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                  WHERE EXISTS (SELECT 1 FROM memories
+                                 WHERE source = 'memory' AND source_id = ?1
+                                   AND memory_type = 'preference'
+                                   AND (session_id IS NULL OR session_id != ?2))",
+                libsql::params![
+                    memory_id,
+                    conversation.session_id.as_str(),
+                    conversation.tool.as_str(),
+                    conversation.external_id.as_str(),
+                    seen_at,
+                    line
+                ],
+            )
+            .await
+            .map_err(db_err("record preference again"))?;
+        Ok(written > 0)
+    }
+
+    /// In how many other conversations the person said a preference again,
+    /// counting only conversations `scope` may see.
+    pub async fn seen_again_count(
+        &self,
+        memory_id: &str,
+        scope: &ReadScope,
+    ) -> Result<usize, WenlanError> {
+        let sessions = {
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT session_id FROM preference_seen_again WHERE memory_id = ?1",
+                    libsql::params![memory_id],
+                )
+                .await
+                .map_err(db_err("count preference again"))?;
+            let mut sessions = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(db_err("count preference again row"))?
+            {
+                sessions.push(
+                    row.get::<String>(0)
+                        .map_err(db_err("count preference again value"))?,
+                );
+            }
+            sessions
+        };
+        if matches!(scope, ReadScope::Global) {
+            return Ok(sessions.len());
+        }
+        let mut count = 0;
+        for session in &sessions {
+            if self
+                .searchable_conversation(session, scope)
+                .await?
+                .is_some()
+            {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     /// Migration 158: `conversation_labels.unread_at`, the last line of a
     /// conversation whose transcript was gone when a night came to read it,
     /// and `memories.said_line`, the line the person typed that a night's

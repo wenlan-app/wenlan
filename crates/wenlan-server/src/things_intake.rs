@@ -490,6 +490,7 @@ async fn dream_once(
         writer,
         Some(pages_folder),
         &space_facts_off_runtime().await,
+        now,
     )
     .await
     {
@@ -514,8 +515,9 @@ enum Kept {
     /// Written now: the night owns it (Undo forgets it).
     New(String),
     /// Already there: not the night's to forget. Linked to the conversation
-    /// when it had none and is nobody's own.
-    Already,
+    /// when it had none and is nobody's own. Holds the memory it is, when
+    /// the night found it itself (the store's own copy check names none).
+    Already(Option<String>),
     /// The store refused it for good (too short, for one): it will be refused
     /// every night, so the conversation counts as read and the point is
     /// dropped.
@@ -541,8 +543,11 @@ async fn keep_memory(
             if same_write_space(db, existing_space.as_deref(), space.as_deref()).await {
                 if let Err(error) = db.link_existing_memory(&existing, session_id).await {
                     tracing::warn!("[things] a memory already kept was not linked: {error}");
+                    // Whether this conversation is its first is not known:
+                    // nothing is counted as said again.
+                    return Kept::Already(None);
                 }
-                return Kept::Already;
+                return Kept::Already(Some(existing));
             }
         }
     }
@@ -558,7 +563,7 @@ async fn keep_memory(
             // conversation counts as read.
             Err(error) if error.contains("Duplicate:") => {
                 tracing::info!("[things] the store already has what a point says: {error}");
-                Kept::Already
+                Kept::Already(None)
             }
             // Refused for good, whatever is tried again: too short, or
             // nothing to index.
@@ -609,6 +614,7 @@ pub async fn dream_with(
     writer: &dyn PointWriter,
     pages_folder: Option<&std::path::Path>,
     facts: &SpaceFacts,
+    seen_at: i64,
 ) -> Result<(usize, usize), String> {
     let mut points_written = 0;
     // Where what each conversation settles may be written, decided before
@@ -869,7 +875,7 @@ pub async fn dream_with(
             let id = match keep_memory(db, writer, request, &from.session_id).await {
                 Kept::New(id) => id,
                 // Already kept: nothing to record, and the conversation is read.
-                Kept::Already => continue,
+                Kept::Already(_) => continue,
                 Kept::Dropped(error) => {
                     tracing::info!("[things] a point was not kept: {error}");
                     continue;
@@ -988,7 +994,21 @@ pub async fn dream_with(
             };
             let id = match keep_memory(db, writer, request, &from.session_id).await {
                 Kept::New(id) => id,
-                Kept::Already => continue,
+                Kept::Already(existing) => {
+                    if let (intake::WorkingKind::Preference, Some(existing)) = (item.kind, existing)
+                    {
+                        let recorded = db
+                            .record_seen_again(&existing, from, seen_at, line.as_deref())
+                            .await;
+                        if let Err(error) = recorded {
+                            tracing::warn!(
+                                "[things] preference repeat was not recorded; its conversation is read again next night: {error}"
+                            );
+                            not_kept.insert(item.from);
+                        }
+                    }
+                    continue;
+                }
                 Kept::Dropped(error) => {
                     tracing::info!(
                         "[things] a {} was not kept: {error}",
@@ -1012,6 +1032,21 @@ pub async fn dream_with(
                 .await
                 .map_err(|e| e.to_string())?;
             working.push(id);
+        }
+        // A standing preference the person said again: only recorded, so
+        // repeats can be counted. Nothing is written or delivered for it.
+        for repeat in dream.again {
+            let (from, _) = &conversations[repeat.from];
+            let line = &lines[repeat.line].1;
+            if let Err(error) = db
+                .record_seen_again(&working_prior[repeat.kept].id, from, seen_at, Some(line))
+                .await
+            {
+                tracing::warn!(
+                    "[things] preference repeat was not recorded; its conversation is read again next night: {error}"
+                );
+                not_kept.insert(repeat.from);
+            }
         }
         points_written += decided.len() + open.len();
         let read_conversations: Vec<wenlan_core::db::thing_dream::DueConversation> = conversations

@@ -1316,6 +1316,8 @@ pub const MAX_DREAM_POINTS: usize = 8;
 pub const MAX_DREAM_WORKING: usize = MAX_DREAM_POINTS;
 /// Longest point kept, in characters.
 pub const MAX_POINT_CHARS: usize = 200;
+/// Most repeats of kept preferences one night names per thing.
+pub const MAX_DREAM_AGAIN: usize = MAX_DREAM_POINTS;
 /// Most conversations of one thing read in one night, newest first.
 pub const MAX_DREAM_CONVERSATIONS: usize = 6;
 /// Characters of each thing the person typed that the model reads. Work
@@ -1397,6 +1399,22 @@ pub struct WorkingPoint {
 pub struct Dream {
     pub points: Vec<DreamPoint>,
     pub working: Vec<WorkingPoint>,
+    /// Standing preferences the person said again. Not written anywhere
+    /// else: only recorded, so repeats can be counted.
+    pub again: Vec<SaidAgain>,
+}
+
+/// A preference already kept that the person typed again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaidAgain {
+    /// Index of the kept preference among the working items offered.
+    pub kept: usize,
+    /// Index of the conversation it was said again in, never one whose
+    /// lines an assistant typed for the person.
+    pub from: usize,
+    /// Index into [`dream_lines`] of the line the person typed, always one
+    /// of that conversation.
+    pub line: usize,
 }
 
 /// A point the model wrote.
@@ -1566,10 +1584,14 @@ conversation understands, in {language}. Already kept from it:\n{working_text}\n
 Preferences already kept from all of the person's work:\n{preferences_text}\n\n\
 Leave out anything already kept; when one no longer holds, give the new one and name the old \
 one in \"replaces\" (\"W0\"). At most {MAX_DREAM_WORKING}; none is a fine answer.\n\
+Separately, in \"again\", name each preference already kept from all of the person's work \
+that the person typed again in these conversations: its id (\"W0\"), the conversation and the \
+one line the person typed. Only preferences, and never from what an assistant typed for them. \
+It still stays out of \"working\". At most {MAX_DREAM_AGAIN}; none is a fine answer.\n\
 Answer with JSON only: {{\"points\": [{{\"text\": string, \"settled\": true|false, \
 \"from\": \"C0\", \"line\": \"L0\", \"replaces\": \"P0\" or null, \"map\": \"N0\" or null{topic_field}}}], \
 \"working\": [{{\"text\": string, \"kind\": \"preference\"|\"gotcha\"|\"lesson\", \
-\"from\": \"C0\", \"line\": \"L0\" or null, \"replaces\": \"W0\" or null}}]}}"
+\"from\": \"C0\", \"line\": \"L0\" or null, \"replaces\": \"W0\" or null}}], \"again\": [{{\"kept\": \"W0\", \"from\": \"C0\", \"line\": \"L0\"}}]}}"
     )
 }
 
@@ -1781,11 +1803,22 @@ pub fn parse_dream(
         replaces: Option<String>,
     }
     #[derive(Deserialize)]
+    struct Again {
+        #[serde(default)]
+        kept: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        line: String,
+    }
+    #[derive(Deserialize)]
     struct Answer {
         #[serde(default)]
         points: Vec<Point>,
         #[serde(default)]
         working: Vec<Working>,
+        #[serde(default)]
+        again: Vec<Again>,
     }
     let answer: Answer = serde_json::from_str(json_object(text)?).ok()?;
     let index = answer_index;
@@ -1874,9 +1907,29 @@ pub fn parse_dream(
             break;
         }
     }
+    let mut seen_again = HashSet::new();
+    let again = answer
+        .again
+        .into_iter()
+        .filter_map(|item| {
+            let kept = index(&item.kept, 'W', working.len())?;
+            let from = index(&item.from, 'C', conversations)?;
+            let line = index(&item.line, 'L', line_owners.len())?;
+            if working[kept] != WorkingKind::Preference
+                || on_behalf[from]
+                || line_owners[line] != from
+                || !seen_again.insert((kept, from))
+            {
+                return None;
+            }
+            Some(SaidAgain { kept, from, line })
+        })
+        .take(MAX_DREAM_AGAIN)
+        .collect();
     Some(Dream {
         points,
         working: kept,
+        again,
     })
 }
 
