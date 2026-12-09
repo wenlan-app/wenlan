@@ -457,7 +457,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     if wenlan_tray::app_running(&root).unwrap_or(true) {
                                         panel.hide();
                                     } else {
-                                        panel.show(None, target);
+                                        panel.show_without_focus(target);
                                     }
                                 }
                             }

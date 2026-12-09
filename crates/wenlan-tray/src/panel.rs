@@ -175,12 +175,29 @@ impl TrayPanel {
     }
 
     pub fn show(&mut self, icon: Option<Rect>, target: &EventLoopWindowTarget<Message>) {
+        self.show_with_focus(icon, target, true);
+    }
+
+    /// Shows the panel without taking focus from the app in front. Only the
+    /// automated test hook uses this, so a check never steals the keyboard.
+    pub fn show_without_focus(&mut self, target: &EventLoopWindowTarget<Message>) {
+        self.show_with_focus(None, target, false);
+    }
+
+    fn show_with_focus(
+        &mut self,
+        icon: Option<Rect>,
+        target: &EventLoopWindowTarget<Message>,
+        focus: bool,
+    ) {
         if let Some(icon) = icon {
             self.anchor = Some(icon);
         }
         self.place(target);
         self.window.set_visible(true);
-        self.window.set_focus();
+        if focus {
+            self.window.set_focus();
+        }
         if self.page_ready && self.frontend_ready {
             self.opened_pending = false;
             self.emit("tray-panel-opened", None);
