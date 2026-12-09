@@ -263,7 +263,7 @@ export function SpaceDossierHeader({
 
         {confirmingDelete && (
           <div className="space-dossier-delete-confirmation">
-            <span>{hostedForTeam ? `${copy.deleteWarning} ${t("spaces.overview.deleteHostedNote")}` : copy.deleteWarning}</span>
+            <span>{t(hostedForTeam ? "spaces.overview.deleteHostedQuestion" : "spaces.overview.deleteQuestion", { name: space.name })}</span>
             <button aria-label={copy.confirmDeleteSpace} onClick={actions.onDelete} type="button">{copy.deleteSpace}</button>
             <button onClick={() => setConfirmingDelete(false)} type="button">{copy.cancel}</button>
           </div>

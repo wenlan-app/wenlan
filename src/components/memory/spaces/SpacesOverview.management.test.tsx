@@ -168,7 +168,7 @@ describe("SpacesOverview management", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     fireEvent.click(screen.getByRole("button", { name: labels.actionsFor("Work") }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.delete }));
-    expect(await within(screen.getByRole("alertdialog")).findByText(`${labels.deleteQuestion("Work")} ${labels.deleteHostedNote}`)).toBeInTheDocument();
+    expect(await within(screen.getByRole("alertdialog")).findByText(labels.deleteHostedQuestion("Work"))).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: labels.cancel }));
     // A Space nobody else uses keeps the short question.
     fireEvent.click(await screen.findByRole("button", { name: labels.actionsFor("Personal") }));

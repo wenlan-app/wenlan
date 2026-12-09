@@ -18,10 +18,12 @@ export interface SourceCollectionItem {
   onSelect: () => void;
   /** Takes the source out. The row's ⋯ menu (and a right-click) offers it; the owner asks first. */
   onRemove?: () => void;
+  /** The menu step's word when it is not Remove: a saved link is deleted, a folder is only stopped. */
+  removeLabel?: string;
 }
 
 /** One row's ⋯ menu. It has the one step the row offers: Remove. */
-function SourceRowMenu({ title, onRemove, openRef }: { title: string; onRemove: () => void; openRef: { current: (() => void) | null } }) {
+function SourceRowMenu({ title, onRemove, removeLabel, openRef }: { title: string; onRemove: () => void; removeLabel?: string; openRef: { current: (() => void) | null } }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -58,7 +60,7 @@ function SourceRowMenu({ title, onRemove, openRef }: { title: string; onRemove: 
     </button>
     {open && <div className="mem-popover-surface source-row-menu" role="menu">
       <button type="button" role="menuitem" autoFocus className="source-row-menu-danger"
-        onClick={() => { setOpen(false); onRemove(); }}>{t("sourceLibrary.remove")}</button>
+        onClick={() => { setOpen(false); onRemove(); }}>{removeLabel ?? t("sourceLibrary.remove")}</button>
     </div>}
   </span>;
 }
@@ -80,7 +82,7 @@ function SourceCollectionRow({ item }: { item: SourceCollectionItem }) {
       </span>
       {(item.kind === "folder" || item.kind === "obsidian" || item.kind === "logseq") && <CaretRight className="source-collection-chevron" size={16} aria-hidden="true" />}
     </button>
-    {item.onRemove && <SourceRowMenu title={item.title} onRemove={item.onRemove} openRef={openMenu} />}
+    {item.onRemove && <SourceRowMenu title={item.title} onRemove={item.onRemove} removeLabel={item.removeLabel} openRef={openMenu} />}
   </li>;
 }
 

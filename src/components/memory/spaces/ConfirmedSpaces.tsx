@@ -102,7 +102,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
       )}
       {askingDelete ? (
         <ConfirmDialog
-          message={props.hostedSpaces?.has(askingDelete.name) ? `${props.labels.deleteQuestion(askingDelete.name)} ${props.labels.deleteHostedNote}` : props.labels.deleteQuestion(askingDelete.name)}
+          message={props.hostedSpaces?.has(askingDelete.name) ? props.labels.deleteHostedQuestion(askingDelete.name) : props.labels.deleteQuestion(askingDelete.name)}
           confirmLabel={props.labels.delete}
           cancelLabel={props.labels.cancel}
           onAnswer={(confirmed) => {

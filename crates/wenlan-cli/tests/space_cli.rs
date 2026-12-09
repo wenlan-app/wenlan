@@ -137,7 +137,7 @@ fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
         .assert()
         .success()
         .stdout(predicates::str::contains(
-            "Removed the Space 'Wenlan'. The pages in it stay.",
+            "Deleted the Space 'Wenlan'. The pages in it stay.",
         ));
     let sent: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
     assert!(
@@ -171,7 +171,7 @@ fn spaces_remove_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ah
         .assert()
         .failure()
         .stderr(predicates::str::contains(
-            "Pass --yes to remove without being asked.",
+            "Pass --yes to delete without being asked.",
         ));
     assert!(requests
         .try_iter()
@@ -195,7 +195,7 @@ fn spaces_remove_says_teammates_lose_access_when_this_computer_hosts_the_space()
         .assert()
         .failure()
         .stderr(predicates::str::contains(
-            "Remove the Space 'wenlan'? The pages in it stay. Your teammates lose access to the Space.",
+            "Delete the Space 'wenlan'? The pages in it stay. Your teammates lose access to the Space.",
         ));
     assert!(requests
         .try_iter()

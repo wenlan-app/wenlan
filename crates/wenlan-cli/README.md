@@ -1815,7 +1815,7 @@ Options:
 
 #### `wenlan spaces remove`
 
-Remove a Space. The pages in it stay. Asks first.
+Delete a Space. The pages in it stay. Asks first.
 
 ```text
 wenlan spaces remove [OPTIONS] <NAME>

@@ -142,8 +142,8 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
 
   /** Deletes the copy of a saved link that Wenlan keeps. The link itself is not touched. Asks first. */
   async function removeLink(file: IndexedFileInfo, name: string) {
-    const confirmed = await confirmAction(t("sourceLibrary.removeLinkConfirm", { name }), {
-      confirm: t("sourceLibrary.remove"),
+    const confirmed = await confirmAction(t("sourceLibrary.deleteLinkConfirm", { name }), {
+      confirm: t("sourceLibrary.deleteLink"),
       cancel: t("common.cancel"),
     });
     if (!confirmed) return;
@@ -151,7 +151,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
       await deleteFileChunks(file.source, file.source_id);
       await queryClient.invalidateQueries({ queryKey: ["indexedFiles"] });
     } catch {
-      toast(t("sourceLibrary.removeLinkFailed"));
+      toast(t("sourceLibrary.deleteLinkFailed"));
     }
   }
 
@@ -193,6 +193,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
           onOpenDocument(file);
         },
         onRemove: file.source === "webpage" ? () => void removeLink(file, file.title || pathName(path)) : undefined,
+        removeLabel: file.source === "webpage" ? t("sourceLibrary.deleteLink") : undefined,
       };
     }),
   ];

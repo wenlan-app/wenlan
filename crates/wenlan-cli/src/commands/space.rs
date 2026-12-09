@@ -30,7 +30,7 @@ pub enum SpaceCmd {
         #[arg(long)]
         clear: bool,
     },
-    /// Remove a Space. The pages in it stay.
+    /// Delete a Space. The pages in it stay.
     /// Asks first.
     Remove {
         /// Space name, as `wenlan spaces list` prints it.
@@ -165,8 +165,8 @@ async fn add(
     Ok(())
 }
 /// The question before a Space goes: what stays, and who loses access.
-fn remove_question(name: &str, hosted: bool) -> String {
-    let mut question = format!("Remove the Space '{name}'? The pages in it stay.");
+fn delete_question(name: &str, hosted: bool) -> String {
+    let mut question = format!("Delete the Space '{name}'? The pages in it stay.");
     if hosted {
         question.push_str(" Your teammates lose access to the Space.");
     }
@@ -190,23 +190,23 @@ async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Re
     // A Space this computer hosts for a team: removing it ends the team's access.
     let hosted = client.shared_list().await.map_err(|error| {
         anyhow::anyhow!(
-            "Could not check whether teammates use the Space '{}': {error:#} Nothing removed. Try again.",
+            "Could not check whether teammates use the Space '{}': {error:#} Nothing deleted. Try again.",
             space.name
         )
     })?;
     let hosted = hosted
         .iter()
         .any(|share| share.kind == SharedKind::Space && share.target == space.name && share.hosted);
-    let question = remove_question(&space.name, hosted);
-    if !super::page_tools::confirm(&question, yes, "remove")? {
+    let question = delete_question(&space.name, hosted);
+    if !super::page_tools::confirm(&question, yes, "delete")? {
         if !quiet {
-            println!("Nothing removed.");
+            println!("Nothing deleted.");
         }
         return Ok(());
     }
     client.delete_space(&space.name).await?;
     if !quiet {
-        println!("Removed the Space '{}'. The pages in it stay.", space.name);
+        println!("Deleted the Space '{}'. The pages in it stay.", space.name);
     }
     Ok(())
 }

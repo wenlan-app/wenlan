@@ -289,8 +289,9 @@ const en = {
     "clearFilters": "Clear search and filters",
     "remove": "Remove",
     "actionsFor": "More for {{name}}",
-    "removeLinkConfirm": "Remove {{name}}? Wenlan deletes its saved copy of this link and can’t bring it back. The link itself is not touched.",
-    "removeLinkFailed": "Couldn’t remove the link. Try again."
+    "deleteLinkConfirm": "Delete Wenlan’s saved copy of {{name}}? The link itself is not touched, and the copy can’t be brought back.",
+    "deleteLinkFailed": "Couldn’t delete the saved copy. Try again.",
+    "deleteLink": "Delete"
   },
   common: {
     close: "Close",
@@ -779,7 +780,7 @@ const en = {
       rename: "Rename",
       delete: "Delete",
       deleteQuestion: "Delete “{{name}}”? The pages in it stay.",
-      deleteHostedNote: "Your teammates lose access to the Space.",
+      deleteHostedQuestion: "Delete “{{name}}”? The pages in it stay. Your teammates lose access to the Space.",
       actionsFor: "Actions for {{name}}",
       dragSpace: "Drag to reorder {{name}}",
       card: {
@@ -1687,7 +1688,6 @@ const en = {
     cancel: "Cancel",
     confirmDeleteSpace: "Confirm delete space",
     deleteSpace: "Delete space",
-    deleteWarning: "The pages in it stay.",
     descriptionPlaceholder: "Add a description...",
     discard: "Discard",
     editDescription: "Edit description",
@@ -4633,8 +4633,9 @@ const zhHans = {
     "clearFilters": "清除搜索与筛选",
     "remove": "移除",
     "actionsFor": "{{name}} 的更多操作",
-    "removeLinkConfirm": "要移除 {{name}} 吗？文澜会删掉这个链接保存的副本，无法恢复。链接本身不受影响。",
-    "removeLinkFailed": "没能移除这个链接，请再试一次。"
+    "deleteLinkConfirm": "删除文澜保存的 {{name}} 副本吗？链接本身不受影响，副本无法恢复。",
+    "deleteLinkFailed": "没能删除这个链接的副本，请再试一次。",
+    "deleteLink": "删除"
   },
   common: {
     close: "关闭",
@@ -5107,7 +5108,7 @@ const zhHans = {
       rename: "重命名",
       delete: "删除",
       deleteQuestion: "删除「{{name}}」？里面的页面会留着。",
-      deleteHostedNote: "你的队友将无法再访问这个空间。",
+      deleteHostedQuestion: "删除「{{name}}」？里面的页面会留着。你的队友将无法再访问这个空间。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖动以排序 {{name}}",
       card: {
@@ -6015,7 +6016,6 @@ const zhHans = {
     cancel: "取消",
     confirmDeleteSpace: "确认删除空间",
     deleteSpace: "删除空间",
-    deleteWarning: "里面的页面会留着。",
     descriptionPlaceholder: "添加描述...",
     discard: "丢弃",
     editDescription: "编辑描述",
@@ -8916,8 +8916,9 @@ const zhHant = {
     "clearFilters": "清除搜尋與篩選",
     "remove": "移除",
     "actionsFor": "{{name}} 的更多操作",
-    "removeLinkConfirm": "要移除 {{name}} 嗎？文瀾會刪掉這個連結儲存的副本，無法復原。連結本身不受影響。",
-    "removeLinkFailed": "沒能移除這個連結，請再試一次。"
+    "deleteLinkConfirm": "刪除文瀾儲存的 {{name}} 副本嗎？連結本身不受影響，副本無法復原。",
+    "deleteLinkFailed": "沒能刪除這個連結的副本，請再試一次。",
+    "deleteLink": "刪除"
   },
   common: {
     close: "關閉",
@@ -9390,7 +9391,7 @@ const zhHant = {
       rename: "重新命名",
       delete: "刪除",
       deleteQuestion: "刪除「{{name}}」？裡面的頁面會留著。",
-      deleteHostedNote: "你的隊友將無法再存取這個空間。",
+      deleteHostedQuestion: "刪除「{{name}}」？裡面的頁面會留著。你的隊友將無法再存取這個空間。",
       actionsFor: "{{name}} 的操作",
       dragSpace: "拖曳以排序 {{name}}",
       card: {
@@ -10298,7 +10299,6 @@ const zhHant = {
     cancel: "取消",
     confirmDeleteSpace: "確認刪除空間",
     deleteSpace: "刪除空間",
-    deleteWarning: "裡面的頁面會留著。",
     descriptionPlaceholder: "新增描述...",
     discard: "捨棄",
     editDescription: "編輯描述",

@@ -199,7 +199,7 @@ describe("SpaceDetail context header", () => {
     expect(screen.queryByText("Delete")).not.toBeInTheDocument();
     expect(screen.queryByText(/Keep 47 memories/)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/The pages in it stay\./),
+      screen.getByText("Delete “Origin”? The pages in it stay."),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete space" }));
@@ -218,7 +218,7 @@ describe("SpaceDetail context header", () => {
     renderWithQuery(<SpaceDetail spaceName="Origin" onBack={() => {}} onSelectPage={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Actions for Origin" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete space" }));
-    expect(await screen.findByText("The pages in it stay. Your teammates lose access to the Space.")).toBeInTheDocument();
+    expect(await screen.findByText("Delete “Origin”? The pages in it stay. Your teammates lose access to the Space.")).toBeInTheDocument();
   });
 
   it("discards a suggested space without unsupported memoryAction arguments", async () => {

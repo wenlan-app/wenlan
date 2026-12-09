@@ -65,7 +65,7 @@ describe("SourceLibrary", () => {
     await screen.findByText("Reference guide");
     expect(screen.getAllByRole("button", { name: /^More for / })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "More for Reference guide" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     await waitFor(() => expect(deleteFileChunks).toHaveBeenCalledWith("webpage", "https://docs.example.com/guide"));
     setConfirmPresenter();
   });
