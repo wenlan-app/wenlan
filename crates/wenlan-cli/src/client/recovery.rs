@@ -228,15 +228,28 @@ mod tests {
     /// running", and its own sentence stays.
     #[tokio::test]
     async fn ux_cli_4_a_failed_request_to_another_host_keeps_its_own_sentence() {
-        // A name that never resolves fails at connect, with no network needed.
+        // The name is pinned to a local port that is bound but never listens,
+        // so the connect is refused at once with no lookup and no network,
+        // while the request still names the other host.
+        let held =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let refused = held.local_addr().unwrap().as_socket().unwrap();
         let error = reqwest::Client::builder()
             .no_proxy()
+            .resolve("team.invalid", refused)
+            .timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap()
-            .post("http://team.invalid:9/auth/device")
+            .post(format!(
+                "http://team.invalid:{}/auth/device",
+                refused.port()
+            ))
             .send()
             .await
-            .expect_err("a .invalid name never resolves");
+            .expect_err("nothing listens on that port");
+        drop(held);
         assert!(error.is_connect(), "{error:?}");
         let error = anyhow::Error::new(error).context("https://team.example cannot be reached");
         assert!(super::connect_failure_line(&error, LOCAL).is_none());
