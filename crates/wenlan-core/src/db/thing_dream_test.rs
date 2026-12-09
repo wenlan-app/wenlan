@@ -1674,3 +1674,85 @@ async fn the_standing_preferences_include_confirmed_ones_the_person_saved() {
     let ids: Vec<&str> = standing.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(ids, ["saved"], "{standing:?}");
 }
+
+#[tokio::test]
+async fn preference_seen_again_counts_distinct_other_conversations_only() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let first = conversation(&site);
+    remember(
+        &db,
+        "pref_repeat",
+        "Answer in short sentences.",
+        "preference",
+        None,
+    )
+    .await;
+    remember(
+        &db,
+        "lesson_repeat",
+        "The setup needs a restart.",
+        "lesson",
+        None,
+    )
+    .await;
+    db.attach_dream_working("pref_repeat", &first.session_id, None)
+        .await
+        .unwrap();
+    let second = conversation(&notes);
+    assert_ne!(first.session_id, second.session_id);
+    assert!(!db
+        .record_seen_again("pref_repeat", &first, now)
+        .await
+        .unwrap());
+    assert!(!db
+        .record_seen_again("lesson_repeat", &second, now)
+        .await
+        .unwrap());
+    assert!(db
+        .record_seen_again("pref_repeat", &second, now)
+        .await
+        .unwrap());
+    assert!(!db
+        .record_seen_again("pref_repeat", &second, now)
+        .await
+        .unwrap());
+    let count = |scope: ReadScope| {
+        let db = &db;
+        async move { db.seen_again_count("pref_repeat", &scope).await.unwrap() }
+    };
+    assert_eq!(count(ReadScope::Global).await, 1);
+    // A Space sees only repeats from conversations that ran in it.
+    assert_eq!(count(ReadScope::Space("wenlan".into())).await, 0);
+    remember_in(
+        &db,
+        "ran_here",
+        "Ran here",
+        "The notes ship weekly.",
+        "wenlan",
+    )
+    .await;
+    db.attach_dream_working("ran_here", &second.session_id, None)
+        .await
+        .unwrap();
+    assert_eq!(count(ReadScope::Space("wenlan".into())).await, 1);
+    assert_eq!(count(ReadScope::Space("elsewhere".into())).await, 0);
+    db.forget_memory("pref_repeat", "person", "forgot preference")
+        .await
+        .unwrap();
+    assert_eq!(count(ReadScope::Global).await, 0);
+    assert!(!db
+        .record_seen_again("pref_repeat", &second, now)
+        .await
+        .unwrap());
+    assert_eq!(count(ReadScope::Global).await, 0);
+}
