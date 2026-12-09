@@ -16,7 +16,7 @@ import { FitText } from "./FitText";
 import { HOW_I_WORK_QUERY_KEYS } from "./howIWorkModel";
 import {
   AlsoDoesLines, PersonalRuleDetails, RulesSetupReviews, planAlsoTools, putsBackFile, planAnswers, planParts, planReachTools, reviewItemTitle, reviewItemTitles, reviewItemTools,
-  reviewItemWhy, usePlanAnswer, type ReviewNote,
+  reviewItemWhy, skillProposalTitle, skillSavedLines, usePlanAnswer, type ReviewNote,
 } from "./RulesSetupReviews";
 import { ReviewToggle, Row } from "./NeedRow";
 import { RulesReadState } from "./RulesReadState";
@@ -590,10 +590,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
     {item.answers.includes("dismiss") && <Button type="button" size="sm" variant="ghost" disabled={busy || loading} onClick={() => void answer("dismiss")}>{t("rulesSetup.need.leaveOut")}</Button>}
   </>;
   return (
-    <Row rowKey={rowKey} titleId={titleId} title={t("rulesSetup.need.skillProposal", { name })} open={open}
+    <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal)} open={open}
       extra={<>
         {summary && <p className="rules-need-sub rules-need-summary">{summary}</p>}
-        <FitText className="rules-need-sub rules-need-why" texts={[t("rulesSetup.need.whySkillFrom", { tool })]} />
+        <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={consequences.reaches} /> : null}
         {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         {blocked && <FitText className="rules-need-sub rules-need-effect" texts={blocked} />}

@@ -77,6 +77,8 @@ mod share;
 mod share_rules;
 #[cfg(test)]
 mod skill_ai_tool_tests;
+#[cfg(test)]
+mod skill_flow_tests;
 mod skill_update;
 mod storage;
 mod tool_change;
@@ -1351,7 +1353,7 @@ impl Setup {
             .filter(|target| manifest.master.enrolls_target(target.id))
             .map(|target| target.id)
             .collect();
-        let skill_reviews = rulesync_registry::pending_skill_reviews(&self.data, &enrolled)?;
+        let skill_reviews = rulesync_registry::pending_skill_reviews(self, &enrolled)?;
         for proposal in &skill_reviews {
             if let Some(tool) = review_list::proposal_tool(proposal) {
                 affected.insert(tool);
@@ -10115,7 +10117,7 @@ mod tests {
         let report = f.sync_generated(&[]);
         assert_block(&report, CREDENTIAL_FILE_REASON, Code::SkillUnreadable);
         assert!(
-            rulesync_registry::pending_skill_reviews(&f.setup.data, &BTreeSet::new())
+            rulesync_registry::pending_skill_reviews(&f.setup, &BTreeSet::new())
                 .unwrap()
                 .is_empty()
         );

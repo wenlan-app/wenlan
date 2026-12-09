@@ -3924,9 +3924,12 @@ impl WenlanMcpServer {
             self.client.post("/api/skills/registry/save", &request),
             "save_skill"
         );
-        if !matches!(result, SaveSkillResult::Proposed { .. }) {
+        if !matches!(
+            result,
+            SaveSkillResult::Proposed { .. } | SaveSkillResult::Saved { .. }
+        ) {
             return Err(McpError::internal_error(
-                "expected a pending skill proposal",
+                "expected a pending skill proposal or a saved skill",
                 None,
             ));
         }
@@ -8566,7 +8569,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Propose a personal skill with its SKILL.md body, optional text files and tool scope. The person previews and accepts it with `wenlan skills review` before it reaches their tools. Local stdio only.",
+        description = "Propose a personal skill: SKILL.md body, optional text files, tool scope. A plain text change to a kept skill goes to tools with Undo; others wait for `wenlan skills review`. Local stdio only.",
         annotations(
             title = "Propose a skill",
             read_only_hint = false,
@@ -8587,14 +8590,30 @@ impl WenlanMcpServer {
         // Wenlan, or in this app's own question box on this computer
         // (UX-CHAT-20).
         let mut saved = false;
-        if let Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed { proposal }) =
-            typed_structured(&result)
-        {
-            if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
-                saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
-                let (Ok(words) | Err(words)) = answer;
-                result.content.push(ContentBlock::text(words));
+        match typed_structured::<wenlan_types::rulesync_skill::SaveSkillResult>(&result) {
+            Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed { proposal }) => {
+                if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
+                    saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
+                    let (Ok(words) | Err(words)) = answer;
+                    result.content.push(ContentBlock::text(words));
+                } else {
+                    result.content.push(ContentBlock::text(
+                        "Waiting for the person: nothing changes until they approve it in Wenlan.",
+                    ));
+                }
             }
+            // A plain change to a skill the person already keeps went on to
+            // their tools by itself (UX-SKILL-50).
+            // The daemon says what happened: sent on, or already the same.
+            Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { delivery, .. }) => {
+                saved = true;
+                let said = delivery
+                    .map(|report| report.message)
+                    .filter(|message| !message.is_empty())
+                    .unwrap_or_else(|| "Saved.".into());
+                result.content.push(ContentBlock::text(said));
+            }
+            _ => {}
         }
         if result.is_error != Some(true) {
             let mut item = crate::updated::UpdatedItem::new(

@@ -100,7 +100,7 @@ impl Web {
 
     fn proposals(&self) -> Vec<SkillProposal> {
         let enrolled = self.setup().enrolled_target_ids().unwrap();
-        crate::rulesync_registry::pending_skill_reviews(&self.setup().data, &enrolled).unwrap()
+        crate::rulesync_registry::pending_skill_reviews(self.setup(), &enrolled).unwrap()
     }
 
     fn review(

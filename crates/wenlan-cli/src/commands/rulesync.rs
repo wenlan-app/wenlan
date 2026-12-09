@@ -21,7 +21,7 @@ use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, Settin
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
 
 use super::skills::{
-    one_line, person_says_yes, review_saved_skill, skill_proposal_summary, SkillReviewChoice,
+    one_line, person_says_yes, review_saved_skill, skill_proposal_line, SkillReviewChoice,
 };
 use crate::{client::WenlanClient, output::ResolvedFormat};
 use wenlan_types::rulesync_skill::{SavedSkillScope, SkillProposalOrigin};
@@ -929,10 +929,13 @@ pub enum ReviewAction {
     /// `keep-own-version` for a file that no longer holds the shared rules).
     #[value(aliases = ["keep-removed", "keep-own-version"])]
     ToolOnly,
-    /// Use the change in all tools.
+    /// Use the change in all tools (`update` for an AI tool's change to a
+    /// skill Wenlan holds).
+    #[value(alias = "update")]
     AllTools,
-    /// Leave this out (`skip` for a skill's new version).
-    #[value(hide = true, alias = "skip")]
+    /// Leave this out (`skip` for a skill's new version, `leave-out` for an
+    /// AI tool's change to a skill Wenlan holds).
+    #[value(hide = true, aliases = ["skip", "leave-out"])]
     Dismiss,
     /// Put the tool back to the earlier version (`put-back` for a removed
     /// file, or to put the shared rules back in a file).
@@ -1230,6 +1233,22 @@ async fn run_inner(
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
                 let tools = tool_names(&line.tools);
+                if line.from_ai_tool {
+                    if !confirm(&format!(
+                        "Put {} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved.",
+                        one_line(&line.name)
+                    ))? {
+                        return Ok(());
+                    }
+                    let undone = client.undo_rules_skill_update(&line.id).await?;
+                    return show(format, quiet, &undone, |undone| {
+                        format!(
+                            "{} is back to the earlier text in {}.\n",
+                            one_line(&undone.name),
+                            tool_names(&undone.tools)
+                        )
+                    });
+                }
                 if !confirm(&format!(
                     "Give {tools} the earlier {} back? Your change stays in {}.",
                     one_line(&line.name),
@@ -1538,6 +1557,11 @@ fn item_notice(item: &RulesReviewItem) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+pub(super) fn review_answers_for_test(item: &RulesReviewItem) -> String {
+    item_answers(item)
+}
+
 /// The answers a person can type for `item`, as the review list shows them.
 fn item_answers(item: &RulesReviewItem) -> String {
     let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
@@ -1652,6 +1676,17 @@ async fn answer_item(
 /// the shared rules says "Keep <tool>'s own version" and "Put the shared rules
 /// back", so their words match.
 fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str {
+    // An AI tool's change to a skill Wenlan holds is an update to leave out,
+    // the words its card uses (UX-SKILL-50).
+    if let RulesReviewContent::SkillProposal { proposal } = &item.content {
+        if super::skills::is_held_change(proposal) {
+            match answer {
+                PullbackAction::AllTools => return "update",
+                PullbackAction::Dismiss => return "leave-out",
+                _ => {}
+            }
+        }
+    }
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return answer_word(answer);
     };
@@ -2737,6 +2772,17 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     }
     out.push_str("\nSent to your other tools\n");
     for line in &review.sent {
+        if line.from_ai_tool {
+            writeln!(
+                out,
+                "  {}, changed by an AI tool, now in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                tool_names(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+            continue;
+        }
         writeln!(
             out,
             "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
@@ -2905,12 +2951,15 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                 }
             }
             RulesReviewContent::SkillProposal { proposal } => {
-                let summary = skill_proposal_summary(proposal);
+                let line = skill_proposal_line(proposal);
                 if let Some(size) = limited {
-                    let (first, rest) = summary.split_once('\n').unwrap_or((&summary, ""));
-                    out.push_str(&format!("\n{}\n{}", bounded_review_line(first, size), rest));
+                    let (first, rest) = line.split_once('\n').unwrap_or((&line, ""));
+                    out.push_str(&format!("\n{}", bounded_review_line(first, size)));
+                    if !rest.is_empty() {
+                        out.push_str(&format!("\n{rest}"));
+                    }
                 } else {
-                    out.push_str(&format!("\n{summary}"));
+                    out.push_str(&format!("\n{line}"));
                 }
             }
             RulesReviewContent::SkillUpdate { update, can_update } => {
@@ -4778,6 +4827,7 @@ mod tests {
                 name: "standup".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
+                from_ai_tool: false,
                 at: 0,
             }],
             ..RulesReviewList::default()
