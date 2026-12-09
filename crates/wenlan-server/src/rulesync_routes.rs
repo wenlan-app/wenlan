@@ -60,6 +60,7 @@ use crate::state::SharedState;
 
 mod displaced;
 mod held_skills;
+pub(crate) use held_skills::held_for_team;
 mod key_shares;
 mod personal_files;
 pub(crate) mod personal_rules;

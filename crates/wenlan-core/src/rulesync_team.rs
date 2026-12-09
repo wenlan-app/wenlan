@@ -26,6 +26,9 @@ const TITLE: &str = "Rules";
 pub(crate) const ID_PREFIX: &str = "team-rules-";
 const ACCEPTS: &str = "accepts_team_proposal";
 
+#[path = "rulesync_team_skills.rs"]
+pub mod skills;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRuleLayer {
     pub id: String,
@@ -2121,12 +2124,23 @@ pub fn member_rules(
             reader.actor(),
             &space,
         ));
-        let Some(rules) = rules else {
-            continue;
-        };
-        if is_empty_seed(&hosted, &rules) || rules.page.body.trim().is_empty() {
+        // The skills the owner shared here go with the page, and a place
+        // with skills and no rules is sent too, with no text.
+        let skills =
+            skills::member_skills(&file, settings_path, space_id.map_or(SPACE, String::as_str));
+        let rules = rules
+            .filter(|rules| !is_empty_seed(&hosted, rules) && !rules.page.body.trim().is_empty());
+        if rules.is_none() && skills.is_empty() {
             continue;
         }
+        let (markdown, revision, approved_at) = match rules {
+            Some(rules) => (
+                rules.page.body,
+                rules.sha,
+                Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
+            ),
+            None => (String::new(), String::new(), None),
+        };
         scopes.push(TeamMemberRulesScope {
             space,
             space_id: space_id.cloned(),
@@ -2134,9 +2148,10 @@ pub fn member_rules(
                 .project
                 .as_ref()
                 .and_then(|project| project.repo_id.clone()),
-            markdown: rules.page.body,
-            revision: rules.sha,
-            approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
+            markdown,
+            revision,
+            approved_at,
+            skills,
         });
     }
     Ok(member_rules_answer(
@@ -2221,12 +2236,18 @@ fn member_rules_answer(
     let mut lines: Vec<String> = scopes
         .iter()
         .map(|scope| {
+            let skills: Vec<String> = scope
+                .skills
+                .iter()
+                .map(|skill| format!("{}={}", skill.name, skill.revision))
+                .collect();
             format!(
-                "{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}",
                 scope.space_id.as_deref().unwrap_or(SPACE),
                 scope.space,
                 scope.repo_id.as_deref().unwrap_or_default(),
-                scope.revision
+                scope.revision,
+                skills.join(",")
             )
         })
         .chain(

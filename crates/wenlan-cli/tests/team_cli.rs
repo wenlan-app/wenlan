@@ -296,6 +296,62 @@ fn team_rules_shared_reads_the_host_route() {
         .any(|(line, _)| line == "GET /api/team/rules/shared"));
 }
 
+/// `team skills share` and `unshare` ask once at a terminal, and refuse
+/// without one before the daemon is asked (port 1 never answers).
+#[test]
+fn team_skills_share_needs_a_terminal() {
+    for args in [
+        &["team", "skills", "share", "ship", "--everywhere"][..],
+        &["team", "skills", "share", "ship", "--space", "Roadmap"][..],
+        &["team", "skills", "unshare", "ship"][..],
+    ] {
+        let out = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:1")
+            .args(args)
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("answer y at its \"Type y to go on\" prompt"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+/// `team skills shared` reads the host's list as the person, without a
+/// terminal, and says which skill changed since it was shared.
+#[test]
+fn team_skills_shared_reads_the_host_route() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "GET /api/team/skills/shared",
+            json!({"team":"Fixture team","skills":[
+                {"name":"ship","space":"everyone","revision":"a","changed_since_shared":true},
+                {"name":"review","space":"Roadmap","revision":"b"}
+            ]})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) =
+        run_with_data_root(&host, &["team", "skills", "shared"], data_root.path());
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Team: Fixture team"), "{stdout}");
+    assert!(stdout.contains("ship · everywhere\n  Changed since shared: run wenlan team skills share ship --everywhere to update the team's copy."), "{stdout}");
+    assert!(stdout.contains("review · in \"Roadmap\""), "{stdout}");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "GET /api/team/skills/shared"));
+}
+
 /// `received` reads what this computer received as the person, without a
 /// terminal, and says where each page applies.
 #[test]

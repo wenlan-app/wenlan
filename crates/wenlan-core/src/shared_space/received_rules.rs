@@ -390,6 +390,8 @@ pub fn project_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, Wenlan
             kept.scopes
                 .iter()
                 .filter(|scope| scope.space_id.is_some())
+                // A place sent for its shared skills alone has no rules.
+                .filter(|scope| !scope.markdown.trim().is_empty())
                 .map(|scope| as_layer(&id, name.as_deref(), kept.fetched_at.as_deref(), scope)),
         );
     }
@@ -621,10 +623,24 @@ fn screen(mut scopes: Vec<TeamMemberRulesScope>) -> (Vec<TeamMemberRulesScope>, 
                 repo_id: scope.repo_id,
                 reason,
             }),
-            None => kept.push(scope),
+            None => kept.push(shareable_skills_only(scope)),
         }
     }
     (kept, refused)
+}
+
+/// `scope` with only the shared skills a team may send: text files, no
+/// key-like lines, within the limits. One that is not is left out alone,
+/// by name in the log only.
+fn shareable_skills_only(mut scope: TeamMemberRulesScope) -> TeamMemberRulesScope {
+    scope.skills.retain(|skill| {
+        let checked = rulesync_team::skills::check_received(skill);
+        if checked.is_err() {
+            log::warn!("[shared_space] a received team skill was left out: it is outside the shared text format");
+        }
+        checked.is_ok()
+    });
+    scope
 }
 
 /// Removes what was received from the team at `url`; whether there was any.
@@ -691,6 +707,7 @@ pub fn received_rules_at(
                 .map(|kept| kept.scopes.as_slice())
                 .unwrap_or_default()
                 .iter()
+                .filter(|scope| !scope.markdown.trim().is_empty())
                 .map(|scope| TeamRulesReceivedScope {
                     place: place(&scope.space, scope.repo_id.as_deref()),
                     markdown: scope.markdown.clone(),

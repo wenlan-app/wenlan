@@ -293,6 +293,26 @@ pub(super) fn place_on_disk(
     managed.iter().map(|target| target.id.to_owned()).collect()
 }
 
+/// Every skill the person holds, by name, as a team share reads it: where
+/// it is used and its listed files. A read error is an error, never an
+/// empty list, so a share is not refused as "not yours" by mistake.
+pub(crate) fn held_for_team(
+) -> anyhow::Result<BTreeMap<String, wenlan_core::rulesync_team::skills::HeldSkill>> {
+    let (held, _) = gather_with(false)?;
+    Ok(held
+        .into_iter()
+        .map(|skill| {
+            (
+                skill.summary.name.clone(),
+                wenlan_core::rulesync_team::skills::HeldSkill {
+                    scope: skill.summary.scope,
+                    files: skill.bytes,
+                },
+            )
+        })
+        .collect())
+}
+
 fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)> {
     // Read-only: no entry recovery, so a read never removes a pending file.
     let setup = Setup::system_read_only()?;

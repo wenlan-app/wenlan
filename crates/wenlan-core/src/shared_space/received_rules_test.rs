@@ -36,6 +36,7 @@ fn scope(space: &str, markdown: &str, repo: Option<&str>) -> TeamMemberRulesScop
         markdown: markdown.into(),
         revision: "a".repeat(64),
         approved_at: Some("2026-12-09T00:00:00Z".into()),
+        skills: Vec::new(),
     }
 }
 

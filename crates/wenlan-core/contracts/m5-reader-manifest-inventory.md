@@ -742,6 +742,9 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/team/rules/shared` | main | yes | automatic | `none` | `rulesync_team::host_shared_rules` | approved text of the team host's own Rules pages, team-wide and per Space |
 | `POST` | `/api/team/rules/share` | main | no | not_applicable | `none` | — | receipt for sharing one group of the person's rules onto the team host's Rules |
 | `POST` | `/api/team/rules/unshare` | main | no | not_applicable | `none` | — | receipt for taking a shared group back off the team host's Rules |
+| `GET` | `/api/team/skills/shared` | main | no | not_applicable | `none` | — | names, places and versions of the skills the team host's owner shares; no skill text |
+| `POST` | `/api/team/skills/share` | main | no | not_applicable | `none` | — | receipt for sharing one of the person's skills with the team the host keeps |
+| `POST` | `/api/team/skills/unshare` | main | no | not_applicable | `none` | — | receipt for stopping sharing one skill with the team the host keeps |
 | `POST` | `/api/team/rules/proposals` | main | yes | automatic | `none` | `rulesync_team::host_proposals` | pending authored versions of the team host's own Rules pages, team-wide and per Space |
 | `POST` | `/api/team/rules/propose` | main | no | not_applicable | `none` | — | proposal identifier from authoring the team host's Rules |
 | `POST` | `/api/team/rules/proposals/{id}/decision` | main | no | not_applicable | `none` | — | receipt for the team host's Rules version decision |

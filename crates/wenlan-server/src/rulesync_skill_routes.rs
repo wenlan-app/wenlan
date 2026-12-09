@@ -157,6 +157,9 @@ async fn save_skill(
                     .keep(&request.name, request.scope, files, SkillModes::default());
                 store.save().map_err(failed_store)?;
                 drop(lock);
+                // The person's own edit through Wenlan: a skill they share
+                // with their team takes the team's copy along.
+                crate::team_routes::skills::follow_person_edit(&request.name);
                 saved(request.name)
             }
             Submitter::Agent(agent) => {

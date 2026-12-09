@@ -1877,6 +1877,40 @@ and wait for evidence that people need them.
   the person's signed-in browser. Tests `UX-RULE-SHARE-5` in
   `team_library_rules_test.rs`, `team_offer_test.rs`, `team_rules.rs`,
   `team_cli.rs` and `team_rule_offer_tool_tests.rs`.
+- **UX-SKILL-SHARE-1** `shipped` On the computer that hosts a team, the
+  owner shares one of their own skills with the team, Everywhere or in one
+  team Space, with one yes and no review step: `wenlan team skills share
+  NAME --everywhere|--space SPACE` asks once at a terminal; sharing it again
+  sends the owner's current copy, and `wenlan team skills unshare NAME`
+  stops sharing it. The owner's own copy stays as it is. A skill is shared
+  in one place at a time. Only text skills are shared (`.md` and `.txt`,
+  with a `SKILL.md` that sets only its name and description); a skill with
+  a file that can run, another kind of file, a line that looks like a
+  password or key, hidden characters, extra settings such as
+  `allowed-tools`, or more than the limits (32 files, 64 KB a file, 512 KB
+  in all; 32 skills and 512 KB in one place), and one kept for one AI tool
+  or one Space, is refused with a plain reason and the next step; nothing
+  is ever taken out of a skill to make it fit. An edit the owner saves
+  through Wenlan reaches the team's copy by itself; a change found in an AI
+  tool's folder does not, and `wenlan team skills shared` lists that skill
+  as "Changed since shared" with the command that updates the team's copy.
+  No AI tool can share or stop sharing (the routes are person-only).
+  Teammates' computers receive the shared skills with the team's Rules:
+  Everywhere ones only with access to the whole team library, a Space's
+  only with access to that Space; stopping a share makes it gone for them.
+  Putting received skills into teammates' AI tools, the web tiles, and
+  teammates' offers come later (UX-RULE-SHARE-3..5 for rules). Tests
+  `share_round_trip_reaches_members_and_stops`,
+  `space_skills_reach_only_its_readers`,
+  `a_skill_a_team_may_not_receive_is_refused`,
+  `a_person_edit_follows_only_a_shared_skill`,
+  `received_skills_are_checked_and_forged_versions_are_not_sent`,
+  `team_skills_share_reaches_members_by_place`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `ux_skill_share_1_share_parses_its_place_and_refuses_an_ai_tool`,
+  `ux_skill_share_1_shared_says_where_and_what_changed`,
+  `team_skills_share_needs_a_terminal`, and
+  `team_skills_shared_reads_the_host_route`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

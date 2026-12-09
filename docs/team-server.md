@@ -290,6 +290,46 @@ project's repository. On the computer that hosts the team it says so and
 points to `wenlan team rules shared`, since the host receives nothing from
 its own team.
 
+### Sharing skills with the team
+
+On the computer that hosts the team, the owner can share one of their own
+skills with the team, everywhere or in one team Space, with one yes and no
+review step: `wenlan team skills share ship --everywhere` (or `--space
+Roadmap`). Sharing it again sends the team the owner's current copy, and
+`wenlan team skills unshare ship` stops sharing it; the owner's own copy
+stays as it is either way. A skill is shared in one place at a time. Only
+the person at the host's own terminal can do this (AI tools are refused),
+through `GET /api/team/skills/shared` and `POST /api/team/skills/share` and
+`/api/team/skills/unshare` on the host's own daemon; the team server never
+serves these routes.
+
+Only text skills are shared: `.md` and `.txt` files whose `SKILL.md` sets
+only its name and description. A skill with a file that can run (a script,
+a program, or text starting `#!`), another kind of file, a line that looks
+like a password or key, characters a reader cannot see, extra settings in
+`SKILL.md` (such as `allowed-tools`), more than 32 files, more than 64 KB in
+one file or 512 KB in all is refused with the reason; nothing is taken out
+of it to make it fit. A skill the owner keeps for one AI tool, or for one
+Space, is refused too: use it in all tools first. One place holds at most
+32 shared skills and 512 KB of them.
+
+The team's copy is kept on the host beside the team's Rules
+(`teams/<team id>/skills/<everyone or Space id>/`), each version written and
+locked by the owner as a person; stopping a share writes an archived
+version. An edit the owner saves through Wenlan updates the team's copy by
+itself. A change made in an AI tool's own skills folder does not: `wenlan
+team skills shared` lists that skill as "changed since shared" with the
+command that updates the team's copy.
+
+Teammates' computers receive shared skills with the team's Rules
+(`GET /team/v1/library/rules`, under each place's `skills`): a member with
+the whole team library gets the team-wide skills and those of each Space
+they can read; a member given only some Spaces gets only those Spaces'.
+A place with skills and no rules is sent with empty rules text. A received
+skill that fails the same checks is left out. In this version a teammate's
+computer keeps what it received but does not yet put shared skills into
+its AI tools' folders.
+
 A member can offer a change to a team Rules page they can read (read access
 is enough): the team-wide page with access to the whole team library, a
 team Space's page with access to that Space
