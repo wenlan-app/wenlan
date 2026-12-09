@@ -1454,6 +1454,8 @@ class NonRustOwnerTests(unittest.TestCase):
             "scripts/update-readme-eval.test.py",
             "scripts/validate-versions.sh",
             "scripts/validate-versions.test.sh",
+            "scripts/check-agents-budget.py",
+            "scripts/check-agents-budget.test.py",
         )
 
         for path in paths:

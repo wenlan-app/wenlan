@@ -440,6 +440,8 @@ jobs:
               - 'scripts/test-grok-mcp-example.py'
               - 'scripts/validate-versions.sh'
               - 'scripts/validate-versions.test.sh'
+              - 'scripts/check-agents-budget.py'
+              - 'scripts/check-agents-budget.test.py'
               - 'scripts/bump-version.sh'
               - 'scripts/bump-version.test.sh'
               # validate-versions.test.sh runs the release contract suite, and
@@ -3138,6 +3140,13 @@ jobs:
           python3 scripts/update-readme-eval.test.py
           python3 scripts/test-grok-mcp-example.py
           bash scripts/validate-versions.test.sh
+      # A docs-only PR runs no Rust tests, so the drift guard's AGENTS.md size
+      # limit is checked here too; otherwise such a PR can land over the limit
+      # and turn main red.
+      - name: AGENTS.md chains fit the Codex limit
+        run: |
+          python3 scripts/check-agents-budget.test.py
+          python3 scripts/check-agents-budget.py
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
