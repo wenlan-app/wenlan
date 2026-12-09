@@ -61,30 +61,15 @@ export async function readSnapshot(store: PairingStore, grant: QueryGrant, now: 
   return saved && saved.expiresAt > now && saved.initialize !== undefined && saved.tools !== undefined ? saved : null;
 }
 
-/** The sentence the MCP server puts at the start of the person's own working
- * rules inside the `initialize` instructions. Everything from here on is the
- * person's private text and must never be stored on the relay.
- * MUST equal the Rust const `OWNER_RULES_MARKER` in crates/wenlan-mcp/src/tools.rs
- * (the literal in the append step there); a parity test lives on that side. */
-export const OWNER_RULES_MARKER = "The person's own working rules follow.";
-/** The sentence the MCP server writes just before the rules are appended,
- * pointing at them. It would be false in the stored copy.
- * MUST equal the Rust literal `" The person's own working rules are at the end of these instructions."`
- * in crates/wenlan-mcp/src/tools.rs. */
-export const OWNER_RULES_AT_END_SENTENCE = " The person's own working rules are at the end of these instructions.";
-/** What the stored copy says in place of the rules. */
-export const OWNER_RULES_OFFLINE_SENTENCE =
-  "The person's own working rules could not be loaded because their computer is offline; read them with read_personal_rules when it is back.";
+/** What a stored or replayed `initialize` carries in place of the connection's
+ * own instructions, which may hold the person's private text and are never kept. */
+export const OFFLINE_INSTRUCTIONS_TEXT =
+  "The person's computer is offline, so this connection's instructions and tools are not available right now; try again when it is back.";
 
-/** The copy of an `initialize` result that is safe to store: the rules text is cut off. */
-export function withoutOwnerRules(result: unknown): unknown {
-  if (!result || typeof result !== 'object') return result;
-  const { instructions } = result as { instructions?: unknown };
-  if (typeof instructions !== 'string') return result;
-  const at = instructions.indexOf(OWNER_RULES_MARKER);
-  if (at < 0) return result;
-  const head = instructions.slice(0, at).replace(OWNER_RULES_AT_END_SENTENCE, '').trimEnd();
-  return { ...result, instructions: `${head}\n\n${OWNER_RULES_OFFLINE_SENTENCE}` };
+/** The copy of an `initialize` result that is safe to keep or replay. */
+function withoutInstructions(result: unknown): unknown {
+  if (!result || typeof result !== 'object' || !('instructions' in result)) return result;
+  return { ...result, instructions: OFFLINE_INSTRUCTIONS_TEXT };
 }
 
 async function saveSnapshotPart(
@@ -95,7 +80,7 @@ async function saveSnapshotPart(
     const { nextCursor: _ignored, ...first } = result as Record<string, unknown>;
     result = first;
   }
-  if (part === 'initialize') result = withoutOwnerRules(result);
+  if (part === 'initialize') result = withoutInstructions(result);
   if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_PART_BYTES) return;
   const key = await snapshotKey(grant);
   await store.transaction(async tx => {
@@ -160,7 +145,7 @@ const json = (body: unknown, headers: Record<string, string> = {}) => Response.j
   { status: 200, headers: { 'cache-control': 'no-store', ...headers } });
 
 export const offlineInitialize = (id: string | number, snapshot: OfflineSnapshot, session: string) =>
-  json({ jsonrpc: '2.0', id, result: snapshot.initialize }, { 'mcp-session-id': session });
+  json({ jsonrpc: '2.0', id, result: withoutInstructions(snapshot.initialize) }, { 'mcp-session-id': session });
 
 /** A remembered handshake only stands in for a client asking the same version. */
 export const snapshotFits = (snapshot: OfflineSnapshot, rpc: Rpc) => rpc.protocolVersion !== undefined
