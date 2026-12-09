@@ -143,6 +143,14 @@ pub enum SkillHold {
     NoSaveTime,
     /// The skill changed after this save was drafted.
     SkillChanged,
+    /// The skill is under review: a person is still deciding on it.
+    UnderReview,
+    /// The skill came from an author.
+    FromAuthor,
+    /// A tool keeps its own version of this skill.
+    ToolHasOwnVersion,
+    /// A connected tool has never been given this skill.
+    ToolNeverHadIt,
 }
 
 impl SkillHold {
@@ -156,8 +164,14 @@ impl SkillHold {
             Self::OtherVersion => "Another AI tool saved a different version.",
             Self::UndoneBefore => "You undid this text before.",
             Self::LeftOutOther => "You left out another version of this skill.",
-            Self::NoSaveTime => "Saved before this version of Wenlan kept save times.",
+            Self::NoSaveTime => {
+                "Several AI saves of this skill were waiting from before this update. Pick the one to keep."
+            }
             Self::SkillChanged => "The skill changed after this was saved.",
+            Self::UnderReview => "You are still deciding on this skill.",
+            Self::FromAuthor => "This skill came from an author.",
+            Self::ToolHasOwnVersion => "An AI tool keeps its own version of this skill.",
+            Self::ToolNeverHadIt => "A connected AI tool does not have this skill yet.",
         }
     }
 }

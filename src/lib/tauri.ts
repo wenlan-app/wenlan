@@ -1362,7 +1362,8 @@ export interface RulesSkillProposal {
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
-  | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed";
+  | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed"
+  | "under_review" | "from_author" | "tool_has_own_version" | "tool_never_had_it";
 
 /** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
 export interface SkippedTool {

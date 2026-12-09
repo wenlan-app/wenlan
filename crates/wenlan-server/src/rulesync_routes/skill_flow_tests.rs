@@ -72,7 +72,19 @@ fn copy(f: &Fixture) -> String {
 
 fn pending(f: &Fixture) -> Vec<SkillProposal> {
     let enrolled = f.setup.enrolled_target_ids().unwrap();
-    skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+    skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
+}
+
+/// The reason shown for a waiting card is the check that blocks it: the gate
+/// refuses it with the same sentence.
+fn assert_shown_reason_is_the_blocking_check(f: &Fixture, card: &SkillProposal, why: &str) {
+    let shown = card
+        .hold
+        .unwrap_or_else(|| panic!("{why}: no reason shown"));
+    let refused = skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(refused, shown.sentence(), "{why}");
 }
 
 fn flow(f: &Fixture) -> bool {
@@ -140,7 +152,14 @@ fn ux_skill_49_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
     assert_eq!(queue.items.len(), 1, "{:?}", queue.items);
     // The other four texts are kept on the card, not deleted.
     assert_eq!(waiting[0].other_versions.len(), 4, "{waiting:?}");
-    assert_eq!(waiting[0].hold, Some(SkillHold::NoSaveTime));
+    // The card asks because versions wait beside it; each of those says its
+    // own reason: no save time.
+    assert_eq!(waiting[0].hold, Some(SkillHold::OtherVersion));
+    assert_shown_reason_is_the_blocking_check(&f, &waiting[0], "stack");
+    for other in &waiting[0].other_versions {
+        assert_eq!(other.hold, Some(SkillHold::NoSaveTime));
+    }
+    assert!(!SkillHold::NoSaveTime.sentence().contains("save times"));
     let texts: Vec<String> = std::iter::once(&waiting[0])
         .chain(&waiting[0].other_versions)
         .flat_map(|version| version.files.iter())
@@ -159,6 +178,37 @@ fn ux_skill_49_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
     assert!(copy(&f).contains(FIRST));
     assert!(lines(&f).is_empty());
     assert_eq!(pending(&f).len(), 1);
+}
+
+/// A version that runs a command says so, also when it comes up after the
+/// other version was left out (content reasons come first).
+#[test]
+fn ux_skill_49_a_command_version_that_comes_up_says_it_runs_a_command() {
+    let f = held();
+    save(&f, "codex", "Run it:\n\n```sh\nrm -rf build\n```\n");
+    save(&f, "claude-code", "Hand job two to a helper.\n");
+    let [card] = pending(&f).try_into().unwrap();
+    assert!(card.files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("Hand job two"))));
+    // The other version's own line says what it does.
+    assert_eq!(card.other_versions[0].hold, Some(SkillHold::RunsCommand));
+    skills::review_and_settle(
+        &f.setup,
+        wenlan_types::rulesync_skill::SkillReviewRequest {
+            id: card.id.clone(),
+            action: wenlan_types::rulesync_skill::SkillReviewAction::Dismiss,
+            scope: None,
+            token: None,
+        },
+        |_| Ok(()),
+        fixture_skill_renderer,
+    )
+    .unwrap();
+    let [next] = pending(&f).try_into().unwrap();
+    assert_eq!(next.hold, Some(SkillHold::RunsCommand));
+    assert_shown_reason_is_the_blocking_check(&f, &next, "left out other, runs a command");
 }
 
 /// Leaving the shown version out brings the other one up: the way to pick.
@@ -321,6 +371,9 @@ fn ux_skill_49_two_tools_with_different_text_are_one_question() {
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].also_saved_by, ["codex"]);
     assert_eq!(waiting[0].hold, Some(SkillHold::OtherVersion));
+    assert_shown_reason_is_the_blocking_check(&f, &waiting[0], "other version");
+    // The other version would have gone on alone: no reason of its own.
+    assert_eq!(waiting[0].other_versions[0].hold, None);
     // The other tool's version is kept on the card, not deleted.
     assert_eq!(waiting[0].other_versions.len(), 1);
     assert!(waiting[0].other_versions[0].files.iter().any(|file| file
@@ -396,6 +449,7 @@ fn ux_skill_49_unsafe_saves_stay_questions() {
         assert_eq!(pending(&f).len(), 1, "{what}");
         // The card says why it asks, from the check that stopped it.
         assert_eq!(pending(&f)[0].hold, Some(hold), "{what}");
+        assert_shown_reason_is_the_blocking_check(&f, &pending(&f)[0], what);
         assert!(copy(&f).contains(FIRST), "{what}");
         assert!(lines(&f).is_empty(), "{what}");
     }

@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 
 use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
-use wenlan_types::rulesync_skill::SaveSkillResult;
+use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
 
 use super::*;
 
@@ -310,21 +310,10 @@ fn send(
     // The skill as every tool was given it: Wenlan's saved copy, or else the
     // one copy brought in from the tools.
     let (before, before_modes) = match store.state.kept.get(&name) {
-        Some(skill) => {
-            ensure!(skill.tools.is_empty(), "a tool has its own version");
-            let enrolled = setup.enrolled_target_ids()?;
-            ensure!(
-                rulesync_personal::PERSONAL_TARGETS
-                    .iter()
-                    .filter(|target| enrolled.contains(target.id))
-                    .all(|target| skill.shared_reviewed.contains(&target.tool)),
-                "a connected tool has not been given this skill"
-            );
-            (
-                skill.shared.clone().context("no shared version")?,
-                skill.shared_modes.clone(),
-            )
-        }
+        Some(skill) => (
+            skill.shared.clone().context("no shared version")?,
+            skill.shared_modes.clone(),
+        ),
         None => (
             setup
                 .adopted_skill_source(&name)?
@@ -689,49 +678,19 @@ pub(crate) fn flow_agent_save_where(
         draft.web.is_none() && draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
     );
-    ensure!(
-        !store.state.review_holds.contains_key(&name),
-        "this skill is under review"
-    );
-    ensure!(
-        store.state.saved_alone_with_a_time(card),
-        "this save has no recorded time, or another version waits beside it, or it came up after another was left out"
-    );
-    ensure!(
-        draft.base == store.state.revision(&name)?,
-        "the saved skill changed after this save"
-    );
+    // The one decision of why a save is held: the person's list shows the
+    // same answer (UX-SKILL-49).
+    if let Some(hold) = save_hold(setup, &store.state, card, draft, &files) {
+        bail!("{}", hold.sentence());
+    }
     let text = text_key(&name, &files)?;
-    ensure!(
-        !store
-            .state
-            .declined
-            .iter()
-            .any(|old| old.name == name && old.key == text),
-        "the person undid this text"
-    );
-    ensure!(
-        !setup.skill_from_an_author(&name)?,
-        "the skill came from an author"
-    );
     // The skill as every tool was given it: Wenlan's saved copy, or else the
     // one copy brought in from the tools.
     let (before, before_modes) = match store.state.kept.get(&name) {
-        Some(skill) => {
-            ensure!(skill.tools.is_empty(), "a tool has its own version");
-            let enrolled = setup.enrolled_target_ids()?;
-            ensure!(
-                rulesync_personal::PERSONAL_TARGETS
-                    .iter()
-                    .filter(|target| enrolled.contains(target.id))
-                    .all(|target| skill.shared_reviewed.contains(&target.tool)),
-                "a connected tool has not been given this skill"
-            );
-            (
-                skill.shared.clone().context("no shared version")?,
-                skill.shared_modes.clone(),
-            )
-        }
+        Some(skill) => (
+            skill.shared.clone().context("no shared version")?,
+            skill.shared_modes.clone(),
+        ),
         None => {
             let before = setup
                 .adopted_skill_source(&name)?
@@ -750,15 +709,6 @@ pub(crate) fn flow_agent_save_where(
         store.save()?;
         return Ok(None);
     }
-    ensure!(
-        files.keys().eq(before.keys()),
-        "the save adds or deletes a file"
-    );
-    crate::rulesync_routes::web_suggestions::plain_skill_files(&name, &before, &files)?;
-    ensure!(
-        !crate::rulesync_routes::skill_text_adds_a_command(&before, &files),
-        "the save changes something that can run"
-    );
     let Planned {
         prepared,
         tools,
@@ -820,6 +770,93 @@ pub(crate) fn flow_agent_save_where(
         }
         _ => Vec::new(),
     }))
+}
+
+/// Why an AI tool's save of a skill the person holds does not go on by
+/// itself: the first failing check, content first, then the rest. The gate
+/// that sends a plain save and the list that shows why one waits both call
+/// this, so the reason shown is the check that blocked it (UX-SKILL-49).
+/// `None` for a save the checks do not stop, and for one they cannot judge
+/// from here: a skill brought in whose tools' copies are not read.
+pub(super) fn save_hold(
+    setup: &Setup,
+    state: &SkillState,
+    id: &str,
+    draft: &Draft,
+    files: &SkillFiles,
+) -> Option<SkillHold> {
+    if draft.web.is_some() || draft.scope != SavedSkillScope::Shared {
+        return None;
+    }
+    let name = &draft.name;
+    let kept = state.kept.get(name);
+    let before = match kept {
+        Some(skill) => skill.shared.clone(),
+        None => setup.adopted_skill_source(name).ok().flatten(),
+    };
+    if let Some(before) = &before {
+        // A save that changes nothing adds nothing that could be a reason.
+        if !crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(before, files) {
+            if crate::rulesync_routes::skill_text_adds_a_command(before, files) {
+                return Some(SkillHold::RunsCommand);
+            }
+            if let Err(refusal) =
+                crate::rulesync_routes::web_suggestions::plain_skill_files(name, before, files)
+            {
+                if let Some(hold) = refusal.hold() {
+                    return Some(hold);
+                }
+            }
+            if !files.keys().eq(before.keys()) {
+                return Some(SkillHold::FileAddedOrRemoved);
+            }
+        }
+    }
+    if state
+        .revision(name)
+        .is_ok_and(|current| current != draft.base)
+    {
+        return Some(SkillHold::SkillChanged);
+    }
+    if text_key(name, files).is_ok_and(|key| {
+        state
+            .declined
+            .iter()
+            .any(|old| old.name == *name && old.key == key)
+    }) {
+        return Some(SkillHold::UndoneBefore);
+    }
+    if state.review_holds.contains_key(name) {
+        return Some(SkillHold::UnderReview);
+    }
+    if setup.skill_from_an_author(name).unwrap_or(false) {
+        return Some(SkillHold::FromAuthor);
+    }
+    if let Some(skill) = kept {
+        if !skill.tools.is_empty() {
+            return Some(SkillHold::ToolHasOwnVersion);
+        }
+        if let Ok(enrolled) = setup.enrolled_target_ids() {
+            let given = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .filter(|target| enrolled.contains(target.id))
+                .all(|target| skill.shared_reviewed.contains(&target.tool));
+            if !given {
+                return Some(SkillHold::ToolNeverHadIt);
+            }
+        }
+    }
+    let note = state.saved.get(id);
+    if note.is_some_and(|note| !note.others.is_empty()) {
+        return Some(SkillHold::OtherVersion);
+    }
+    if note.is_some_and(|note| note.from_parked) {
+        return Some(SkillHold::LeftOutOther);
+    }
+    if !state.saved_alone_with_a_time(id) {
+        return Some(SkillHold::NoSaveTime);
+    }
+    None
 }
 
 /// Every connected tool that has the skill holds exactly `files`.

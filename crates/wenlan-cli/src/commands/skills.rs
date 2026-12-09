@@ -604,11 +604,47 @@ pub(super) fn is_held_change(proposal: &SkillProposal) -> bool {
     matches!(proposal.origin, SkillProposalOrigin::Agent { .. }) && proposal.changes.is_some()
 }
 
+/// A skill's slug as the name a person reads, as the Skills page shows it:
+/// `muse-delegate` is "Muse delegate". A name already written with spaces or
+/// capitals stays as written.
+fn human_name(slug: &str) -> String {
+    const ACRONYMS: [&str; 18] = [
+        "ai", "api", "ci", "cli", "css", "html", "id", "json", "llm", "mcp", "pdf", "pr", "qa",
+        "sql", "ui", "url", "ux", "yaml",
+    ];
+    let plain = !slug.is_empty()
+        && slug.split(['-', '_']).all(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        });
+    if !plain {
+        return slug.to_owned();
+    }
+    slug.split(['-', '_'])
+        .enumerate()
+        .map(|(index, word)| {
+            if ACRONYMS.contains(&word) {
+                word.to_uppercase()
+            } else if index == 0 {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let id: String = proposal.id.chars().take(8).collect();
-    let name = one_line(&proposal.name);
+    let name = human_name(&one_line(&proposal.name));
     let what = match &proposal.origin {
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
@@ -657,12 +693,33 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
     for proposal in &pending.proposals {
         out.push_str(&skill_proposal_line(proposal));
     }
-    if pending.proposals.iter().any(is_held_change) {
-        out.push_str(
-            "\nUpdate or leave out a change with `wenlan rules review <id> <update|leave-out>`.\n",
-        );
+    // One hint that fits what is listed: a change to a skill Wenlan holds is
+    // updated or left out; a new skill is shared, kept in a tool or dismissed.
+    let changes = pending.proposals.iter().any(is_held_change);
+    let new = pending
+        .proposals
+        .iter()
+        .any(|proposal| !is_held_change(proposal));
+    if changes {
+        out.push_str(&format!(
+            "\n{}wenlan rules review <id> <update|leave-out>`.\n",
+            if new {
+                "For a change: `"
+            } else {
+                "Update or leave out a change with `"
+            }
+        ));
     }
-    out.push_str("\nReview with `wenlan rules review <id> <all-tools|tool-only|dismiss>`.\n");
+    if new {
+        out.push_str(&format!(
+            "{}wenlan rules review <id> <all-tools|tool-only|dismiss>`.\n",
+            if changes {
+                "For a new skill: `"
+            } else {
+                "\nReview with `"
+            }
+        ));
+    }
     out
 }
 
@@ -1651,7 +1708,7 @@ mod tests {
         };
         assert_eq!(
             skill_proposal_line(&proposal),
-            "01234567  muse-delegate: change suggested by an AI tool on this computer\n"
+            "01234567  Muse delegate: change suggested by an AI tool on this computer\n"
         );
         proposal.also_saved_by = vec!["codex".into()];
         proposal.other_versions = vec![proposal.clone()];
@@ -1659,13 +1716,56 @@ mod tests {
         proposal.changes = None;
         let line = skill_proposal_line(&proposal);
         assert!(
-            line.starts_with("01234567  muse-delegate: new skill suggested from a web AI app\n")
+            line.starts_with("01234567  Muse delegate: new skill suggested from a web AI app\n")
         );
         assert!(line.contains("Another AI tool saved a different version"));
         assert!(!line.contains("codex") && !line.contains("wenlan-cli"));
         let detail = skill_review_for_a_person(&proposal, None);
         assert!(detail.contains("Another AI tool saved a different version\n"));
         assert!(!detail.contains("codex"));
+    }
+
+    /// UX-SKILL-49: the list names a skill as a person reads it and gives one
+    /// hint that fits what is listed: no `tool-only` for a change.
+    #[test]
+    fn ux_skill_49_the_list_hints_only_what_fits_the_items() {
+        assert_eq!(human_name("muse-delegate"), "Muse delegate");
+        assert_eq!(human_name("pr-proof"), "PR proof");
+        assert_eq!(human_name("Already Named"), "Already Named");
+        let change = SkillProposal {
+            id: "0123456789abcdef".repeat(4),
+            name: "muse-delegate".into(),
+            origin: SkillProposalOrigin::Agent {
+                agent: "wenlan-cli".into(),
+            },
+            scope: SavedSkillScope::Shared,
+            files: Vec::new(),
+            changes: Some(SkillProposalChanges {
+                removed: Vec::new(),
+                oversized: Vec::new(),
+                permissions: Vec::new(),
+            }),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            hold: None,
+        };
+        let new = SkillProposal {
+            changes: None,
+            ..change.clone()
+        };
+        let listed = |proposals: Vec<SkillProposal>| {
+            pending_skills_for_a_person(&SkillProposalsResponse { proposals })
+        };
+        let only_change = listed(vec![change.clone()]);
+        assert!(only_change.contains("<update|leave-out>") && !only_change.contains("tool-only"));
+        let only_new = listed(vec![new.clone()]);
+        assert!(only_new.contains("tool-only") && !only_new.contains("leave-out"));
+        let both = listed(vec![change, new]);
+        assert!(both.contains("For a change:") && both.contains("For a new skill:"));
     }
 
     /// UX-SKILL-49: the waiting line says why the save asks, from the check
@@ -1695,7 +1795,7 @@ mod tests {
         };
         assert_eq!(
             skill_proposal_line(&proposal),
-            "01234567  muse-delegate: change suggested by an AI tool on this computer\n  It adds a line that can run a command.\n"
+            "01234567  Muse delegate: change suggested by an AI tool on this computer\n  It adds a line that can run a command.\n"
         );
         assert!(is_held_change(&proposal));
         let item = wenlan_types::rulesync::RulesReviewItem {

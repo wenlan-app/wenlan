@@ -544,7 +544,7 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (item.kind === "skill_update") return [t("rulesSetup.need.whySkillUpdate")];
   if (item.kind === "skill_proposal") {
     // One line: its parts are not shorter wordings of each other.
-    if (item.proposal.origin.kind === "agent") return [skillSavedLines(t, item.proposal).join(" ")];
+    if (item.proposal.origin.kind === "agent") return [skillSavedLines(t, item.proposal).join(t("rulesSetup.need.sentenceGap"))];
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
     return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
@@ -770,7 +770,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
     <article className={labelledBy ? "rules-setup-review is-embedded" : "rules-setup-review"} aria-labelledby={labelledBy ?? heading} data-review-tools={toolIds.join(" ") || undefined} tabIndex={-1}>
       {!labelledBy && <h2 id={heading}>{item.kind === "settings" ? t("rulesSetup.settingsChanges")
         : item.kind === "skill_update" ? t("rulesSetup.updateFor", { name: item.update.name })
-        : t("rulesSetup.proposalFor", { name: item.proposal.name })}</h2>}
+        : t("rulesSetup.proposalFor", { name: humanName(item.proposal.name) })}</h2>}
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} area={!!labelledBy} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <>{!isCommit(item.update.status.revision) && <p>{item.update.status.revision}</p>}<p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
@@ -787,6 +787,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         const others = proposal.other_versions?.map((other) => (
           <div key={other.id} className="rules-setup-other-version">
             <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
+            {other.hold && other.hold !== "other_version" && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
             {shown(other.files, true)}
           </div>
         ));

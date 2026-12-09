@@ -674,7 +674,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   await openNeedRow("New skill: Release notes");
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
   // Said once, on the row: the opened card does not repeat it (UX-SKILL-49).
-  expect(screen.getAllByText("Saved from a web AI app.")).toHaveLength(1);
+  expect(screen.getAllByText("From a web AI app.")).toHaveLength(1);
   expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
   expect(proposal).toHaveTextContent("Will reach 2 AI tools");
   expect(proposal).toHaveTextContent("Link each change.");
@@ -693,7 +693,7 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
 const heldChange = (hold: string) => {
   const files = (diff: string) => [{ path: "SKILL.md", text: null, diff }];
   const other = {
-    id: "other", name: "muse-delegate", origin: { kind: "agent", agent: "codex" }, scope: { kind: "shared" }, changes: { removed: [] },
+    id: "other", name: "muse-delegate", origin: { kind: "agent", agent: "codex" }, scope: { kind: "shared" }, changes: { removed: [] }, hold: "no_save_time",
     files: files("--- SKILL.md\n+++ SKILL.md\n@@ -2,0 +2,1 @@\n+Hand job two to **a helper**.\n"),
   };
   return { id: "held", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
@@ -710,19 +710,22 @@ it("UX-SKILL-49: a held change says why it asks once, reads as an update, and ke
   const row = await openNeedRow("Muse delegate: change suggested by an AI tool");
   // Why it asks, and where it came from, are each said once.
   expect(within(row).getAllByText(/It adds a line that can run a command\./u)).toHaveLength(1);
-  expect(within(row).getAllByText(/Saved by an AI tool on this computer\./u)).toHaveLength(1);
+  expect(within(row).getAllByText(/On this computer\./u)).toHaveLength(1);
   // A change is an update, not a new skill.
   expect(within(row).getByRole("button", { name: "Update in all tools" })).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Leave it out" })).toBeInTheDocument();
   expect(within(row).queryByRole("button", { name: "Use in all tools" })).toBeNull();
   expect(within(row).queryByRole("button", { name: "Dismiss" })).toBeNull();
-  // Plain keeps the line that can run readable, as code, with its space.
+  // Plain says a line that runs in plain words, with the command as code.
   const code = row.querySelector(".rules-setup-plain-text code, .rules-setup-diff code");
-  expect(code).toHaveTextContent("!`rm -rf x`");
-  expect(code!.parentElement).toHaveTextContent("Clean up after: !`rm -rf x`");
+  expect(code).toHaveTextContent(/^rm -rf x$/u);
+  expect(code!.parentElement!.parentElement).toHaveTextContent("Clean up after: Runs: rm -rf x");
+  expect(row.textContent).not.toContain("!`");
   // The other version follows the same view: Plain has no "+" marks, Exact has them.
   const other = row.querySelector<HTMLElement>(".rules-setup-other-version")!;
   expect(other).toHaveTextContent("Hand job two to a helper.");
+  // The other version says its own reason.
+  expect(other).toHaveTextContent("Several AI saves of this skill were waiting from before this update. Pick the one to keep.");
   expect(other.querySelector("[data-view='plain']")).not.toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "Exact" }));
   expect(other.querySelector("[data-view='exact']")).not.toBeNull();

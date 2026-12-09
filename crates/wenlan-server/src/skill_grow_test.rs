@@ -8441,10 +8441,27 @@ async fn ux_skill_49_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
             .len(),
         1
     );
+    // Why it asks is for the person's list, not for the AI tool that saved.
+    assert!(
+        second["proposal"]
+            .get("hold")
+            .is_none_or(|hold| hold.is_null()),
+        "{second}"
+    );
+    assert!(
+        second["proposal"]["other_versions"][0]
+            .get("hold")
+            .is_none_or(|hold| hold.is_null()),
+        "{second}"
+    );
     let setup = crate::rulesync_routes::Setup::system().unwrap();
     let enrolled = setup.enrolled_target_ids().unwrap();
-    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup.data, &enrolled).unwrap();
+    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
     assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        waiting[0].hold,
+        Some(wenlan_types::rulesync_skill::SkillHold::OtherVersion)
+    );
 
     // An interrupted review of the skill: a new save is refused, and the
     // held card stays.
@@ -8456,7 +8473,7 @@ async fn ux_skill_49_the_save_route_keeps_one_card_and_refuses_during_a_hold() {
         refused.to_string().contains("middle of reviewing"),
         "{refused}"
     );
-    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup.data, &enrolled).unwrap();
+    let waiting = crate::rulesync_registry::pending_skill_reviews(&setup, &enrolled).unwrap();
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].id, card);
 }

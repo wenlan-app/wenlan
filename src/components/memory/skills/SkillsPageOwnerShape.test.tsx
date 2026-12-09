@@ -324,7 +324,7 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(tile).not.toHaveTextContent("weekly-report");
     await userEvent.click(within(tile).getByRole("button", { name: "Undo the AI tool's change to Weekly report" }));
     await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
-    expect(await screen.findByText("The earlier Weekly report is back in your tools. A save of the same text will ask first.")).toBeInTheDocument();
+    expect(await screen.findByText("The earlier Weekly report is back in your tools. If an AI tool saves this text again, Wenlan will ask you first.")).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: a waiting tile opens and focuses its review row", async () => {

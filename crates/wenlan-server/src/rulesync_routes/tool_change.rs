@@ -385,7 +385,7 @@ mod tests {
         let lines = || skills::sent_edit_lines(&f.setup.data).unwrap();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
 
         // An edit that adds a command the tool runs is still a question.
@@ -470,7 +470,7 @@ mod tests {
         f.adopt_from_plan();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
 
         let tight = first.replace("---\n\n", "---\n");
@@ -565,7 +565,7 @@ mod tests {
         assert!(synced.blocked.is_empty(), "{synced:?}");
         assert!(synced.written.is_empty(), "{synced:?}");
         let enrolled = f.setup.enrolled_target_ids().unwrap();
-        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+        assert!(skills::pending_skill_reviews(&f.setup, &enrolled)
             .unwrap()
             .is_empty());
     }
@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(f.text(&skill(".claude")), first);
         assert_eq!(f.text(&skill(".codex")), first);
         let enrolled = f.setup.enrolled_target_ids().unwrap();
-        assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+        assert!(skills::pending_skill_reviews(&f.setup, &enrolled)
             .unwrap()
             .is_empty());
         assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
@@ -667,12 +667,11 @@ mod tests {
         let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
         assert!(!sent.answered, "edit must remain a question");
         assert!(sent.written.is_empty());
-        assert!(!skills::pending_skill_reviews(
-            &f.setup.data,
-            &f.setup.enrolled_target_ids().unwrap()
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            !skills::pending_skill_reviews(&f.setup, &f.setup.enrolled_target_ids().unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// The real shape: most held skills came in at setup from one tool's
@@ -941,7 +940,7 @@ mod tests {
             let synced = f.sync_with("");
             assert!(synced.blocked.is_empty(), "{synced:?}");
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            assert!(skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            assert!(skills::pending_skill_reviews(&f.setup, &enrolled)
                 .unwrap()
                 .is_empty());
             assert!(!f.setup.home.join(skill(".cursor")).exists());
@@ -998,7 +997,7 @@ mod tests {
         f.write(original, text);
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
 
         // A name no tool has is refused, and nothing is written.
@@ -1123,7 +1122,7 @@ mod tests {
         f.adopt_from_plan();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
         let edited = first.replace("Finish", "Ship");
         f.write(skill, &edited);
@@ -1154,7 +1153,7 @@ mod tests {
         );
         let enrolled = f.setup.enrolled_target_ids().unwrap();
         assert_eq!(
-            skills::pending_skill_reviews(&f.setup.data, &enrolled)
+            skills::pending_skill_reviews(&f.setup, &enrolled)
                 .unwrap()
                 .len(),
             1
@@ -1176,7 +1175,7 @@ mod tests {
         assert!(connected.contains("cursor") && connected.contains("codexcli"));
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
 
         // Any edit: new text, a line the tool runs, a new file.
@@ -1239,7 +1238,7 @@ mod tests {
         f.adopt_from_plan();
         let pending = || {
             let enrolled = f.setup.enrolled_target_ids().unwrap();
-            skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap()
+            skills::pending_skill_reviews(&f.setup, &enrolled).unwrap()
         };
         fs::create_dir_all(f.setup.home.join(".claude/skills/fresh")).unwrap();
         f.write(
@@ -1297,7 +1296,7 @@ mod tests {
         );
         let synced = f.sync_with("");
         let enrolled = f.setup.enrolled_target_ids().unwrap();
-        let pending = skills::pending_skill_reviews(&f.setup.data, &enrolled).unwrap();
+        let pending = skills::pending_skill_reviews(&f.setup, &enrolled).unwrap();
         assert_eq!(pending.len(), 1, "{synced:?}");
         assert!(!synced.blocked.is_empty(), "{synced:?}");
     }

@@ -26,7 +26,7 @@ use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
-    SkillDeliveryFile, SkillDeliveryPreview, SkillHold, SkillPermissionChange, SkillProposal,
+    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
     SkillReviewRequest, PENDING_SKILLS_COMMAND,
 };
@@ -206,9 +206,16 @@ async fn save_skill(
                                     .proposals
                                     .get(&proposal.id)
                                     .context("this skill proposal is no longer current")?;
-                                store.state.show(&proposal.id, draft, &enrolled)
+                                store.state.show(&setup, &proposal.id, draft, &enrolled)
                             })
                             .unwrap_or(proposal);
+                        // Why it asks is for the person's list: the AI tool
+                        // that saved is only told a question waits.
+                        let mut shown = shown;
+                        shown.hold = None;
+                        for other in &mut shown.other_versions {
+                            other.hold = None;
+                        }
                         SaveSkillResult::Proposed { proposal: shown }
                     }
                 }
@@ -226,7 +233,7 @@ async fn proposals(headers: HeaderMap) -> Result<Json<SkillProposalsResponse>, S
         let setup = Setup::system().map_err(validation)?;
         let enrolled = setup.enrolled_target_ids().map_err(failed_store)?;
         Ok(SkillProposalsResponse {
-            proposals: pending_skill_reviews(&setup.data, &enrolled).map_err(failed_store)?,
+            proposals: pending_skill_reviews(&setup, &enrolled).map_err(failed_store)?,
         })
     })
     .await
@@ -235,18 +242,18 @@ async fn proposals(headers: HeaderMap) -> Result<Json<SkillProposalsResponse>, S
 /// The skill cards waiting for the person. `enrolled` holds the personal
 /// target ids the setup delivers to now, for a web card's `reaches_tools`.
 pub(crate) fn pending_skill_reviews(
-    data: &Path,
+    setup: &Setup,
     enrolled: &BTreeSet<&str>,
 ) -> Result<Vec<SkillProposal>> {
-    if !data.try_exists()? {
+    if !setup.data.try_exists()? {
         return Ok(Vec::new());
     }
-    let state = SkillStore::open(data)?.state;
+    let state = SkillStore::open(&setup.data)?.state;
     state
         .proposals
         .iter()
         .filter(|(id, _)| !state.quiet.contains(*id))
-        .map(|(id, draft)| state.show(id, draft, enrolled))
+        .map(|(id, draft)| state.show(setup, id, draft, enrolled))
         .collect()
 }
 
@@ -585,7 +592,7 @@ fn prepare_skill_review(
         .get(id)
         .context("this skill proposal is no longer current")?;
     let enrolled = setup.enrolled_target_ids()?;
-    let mut proposal = store.state.show(id, draft, &enrolled)?;
+    let mut proposal = store.state.show(setup, id, draft, &enrolled)?;
     let scope = scope
         .or_else(|| {
             store
@@ -1422,13 +1429,19 @@ impl SkillState<Vec<u8>> {
 
     /// A card as the person sees it. A web app's card also shows what it
     /// changes against the saved skill and which tools accepting it reaches.
-    fn show(&self, id: &str, draft: &Draft, enrolled: &BTreeSet<&str>) -> Result<SkillProposal> {
-        let mut proposal = self.show_one(id, draft, enrolled)?;
+    fn show(
+        &self,
+        setup: &Setup,
+        id: &str,
+        draft: &Draft,
+        enrolled: &BTreeSet<&str>,
+    ) -> Result<SkillProposal> {
+        let mut proposal = self.show_one(setup, id, draft, enrolled)?;
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-49).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
             if let Some(other_draft) = self.parked.get(other) {
-                let version = self.show_one(other, other_draft, enrolled)?;
+                let version = self.show_one(setup, other, other_draft, enrolled)?;
                 if let SkillProposalOrigin::Agent { agent } = &version.origin {
                     proposal.also_saved_by.push(agent.clone());
                 }
@@ -1438,53 +1451,9 @@ impl SkillState<Vec<u8>> {
         Ok(proposal)
     }
 
-    /// Why an AI tool's save of a skill the person holds asks, from the same
-    /// checks that keep it from going on by itself (UX-SKILL-49). `None` for a
-    /// card those checks do not explain: a new skill, or one whose reason is
-    /// not known without the tools' own copies.
-    fn agent_hold(&self, id: &str, draft: &Draft, files: &SkillFiles) -> Option<SkillHold> {
-        if draft.web.is_some() || draft.scope != SavedSkillScope::Shared {
-            return None;
-        }
-        let name = &draft.name;
-        let note = self.saved.get(id);
-        if note.is_some_and(|note| note.at == 0) {
-            return Some(SkillHold::NoSaveTime);
-        }
-        if note.is_some_and(|note| !note.others.is_empty()) {
-            return Some(SkillHold::OtherVersion);
-        }
-        if note.is_some_and(|note| note.from_parked) {
-            return Some(SkillHold::LeftOutOther);
-        }
-        let before = self.kept.get(name)?.shared.as_ref()?;
-        if sent::text_key(name, files).is_ok_and(|key| {
-            self.declined
-                .iter()
-                .any(|old| old.name == *name && old.key == key)
-        }) {
-            return Some(SkillHold::UndoneBefore);
-        }
-        if self
-            .revision(name)
-            .is_ok_and(|current| current != draft.base)
-        {
-            return Some(SkillHold::SkillChanged);
-        }
-        if !files.keys().eq(before.keys()) {
-            return Some(SkillHold::FileAddedOrRemoved);
-        }
-        if let Err(refusal) =
-            crate::rulesync_routes::web_suggestions::plain_skill_files(name, before, files)
-        {
-            return refusal.hold();
-        }
-        crate::rulesync_routes::skill_text_adds_a_command(before, files)
-            .then_some(SkillHold::RunsCommand)
-    }
-
     fn show_one(
         &self,
+        setup: &Setup,
         id: &str,
         draft: &Draft,
         enrolled: &BTreeSet<&str>,
@@ -1506,7 +1475,7 @@ impl SkillState<Vec<u8>> {
                 .map(|target| target.id.to_owned())
                 .collect();
         }
-        proposal.hold = self.agent_hold(id, draft, files);
+        proposal.hold = sent::save_hold(setup, self, id, draft, files);
         let current = self
             .kept
             .get(&draft.name)
@@ -3153,7 +3122,12 @@ mod tests {
         // It stays in its tool and asks nothing; the draft is kept so the
         // person can give it to the other tools.
         assert!(pending.blocked.is_empty(), "{:?}", pending.blocked);
-        assert!(pending_skill_reviews(&data, &BTreeSet::new())
+        let setup = Setup {
+            home: home.clone(),
+            data: data.clone(),
+            binary: "unused".into(),
+        };
+        assert!(pending_skill_reviews(&setup, &BTreeSet::new())
             .unwrap()
             .is_empty());
         assert!(!has_pending_skill_reviews(&data).unwrap());

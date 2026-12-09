@@ -250,9 +250,18 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   return { rows, fileLabels: parsed.fileLabels, code, ...(description ? { description } : {}) };
 }
 
-/** A Plain line with its inline code shown as code: monospace, characters intact. */
+/** A Plain line with its inline code shown as code: monospace, characters intact.
+ *  A span a tool runs ("!`cmd`") reads as plain words, "Runs: cmd", with the command in monospace;
+ *  Exact keeps the mark. */
 export function PlainInline({ text }: { readonly text: string }) {
-  return <>{text.split(/(!?`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="rules-setup-inline-code">{part}</code> : part)}</>;
+  const { t } = useTranslation();
+  return <>{text.split(/(!?`[^`\n]+`)/u).map((part, index) => {
+    if (!(index % 2)) return part;
+    if (!part.startsWith("!")) return <code key={index} className="rules-setup-inline-code">{part}</code>;
+    const label = t("rulesSetup.diffRuns");
+    // A full-width colon needs no space after it.
+    return <span key={index}>{label}{label.endsWith(":") ? " " : ""}<code className="rules-setup-inline-code">{part.slice(2, -1)}</code></span>;
+  })}</>;
 }
 
 /** What Plain left out because it is code, so a script is never approved unseen. */
