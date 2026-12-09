@@ -15,7 +15,8 @@ import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWik
 import { confirmAction } from "../../../lib/confirmAction";
 import { listAllActivePages, listAllDraftPages, listAllActivePagesExplicitBrowse, listAllDraftPagesExplicitBrowse, EXPLICIT_BROWSE_QUERY_POLICY } from "./listAllPages";
 import { pageSpaceContext } from "./pagePresentation";
-import { collectPageInventory, filterPageInventory, folderScope, inventoryFolderPath, pageFolderPath, pageMatchesInventoryScope, type WikiInventoryScope } from "./pageInventory";
+import { TileSearch } from "../skills/TileSearch";
+import { collectPageInventory, filterPageInventory, filterTreeInventory, folderScope, inventoryFolderPath, pageFolderPath, pageMatchesInventoryScope, type WikiInventoryScope } from "./pageInventory";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY, useKnowledgeFolders } from "./useKnowledgeFolders";
 import { useWikiFolderCreation } from "./WikiFolderCreationContext";
 import { useScope } from "../team/scope";
@@ -103,6 +104,9 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const [localFilter, setLocalFilter] = useState("");
   const filter = controlledFilter ?? localFilter;
   const setFilter = onFilterChange ?? setLocalFilter;
+  // The Docs tree filter: kept here, never stored, so clearing it restores the
+  // tree as it was (open folders and selection live in their own state).
+  const [treeQuery, setTreeQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -132,6 +136,11 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   // A folder holding only the other side's pages stays out of sight; on a
   // team's side, so does any folder with none of its pages.
   const folderShown = useMemo(() => scopedFolders(allPages, pages, scope.teams.length > 0, Boolean(scope.team)), [allPages, pages, scope.teams.length, scope.team]);
+  const treeFilter = useMemo(
+    () => fileTree && treeQuery.trim() ? filterTreeInventory(pages, treeQuery, page => page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t)) : null,
+    [fileTree, treeQuery, pages, t],
+  );
+  const shownPages = treeFilter?.pages ?? pages;
   const noteCount = fileTree && active.isSuccess && drafts.isSuccess ? pages.length : null;
   useEffect(() => { onNoteCountChange?.(noteCount); }, [noteCount, onNoteCountChange]);
   const selectedPage = pages.find(page => page.id === currentPageId);
@@ -337,10 +346,10 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     return <span className="notes-page-shared" role="img" aria-label={label} title={label}><PeopleIcon className="notes-page-shared-icon" /></span>;
   };
   const renderFolder = (folder: KnowledgeFolder, depth: number): React.ReactNode => {
-    const children = (folders.data?.folders ?? []).filter(item => item.path !== folder.path && item.parent_path === folder.path && folderShown(item.path));
-    const noteChildren = (fileTree || !browsing) ? pages.filter(page => pageMatchesInventoryScope(page, folderScope(folder.path))) : [];
+    const children = (folders.data?.folders ?? []).filter(item => item.path !== folder.path && item.parent_path === folder.path && folderShown(item.path) && (!treeFilter || treeFilter.folders.has(item.path)));
+    const noteChildren = (fileTree || !browsing) ? shownPages.filter(page => pageMatchesInventoryScope(page, folderScope(folder.path))) : [];
     const canExpand = children.length > 0 || noteChildren.length > 0;
-    const open = canExpand && expanded.has(folder.path);
+    const open = canExpand && (treeFilter ? true : expanded.has(folder.path));
     const listId = `${id}-${folder.path}`;
     const folderActive = fileTree ? creationPath === folder.path && !currentPageId : selectedPath === folder.path;
     return <li key={folder.path} data-folder-path={folder.path}>
@@ -385,19 +394,21 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
     </div></div>}
     {!fileTree && folderCreateForm}
     {!fileTree && <label className="notes-list-filter"><span className="sr-only">{t("pages.folders.searchAll")}</span><MagnifyingGlass aria-hidden="true" size={14}/><input aria-label={t("pages.folders.searchAll")} placeholder={t("pages.folders.searchAll")} onChange={event => setFilter(event.target.value)} type="search" value={filter}/></label>}
+    {fileTree && <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} />}
     <div className="notes-list-scroll" ref={scrollRef} tabIndex={fileTree ? 0 : undefined} role={fileTree ? "group" : undefined} aria-label={fileTree ? t("pages.folders.title") : undefined} onContextMenu={fileTree ? handleContextMenu : undefined} onKeyDown={fileTree ? handleContextMenuKey : undefined}>
       {(active.isPending || drafts.isPending) ? <p className="notes-list-state" role="status">{t("pages.overview.loading")}</p> : (active.isError || drafts.isError) ? <div className="notes-list-state" role="alert"><p>{t("pages.overview.error")}</p><button type="button" onClick={() => { void active.refetch(); void drafts.refetch(); }}>{t("pageDetail.retry")}</button></div> : <>
         {!fileTree && <button type="button" className="notes-inventory-scope notes-inventory-all" aria-label={t("pages.inventory.all")} data-active={selectedPath === null ? "true" : undefined} aria-current={selectedPath === null ? "page" : undefined} onClick={() => { setFilter(""); onBrowse?.("all"); }} disabled={!onBrowse}><Stack aria-hidden="true" size={16}/><span>{t("pages.inventory.all")}</span></button>}
         {hasFilter ? <><p className="notes-folder-parent">{t("pages.folders.searchAll")}</p><ul className="notes-page-list">{filterPageInventory(pages, filter, i18n.language).map(renderPage)}</ul>{!filterPageInventory(pages, filter, i18n.language).length && <p className="notes-list-state">{t("pages.overview.noMatches")}</p>}</> : <>
           {fileTree && folders.data && !folders.data.truncated && folders.data.folders.length === 0 && pages.length === 0 && <p className="notes-list-state wiki-empty-directory">{t("pages.folders.emptyDirectory")}</p>}
           {folders.data && !folders.data.truncated && (fileTree ? <ul className="notes-inventory-collections">
-            {folders.data.folders.filter(folder => folder.parent_path === "" && folderShown(folder.path)).map(folder => renderFolder(folder, 0))}
+            {folders.data.folders.filter(folder => folder.parent_path === "" && folderShown(folder.path) && (!treeFilter || treeFilter.folders.has(folder.path))).map(folder => renderFolder(folder, 0))}
           </ul> : <ul className="notes-inventory-collections">{renderFolder({ path: "", parent_path: "", name: t("pages.folders.root") }, 0)}</ul>)}
-          {fileTree && <ul className="notes-page-list notes-inventory-root-pages">{pages.filter(page => {
+          {fileTree && <ul className="notes-page-list notes-inventory-root-pages">{shownPages.filter(page => {
             const path = pageFolderPath(page);
             return folderUnavailable || !path || !folders.data?.folders.some(folder => folder.path === path);
           }).map(renderPage)}</ul>}
           {!fileTree && !browsing && selectedPath === null && <ul className="notes-page-list">{pages.filter(page => pageFolderPath(page) === null).map(renderPage)}</ul>}
+          {treeFilter && !shownPages.length && <p className="notes-list-state">{t("pages.folders.filterNothing")}</p>}
           {fileTree && folderFormParentPath === "" && folderCreateForm}
         </>}
         {folderUnavailable && <p className="notes-list-state" role="status">{t("pages.folders.unavailable")}</p>}
