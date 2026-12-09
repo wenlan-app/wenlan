@@ -19,7 +19,9 @@ use wenlan_core::team_library::{
     LegacyFile, LegacyHead, LegacySpace, Library, LibraryError, Reader,
 };
 use wenlan_mcp::tools::team_library as tools;
-use wenlan_types::team::{TeamAccess, TeamPerson, TeamRole};
+use wenlan_types::team::{
+    TeamAccess, TeamPerson, TeamRole, TeamRulesOffer, TeamRulesOfferCode, TeamRulesOfferReceipt,
+};
 use wenlan_types::team_library::{
     TeamAuthorship, TeamDraft, TeamDraftOriginal, TeamGroup, TeamGroupCreate, TeamItem,
     TeamItemKind, TeamLibraryGrant, TeamOriginal, TeamPublication, TeamPublicationConfirm,
@@ -362,6 +364,9 @@ pub(super) fn routes() -> Router<TeamState> {
     let router = get(recall).install(router, "/team/v1/library/recall");
     let router = get(brief).install(router, "/team/v1/library/brief");
     let router = get(rules).install(router, "/team/v1/library/rules");
+    let router = post(offer_rules).install(router, "/team/v1/library/rules/offers");
+    let router =
+        post(withdraw_rules_offer).install(router, "/team/v1/library/rules/offers/{id}/withdraw");
     let router = post(preview).install(router, "/team/v1/library/preview");
     let router = post(publish).install(router, "/team/v1/library/publish");
     let router = post(withdraw).install(router, "/team/v1/library/withdraw/{id}");
@@ -528,6 +533,88 @@ async fn rules(
         return MemberResponse::status(StatusCode::NOT_MODIFIED).with_etag(&etag);
     }
     MemberResponse::json(StatusCode::OK, rules).with_etag(&etag)
+}
+
+/// A member offers new text for one of the team's Rules pages they may
+/// read (read access is enough). It waits for the owner's decision. A
+/// browser session offers as the person. A member key would offer as the
+/// person, or as their AI tool when the request says so, but
+/// `require_member` refuses every library write by a key today, and the
+/// route table refuses tool keys.
+async fn offer_rules(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    Extension(credential): Extension<team::Credential>,
+    Json(offer): Json<TeamRulesOffer>,
+) -> MemberResponse {
+    let kind = match credential.kind() {
+        team::CredentialKind::BrowserSession => version::AuthorKind::Person,
+        team::CredentialKind::LegacyKey if offer.by_ai_tool => version::AuthorKind::Ai,
+        team::CredentialKind::LegacyKey => version::AuthorKind::Person,
+        team::CredentialKind::ToolKey => return failure(LibraryError::Denied),
+    };
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::member_offer(&settings, &reader, &offer, kind)
+    })
+    .await;
+    offer_reply(answer)
+}
+
+/// A member takes back their own offer that still waits for a decision.
+async fn withdraw_rules_offer(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    UrlPath(id): UrlPath<String>,
+) -> MemberResponse {
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::member_withdraw_offer(&settings, &reader, &id)
+    })
+    .await;
+    offer_reply(answer)
+}
+
+/// 404 for a page (or offer) that is not there or may not be read, 409 when
+/// the page's Rules changed since the member read them, 422 for a text that
+/// cannot be offered; each with its code and a plain next step.
+fn offer_reply(
+    answer: Result<
+        Result<TeamRulesOfferReceipt, wenlan_core::rulesync_team::OfferError>,
+        tokio::task::JoinError,
+    >,
+) -> MemberResponse {
+    use wenlan_core::rulesync_team::OfferError;
+    match answer {
+        Ok(Ok(receipt)) => MemberResponse::json(StatusCode::OK, receipt),
+        Ok(Err(OfferError::Refused(refusal))) => {
+            let status = match refusal.code {
+                TeamRulesOfferCode::NotFound => StatusCode::NOT_FOUND,
+                TeamRulesOfferCode::Stale => StatusCode::CONFLICT,
+                TeamRulesOfferCode::SameText
+                | TeamRulesOfferCode::LooksLikeKey
+                | TeamRulesOfferCode::Unreadable
+                | TeamRulesOfferCode::TooLarge => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            MemberResponse::json(status, refusal)
+        }
+        Ok(Err(OfferError::Failed(error))) => {
+            tracing::warn!(%error, "Team Rules offer not recorded");
+            MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Team Rules offer stopped");
+            MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
 }
 
 /// Whether `If-None-Match` names `tag` (or is `*`).

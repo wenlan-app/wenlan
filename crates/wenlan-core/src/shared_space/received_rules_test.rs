@@ -44,6 +44,7 @@ fn rules(scopes: Vec<TeamMemberRulesScope>) -> RulesAnswer {
         team: "Fixture team".into(),
         etag: "b".repeat(64),
         scopes,
+        offers: Vec::new(),
     })
 }
 

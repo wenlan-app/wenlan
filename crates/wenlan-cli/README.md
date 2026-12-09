@@ -1343,10 +1343,10 @@ wenlan team rules proposals [OPTIONS] [COMMAND]
 
 ###### `wenlan team rules proposals decide`
 
-Show one change, then accept or reject it after you type yes.
+Show one change, then accept it or set it aside (not now) after you type yes.
 
 ```text
-wenlan team rules proposals decide [OPTIONS] <--accept|--reject> <ID>
+wenlan team rules proposals decide [OPTIONS] <--accept|--not-now> <ID>
 ```
 
 Arguments:
@@ -1356,7 +1356,7 @@ Arguments:
 Options:
 
 - `--accept`: Make this text the Space's Rules.
-- `--reject`: Keep the current Rules and record the refusal.
+- `--not-now`: Keep the current Rules and set the change aside.
 
 ##### `wenlan team rules propose`
 

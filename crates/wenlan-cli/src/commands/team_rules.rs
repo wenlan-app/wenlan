@@ -78,9 +78,10 @@ pub enum EverywhereSwitch {
 
 #[derive(Subcommand)]
 pub enum TeamRulesProposalsCmd {
-    /// Show one change, then accept or reject it after you type yes.
+    /// Show one change, then accept it or set it aside (not now) after you
+    /// type yes.
     #[command(group(
-        clap::ArgGroup::new("answer").required(true).args(["accept", "reject"])
+        clap::ArgGroup::new("answer").required(true).args(["accept", "not_now"])
     ))]
     Decide {
         /// The change's ID, from `wenlan team rules proposals`.
@@ -88,9 +89,9 @@ pub enum TeamRulesProposalsCmd {
         /// Make this text the Space's Rules.
         #[arg(long)]
         accept: bool,
-        /// Keep the current Rules and record the refusal.
-        #[arg(long)]
-        reject: bool,
+        /// Keep the current Rules and set the change aside.
+        #[arg(long = "not-now", alias = "reject")]
+        not_now: bool,
     },
 }
 
@@ -227,10 +228,11 @@ pub async fn run(
                     )
                 })?;
             print!("{}", describe(&proposal));
+            ensure!(!(accept && proposal.stale), "{}", stale_note(&proposal));
             let question = if accept {
                 "Make this text the Rules?"
             } else {
-                "Reject this change and keep the current Rules?"
+                "Set this change aside and keep the current Rules?"
             };
             if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), question)? {
                 println!("Nothing changed.");
@@ -249,7 +251,7 @@ pub async fn run(
                         );
                     } else {
                         println!(
-                            "Rejected. The Rules of {} did not change.",
+                            "Not now. The Rules of {} did not change.",
                             one_line(&decision.space)
                         );
                     }
@@ -612,30 +614,83 @@ fn place(place: &TeamRulesPlace) -> String {
     }
 }
 
-/// The Space, who proposed it and when, then the whole text.
+/// Who offers the change and where, when, each group of rules it changes
+/// (before and after), and why it cannot be accepted when the team's
+/// rules moved on since.
 fn describe(proposal: &TeamRulesHostProposal) -> String {
+    let place = if proposal.space == wenlan_core::rulesync_team::SPACE {
+        "Everywhere".to_string()
+    } else {
+        format!("\"{}\"", one_line(&proposal.space))
+    };
     let mut out = format!(
-        "{}  {}  proposed by {}  {}\n",
+        "{}  {} a change to {place}  {}\n",
         one_line(&proposal.proposal.id),
-        one_line(&proposal.space),
-        proposal
-            .author_name
-            .as_deref()
-            .map_or_else(|| "unknown".to_string(), one_line),
+        who_offers(proposal),
         one_line(&proposal.proposal.proposed_at),
     );
-    for line in printable(&proposal.proposal.markdown).lines() {
-        out.push_str("    ");
-        out.push_str(line);
-        out.push('\n');
+    let indented = |out: &mut String, text: &str, indent: &str| {
+        for line in printable(text).lines() {
+            out.push_str(indent);
+            out.push_str(line);
+            out.push('\n');
+        }
+    };
+    if proposal.changes.is_empty() {
+        indented(&mut out, &proposal.proposal.markdown, "    ");
+    }
+    for change in &proposal.changes {
+        let heading = change.heading.as_deref().map_or_else(
+            || "Rules without a heading".to_string(),
+            |h| format!("## {}", one_line(h)),
+        );
+        let what = match (change.before.is_empty(), change.after.is_empty()) {
+            (true, _) => " (new)",
+            (_, true) => " (taken away)",
+            _ => "",
+        };
+        out.push_str(&format!("  {heading}{what}\n"));
+        if !change.before.is_empty() {
+            out.push_str("    Before:\n");
+            indented(&mut out, &change.before, "      ");
+        }
+        if !change.after.is_empty() {
+            out.push_str("    After:\n");
+            indented(&mut out, &change.after, "      ");
+        }
+    }
+    if proposal.stale {
+        out.push_str(&format!("  {}\n", stale_note(proposal)));
     }
     out
+}
+
+/// "Amy offers", "Amy's AI tool offers", or "Someone offers" when no
+/// person is recorded (an edit made in a tool's rules file).
+fn who_offers(proposal: &TeamRulesHostProposal) -> String {
+    match (proposal.author_name.as_deref(), proposal.by_ai_tool) {
+        (Some(name), true) => format!("{}'s AI tool offers", one_line(name)),
+        (Some(name), false) => format!("{} offers", one_line(name)),
+        (None, true) => "An AI tool offers".to_string(),
+        (None, false) => "Someone offers".to_string(),
+    }
+}
+
+/// Why a stale change cannot be accepted, and what to do instead.
+fn stale_note(proposal: &TeamRulesHostProposal) -> String {
+    let name = proposal
+        .author_name
+        .as_deref()
+        .map_or_else(|| "whoever offered it".to_string(), one_line);
+    format!(
+        "The team's rules changed after this was offered: choose Not now and ask {name} to offer again."
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wenlan_types::team::TeamRulesProposal;
+    use wenlan_types::team::{TeamRuleGroupChange, TeamRulesProposal};
 
     #[test]
     fn a_refused_proposal_says_members_cannot_propose_yet() {
@@ -649,11 +704,13 @@ mod tests {
         assert_eq!(other, "no such Space");
     }
 
-    #[test]
-    fn a_proposal_without_a_recorded_person_shows_unknown() {
-        let mut proposal = TeamRulesHostProposal {
-            space: "Roadmap".into(),
+    fn offered(changes: Vec<TeamRuleGroupChange>) -> TeamRulesHostProposal {
+        TeamRulesHostProposal {
+            space: "everyone".into(),
             author_name: None,
+            by_ai_tool: false,
+            stale: false,
+            changes,
             proposal: TeamRulesProposal {
                 id: "abc".into(),
                 author: "member-1".into(),
@@ -661,13 +718,46 @@ mod tests {
                 base: "base".into(),
                 proposed_at: "2026-11-27T00:00:00Z".into(),
             },
-        };
+        }
+    }
+
+    #[test]
+    fn a_proposal_without_a_recorded_person_shows_someone() {
+        let mut proposal = offered(Vec::new());
         assert_eq!(
             describe(&proposal),
-            "abc  Roadmap  proposed by unknown  2026-11-27T00:00:00Z\n    Ship behind a flag.\n    Write the test first.\n"
+            "abc  Someone offers a change to Everywhere  2026-11-27T00:00:00Z\n    Ship behind a flag.\n    Write the test first.\n"
         );
         proposal.author_name = Some("Amy".into());
-        assert!(describe(&proposal).contains("proposed by Amy"));
+        assert!(describe(&proposal).contains("Amy offers a change to Everywhere"));
+        proposal.by_ai_tool = true;
+        proposal.space = "Roadmap".into();
+        assert!(describe(&proposal).contains("Amy's AI tool offers a change to \"Roadmap\""));
+    }
+
+    #[test]
+    fn an_offer_shows_each_changed_group_and_says_when_it_is_stale() {
+        let mut proposal = offered(vec![
+            TeamRuleGroupChange {
+                heading: Some("Writing".into()),
+                before: "- Keep it short.".into(),
+                after: "- Keep it shorter.".into(),
+            },
+            TeamRuleGroupChange {
+                heading: Some("Review".into()),
+                before: String::new(),
+                after: "- Read the diff twice.".into(),
+            },
+        ]);
+        proposal.author_name = Some("Amy".into());
+        assert_eq!(
+            describe(&proposal),
+            "abc  Amy offers a change to Everywhere  2026-11-27T00:00:00Z\n  ## Writing\n    Before:\n      - Keep it short.\n    After:\n      - Keep it shorter.\n  ## Review (new)\n    After:\n      - Read the diff twice.\n"
+        );
+        proposal.stale = true;
+        assert!(describe(&proposal).ends_with(
+            "  The team's rules changed after this was offered: choose Not now and ask Amy to offer again.\n"
+        ));
     }
 }
 
@@ -790,6 +880,54 @@ mod share_command_tests {
                 .to_string()
                 .contains("\"Missing\" is not one of your rules"),
             "{error}"
+        );
+    }
+
+    /// `--not-now` sets a change aside; the older `--reject` still works
+    /// but is not shown; one answer is required, and only one.
+    #[test]
+    fn decide_takes_not_now_and_the_hidden_reject() {
+        for flag in ["--not-now", "--reject"] {
+            let cli = Cli::try_parse_from(["rules", "proposals", "decide", "abc", flag]).unwrap();
+            let TeamRulesCmd::Proposals {
+                command:
+                    Some(TeamRulesProposalsCmd::Decide {
+                        id,
+                        accept,
+                        not_now,
+                    }),
+            } = cli.command
+            else {
+                panic!("expected decide");
+            };
+            assert_eq!(
+                (id.as_str(), accept, not_now),
+                ("abc", false, true),
+                "{flag}"
+            );
+        }
+        assert!(Cli::try_parse_from(["rules", "proposals", "decide", "abc"]).is_err());
+        assert!(Cli::try_parse_from([
+            "rules",
+            "proposals",
+            "decide",
+            "abc",
+            "--accept",
+            "--not-now"
+        ])
+        .is_err());
+        let help = {
+            use clap::CommandFactory;
+            let mut command = Cli::command();
+            let decide = command
+                .find_subcommand_mut("proposals")
+                .and_then(|proposals| proposals.find_subcommand_mut("decide"))
+                .unwrap();
+            decide.render_long_help().to_string()
+        };
+        assert!(
+            help.contains("--not-now") && !help.contains("--reject"),
+            "{help}"
         );
     }
 

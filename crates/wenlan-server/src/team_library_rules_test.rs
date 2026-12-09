@@ -1936,3 +1936,448 @@ async fn team_rules_skip_a_restricted_space_and_refuse_a_tool_key() {
         "{text}"
     );
 }
+
+// ── A teammate offers a change to the team's Rules ─────────────────────
+
+/// Who sends an offer: a member's signed-in browser session (from this
+/// server's own page), or a bearer key.
+enum Caller<'a> {
+    Session(&'a str),
+    Key(&'a str),
+}
+
+/// `POST /team/v1/library/rules/{path}` as `caller` with a JSON body.
+async fn offer_post(
+    h: &Host,
+    caller: &Caller<'_>,
+    path: &str,
+    body: serde_json::Value,
+) -> Response {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/team/v1/library/rules/{path}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    request = match caller {
+        Caller::Session(token) => request
+            .header(header::COOKIE, format!("__Host-wenlan-session={token}"))
+            .header(header::ORIGIN, ORIGIN),
+        Caller::Key(key) => request.header(header::AUTHORIZATION, format!("Bearer {key}")),
+    };
+    team_router(h.f.state.clone())
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn json_reply(response: Response) -> (StatusCode, serde_json::Value) {
+    let status = response.status();
+    let text = response_text(response).await;
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)),
+    )
+}
+
+/// Offers `markdown` for `space` on `base`; the status and the JSON body.
+async fn offer(
+    h: &Host,
+    caller: &Caller<'_>,
+    space: &str,
+    base: Option<&str>,
+    markdown: &str,
+) -> (StatusCode, serde_json::Value) {
+    json_reply(
+        offer_post(
+            h,
+            caller,
+            "offers",
+            serde_json::json!({ "space": space, "base": base, "markdown": markdown }),
+        )
+        .await,
+    )
+    .await
+}
+
+async fn withdraw_offer(h: &Host, session: &str, id: &str) -> (StatusCode, serde_json::Value) {
+    json_reply(
+        offer_post(
+            h,
+            &Caller::Session(session),
+            &format!("offers/{id}/withdraw"),
+            serde_json::json!({}),
+        )
+        .await,
+    )
+    .await
+}
+
+/// The member's view of the team's Rules.
+async fn read_rules(h: &Host, key: &str) -> wenlan_types::team::TeamMemberRules {
+    let response = member_rules(h, Some(key), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_str(&response_text(response).await).unwrap()
+}
+
+fn revision_of(rules: &wenlan_types::team::TeamMemberRules, space: &str) -> String {
+    rules
+        .scopes
+        .iter()
+        .find(|scope| scope.space == space)
+        .unwrap()
+        .revision
+        .clone()
+}
+
+/// A member of the team host with a read key and a signed-in browser
+/// session.
+struct Teammate {
+    member: Member,
+    key: String,
+    session: String,
+}
+
+impl Host {
+    fn teammate(&self, name: &str, spaces: &[wenlan_types::team::TeamSpaceAccess]) -> Teammate {
+        let (member, key) = if spaces.is_empty() {
+            team::add_member(&self.f.state.team_path, name, &[]).unwrap()
+        } else {
+            team::invite_with_key(&self.f.state.team_path, name, spaces).unwrap()
+        };
+        let session = self.f.state.sessions.create_fresh(&member.id).unwrap();
+        Teammate {
+            member,
+            key,
+            session,
+        }
+    }
+}
+
+impl Teammate {
+    fn browser(&self) -> Caller<'_> {
+        Caller::Session(&self.session)
+    }
+}
+
+/// A team host whose web page is at [`ORIGIN`], so a member's browser may
+/// send changes from it.
+async fn web_host() -> Host {
+    let h = host().await;
+    team::set_url(&h.f.state.team_path, Some(ORIGIN)).unwrap();
+    h
+}
+
+/// The team host with `TEAM_TEXT` approved everywhere and `SPACE_TEXT` in
+/// Roadmap.
+async fn host_with_rules() -> Host {
+    let h = web_host().await;
+    h.create_space("Roadmap").await;
+    for (space, text) in [("Roadmap", SPACE_TEXT), (rulesync_team::SPACE, TEAM_TEXT)] {
+        let change = h.propose(space, text);
+        rules::decide_at(h.settings(), &change, true).unwrap();
+    }
+    h
+}
+
+const OFFERED: &str = "- Write the test before the fix.\n\n## Review\n- Read the diff twice.\n";
+
+/// A member who may only read offers a change everywhere; the owner sees
+/// who and the group it adds; once accepted, the member's next read has
+/// the new Rules and shows the offer accepted, with a new ETag.
+#[tokio::test]
+async fn team_rules_offer_from_a_read_only_member_is_accepted_by_the_owner() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let before = read_rules(&h, &amy.key).await;
+    let base = revision_of(&before, rulesync_team::SPACE);
+
+    // A browser session is the person, whatever the request says.
+    let (status, receipt) = json_reply(
+        offer_post(
+            &h,
+            &amy.browser(),
+            "offers",
+            serde_json::json!({
+                "space": "everyone",
+                "base": base,
+                "markdown": OFFERED,
+                "by_ai_tool": true,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let id = receipt["id"].as_str().unwrap().to_string();
+    assert_eq!(receipt["space"], "everyone");
+    // The same offer again is the same offer.
+    let (status, again) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    assert_eq!(
+        (status, again["id"].as_str()),
+        (StatusCode::OK, Some(id.as_str()))
+    );
+
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    let change = &waiting[0];
+    assert_eq!(change.proposal.id, id);
+    assert_eq!(change.space, rulesync_team::SPACE);
+    assert_eq!(change.author_name.as_deref(), Some("Amy"));
+    assert!(!change.by_ai_tool && !change.stale, "{change:?}");
+    assert_eq!(
+        change.changes,
+        [wenlan_types::team::TeamRuleGroupChange {
+            heading: Some("Review".into()),
+            before: String::new(),
+            after: "- Read the diff twice.".into(),
+        }]
+    );
+    let open = read_rules(&h, &amy.key).await;
+    assert_eq!(open.offers.len(), 1);
+    assert_eq!(
+        open.offers[0].state,
+        wenlan_types::team::TeamRulesOfferState::Open
+    );
+    assert_ne!(open.etag, before.etag, "an offer is news to its member");
+
+    rules::decide_at(h.settings(), &id, true).unwrap();
+    let after = read_rules(&h, &amy.key).await;
+    let everywhere = &after.scopes[0];
+    assert_eq!(everywhere.space, rulesync_team::SPACE);
+    assert_eq!(everywhere.markdown, OFFERED);
+    assert_ne!(everywhere.revision, base);
+    assert_eq!(after.offers.len(), 1);
+    assert_eq!(after.offers[0].id, id);
+    assert_eq!(
+        after.offers[0].state,
+        wenlan_types::team::TeamRulesOfferState::Accepted
+    );
+    assert_ne!(after.etag, open.etag);
+}
+
+/// An offer the member's AI tool made is labelled so for the owner.
+#[tokio::test]
+async fn team_rules_offer_by_an_ai_tool_is_labelled_for_the_owner() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let library = &h.f.state.library.as_ref().unwrap().library;
+    let reader = library.reader(&amy.member.id, None).unwrap();
+    rulesync_team::member_offer(
+        h.settings(),
+        &reader,
+        &wenlan_types::team::TeamRulesOffer {
+            space: rulesync_team::SPACE.into(),
+            base: Some(base),
+            markdown: OFFERED.into(),
+            by_ai_tool: true,
+        },
+        wenlan_core::shared_space::version::AuthorKind::Ai,
+    )
+    .unwrap();
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].author_name.as_deref(), Some("Amy"));
+    assert!(waiting[0].by_ai_tool);
+}
+
+/// A member given only Roadmap offers there; the team-wide page, a Space
+/// they cannot read and a Space that does not exist are refused alike.
+#[tokio::test]
+async fn team_rules_offer_from_a_space_only_member_reaches_only_their_space() {
+    let h = host_with_rules().await;
+    h.create_space("Launch").await;
+    let bo = h.teammate(
+        "Bo",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    );
+    let base = revision_of(&read_rules(&h, &bo.key).await, "Roadmap");
+    let (status, body) = offer(
+        &h,
+        &bo.browser(),
+        "Roadmap",
+        Some(&base),
+        "- Flags off by default.\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let files = files_under(&h.rules_dir());
+    let mut refusals = Vec::new();
+    for space in ["everyone", "Launch", "Missing"] {
+        let (status, body) = offer(&h, &bo.browser(), space, None, "- Anything.\n").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{space}: {body}");
+        assert_eq!(body["code"], "not_found", "{space}: {body}");
+        refusals.push(body);
+    }
+    assert!(
+        refusals.windows(2).all(|pair| pair[0] == pair[1]),
+        "{refusals:?}"
+    );
+    assert!(!refusals[0].to_string().contains("Launch"));
+    assert_eq!(files_under(&h.rules_dir()), files, "nothing was written");
+}
+
+/// An offer on a version the page moved on from is refused with the
+/// version now, and nothing is written; so is one on no version while the
+/// page has rules. Text that is already the Rules, or a key-like line, is
+/// refused too.
+#[tokio::test]
+async fn team_rules_offer_refuses_stale_same_and_key_like_text() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let files = files_under(&h.rules_dir());
+
+    let old = "0".repeat(64);
+    for stale in [Some(old.as_str()), None] {
+        let (status, body) = offer(&h, &amy.browser(), "everyone", stale, OFFERED).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "stale");
+        assert_eq!(body["current_revision"], base.as_str());
+        assert!(
+            body["error"].as_str().unwrap().contains("Read them again"),
+            "{body}"
+        );
+    }
+    let (status, body) = offer(&h, &amy.browser(), "everyone", Some(&base), TEAM_TEXT).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "same_text");
+    let key_like = format!("{TEAM_TEXT}\n- {KEY_LIKE}\n");
+    let (status, body) = offer(&h, &amy.browser(), "everyone", Some(&base), &key_like).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "looks_like_key");
+    assert!(!body.to_string().contains("reset-flow"), "{body}");
+    assert_eq!(files_under(&h.rules_dir()), files, "nothing was written");
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+}
+
+/// On a team whose Rules pages have no version yet, an offer on no version
+/// makes the page's empty first version, as the owner's first change does.
+#[tokio::test]
+async fn team_rules_offer_on_a_page_without_rules_needs_no_version() {
+    let h = web_host().await;
+    let amy = h.teammate("Amy", &[]);
+    assert!(read_rules(&h, &amy.key).await.scopes.is_empty());
+    let (status, body) = offer(&h, &amy.browser(), "everyone", None, TEAM_TEXT).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(!waiting[0].stale && !waiting[0].by_ai_tool);
+    rules::decide_at(h.settings(), body["id"].as_str().unwrap(), true).unwrap();
+    assert_eq!(read_rules(&h, &amy.key).await.scopes[0].markdown, TEAM_TEXT);
+}
+
+/// A member's newer offer on a page replaces their earlier one still
+/// waiting there; another member's offer stays.
+#[tokio::test]
+async fn team_rules_newer_offer_replaces_the_members_earlier_one() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let bo = h.teammate("Bo", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let (_, first) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    let (_, others) = offer(&h, &bo.browser(), "everyone", Some(&base), "- Bo's rule.\n").await;
+    let (status, second) = offer(
+        &h,
+        &amy.browser(),
+        "everyone",
+        Some(&base),
+        "- Amy's second try.\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_ne!(first["id"], second["id"]);
+    let mut waiting: Vec<_> = rules::proposals_at(h.settings())
+        .unwrap()
+        .into_iter()
+        .map(|change| change.proposal.id)
+        .collect();
+    waiting.sort();
+    let mut expected = vec![
+        others["id"].as_str().unwrap().to_string(),
+        second["id"].as_str().unwrap().to_string(),
+    ];
+    expected.sort();
+    assert_eq!(waiting, expected);
+    let mine = read_rules(&h, &amy.key).await.offers;
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].id, second["id"].as_str().unwrap());
+}
+
+/// An AI tool's own key cannot offer, a member key cannot either (offering
+/// takes the person's signed-in browser for now), and a removed member's
+/// session is refused; nothing is written either way.
+#[tokio::test]
+async fn team_rules_offer_refuses_keys_and_a_removed_member() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let files = files_under(&h.rules_dir());
+    let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &amy.member.id, "Cursor").unwrap();
+    for key in [tool.as_str(), amy.key.as_str()] {
+        let (status, _) = offer(&h, &Caller::Key(key), "everyone", Some(&base), OFFERED).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    team::remove_member(&h.f.state.team_path, &amy.member.id).unwrap();
+    let (status, _) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(files_under(&h.rules_dir()), files);
+}
+
+/// A member takes back their own waiting offer; another member's offer,
+/// or one already taken back, is not found.
+#[tokio::test]
+async fn team_rules_offer_is_withdrawn_only_by_its_member() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let bo = h.teammate("Bo", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let (_, receipt) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    let id = receipt["id"].as_str().unwrap();
+
+    let (status, body) = withdraw_offer(&h, &bo.session, id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "not_found");
+    assert_eq!(rules::proposals_at(h.settings()).unwrap().len(), 1);
+    let (status, body) = withdraw_offer(&h, &amy.session, id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["space"], "everyone");
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+    assert!(read_rules(&h, &amy.key).await.offers.is_empty());
+    let (status, _) = withdraw_offer(&h, &amy.session, id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = withdraw_offer(&h, &amy.session, "not-an-id").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Once the page moves on, a waiting offer shows stale to the owner and
+/// cannot be accepted; the member sees it stale, then set aside.
+#[tokio::test]
+async fn team_rules_offer_goes_stale_when_the_page_moves_on() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let (_, receipt) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    let id = receipt["id"].as_str().unwrap().to_string();
+    let owners = h.propose(rulesync_team::SPACE, "- The owner's own change.\n");
+    rules::decide_at(h.settings(), &owners, true).unwrap();
+
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(waiting[0].stale, "{waiting:?}");
+    assert!(rules::decide_at(h.settings(), &id, true).is_err());
+    let state = |rules: wenlan_types::team::TeamMemberRules| rules.offers[0].state;
+    assert_eq!(
+        state(read_rules(&h, &amy.key).await),
+        wenlan_types::team::TeamRulesOfferState::Stale
+    );
+    rules::decide_at(h.settings(), &id, false).unwrap();
+    assert_eq!(
+        state(read_rules(&h, &amy.key).await),
+        wenlan_types::team::TeamRulesOfferState::NotNow
+    );
+}

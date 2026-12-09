@@ -475,8 +475,124 @@ pub struct TeamRulesHostProposal {
     /// recorded, as for an edit made in a tool's rules file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_name: Option<String>,
+    /// The member's AI tool sent it, by the member's own key (the member
+    /// says so; a label, not a proof). It changes nothing until the owner
+    /// accepts it.
+    #[serde(default)]
+    pub by_ai_tool: bool,
+    /// The page's approved Rules changed after this was offered: it cannot
+    /// be accepted, only set aside (Not now) and offered again.
+    #[serde(default)]
+    pub stale: bool,
+    /// Each group of rules it changes, as the Rules tiles read them: before
+    /// and after (`""` for a group it adds or takes away).
+    #[serde(default)]
+    pub changes: Vec<TeamRuleGroupChange>,
     #[serde(flatten)]
     pub proposal: TeamRulesProposal,
+}
+
+/// One group of rules (the text under one `##` heading, or before the
+/// first) that a change to a Rules page changes. When a text cannot be
+/// split the way Markdown reads it, the change is one whole-text entry
+/// with no heading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRuleGroupChange {
+    /// The group's heading, without `##`; `None` for the text before the
+    /// first heading, or for a whole-text change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// The group's rules now; `""` when the change adds the group.
+    pub before: String,
+    /// The group's rules after the change; `""` when it takes it away.
+    pub after: String,
+}
+
+/// Body of `POST /team/v1/library/rules/offers` on a team server: a member
+/// offers new text for one of the team's Rules pages they may read. It
+/// waits for the owner's decision and changes nothing before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRulesOffer {
+    /// `everyone` for the team-wide page, else the team Space's name.
+    pub space: String,
+    /// The page's approved version the member changed
+    /// ([`TeamMemberRulesScope::revision`]); `None` for a page with no
+    /// rules yet.
+    #[serde(default)]
+    pub base: Option<String>,
+    /// The whole new text of the page.
+    pub markdown: String,
+    /// The member's AI tool sends it, by the member's own key. Shown to the
+    /// owner as "<name>'s AI tool offers a change".
+    #[serde(default)]
+    pub by_ai_tool: bool,
+}
+
+/// What `POST /team/v1/library/rules/offers` recorded. Offering the same
+/// text on the same version again answers the same `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesOfferReceipt {
+    pub id: String,
+    pub space: String,
+}
+
+/// Why a team server refused a Rules offer (or taking one back); nothing
+/// was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamRulesOfferCode {
+    /// No such Rules page, or one this member may not read: the two read
+    /// the same. For taking back: no open offer of theirs with that id.
+    NotFound,
+    /// The page's approved Rules changed since the member read them.
+    Stale,
+    /// The text is the page's approved text already.
+    SameText,
+    /// A line looks like a password or key.
+    LooksLikeKey,
+    /// A version of the page is not on the server's disk yet, so its newest
+    /// text is not known.
+    Unreadable,
+    /// The text is larger than one stored page version may be.
+    TooLarge,
+}
+
+/// The refusal body of the team server's Rules offer routes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesOfferRefusal {
+    pub code: TeamRulesOfferCode,
+    /// What happened and what to do next, in plain words.
+    pub error: String,
+    /// With `stale`: the page's approved version now (`None` while it has
+    /// none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_revision: Option<String>,
+}
+
+/// One of the member's own offers in [`TeamMemberRules`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesOwnOffer {
+    pub id: String,
+    /// `everyone` for the team-wide page, else the team Space's name.
+    pub space: String,
+    pub offered_at: String,
+    pub state: TeamRulesOfferState,
+}
+
+/// Where one of a member's offers stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamRulesOfferState {
+    /// Waiting for the owner.
+    Open,
+    /// The owner made it the page's Rules.
+    Accepted,
+    /// The owner set it aside; the Rules did not change.
+    NotNow,
+    /// Still waiting, but the page's Rules changed after it was offered, so
+    /// it cannot be accepted as it is. Offer it again on the new version.
+    Stale,
 }
 
 /// Body of `POST /api/team/rules/propose` on the team host.
@@ -826,6 +942,10 @@ pub struct TeamMemberRules {
     /// The team-wide page (`space` is `everyone`) first, then each team
     /// Space's page by name.
     pub scopes: Vec<TeamMemberRulesScope>,
+    /// This member's own offers on those pages and where each stands,
+    /// oldest first. A decision changes the ETag too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<TeamRulesOwnOffer>,
 }
 
 /// One approved Rules page in [`TeamMemberRules`].

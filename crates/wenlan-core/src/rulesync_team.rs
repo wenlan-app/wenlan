@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use wenlan_types::team::{
     TeamAccess, TeamFileList, TeamInfo, TeamMemberRules, TeamMemberRulesScope, TeamProjectSkill,
-    TeamRole, TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesManifest, TeamRulesProject,
-    TeamRulesProposal,
+    TeamRole, TeamRuleGroupChange, TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesManifest,
+    TeamRulesOffer, TeamRulesOfferCode, TeamRulesOfferReceipt, TeamRulesOfferRefusal,
+    TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesProject, TeamRulesProposal,
 };
 
 use crate::error::WenlanError;
@@ -1406,8 +1407,15 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
         let Some(hosted) = scope_rules_in(&file, settings_path, &space)? else {
             continue;
         };
+        // A page whose approved version cannot be read makes every change
+        // to it stale: none can be accepted until it can.
+        let head = hosted.head().ok().flatten();
+        let approved = head
+            .as_ref()
+            .map(|head| head.page.body.as_str())
+            .unwrap_or_default();
         for (proposal, kind) in pending_with_kind(&hosted) {
-            let author_name = (kind == version::AuthorKind::Person)
+            let author_name = matches!(kind, version::AuthorKind::Person | version::AuthorKind::Ai)
                 .then(|| {
                     file.members
                         .iter()
@@ -1418,6 +1426,9 @@ pub fn host_proposals(settings_path: &Path) -> Result<Vec<TeamRulesHostProposal>
             all.push(TeamRulesHostProposal {
                 space: space.clone(),
                 author_name,
+                by_ai_tool: kind == version::AuthorKind::Ai,
+                stale: head.as_ref().map(|head| head.sha.as_str()) != Some(proposal.base.as_str()),
+                changes: group_changes(approved, &proposal.markdown),
                 proposal,
             });
         }
@@ -2085,29 +2096,32 @@ pub fn member_rules(
     let _authority = authority_lock(&path)?;
     let file = team::read_team(&path)?;
     let Some(info) = file.info() else {
-        return Ok(member_rules_answer(String::new(), Vec::new()));
+        return Ok(member_rules_answer(String::new(), Vec::new(), Vec::new()));
     };
     let mut scopes = Vec::new();
+    let mut offers = Vec::new();
     for space in readable_scope_names(&file, settings_path)? {
-        let hosted = match scope_rules_in(&file, settings_path, &space) {
-            Ok(Some(hosted)) => hosted,
-            Ok(None) => continue,
+        let Some(hosted) = readable_page(&file, settings_path, reader, &space) else {
+            continue;
+        };
+        let space_id = hosted.project.as_ref().map(|project| &project.space_id);
+        let history = hosted.history();
+        let rules = match approved_head(&history, &hosted.page_id) {
+            Ok(rules) => rules.cloned(),
             Err(error) => {
                 log::warn!("[rulesync-team] a team Rules page is not sent to members: {error}");
                 continue;
             }
         };
-        let space_id = hosted.project.as_ref().map(|project| &project.space_id);
-        if !reader.can_read(space_id.map(String::as_str)) {
+        offers.extend(own_offers(
+            &history,
+            &hosted,
+            rules.as_ref(),
+            reader.actor(),
+            &space,
+        ));
+        let Some(rules) = rules else {
             continue;
-        }
-        let rules = match hosted.head() {
-            Ok(Some(rules)) => rules,
-            Ok(None) => continue,
-            Err(error) => {
-                log::warn!("[rulesync-team] a team Rules page is not sent to members: {error}");
-                continue;
-            }
         };
         if is_empty_seed(&hosted, &rules) || rules.page.body.trim().is_empty() {
             continue;
@@ -2124,16 +2138,85 @@ pub fn member_rules(
             approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
         });
     }
-    Ok(member_rules_answer(info.name.unwrap_or_default(), scopes))
+    Ok(member_rules_answer(
+        info.name.unwrap_or_default(),
+        scopes,
+        offers,
+    ))
+}
+
+/// The Rules page for `space` (`everyone` or a team Space's name) when
+/// `reader` may read it: the team-wide page needs the team library as a
+/// whole, a Space's page that Space. A page that does not exist, cannot be
+/// used, or may not be read is `None` alike.
+fn readable_page(
+    file: &TeamFile,
+    settings_path: &Path,
+    reader: &team_library::Reader,
+    space: &str,
+) -> Option<HostedRules> {
+    let hosted = match scope_rules_in(file, settings_path, space) {
+        Ok(hosted) => hosted?,
+        Err(error) => {
+            log::warn!("[rulesync-team] a team Rules page is not open to members: {error}");
+            return None;
+        }
+    };
+    let space_id = hosted
+        .project
+        .as_ref()
+        .map(|project| project.space_id.as_str());
+    reader.can_read(space_id).then_some(hosted)
+}
+
+/// `member`'s own offers on `hosted`'s page and where each stands, against
+/// the page's approved version `head`.
+fn own_offers(
+    history: &version::FolderRead,
+    hosted: &HostedRules,
+    head: Option<&version::PageVersion>,
+    member: &str,
+    space: &str,
+) -> Vec<TeamRulesOwnOffer> {
+    let decided = decisions_for(history, &hosted.page_id, member);
+    history
+        .proposals
+        .get(&hosted.page_id)
+        .into_iter()
+        .flatten()
+        .filter(|proposal| proposal.meta.author.member == member)
+        .map(|proposal| {
+            let state = match decided.get(&proposal.sha) {
+                Some(true) => TeamRulesOfferState::Accepted,
+                Some(false) => TeamRulesOfferState::NotNow,
+                None if proposal.meta.parent.as_deref() == head.map(|head| head.sha.as_str()) => {
+                    TeamRulesOfferState::Open
+                }
+                None => TeamRulesOfferState::Stale,
+            };
+            TeamRulesOwnOffer {
+                id: proposal.sha.clone(),
+                space: space.to_string(),
+                offered_at: proposal.meta.ts.clone(),
+                state,
+            }
+        })
+        .collect()
 }
 
 /// [`TeamMemberRules`] with the team-wide page first, then by Space name,
-/// and its ETag: a digest of the team's name and each page's place and
-/// approved version, so a rename or a newly linked repository is news too.
-fn member_rules_answer(team: String, mut scopes: Vec<TeamMemberRulesScope>) -> TeamMemberRules {
+/// and its ETag: a digest of the team's name, each page's place and
+/// approved version, and where each of the member's offers stands, so a
+/// rename, a newly linked repository or a decision is news too.
+fn member_rules_answer(
+    team: String,
+    mut scopes: Vec<TeamMemberRulesScope>,
+    mut offers: Vec<TeamRulesOwnOffer>,
+) -> TeamMemberRules {
     scopes.sort_by(|a, b| {
         (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
     });
+    offers.sort_by(|a, b| (&a.offered_at, &a.id).cmp(&(&b.offered_at, &b.id)));
     let mut lines: Vec<String> = scopes
         .iter()
         .map(|scope| {
@@ -2145,6 +2228,11 @@ fn member_rules_answer(team: String, mut scopes: Vec<TeamMemberRulesScope>) -> T
                 scope.revision
             )
         })
+        .chain(
+            offers
+                .iter()
+                .map(|offer| format!("offer\t{}\t{}\t{:?}", offer.id, offer.space, offer.state)),
+        )
         .collect();
     lines.sort();
     lines.insert(0, team.clone());
@@ -2152,7 +2240,303 @@ fn member_rules_answer(team: String, mut scopes: Vec<TeamMemberRulesScope>) -> T
         team,
         etag: version::sha256_hex(lines.join("\n").as_bytes()),
         scopes,
+        offers,
     }
+}
+
+// ── A member offers a change to one of the team's Rules pages ──────────
+
+/// Why a member's offer (or taking one back) was refused; nothing was
+/// written.
+#[derive(Debug, thiserror::Error)]
+pub enum OfferError {
+    #[error("{}", .0.error)]
+    Refused(TeamRulesOfferRefusal),
+    #[error(transparent)]
+    Failed(#[from] WenlanError),
+}
+
+fn offer_refused(code: TeamRulesOfferCode, space: &str, current: Option<String>) -> OfferError {
+    let place = if space == SPACE {
+        "everywhere".to_string()
+    } else if name_looks_secret(space) {
+        "in that Space".to_string()
+    } else {
+        format!("in \"{space}\"")
+    };
+    let error = match code {
+        TeamRulesOfferCode::NotFound => "There is no team Rules page there that you can read. Check the Space's name, or ask the team owner for access.".to_string(),
+        TeamRulesOfferCode::Stale => format!("The team's Rules {place} changed since you read them, so your change was not sent. Read them again, then offer your change on the new version."),
+        TeamRulesOfferCode::SameText => format!("Your text is already the team's Rules {place}, so there is nothing to offer. Change the text, then offer it."),
+        TeamRulesOfferCode::LooksLikeKey => "Your change has a line that looks like a password or key, so it was not sent. Take that line out, then offer it again.".to_string(),
+        TeamRulesOfferCode::Unreadable => format!("Part of the team's Rules {place} is not on the team server yet, so nothing was sent. Try again in a minute."),
+        TeamRulesOfferCode::TooLarge => "Your change is larger than a team Rules page may be, so it was not sent. Make it shorter, then offer it again.".to_string(),
+    };
+    OfferError::Refused(TeamRulesOfferRefusal {
+        code,
+        error,
+        current_revision: current.filter(|_| code == TeamRulesOfferCode::Stale),
+    })
+}
+
+/// Call only for a member the team listener authenticated, with their
+/// team-library `reader`. Records `offer` as a change waiting for the
+/// owner's decision on the team-wide page (`everyone`, which needs the
+/// team library as a whole) or a team Space's page the member may read;
+/// read access is enough, and nothing changes before the owner accepts.
+/// A page that does not exist and one the member may not read are refused
+/// alike. `kind` is who made it: the member, or their AI tool. A newer
+/// offer by the member on the same page replaces their earlier one still
+/// waiting there; the same offer again answers the same id.
+pub fn member_offer(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+    offer: &TeamRulesOffer,
+    kind: version::AuthorKind,
+) -> Result<TeamRulesOfferReceipt, OfferError> {
+    let space = offer.space.as_str();
+    let markdown = offer.markdown.replace("\r\n", "\n").replace('\r', "\n");
+    let member = reader.actor();
+    let path = team_path(settings_path);
+    let base = offer.base.as_deref();
+    // Before anything is made: the page is there, may be read, and is
+    // still the version the member changed.
+    let seed = {
+        let _authority = authority_lock(&path)?;
+        let file = team::read_team(&path)?;
+        match readable_page(&file, settings_path, reader, space) {
+            Some(hosted) => {
+                let head = offer_head(&hosted, space)?;
+                if !still_seen(head.as_ref(), base) {
+                    return Err(offer_refused(
+                        TeamRulesOfferCode::Stale,
+                        space,
+                        head.map(|head| head.sha),
+                    ));
+                }
+                head.is_none()
+            }
+            // The team-wide page is made by the first change when it has none.
+            None if space == SPACE && file.info().is_some() && reader.can_read(None) => {
+                if base.is_some() {
+                    return Err(offer_refused(TeamRulesOfferCode::Stale, space, None));
+                }
+                true
+            }
+            None => return Err(offer_refused(TeamRulesOfferCode::NotFound, space, None)),
+        }
+    };
+    if markdown.len() > remote::MAX_VERSION_BYTES {
+        return Err(offer_refused(TeamRulesOfferCode::TooLarge, space, None));
+    }
+    if check_markdown(&markdown).is_err() {
+        return Err(offer_refused(TeamRulesOfferCode::LooksLikeKey, space, None));
+    }
+    if seed {
+        // A page with no version yet gets its empty first one, as when the
+        // owner proposes.
+        ensure_library_masters(settings_path, space)?;
+        ensure_hosted_master(settings_path, space)?;
+    }
+    let _authority = authority_lock(&path)?;
+    let file = team::read_team(&path)?;
+    let hosted = readable_page(&file, settings_path, reader, space)
+        .ok_or_else(|| offer_refused(TeamRulesOfferCode::NotFound, space, None))?;
+    let _lock = hosted.lock()?;
+    let head = offer_head(&hosted, space)?;
+    if !still_seen(head.as_ref(), base) {
+        return Err(offer_refused(
+            TeamRulesOfferCode::Stale,
+            space,
+            head.map(|head| head.sha),
+        ));
+    }
+    let head = head.ok_or_else(|| offer_refused(TeamRulesOfferCode::Unreadable, space, None))?;
+    if head.page.body == markdown {
+        return Err(offer_refused(TeamRulesOfferCode::SameText, space, None));
+    }
+    let id = write_proposal(
+        &hosted.folder,
+        &hosted.page_id,
+        member,
+        kind,
+        &head.sha,
+        &markdown,
+        &now(),
+    )?;
+    // The newer offer replaces the member's earlier ones still waiting on
+    // this page.
+    let history = hosted.history();
+    for earlier in open_offers(&history, &hosted, member) {
+        if earlier.sha != id {
+            remove_offer(&hosted, member, &earlier.sha)?;
+        }
+    }
+    Ok(TeamRulesOfferReceipt {
+        id,
+        space: space.to_string(),
+    })
+}
+
+/// Call only for a member the team listener authenticated, with their
+/// team-library `reader`. Takes back the member's own offer `id` that still
+/// waits for a decision, on a page they may read. Another member's offer,
+/// a decided one and an unknown id are refused alike.
+pub fn member_withdraw_offer(
+    settings_path: &Path,
+    reader: &team_library::Reader,
+    id: &str,
+) -> Result<TeamRulesOfferReceipt, OfferError> {
+    let not_found = || {
+        OfferError::Refused(TeamRulesOfferRefusal {
+        code: TeamRulesOfferCode::NotFound,
+        error: "You have no offer with that ID waiting for a decision. Check the ID against your offers, then try again.".to_string(),
+        current_revision: None,
+    })
+    };
+    if !is_sha(id) {
+        return Err(not_found());
+    }
+    let member = reader.actor();
+    let path = team_path(settings_path);
+    let _authority = authority_lock(&path)?;
+    let file = team::read_team(&path)?;
+    for space in readable_scope_names(&file, settings_path)? {
+        let Some(hosted) = readable_page(&file, settings_path, reader, &space) else {
+            continue;
+        };
+        let _lock = hosted.lock()?;
+        let history = hosted.history();
+        if open_offers(&history, &hosted, member).any(|offer| offer.sha == id) {
+            remove_offer(&hosted, member, id)?;
+            return Ok(TeamRulesOfferReceipt {
+                id: id.to_string(),
+                space,
+            });
+        }
+    }
+    Err(not_found())
+}
+
+/// The approved version of an offer's page, refused while a version of it
+/// cannot be read: it could be newer than the one read here.
+fn offer_head(
+    hosted: &HostedRules,
+    space: &str,
+) -> Result<Option<version::PageVersion>, OfferError> {
+    let history = hosted.history();
+    if history.skipped > 0 {
+        return Err(offer_refused(TeamRulesOfferCode::Unreadable, space, None));
+    }
+    Ok(approved_head(&history, &hosted.page_id)?.cloned())
+}
+
+/// `member`'s offers (by them or their AI tool) on `hosted`'s page still
+/// waiting for a decision.
+fn open_offers<'a>(
+    history: &'a version::FolderRead,
+    hosted: &'a HostedRules,
+    member: &'a str,
+) -> impl Iterator<Item = &'a version::PageVersion> + 'a {
+    history
+        .proposals
+        .get(&hosted.page_id)
+        .into_iter()
+        .flatten()
+        .filter(move |proposal| {
+            proposal.meta.author.member == member
+                && matches!(
+                    proposal.meta.author.kind,
+                    version::AuthorKind::Person | version::AuthorKind::Ai
+                )
+                && !already_decided(history, &hosted.page_id, &proposal.sha)
+        })
+}
+
+/// Removes `member`'s offer file `sha` on `hosted`'s page; the caller holds
+/// the page lock.
+fn remove_offer(hosted: &HostedRules, member: &str, sha: &str) -> Result<(), WenlanError> {
+    if !version::is_safe_id(member) || !is_sha(sha) {
+        return Err(validation("invalid team Rules offer"));
+    }
+    let path = hosted
+        .folder
+        .join(version::MEMBERS_DIR)
+        .join(member)
+        .join(version::PROPOSALS_DIR)
+        .join(&hosted.page_id)
+        .join(version::version_file_name(sha));
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(WenlanError::Conflict(
+            "the team Rules offer is not where it was written".into(),
+        )),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Each group of rules that changes from `before` to `after`, as the Rules
+/// tiles read them ([`rule_groups`]): groups are matched by heading (the
+/// first `## Writing` with the first), a group only in `after` is added
+/// (`before` is `""`), one only in `before` is taken away. When either
+/// text cannot be split the way Markdown reads it, the change is one
+/// whole-text entry with no heading. Groups read the same are left out.
+pub fn group_changes(before: &str, after: &str) -> Vec<TeamRuleGroupChange> {
+    if before == after {
+        return Vec::new();
+    }
+    if !splits_like_markdown(before) || !splits_like_markdown(after) {
+        return vec![TeamRuleGroupChange {
+            heading: None,
+            before: before.to_string(),
+            after: after.to_string(),
+        }];
+    }
+    let keyed = |text: &str| -> Vec<((Option<String>, usize), String)> {
+        let mut seen: BTreeMap<Option<String>, usize> = BTreeMap::new();
+        rule_groups(text)
+            .into_iter()
+            .map(|group| {
+                let nth = seen.entry(group.heading.clone()).or_default();
+                *nth += 1;
+                ((group.heading, *nth), group.body)
+            })
+            .collect()
+    };
+    let (old, new) = (keyed(before), keyed(after));
+    let mut changes = Vec::new();
+    for (key, body) in &old {
+        let next = new
+            .iter()
+            .find(|(other, _)| other == key)
+            .map(|(_, body)| body.as_str())
+            .unwrap_or_default();
+        if next != body {
+            changes.push(TeamRuleGroupChange {
+                heading: key.0.clone(),
+                before: body.clone(),
+                after: next.to_string(),
+            });
+        }
+    }
+    for (key, body) in &new {
+        if !old.iter().any(|(other, _)| other == key) {
+            changes.push(TeamRuleGroupChange {
+                heading: key.0.clone(),
+                before: String::new(),
+                after: body.clone(),
+            });
+        }
+    }
+    if changes.is_empty() {
+        // Only comments or spacing differ: show the whole text.
+        changes.push(TeamRuleGroupChange {
+            heading: None,
+            before: before.to_string(),
+            after: after.to_string(),
+        });
+    }
+    changes
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2672,6 +3056,88 @@ mod share_group_tests {
         for case in cases {
             assert_eq!(rule_groups(&case.text), case.groups, "{}", case.name);
         }
+    }
+
+    /// Each fixture added to an empty page is a change per group the tiles
+    /// show, or one whole-text change when Markdown would split it another
+    /// way; taking it all away mirrors it; the same text changes nothing.
+    #[test]
+    fn group_changes_follow_the_rules_tiles() {
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/rule_groups/cases.json"))
+                .expect("cases parse");
+        for case in cases {
+            assert!(
+                group_changes(&case.text, &case.text).is_empty(),
+                "{}",
+                case.name
+            );
+            let added = group_changes("", &case.text);
+            let removed = group_changes(&case.text, "");
+            if splits_like_markdown(&case.text) && !case.groups.is_empty() {
+                let expected: Vec<_> = case
+                    .groups
+                    .iter()
+                    .map(|group| TeamRuleGroupChange {
+                        heading: group.heading.clone(),
+                        before: String::new(),
+                        after: group.body.clone(),
+                    })
+                    .collect();
+                assert_eq!(added, expected, "{}", case.name);
+                let mirrored: Vec<_> = expected
+                    .into_iter()
+                    .map(|change| TeamRuleGroupChange {
+                        before: change.after,
+                        after: change.before,
+                        ..change
+                    })
+                    .collect();
+                assert_eq!(removed, mirrored, "{}", case.name);
+            } else {
+                let whole = TeamRuleGroupChange {
+                    heading: None,
+                    before: String::new(),
+                    after: case.text.clone(),
+                };
+                assert_eq!(added, [whole], "{}", case.name);
+            }
+        }
+    }
+
+    /// A changed group shows before and after; groups read the same are
+    /// left out; a repeated heading is matched in order.
+    #[test]
+    fn group_changes_show_only_what_changed() {
+        let before = "- Lead line.\n\n## Writing\n- Keep it short.\n\n## Review\n- Read twice.\n\n## Review\n- Ask why.\n";
+        let after = "- Lead line.\n\n## Writing\n- Keep it shorter.\n\n## Review\n- Read twice.\n\n## Review\n- Ask how.\n\n## 寫作\n- 用短句。\n";
+        let change = |heading: &str, before: &str, after: &str| TeamRuleGroupChange {
+            heading: Some(heading.into()),
+            before: before.into(),
+            after: after.into(),
+        };
+        assert_eq!(
+            group_changes(before, after),
+            [
+                change("Writing", "- Keep it short.", "- Keep it shorter."),
+                change("Review", "- Ask why.", "- Ask how."),
+                change("寫作", "", "- 用短句。"),
+            ]
+        );
+        // Only a comment differs: the tiles read the same, so the whole
+        // text is shown.
+        let commented = "- Lead line. <!-- note -->\n";
+        assert_eq!(group_changes("- Lead line.\n", commented).len(), 1);
+        // An open fence cannot be split: one whole-text change.
+        let open = "## Writing\n```\n- inside\n";
+        assert_eq!(
+            group_changes("## Writing\n- a\n", open),
+            [TeamRuleGroupChange {
+                heading: None,
+                before: "## Writing\n- a\n".into(),
+                after: open.into(),
+            }]
+        );
     }
 
     fn share(body: &str, personal: &str, heading: &str) -> Result<String, ShareRefusal> {
