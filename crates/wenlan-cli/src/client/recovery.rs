@@ -228,28 +228,39 @@ mod tests {
     /// running", and its own sentence stays.
     #[tokio::test]
     async fn ux_cli_4_a_failed_request_to_another_host_keeps_its_own_sentence() {
-        // The name is pinned to a local port that is bound but never listens,
+        // The name is pinned to a local port whose listener was just closed,
         // so the connect is refused at once with no lookup and no network,
-        // while the request still names the other host.
-        let held =
-            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
-        held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
-            .unwrap();
-        let refused = held.local_addr().unwrap().as_socket().unwrap();
-        let error = reqwest::Client::builder()
-            .no_proxy()
-            .resolve("team.invalid", refused)
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .unwrap()
-            .post(format!(
-                "http://team.invalid:{}/auth/device",
-                refused.port()
-            ))
-            .send()
-            .await
-            .expect_err("nothing listens on that port");
-        drop(held);
+        // while the request still names the other host. (A port that is bound
+        // but never listens is not refused on macOS: the connect times out.)
+        // Another test may take the freed port in between, so a request that
+        // reached something is tried again on a fresh port.
+        let mut error = None;
+        for _ in 0..3 {
+            let refused = {
+                let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+                listener.local_addr().unwrap()
+            };
+            let result = reqwest::Client::builder()
+                .no_proxy()
+                .resolve("team.invalid", refused)
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .post(format!(
+                    "http://team.invalid:{}/auth/device",
+                    refused.port()
+                ))
+                .send()
+                .await;
+            match result {
+                Err(failed) if failed.is_connect() => {
+                    error = Some(failed);
+                    break;
+                }
+                other => error = other.err(),
+            }
+        }
+        let error = error.expect("nothing listens on that port");
         assert!(error.is_connect(), "{error:?}");
         let error = anyhow::Error::new(error).context("https://team.example cannot be reached");
         assert!(super::connect_failure_line(&error, LOCAL).is_none());
