@@ -69,6 +69,18 @@ pub async fn run_default(
     }
 }
 
+/// What the health check at Wenlan's address found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// Wenlan answered its health check.
+    Running,
+    /// Nothing listens there: the connection was refused or never opened.
+    Off,
+    /// Something listens there but has not answered yet: Wenlan is starting
+    /// or busy. Starting it again could restart it.
+    Busy,
+}
+
 /// What `wenlan open` does about a daemon that may not be running.
 #[derive(Debug, PartialEq, Eq)]
 enum DaemonStep {
@@ -77,39 +89,76 @@ enum DaemonStep {
     /// It is off, it is the one this computer's service starts, and starting
     /// it is allowed.
     Start,
+    /// Something listens but does not answer yet: wait for it, never start it.
+    Wait,
     /// It is off and this run must not or cannot start it.
     Refuse,
 }
 
 /// `is_service`: the address probed is the one the service starts. Another
 /// daemon `WENLAN_HOST` points at is never started by starting the service.
-fn daemon_step(answers: bool, is_service: bool, autostart_allowed: bool) -> DaemonStep {
-    if answers {
-        DaemonStep::Open
-    } else if is_service && autostart_allowed {
-        DaemonStep::Start
-    } else {
-        DaemonStep::Refuse
+fn daemon_step(probe: Probe, is_service: bool, autostart_allowed: bool) -> DaemonStep {
+    match probe {
+        Probe::Running => DaemonStep::Open,
+        Probe::Busy => DaemonStep::Wait,
+        Probe::Off if is_service && autostart_allowed => DaemonStep::Start,
+        Probe::Off => DaemonStep::Refuse,
     }
 }
 
 const COULD_NOT_START: &str =
     "Wenlan could not start. Run `wenlan start` to see why, or `wenlan doctor`.";
 
-/// Whether Wenlan answers its health check at `base_url`. Only a successful
-/// answer counts: a refused, timed-out or failed connection means it is not
-/// running (on Windows a closed port can time out instead of refusing).
-async fn answers(base_url: &str) -> bool {
-    let Ok(http) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
-        .build()
-    else {
+fn busy_line(base_url: &str) -> String {
+    format!("Wenlan is starting or busy at {base_url}. Try again in a moment.")
+}
+
+/// Ask Wenlan's health check at `base_url`. Only a successful answer is
+/// `Running`. A failed or slow answer is `Busy` only when something accepts a
+/// connection on that address; otherwise it is `Off` (on Windows a closed
+/// port can time out instead of refusing).
+async fn probe(base_url: &str) -> Probe {
+    let health = async {
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .ok()?;
+        http.get(format!("{base_url}/api/health"))
+            .send()
+            .await
+            .ok()
+            .map(|response| response.status().is_success())
+    };
+    if health.await == Some(true) {
+        return Probe::Running;
+    }
+    if listens(base_url).await {
+        Probe::Busy
+    } else {
+        Probe::Off
+    }
+}
+
+/// Whether anything accepts a TCP connection at `base_url`'s host and port.
+async fn listens(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else {
         return false;
     };
-    match http.get(format!("{base_url}/api/health")).send().await {
-        Ok(response) => response.status().is_success(),
-        Err(_) => false,
-    }
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return false;
+    };
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    matches!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            tokio::net::TcpStream::connect((host.as_str(), port)),
+        )
+        .await,
+        Ok(Ok(_))
+    )
 }
 
 /// Bring the daemon up if it is off, so the page that opens has a Wenlan
@@ -117,12 +166,18 @@ async fn answers(base_url: &str) -> bool {
 async fn ensure_running(client: &WenlanClient) -> anyhow::Result<()> {
     let base_url = client.base_url();
     match daemon_step(
-        answers(base_url).await,
+        probe(base_url).await,
         super::service::is_service_url(base_url),
         autostart_allowed_from_env(true),
     ) {
         DaemonStep::Open => Ok(()),
         DaemonStep::Refuse => anyhow::bail!(connect_failure_hint(base_url)),
+        DaemonStep::Wait => poll_health(
+            &format!("{base_url}/api/health"),
+            std::time::Duration::from_secs(10),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!(busy_line(base_url))),
         DaemonStep::Start => {
             println!("Starting Wenlan…");
             let started = super::service::start_background()
@@ -218,19 +273,57 @@ fn can_open_a_browser(has_var: impl Fn(&str) -> bool, version_text: &str) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::{daemon_step, DaemonStep, OpenInTarget};
+    use super::{daemon_step, probe, DaemonStep, OpenInTarget, Probe};
 
     #[test]
     fn open_starts_wenlan_only_when_it_is_off_here_and_starting_is_allowed() {
         // Healthy wins over everything else.
-        assert_eq!(daemon_step(true, true, true), DaemonStep::Open);
-        assert_eq!(daemon_step(true, false, false), DaemonStep::Open);
-        assert_eq!(daemon_step(false, true, true), DaemonStep::Start);
+        assert_eq!(daemon_step(Probe::Running, true, true), DaemonStep::Open);
+        assert_eq!(daemon_step(Probe::Running, false, false), DaemonStep::Open);
+        assert_eq!(daemon_step(Probe::Off, true, true), DaemonStep::Start);
         // WENLAN_NO_AUTOSTART, or a daemon the service does not start (another
         // computer, or another port): never started.
-        assert_eq!(daemon_step(false, true, false), DaemonStep::Refuse);
-        assert_eq!(daemon_step(false, false, true), DaemonStep::Refuse);
-        assert_eq!(daemon_step(false, false, false), DaemonStep::Refuse);
+        assert_eq!(daemon_step(Probe::Off, true, false), DaemonStep::Refuse);
+        assert_eq!(daemon_step(Probe::Off, false, true), DaemonStep::Refuse);
+        assert_eq!(daemon_step(Probe::Off, false, false), DaemonStep::Refuse);
+    }
+
+    #[test]
+    fn a_busy_wenlan_is_waited_for_and_never_started_again() {
+        for is_service in [true, false] {
+            for allowed in [true, false] {
+                assert_eq!(
+                    daemon_step(Probe::Busy, is_service, allowed),
+                    DaemonStep::Wait
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_listener_that_does_not_answer_in_time_is_busy_not_off() {
+        // Accepts connections and never replies, like a daemon stuck on work.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _keep = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                held.push(stream);
+            }
+        });
+        assert_eq!(
+            probe(&format!("http://127.0.0.1:{port}")).await,
+            Probe::Busy
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_listening_is_off() {
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        assert_eq!(probe(&format!("http://127.0.0.1:{port}")).await, Probe::Off);
     }
 
     #[test]
