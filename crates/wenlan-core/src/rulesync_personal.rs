@@ -2121,27 +2121,28 @@ impl PersonalMaster {
     /// (or the older "How I work"): that part is written once, after them.
     /// `written_before` is the part Wenlan had written into the file when it
     /// was kept, which marks that part even where no line of it is written
-    /// any more. Says whether the own lines changed.
+    /// any more. Says whether the own lines changed; refuses a file whose
+    /// team part was changed past telling it apart from the person's text.
     pub fn settle_written_part(
         &mut self,
         target: &str,
         generated: &[String],
         written_before: Option<&str>,
         home: &Path,
-    ) -> bool {
+    ) -> Result<bool> {
         let Some(own) = self.overlays.get(target) else {
-            return false;
+            return Ok(false);
         };
-        // The team part a kept file holds, found by its exact text, is
-        // Wenlan's, never the person's; every other line stays theirs.
-        let own = match crate::skill_grow::team_part(generated)
-            .map(|part| crate::rulesync_team_part::place_last(own, part))
-        {
-            Some(placed @ crate::rulesync_team_part::Placed::Last { .. }) => {
-                placed.own().unwrap_or_default().to_owned()
-            }
-            _ => own.to_owned(),
-        };
+        // The team part a kept or brought-in file holds is Wenlan's, never
+        // the person's: the current one is found by its exact text, with
+        // every other line kept, and an older one by its heading, first
+        // words and sentence on which rules win. A part changed past
+        // telling apart refuses the file, and nothing is written.
+        let own = crate::rulesync_team_part::own_of_brought_in(
+            own,
+            crate::skill_grow::team_part(generated),
+        )
+        .context(crate::rulesync_team_part::DAMAGED_TEAM_PART)?;
         let own = match written_before {
             Some(part) => rulesync_adopt::kept_own_lines(part, &own),
             None => own,
@@ -2149,10 +2150,10 @@ impl PersonalMaster {
         let settled =
             rulesync_adopt::kept_own_lines(&self.with_generated(target, "", generated, home), &own);
         if self.overlays.get(target) == Some(&settled) {
-            return false;
+            return Ok(false);
         }
         self.overlays.insert(target.to_owned(), settled);
-        true
+        Ok(true)
     }
 
     /// Strip the delivered shared and generated layers by occurrence, while
@@ -2209,7 +2210,7 @@ impl PersonalMaster {
     pub fn rule_text(&self, target: &str, generated: &[String], home: &Path) -> Result<String> {
         let base = self.base_rule_text(target, generated, home);
         match self.overrides.get(target) {
-            Some(local) => merge_rule_text(&local.base, &local.edited, &base),
+            Some(local) => merge_tool_version(local, &base),
             None => Ok(base),
         }
     }
@@ -2371,6 +2372,25 @@ fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize,
 #[derive(Debug, thiserror::Error)]
 #[error("the master and this tool changed the same lines")]
 pub struct RuleTextConflict;
+
+/// A tool's own version (`local`) merged into `now`, the text Wenlan would
+/// write without it. The team part is never part of a tool's own version:
+/// it is left out of each side before the merge, and the team part of `now`
+/// is put last (UX-RULE-SHARE-3). So the team part arriving, changing or
+/// going never clashes with a line the person added at the end.
+pub fn merge_tool_version(local: &LocalText, now: &str) -> Result<String> {
+    use crate::rulesync_team_part::split_part;
+    let (now_own, part) = split_part(now);
+    let merged = merge_rule_text(
+        split_part(&local.base).0,
+        split_part(&local.edited).0,
+        now_own,
+    )?;
+    Ok(match part {
+        Some(part) => join_text(&merged, &format!("\n{part}")),
+        None => merged,
+    })
+}
 
 /// Apply both sets of changes to a common ancestor. Overlapping changes
 /// require consent when they disagree rather than guessing how to combine them.
@@ -2706,7 +2726,9 @@ mod tests {
         master
             .overlays
             .insert("codexcli".into(), format!("Codex rule.\n\n{part}"));
-        assert!(master.settle_written_part("codexcli", &generated, None, home));
+        assert!(master
+            .settle_written_part("codexcli", &generated, None, home)
+            .unwrap());
         assert_eq!(master.overlays["codexcli"].trim_end(), "Codex rule.");
         // Off: the part goes and the person's text stays as it was.
         let off = master.base_rule_text("codexcli", &generated[1..], home);

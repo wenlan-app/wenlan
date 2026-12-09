@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use axum::{
     extract::{Query, State},
     http::HeaderMap,
@@ -3013,7 +3013,9 @@ impl Setup {
         if let Some(own) = adoption.overlays.get_mut(tool) {
             master.overlays.insert(tool.to_owned(), own.clone());
             let written_before = manifest.kept_written_parts.get(tool).map(String::as_str);
-            master.settle_written_part(tool, &generated, written_before, &self.home);
+            master
+                .settle_written_part(tool, &generated, written_before, &self.home)
+                .map_err(|error| anyhow!("{}: {error}", path.display()))?;
             own.clone_from(&master.overlays[tool]);
         }
         let source = master.rule_text(tool, &generated, &self.home)?;
@@ -3070,7 +3072,12 @@ impl Setup {
         for tool in tools {
             view.overlays
                 .insert(tool.clone(), master.overlays[&tool].clone());
-            view.settle_written_part(&tool, generated, None, &self.home);
+            view.settle_written_part(&tool, generated, None, &self.home)
+                .map_err(|error| {
+                    let file = personal_target(&tool)
+                        .map_or(tool.as_str(), |target| target.rules.destination);
+                    anyhow!("{file}: {error}")
+                })?;
             master
                 .overlays
                 .insert(tool.clone(), view.overlays[&tool].clone());
@@ -5182,7 +5189,11 @@ impl Setup {
                         result,
                         &path,
                         Code::RuleConflict,
-                        format!("{}: {error}", path.display()),
+                        format!(
+                            "{}: {error}. Wenlan left this file as it is. Edit it to the lines you \
+                             want, then answer its card with `{TO_REVIEW_COMMAND}`.",
+                            path.display()
+                        ),
                     );
                     continue;
                 }
@@ -8947,7 +8958,7 @@ fn current_rule_source(
     source: &str,
 ) -> Result<String> {
     match master.overrides.get(target) {
-        Some(local) => merge_rule_text(&local.base, &local.edited, base),
+        Some(local) => wenlan_core::rulesync_personal::merge_tool_version(local, base),
         None => Ok(source.to_owned()),
     }
 }

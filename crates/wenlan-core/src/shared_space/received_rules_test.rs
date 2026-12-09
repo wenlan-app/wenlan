@@ -516,9 +516,29 @@ fn a_space_linked_team_without_membership_gets_its_everywhere_layer() {
     // The same switch turns it off and on, by its name.
     set_everywhere(&settings, Some("Linked team"), false).unwrap();
     assert!(everywhere_layers(&settings).unwrap().is_empty());
+    // It is listed among the received teams, with the switch it has.
+    let listed = received_rules_at(&settings, &BTreeSet::new()).unwrap();
+    assert_eq!(listed.teams.len(), 1, "{listed:?}");
+    let team = &listed.teams[0];
+    assert_eq!(team.team.as_deref(), Some("Linked team"));
+    assert_eq!(team.url, URL);
+    assert!(team.everywhere_off, "{team:?}");
+    assert_eq!(team.scopes.len(), 1, "{team:?}");
+    assert_eq!(team.scopes[0].place, TeamRulesPlace::Everywhere);
+    assert!(team.scopes[0].markdown.contains("Linked rule."), "{team:?}");
     set_everywhere(&settings, None, true).unwrap();
     assert_eq!(everywhere_layers(&settings).unwrap().len(), 1);
+    assert!(
+        !received_rules_at(&settings, &BTreeSet::new())
+            .unwrap()
+            .teams[0]
+            .everywhere_off
+    );
     // An empty page gives no section.
     write("  \n");
     assert!(everywhere_layers(&settings).unwrap().is_empty());
+    assert!(received_rules_at(&settings, &BTreeSet::new())
+        .unwrap()
+        .teams
+        .is_empty());
 }

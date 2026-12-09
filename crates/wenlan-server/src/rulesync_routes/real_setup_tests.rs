@@ -465,6 +465,201 @@ fn real_setup_a_damaged_team_part_is_refused_and_left_alone() {
     assert_eq!(fixture.text(&path), delivered);
 }
 
+/// A tool that keeps its own version ("Keep for this tool only") with a line
+/// the person added at its end: the team part arriving, changing and going
+/// (switched off) each applies cleanly, and the person's lines stay. The
+/// team part is never part of the tool's own version.
+#[test]
+fn real_setup_a_tool_only_version_takes_team_part_changes() {
+    for team_first in [false, true] {
+        let fixture = Fixture::plain();
+        NewUser::OnlyClaude.build(&fixture.setup.home);
+        discover(&fixture);
+        let adopted = fixture.adopt_from_plan();
+        assert!(adopted.blocked.is_empty(), "{adopted:?}");
+        let settings = fixture
+            .setup
+            .data
+            .join(wenlan_core::shared_space::SETTINGS_FILE);
+        let first = if team_first {
+            with_team_rules(&settings)
+        } else {
+            Vec::new()
+        };
+        assert!(fixture.sync_generated(&first).blocked.is_empty());
+        let path = rule_files(&fixture).remove(0);
+        let mine = "- Mine at the very end.";
+        fixture.write(&path, &format!("{}{mine}\n", fixture.text(&path)));
+        let synced = fixture.sync_generated(&first);
+        assert!(!synced.proposals.is_empty(), "{team_first}: {synced:?}");
+        let synced = answer_cards(&fixture, synced, &first, super::PullbackAction::ToolOnly);
+        assert!(synced.blocked.is_empty(), "{team_first}: {synced:?}");
+        let changed = with_team_rules_saying(&settings, "Write the test first, always.");
+        for (step, generated, rule) in [
+            ("arrives", with_team_rules(&settings), Some(TEAM_RULE)),
+            ("changes", changed, Some("Write the test first, always.")),
+            ("goes", Vec::new(), None),
+        ] {
+            let synced = fixture.sync_generated(&generated);
+            assert!(
+                synced.blocked.is_empty() && synced.proposals.is_empty(),
+                "{team_first} {step}: {synced:?}"
+            );
+            let text = fixture.text(&path);
+            for (_, own) in NewUser::OnlyClaude.files() {
+                assert_eq!(text.matches(own.trim()).count(), 1, "{step}: {text}");
+            }
+            assert_eq!(text.matches(mine).count(), 1, "{team_first} {step}: {text}");
+            match rule {
+                Some(rule) => {
+                    assert!(
+                        text.trim_end().ends_with(rule),
+                        "{team_first} {step}: {text}"
+                    );
+                    assert_eq!(text.matches("## Team rules for").count(), 1, "{text}");
+                    assert!(text.find(mine) < text.find("## Team rules for"), "{text}");
+                }
+                None => assert!(
+                    !text.contains("Team rules for"),
+                    "{team_first} {step}: {text}"
+                ),
+            }
+            let manifest = fixture.setup.load().unwrap().unwrap();
+            for local in manifest.master.overrides.values() {
+                assert!(local.edited.contains(mine), "{step}: {local:?}");
+            }
+        }
+    }
+}
+
+/// A tool file brought in that already holds team sections (synced from
+/// another computer, or written by an older approval): every section that
+/// is recognizably Wenlan's is dropped, so no team text becomes the
+/// person's own, and the current team part is written once, last. A part
+/// a tool changed refuses the file, and nothing is written.
+#[test]
+fn real_setup_a_brought_in_file_keeps_no_team_section_as_its_own() {
+    use wenlan_core::rulesync_team_part::team_section;
+    let own = "Answer in short sentences.\n";
+    let stale = team_section("Fixture team", "2026-11-01", "- An older team rule.\n");
+    for (case, brought_in) in [
+        ("an older section", format!("{own}\n{stale}")),
+        ("an older section and the current part", String::new()),
+    ] {
+        let fixture = Fixture::plain();
+        let settings = fixture
+            .setup
+            .data
+            .join(wenlan_core::shared_space::SETTINGS_FILE);
+        let generated = with_team_rules(&settings);
+        let current = crate::rulesync_layers::team_part_at(&settings).expect("the team part");
+        let brought_in = if brought_in.is_empty() {
+            format!("{own}\n{stale}\n{current}")
+        } else {
+            brought_in
+        };
+        NewUser::OnlyClaude.build(&fixture.setup.home);
+        fixture.write(shapes::CLAUDE_RULES, &brought_in);
+        discover(&fixture);
+        let adopted = fixture.adopt_from_plan_with(&generated);
+        assert!(adopted.blocked.is_empty(), "{case}: {adopted:?}");
+        let synced = fixture.sync_generated(&generated);
+        assert!(synced.blocked.is_empty(), "{case}: {synced:?}");
+        let text = fixture.text(shapes::CLAUDE_RULES);
+        assert!(!text.contains("An older team rule"), "{case}: {text}");
+        assert!(!text.contains("2026-11-01"), "{case}: {text}");
+        assert_eq!(text.matches(own.trim()).count(), 1, "{case}: {text}");
+        assert_eq!(
+            text.matches("## Team rules for").count(),
+            1,
+            "{case}: {text}"
+        );
+        assert!(text.trim_end().ends_with(TEAM_RULE), "{case}: {text}");
+        assert_own_words_and_clean_overlay(&fixture, NewUser::OnlyClaude);
+        let manifest = fixture.setup.load().unwrap().unwrap();
+        for text in manifest.master.overlays.values() {
+            assert!(!text.contains("An older team rule"), "{case}: {text}");
+        }
+    }
+
+    // A tool translated the team part's first words: nothing is brought in.
+    let fixture = Fixture::plain();
+    let settings = fixture
+        .setup
+        .data
+        .join(wenlan_core::shared_space::SETTINGS_FILE);
+    let generated = with_team_rules(&settings);
+    let current = crate::rulesync_layers::team_part_at(&settings).expect("the team part");
+    let damaged = format!("{own}\n{current}").replace(
+        wenlan_core::rulesync_team_part::TEAM_PART_INTRO,
+        "Von Wenlan aus den Regeln meines Teams.",
+    );
+    NewUser::OnlyClaude.build(&fixture.setup.home);
+    fixture.write(shapes::CLAUDE_RULES, &damaged);
+    discover(&fixture);
+    let lines = crate::skill_grow::ToolFileLines::from_lines(generated);
+    let refused = {
+        let _lock = fixture.setup.lock().unwrap();
+        let existing = fixture.setup.adoptable_manifest().unwrap();
+        let adoption = fixture
+            .setup
+            .discover_for_adoption(existing.as_ref())
+            .unwrap();
+        let master = wenlan_core::rulesync_personal::PersonalMaster::new(&adoption);
+        let root = fixture.setup.home_files().unwrap();
+        fixture
+            .setup
+            .apply_adoption(&root, adoption, master, BTreeMap::new(), &lines)
+            .expect_err("a changed team part is refused")
+    };
+    assert!(
+        refused.to_string().contains("team rules Wenlan keeps"),
+        "{refused:#}"
+    );
+    assert!(
+        refused.to_string().contains(".claude/CLAUDE.md"),
+        "{refused:#}"
+    );
+    assert_eq!(fixture.text(shapes::CLAUDE_RULES), damaged);
+    assert!(fixture
+        .setup
+        .load()
+        .unwrap()
+        .is_none_or(|manifest| !manifest.adopted));
+}
+
+/// Answers every card in `synced` with `action`, syncing with `generated`.
+fn answer_cards(
+    fixture: &Fixture,
+    mut synced: super::RulesSyncReport,
+    generated: &[String],
+    action: super::PullbackAction,
+) -> super::RulesSyncReport {
+    for card in synced.proposals.clone() {
+        let lines = crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
+        synced = fixture
+            .setup
+            .review_using(
+                &super::PullbackDecision {
+                    id: card.id.clone(),
+                    action,
+                    file: None,
+                },
+                |root, manifest| {
+                    fixture.setup.sync_locked(
+                        root,
+                        manifest,
+                        &lines,
+                        super::tests::fixture_rule_renderer,
+                        super::tests::fixture_skill_renderer,
+                    )
+                },
+            )
+            .unwrap();
+    }
+    synced
+}
+
 const TEAM_RULE: &str = "Write the test first.";
 const PROJECT_RULE: &str = "Ship behind a flag.";
 
@@ -472,6 +667,11 @@ const PROJECT_RULE: &str = "Ship behind a flag.";
 /// after the team server answered: the team-wide page and one Space's page.
 /// Returns the generated lines with the team part, as the daemon builds them.
 fn with_team_rules(settings: &Path) -> Vec<String> {
+    with_team_rules_saying(settings, TEAM_RULE)
+}
+
+/// [`with_team_rules`] with `rule` as the team-wide page's one rule.
+fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
     use wenlan_types::team::{TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamRole};
     const URL: &str = "http://team.test:7879";
     let me = TeamMe {
@@ -508,7 +708,7 @@ fn with_team_rules(settings: &Path) -> Vec<String> {
             team: "Fixture team".into(),
             etag: "b".repeat(64),
             scopes: vec![
-                scope("everyone", None, &format!("- {TEAM_RULE}\n")),
+                scope("everyone", None, &format!("- {rule}\n")),
                 scope("Roadmap", Some("space-1"), &format!("- {PROJECT_RULE}\n")),
             ],
         },

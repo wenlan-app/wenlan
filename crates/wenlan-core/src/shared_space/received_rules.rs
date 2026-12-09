@@ -645,7 +645,7 @@ pub fn received_rules_at(
             },
         }
     };
-    let teams = teams
+    let mut teams: Vec<TeamRulesReceivedTeam> = teams
         .into_iter()
         .map(|(url, kept)| TeamRulesReceivedTeam {
             team: store.teams.get(url).and_then(|team| team.name.clone()),
@@ -680,6 +680,34 @@ pub fn received_rules_at(
             everywhere_off: off.contains(&digest(url)),
         })
         .collect();
+    // A team reached only through a Space linked to its server: its
+    // team-wide page, as everywhere_layers delivers it.
+    let hosted = hosted_team_id(settings_path).map(|id| rulesync_team::layer_id(&id, None));
+    for (url, layer) in super::linked_team_wide_layers(settings_path)? {
+        if layer.markdown.trim().is_empty()
+            || hosted.as_ref() == Some(&layer.id)
+            || teams.iter().any(|team| team.url == url)
+        {
+            continue;
+        }
+        teams.push(TeamRulesReceivedTeam {
+            team: store
+                .teams
+                .get(&url)
+                .and_then(|team| team.name.clone())
+                .or_else(|| Some(layer.name.clone()).filter(|name| !name.is_empty())),
+            fetched_at: Some(layer.synced_at.clone()).filter(|at| !at.is_empty()),
+            reachable: true,
+            scopes: vec![TeamRulesReceivedScope {
+                place: TeamRulesPlace::Everywhere,
+                markdown: layer.markdown.clone(),
+                approved_at: layer.approved_at.clone(),
+            }],
+            refused: Vec::new(),
+            everywhere_off: off.contains(&digest(&url)),
+            url,
+        });
+    }
     Ok(TeamRulesReceived {
         teams,
         hosts_team: false,

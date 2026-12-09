@@ -1688,12 +1688,18 @@ and wait for evidence that people need them.
   from the person's own text: it writes nothing to that file and says to
   put the team rules back as they were, or remove all of them, then sync
   again. The team's text is never proposed or kept as the person's own
-  rule. Restore gives back the tool files
+  rule. A tool's own version ("Keep for this tool only") never holds the
+  team section: the section arriving, changing or going applies to it like
+  to any other file. A file brought in (from another computer, or kept from
+  an earlier setup) drops every section Wenlan wrote, of any version, and
+  gets the current one; one whose section was changed past telling it
+  apart is not brought in, with the same reason. Restore gives back the
+  tool files
   exactly as they were before Wenlan. A team Space's Rules (One project) go
   only to the local rule files Wenlan keeps for a copy of the repository
   the team linked to that Space (UX-SKILL-9). A team this computer reaches
   only through a Space linked to the team's server gets its team-wide
-  Rules into the tool files the same way. The person can keep one team's
+  Rules into the tool files the same way, and is listed with the others. The person can keep one team's
   Everywhere rules off this computer: `wenlan team rules everywhere off
   [--team <name>]` (and `on`), or `PUT /api/team/rules/everywhere`, person
   only; the command gives the command to sync now. Off, they are still
@@ -1707,6 +1713,10 @@ and wait for evidence that people need them.
   Tests `real_setup_new_user_homes_come_in_sync_and_go_back`,
   `real_setup_lines_around_the_team_part_stay_the_persons`,
   `real_setup_a_damaged_team_part_is_refused_and_left_alone`,
+  `real_setup_a_tool_only_version_takes_team_part_changes`,
+  `real_setup_a_brought_in_file_keeps_no_team_section_as_its_own`,
+  `a_tool_only_version_is_split_from_its_team_part_of_any_version`,
+  `a_brought_in_file_keeps_no_team_section_of_any_version`,
   `rulesync_team_part_is_last_and_never_the_persons`,
   `the_persons_lines_around_the_team_part_stay_theirs`,
   `a_changed_team_part_is_damaged_with_one_or_two_teams`,

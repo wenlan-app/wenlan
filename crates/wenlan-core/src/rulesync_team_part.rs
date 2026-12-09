@@ -230,6 +230,122 @@ fn has_trace(text: &str, part: &str) -> bool {
         })
 }
 
+/// Whether `line` (without its line end) is a Markdown heading of level one
+/// or two. A team section's own rules never hold one: their headings are
+/// put two levels lower.
+fn top_heading(line: &str) -> bool {
+    let hashes = line.len() - line.trim_start_matches('#').len();
+    (1..=2).contains(&hashes) && (line.len() == hashes || line[hashes..].starts_with([' ', '\t']))
+}
+
+/// The lines of `text`, each with where it starts and its text without the
+/// line end.
+fn lines_at(text: &str) -> Vec<(usize, &str)> {
+    let mut at = 0;
+    text.split_inclusive('\n')
+        .map(|line| {
+            let start = at;
+            at += line.len();
+            (start, line.trim_end_matches(['\n', '\r']))
+        })
+        .collect()
+}
+
+/// Whether the lines from `index` start a section Wenlan wrote, of any
+/// version: a team heading, a blank line, then the first words with the
+/// sentence on which rules win.
+fn wenlan_section_at(lines: &[(usize, &str)], index: usize) -> bool {
+    matches!(
+        lines.get(index..index + 3),
+        Some([(_, heading), (_, blank), (_, intro)])
+            if heading.starts_with(TEAM_PART_HEADING)
+                && blank.trim().is_empty()
+                && intro.starts_with(TEAM_PART_INTRO)
+                && intro.contains(TEAM_RULES_LAYERING)
+    )
+}
+
+/// `text` (a whole rule text Wenlan built, or a tool's own version of one)
+/// split into the text before its team part and the team part, of any
+/// version, that ends it. The part is the run of Wenlan's team sections
+/// after the last other heading of level one or two; the blank line Wenlan
+/// writes before it is left out of both.
+pub fn split_part(text: &str) -> (&str, Option<&str>) {
+    let lines = lines_at(text);
+    let mut start = None;
+    for (index, (_, line)) in lines.iter().enumerate() {
+        if wenlan_section_at(&lines, index) {
+            start.get_or_insert(index);
+        } else if top_heading(line) {
+            start = None;
+        }
+    }
+    let Some(start) = start else {
+        return (text, None);
+    };
+    let at = lines[start].0;
+    let own = &text[..at];
+    let own = ["\r\n", "\n"]
+        .iter()
+        .find_map(|blank| {
+            (own == *blank).then_some("").or_else(|| {
+                own.ends_with(&format!("{blank}{blank}"))
+                    .then(|| &own[..own.len() - blank.len()])
+            })
+        })
+        .unwrap_or(own);
+    (own, Some(&text[at..]))
+}
+
+/// `text` with every section that is recognizably one Wenlan wrote (its team
+/// heading, first words and sentence on which rules win, of any version)
+/// taken out, with the blank line before it. Such a section runs to the next
+/// heading of level one or two. Team text never becomes the person's own.
+pub fn without_wenlan_sections(text: &str) -> String {
+    let lines = lines_at(text);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if wenlan_section_at(&lines, index) {
+            if kept.last().is_some_and(|line| line.trim().is_empty()) {
+                kept.pop();
+            }
+            let first = index + 3;
+            index = first;
+            while index < lines.len() && !top_heading(lines[index].1) {
+                index += 1;
+            }
+            // The blank lines before the next heading stay, in place of the
+            // one taken before the section.
+            while index > first && lines[index - 1].1.trim().is_empty() {
+                index -= 1;
+            }
+            continue;
+        }
+        let end = lines.get(index + 1).map_or(text.len(), |next| next.0);
+        kept.push(&text[lines[index].0..end]);
+        index += 1;
+    }
+    kept.concat()
+}
+
+/// The person's own text of a tool file Wenlan did not write in this setup
+/// (brought in, perhaps from another computer, or kept): `live` without the
+/// team part Wenlan writes now (`part`, found by its exact text and with the
+/// lines around it kept) and without any older team section. `None` when
+/// what is left of a team part cannot be told apart from the person's own
+/// text: that file is refused ([`DAMAGED_TEAM_PART`]).
+pub fn own_of_brought_in(live: &str, part: Option<&str>) -> Option<String> {
+    let Some(part) = part else {
+        return Some(without_wenlan_sections(live));
+    };
+    if let Some(own) = place_last(live, part).own() {
+        return Some(without_wenlan_sections(own));
+    }
+    let cleaned = without_wenlan_sections(live);
+    place_last(&cleaned, part).own().map(str::to_owned)
+}
+
 /// `text` without the team part Wenlan wrote at its end, when it ends with
 /// exactly `part` (Wenlan's own text, such as what it delivered).
 pub fn without_part<'a>(text: &'a str, part: &str) -> &'a str {
@@ -370,5 +486,63 @@ mod tests {
         ] {
             assert_eq!(place_last(&live, &part), Placed::Damaged, "{live}");
         }
+    }
+
+    #[test]
+    fn a_tool_only_version_is_split_from_its_team_part_of_any_version() {
+        let own = "# Mine\n\n- Keep it short.\n";
+        assert_eq!(split_part(&file(own)), (own, Some(part().as_str())));
+        assert_eq!(split_part(own), (own, None));
+        let old = team_section("Fixture team", "2026-11-01", "- An older rule.\n");
+        assert_eq!(
+            split_part(&format!("{own}\n{old}")),
+            (own, Some(old.as_str()))
+        );
+        // A team heading of the person's own, or a later heading of theirs,
+        // ends no team part.
+        let after = format!("{own}\n{old}\n## Mine again\n- Last.\n");
+        assert_eq!(split_part(&after), (after.as_str(), None));
+        let lunch = "## Team rules for lunch\n\nBring your own.\n";
+        assert_eq!(split_part(lunch), (lunch, None));
+        // Wenlan writes the part alone too.
+        assert_eq!(split_part(&format!("\n{old}")), ("", Some(old.as_str())));
+    }
+
+    #[test]
+    fn a_brought_in_file_keeps_no_team_section_of_any_version() {
+        let own = "# Mine\n\n- Keep it short.\n";
+        let stale = team_section("Fixture team", "2026-11-01", "- An older rule.\n");
+        let gone = team_section("Gone team", "2026-10-01", "### Old\n- Gone rule.\n");
+        let current = part();
+        for live in [
+            format!("{own}\n{stale}"),
+            format!("{own}\n{stale}\n{gone}"),
+            format!("{own}\n{stale}\n{current}"),
+            format!("{own}\n{current}"),
+            own.to_owned(),
+            // A rule in a section of Wenlan's rewritten: still the team's.
+            format!("{own}\n{current}").replace("Read the diff", "Skip the diff"),
+        ] {
+            let mine = own_of_brought_in(&live, Some(&current)).expect("not damaged");
+            assert_eq!(mine, format!("{own}\n"), "{live}");
+            assert_eq!(
+                own_of_brought_in(&live, None).as_deref(),
+                Some(own),
+                "{live}"
+            );
+        }
+        // The person's lines after a section and a copied heading stay.
+        let live = format!(
+            "{own}\n{stale}\n## Mine after\n- Kept.\n\n{TEAM_PART_HEADING}X\n\n{TEAM_PART_INTRO} By hand.\n"
+        );
+        let mine = own_of_brought_in(&live, None).unwrap();
+        assert_eq!(
+            mine,
+            format!("{own}\n## Mine after\n- Kept.\n\n{TEAM_PART_HEADING}X\n\n{TEAM_PART_INTRO} By hand.\n")
+        );
+        // A part whose first words a tool translated is damaged: what is
+        // left of it cannot be told apart from the person's own text.
+        let damaged = format!("{own}\n{current}").replace(TEAM_PART_INTRO, "Von Wenlan.");
+        assert_eq!(own_of_brought_in(&damaged, Some(&current)), None);
     }
 }
