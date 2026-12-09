@@ -835,7 +835,7 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         .unwrap();
     let response = app.clone().oneshot(person).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    // A computer that received no team Rules reads none.
+    // The host receives no team Rules from its own team, and says it hosts.
     let person = HttpRequest::builder()
         .uri("/api/team/rules/received")
         .header(CALLER_HEADER, PERSON_CALLER_VALUE)
@@ -849,7 +849,7 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         .unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-        serde_json::json!({"teams": []})
+        serde_json::json!({"teams": [], "hosts_team": true})
     );
     for (method, path, body) in [
         ("GET", "/api/team/rules/received", ""),

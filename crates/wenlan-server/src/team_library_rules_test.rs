@@ -30,6 +30,14 @@ async fn host() -> Host {
 
 impl Host {
     async fn create(&self, name: &str) -> Result<TeamTerminalReply, LibraryError> {
+        self.create_with(name, false).await
+    }
+
+    async fn create_with(
+        &self,
+        name: &str,
+        restricted: bool,
+    ) -> Result<TeamTerminalReply, LibraryError> {
         let host = self.f.state.library.as_ref().unwrap().clone();
         library::terminal_action(
             &host,
@@ -37,7 +45,7 @@ impl Host {
             &self.db,
             TeamTerminalAction::CreateSpace {
                 name: name.into(),
-                restricted: false,
+                restricted,
             },
         )
         .await
@@ -1635,5 +1643,49 @@ async fn team_rules_reach_a_read_only_member_with_an_etag() {
     assert_eq!(
         member_rules(&h, Some(&key), Some(&etag)).await.status(),
         StatusCode::UNAUTHORIZED
+    );
+}
+
+/// Over HTTP, a restricted Space's Rules do not reach a member who cannot
+/// read it, and a member's tool key is refused on the route: the Rules go
+/// to the member's own Wenlan, never to an AI tool's key.
+#[tokio::test]
+async fn team_rules_skip_a_restricted_space_and_refuse_a_tool_key() {
+    const HIDDEN_TEXT: &str = "- Only the inner circle reads this.";
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    h.create_with("Hidden", true).await.unwrap();
+    for (space, text) in [
+        ("Roadmap", SPACE_TEXT),
+        ("Hidden", HIDDEN_TEXT),
+        (rulesync_team::SPACE, TEAM_TEXT),
+    ] {
+        let change = h.propose(space, text);
+        rules::decide_at(h.settings(), &change, true).unwrap();
+    }
+    let (reader, key) = team::add_member(&h.f.state.team_path, "Reader", &[]).unwrap();
+
+    let response = member_rules(&h, Some(&key), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = response_text(response).await;
+    let body: wenlan_types::team::TeamMemberRules = serde_json::from_str(&text).unwrap();
+    let spaces: Vec<_> = body
+        .scopes
+        .iter()
+        .map(|scope| scope.space.as_str())
+        .collect();
+    assert_eq!(spaces, [rulesync_team::SPACE, "Roadmap"]);
+    assert!(
+        !text.contains(HIDDEN_TEXT) && !text.contains("Hidden"),
+        "{text}"
+    );
+
+    let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &reader.id, "Cursor").unwrap();
+    let refused = member_rules(&h, Some(&tool), None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let text = response_text(refused).await;
+    assert!(
+        !text.contains(SPACE_TEXT) && !text.contains(TEAM_TEXT),
+        "{text}"
     );
 }

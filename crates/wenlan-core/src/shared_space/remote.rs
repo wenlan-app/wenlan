@@ -294,10 +294,8 @@ pub async fn library<T: serde::de::DeserializeOwned>(
 }
 
 /// The most bytes of team Rules one answer may carry; more is not read.
-/// Larger than [`super::received_rules::RECEIVED_RULES_TOTAL_MAX`], so an
-/// answer just over what this computer keeps still arrives and its pages
-/// are kept out one by one, with the reason.
-const MAX_RULES_ANSWER_BYTES: usize = 4 * super::received_rules::RECEIVED_RULES_TOTAL_MAX;
+/// The same limit as one stored page version ([`MAX_VERSION_BYTES`]).
+const MAX_RULES_ANSWER_BYTES: usize = MAX_VERSION_BYTES;
 
 /// What `GET /team/v1/library/rules` answered.
 pub(super) enum RulesAnswer {

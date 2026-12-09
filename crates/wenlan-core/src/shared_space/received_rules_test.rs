@@ -64,10 +64,7 @@ fn member() -> Member {
 
 impl Member {
     fn answer(&self, answer: Result<RulesAnswer, SyncError>, at: &str) {
-        change_settings(&self.settings, |store| {
-            (true, keep_answer(store, URL, "m1", answer, at.into()))
-        })
-        .unwrap();
+        keep(&self.settings, URL, KEY, "m1", answer, at.into()).unwrap();
     }
 
     fn team(&self) -> TeamRulesReceivedTeam {
@@ -79,9 +76,7 @@ impl Member {
     }
 
     fn etag(&self) -> Option<String> {
-        read_settings(&self.settings).unwrap().received_rules[URL]
-            .etag
-            .clone()
+        load(&self.settings, URL).unwrap().unwrap().etag
     }
 }
 
@@ -154,10 +149,7 @@ fn received_rules_are_cleared_on_revoke_and_leave() {
         .unwrap()
         .teams
         .is_empty());
-    assert!(read_settings(&m.settings)
-        .unwrap()
-        .received_rules
-        .is_empty());
+    assert_eq!(load(&m.settings, URL).unwrap(), None);
 
     // Another member's key on the same server does not see them.
     let m = member();
@@ -166,24 +158,24 @@ fn received_rules_are_cleared_on_revoke_and_leave() {
     assert!(m.team().scopes.is_empty());
 }
 
-/// A page with a key-like line, or past the cap, is kept out without its
-/// text; the team-wide page counts first.
+/// A page with a key-like line, or larger than a stored page version may
+/// be, is kept out without its text; the other pages are kept.
 #[test]
 fn key_like_and_oversized_pages_are_kept_out() {
     let m = member();
-    let big = format!("- {}\n", "x".repeat(RECEIVED_RULES_TOTAL_MAX - 10));
+    let big = format!("- {}\n", "x".repeat(remote::MAX_VERSION_BYTES));
     m.answer(
         Ok(rules(vec![
             scope("Zeta", "- Small enough.\n", None),
             scope("Deploy", KEY_LIKE, None),
-            scope("Alpha", "- Over the cap.\n", None),
-            scope(rulesync_team::SPACE, &big, None),
+            scope("Alpha", &big, None),
+            scope(rulesync_team::SPACE, "- Everywhere.\n", None),
         ])),
         "t1",
     );
     let team = m.team();
-    assert_eq!(team.scopes.len(), 1, "{team:?}");
-    assert_eq!(team.scopes[0].place, TeamRulesPlace::Everywhere);
+    let kept: Vec<_> = team.scopes.iter().map(|s| s.markdown.as_str()).collect();
+    assert_eq!(kept, ["- Everywhere.\n", "- Small enough.\n"], "{team:?}");
     let refused: Vec<_> = team
         .refused
         .iter()
@@ -197,12 +189,11 @@ fn key_like_and_oversized_pages_are_kept_out() {
         [
             ("Alpha", TeamRulesRefusal::TooLarge),
             ("Deploy", TeamRulesRefusal::KeyLike),
-            ("Zeta", TeamRulesRefusal::TooLarge),
         ]
     );
-    let stored = std::fs::read_to_string(&m.settings).unwrap();
+    let stored = std::fs::read_to_string(file_for(&m.settings, URL)).unwrap();
     assert!(
-        !stored.contains("sk-abcdef"),
+        !stored.contains("sk-abcdef") && !stored.contains("xxxx"),
         "a refused page's text is not kept"
     );
 }
@@ -261,4 +252,122 @@ fn a_project_page_says_whether_its_repository_is_here() {
         .teams
         .remove(0);
     assert_eq!(repository(&team, "Elsewhere"), TeamRulesRepository::Here);
+}
+
+/// The person leaves the team while a fetch is on its way: its answer is
+/// not kept, and nothing is shown for a team this computer is no longer on.
+#[test]
+fn an_answer_after_leaving_the_team_is_not_kept() {
+    let m = member();
+    super::super::forget_membership(&m.settings, URL).unwrap();
+    keep(
+        &m.settings,
+        URL,
+        KEY,
+        "m1",
+        Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])),
+        "t1".into(),
+    )
+    .unwrap();
+    assert!(received_rules_at(&m.settings, &BTreeSet::new())
+        .unwrap()
+        .teams
+        .is_empty());
+    assert!(!std::fs::read_to_string(&m.settings)
+        .unwrap()
+        .contains("A rule."));
+    assert!(!m.settings.with_file_name("team-rules-received").exists());
+}
+
+/// An answer to an older key, or to another member than the one this
+/// computer is now, does not replace what the current membership received.
+#[test]
+fn an_answer_to_an_older_key_or_member_is_not_kept() {
+    let m = member();
+    let kept = |key: &str, member_id: &str, text: &str| {
+        keep(
+            &m.settings,
+            URL,
+            key,
+            member_id,
+            Ok(rules(vec![scope("Roadmap", text, None)])),
+            "t1".into(),
+        )
+        .unwrap();
+    };
+    kept(KEY, "m1", "- Current.\n");
+    // Another member id behind the same key: an answer from before the
+    // membership changed.
+    kept(KEY, "m2", "- Stale member.\n");
+    // Joined again with a newer key while the old fetch was out.
+    super::super::remember_membership(&m.settings, URL, "newer-key", &me("m1")).unwrap();
+    kept(KEY, "m1", "- Stale key.\n");
+    let team = m.team();
+    let texts: Vec<_> = team.scopes.iter().map(|s| s.markdown.as_str()).collect();
+    assert_eq!(texts, ["- Current.\n"], "{team:?}");
+}
+
+/// Pages together past what one page may be are all kept: only the stored
+/// version limit applies, to each page.
+#[test]
+fn pages_are_not_capped_together() {
+    let m = member();
+    let page = format!("- {}\n", "x".repeat(200 * 1024));
+    m.answer(
+        Ok(rules(vec![
+            scope(rulesync_team::SPACE, &page, None),
+            scope("Alpha", &page, None),
+            scope("Beta", &page, None),
+        ])),
+        "t1",
+    );
+    let team = m.team();
+    assert_eq!(team.scopes.len(), 3, "{:?}", team.refused);
+    assert!(team.refused.is_empty());
+}
+
+/// Each team's received Rules are in a file of their own under the data
+/// root, named from the team's address, not in the sharing settings; the
+/// file goes when the team's key is refused or the person leaves.
+#[test]
+fn received_rules_have_their_own_file() {
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    let dir = m.settings.with_file_name("team-rules-received");
+    let files = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let names = files();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let stem = names[0].strip_suffix(".json").unwrap();
+    assert!(
+        stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{stem}"
+    );
+    assert!(std::fs::read_to_string(dir.join(&names[0]))
+        .unwrap()
+        .contains("A rule."));
+    let settings = std::fs::read_to_string(&m.settings).unwrap();
+    assert!(
+        !settings.contains("A rule.") && !settings.contains("received_rules"),
+        "{settings}"
+    );
+
+    m.answer(Err(SyncError::Revoked("removed".into())), "t2");
+    assert!(files().is_empty());
+
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    super::super::forget_membership(&m.settings, URL).unwrap();
+    assert!(
+        std::fs::read_dir(m.settings.with_file_name("team-rules-received"))
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true)
+    );
 }

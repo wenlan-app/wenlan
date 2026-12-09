@@ -89,15 +89,32 @@ pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceive
         ));
     }
     tokio::task::spawn_blocking(|| {
-        shared_space::received_rules_at(
-            &shared_space::settings_path(),
-            &crate::rulesync_checkout::repos_here(),
-        )
+        let settings = shared_space::settings_path();
+        let mut received =
+            shared_space::received_rules_at(&settings, &crate::rulesync_checkout::repos_here())?;
+        received.hosts_team = hosts_here(&settings);
+        Ok::<_, WenlanError>(received)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(ServerError::from)
+}
+
+/// Whether this computer is a team's server: it then has no membership of
+/// its own team to receive Rules through.
+fn hosts_here(settings: &FilePath) -> bool {
+    let hosted = wenlan_core::team::hosted_spaces(settings).map(|spaces| spaces.len());
+    match (
+        wenlan_core::team::read_team(&wenlan_core::team::team_path()),
+        hosted,
+    ) {
+        (Ok(file), Ok(hosted)) => super::hosts_a_team(&file, hosted),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!(%error, "Cannot tell whether this computer hosts a team");
+            false
+        }
+    }
 }
 
 /// POST /api/team/rules/share — shares one group of the person's own rules.

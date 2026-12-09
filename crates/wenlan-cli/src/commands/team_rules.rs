@@ -355,10 +355,19 @@ fn plain_propose_refusal(error: anyhow::Error) -> anyhow::Error {
 /// last time, then each page under where it applies, then the pages this
 /// computer kept out and why. Plain words; no ids.
 fn describe_received(received: &TeamRulesReceived) -> String {
+    const ON_THE_HOST: &str = "This computer hosts the team, so it receives no team rules from it. See the team's rules here with: wenlan team rules shared\n";
     if received.teams.is_empty() {
-        return "This computer is on no team, so it has received no team rules.\n".into();
+        return if received.hosts_team {
+            ON_THE_HOST.into()
+        } else {
+            "This computer is on no team, so it has received no team rules.\n".into()
+        };
     }
     let mut out = String::new();
+    if received.hosts_team {
+        out.push_str(ON_THE_HOST);
+        out.push('\n');
+    }
     for team in &received.teams {
         let name = team
             .team
@@ -389,12 +398,14 @@ fn describe_received(received: &TeamRulesReceived) -> String {
         for scope in &team.refused {
             let why = match scope.reason {
                 TeamRulesRefusal::KeyLike => "a line looks like a password or key",
-                TeamRulesRefusal::TooLarge => {
-                    "the team's rules are larger than this computer keeps"
-                }
+                TeamRulesRefusal::TooLarge => "they are larger than one rules page may be",
             };
             let which = match &scope.place {
                 TeamRulesPlace::Everywhere => "the team-wide rules".to_string(),
+                // The name was not kept: it looked like a password or key.
+                TeamRulesPlace::Project { space, .. } if space.trim().is_empty() => {
+                    "the rules for one of the team's projects (its name looks like a password or key too)".to_string()
+                }
                 TeamRulesPlace::Project { space, .. } => {
                     format!("the rules for the project \"{}\"", one_line(space))
                 }
@@ -642,8 +653,41 @@ mod share_command_tests {
             assert!(said.contains(expected), "{expected:?} in\n{said}");
         }
         assert_eq!(
-            describe_received(&TeamRulesReceived { teams: Vec::new() }),
+            describe_received(&TeamRulesReceived {
+                teams: Vec::new(),
+                hosts_team: false
+            }),
             "This computer is on no team, so it has received no team rules.\n"
+        );
+    }
+
+    /// On the computer that hosts a team there is no membership to receive
+    /// from: it says so and points to the host's own rules.
+    #[test]
+    fn received_on_the_team_host_points_to_its_own_rules() {
+        let received: TeamRulesReceived =
+            serde_json::from_value(serde_json::json!({"teams": [], "hosts_team": true})).unwrap();
+        let said = describe_received(&received);
+        assert!(!said.contains("on no team"), "{said}");
+        assert!(said.contains("This computer hosts the team"), "{said}");
+        assert!(said.contains("wenlan team rules shared"), "{said}");
+    }
+
+    /// A refused page whose Space name was withheld is named without it.
+    #[test]
+    fn a_refused_page_without_its_name_is_still_described() {
+        let received: TeamRulesReceived = serde_json::from_value(serde_json::json!({"teams": [
+            {"team": "Fixture team", "url": "http://team.test:7879", "reachable": true,
+             "fetched_at": "2026-12-09T10:00:00Z", "scopes": [],
+             "refused": [{"place": {"kind": "project", "space": "", "repository": "not_linked"},
+                          "reason": "key_like"}]}
+        ]}))
+        .unwrap();
+        let said = describe_received(&received);
+        assert!(!said.contains("\"\""), "{said}");
+        assert!(
+            said.contains("Not kept: the rules for one of the team's projects (its name looks like a password or key too), because"),
+            "{said}"
         );
     }
 

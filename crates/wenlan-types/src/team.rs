@@ -850,6 +850,10 @@ pub struct TeamMemberRulesScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamRulesReceived {
     pub teams: Vec<TeamRulesReceivedTeam>,
+    /// This computer is a team's server (or set up to be one). It receives
+    /// nothing from its own team; its Rules are the host's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosts_team: bool,
 }
 
 /// One team's Rules as this computer last received them.
@@ -921,7 +925,7 @@ pub struct TeamRulesRefusedScope {
 pub enum TeamRulesRefusal {
     /// A line (or the Space's name) looks like a password or key.
     KeyLike,
-    /// The team's pages together are larger than this computer takes.
+    /// The page is larger than a stored page version may be.
     TooLarge,
 }
 
