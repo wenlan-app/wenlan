@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=397693f0e3f680cddcb048ec9170e5b0b245576480d5557d06c4ff2498c395a0 -->
+<!-- README_SYNC: source=README.md sha256=ba86c4f9c40ccaa7e8db3b9fe7bf1d2f6b9b1411d4a92380425eac2d3f476fa3 -->
 
 <p align="center">
   <picture>
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 ## Por qué Wenlan
 
-Cada IA guarda su memoria y sus reglas. Wenlan lleva lo que decides a tus herramientas, agentes y equipo.
+Cada IA guarda su memoria y sus reglas. Wenlan escribe tus docs, skills y reglas a partir de lo que decides mientras trabajas, los mantiene al día y da a tus herramientas de IA la misma copia.
 
 Gratis y open source, para quien usa varias herramientas de IA cada día, y equipos pequeños, solo de ingenieros o mixtos.
 
@@ -97,7 +97,7 @@ Más comparaciones, con Obsidian, Notion AI y herramientas de memoria: [wenlan.a
 
 3. Tu IA ordena lo decidido en documentos y reglas, cada uno con su fuente. Con el [plugin](docs/setup-with-ai.md), Claude Code empieza la próxima vez que lo abres; si no, pídele a tu IA que escriba tus páginas. Con un modelo local o una clave de API, Wenlan puede hacerlo en segundo plano.
 
-   Una regla que pides guardar en un Space cuenta al momento. Una regla personal (para todos los Spaces) espera un sí tuyo, en la app o en `wenlan rules review`. Una que sugiere tu IA espera tu OK en la página de reglas de la app o en `wenlan rules review`. Después Claude Code, Codex y las demás herramientas que gestiona Wenlan la leen en sus propios archivos de reglas.
+   Una regla que pides guardar en un Space cuenta al momento. Una regla personal (para todos los Spaces), o una que sugiere tu IA, espera un sí tuyo: en tu herramienta de IA cuando puede preguntarte, en la página de reglas de la app o en `wenlan rules review`. Después Claude Code, Codex y las demás herramientas que gestiona Wenlan la leen en sus propios archivos de reglas.
 
 4. Lee y edita tus páginas en el navegador: `wenlan open`.
 
@@ -120,8 +120,8 @@ Funciona con Claude Code, Codex, Cursor, Copilot, Gemini CLI y otras herramienta
 
 ## Qué puedes traer
 
-- **Archivos y carpetas:** Markdown, texto, PDF con texto y DOCX. Una vez, o en sincronía.
-- **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Ask me first**.
+- **Archivos y carpetas:** Markdown, texto, PDF con texto y DOCX. Una vez, o Wenlan vigila la carpeta.
+- **Obsidian y Logseq:** en sincronía o una sola vez. Tus notas empiezan en **Never**: la IA las lee pero no las cambia.
 - **Enlaces web:** pega un enlace en una página y se convierte en fuente.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** tu IA los lee y guarda lo importante, con enlace al original.
 - **Chats de IA:** decisiones y hallazgos se guardan como memorias. También los ZIP de ChatGPT y Claude.
@@ -182,9 +182,9 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 
 - **Páginas con fuentes:** Wenlan rechaza una página si las citas no coinciden. Pasar no es prueba.
 - **Al día:** Si cambia una fuente, una memoria o el código citado, se marcan las páginas afectadas.
-- **Tú decides qué cambia la IA:** **Allowed** o **Ask me first** por página, y restauras cualquier versión.
+- **Tú decides qué cambia la IA:** Bloquea una página y cada cambio de la IA espera tu OK. Restauras cualquier versión.
 - **Dos formas:** tu IA mientras trabaja (por defecto) o un modelo en segundo plano. [Guía de Steep](docs/steep.md).
-- **Skills:** Trae las que ya tienes o busca nuevas. Wenlan sugiere cambios; tú decides.
+- **Skills:** Trae las que ya tienes o busca nuevas. Un cambio de texto en una skill compartida llega a las demás herramientas, con deshacer; un cambio mayor te pregunta antes.
 - **En tu herramienta de IA:** nombra Wenlan y pide. El plugin añade `/wenlan`. [Comandos](plugin/skills/README.md).
 - **En la app:** añade material, edita páginas, mira tus reglas y revisa cambios sin conectar ninguna IA. En el navegador, añade carpetas y archivos desde la app o con `wenlan sources add`.
 
@@ -269,7 +269,7 @@ Al importar una bóveda de Obsidian de 10.000 notas en 0.20.2 (notas inventadas,
 - Una herramienta de IA en la nube puede enviar lo que recupera a su proveedor, y un modelo en la nube recibe el material que procesa, así que el almacenamiento local no mantiene locales esas interacciones.
 - Las estadísticas de uso están desactivadas por defecto.
 
-**Web access (experimental):** Activa **Web access** en Settings para que clientes web de IA como Claude, ChatGPT o Muse puedan buscar en tu biblioteca o en un Espacio elegido mientras tu ordenador está conectado. Al permitir una app, elige solo búsqueda o búsqueda y escritura; una app con escritura también puede añadir, editar y borrar, y las apps de IA pueden preguntarte antes de cada cambio. Las consultas y los resultados pasan por un relay. Consulta los [límites de privacidad](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector).
+**Web access (experimental):** Activa **Web access** en Settings para que clientes web de IA como Claude, ChatGPT o Muse puedan buscar en tu biblioteca o en un Espacio elegido, y leer tus reglas y skills, mientras tu ordenador está conectado. Al permitir una app, elige solo búsqueda o búsqueda y escritura; una app con escritura también puede añadir, editar y borrar, y las apps de IA pueden preguntarte antes de cada cambio. Las consultas y los resultados pasan por un relay. Consulta los [límites de privacidad](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector).
 
 [Ubicación de archivos, copias de seguridad y eliminación](docs/setup-and-data.es-ES.md#backup-and-removal) · [Detalles de red y privacidad](docs/PRIVACY.md#when-wenlan-reaches-the-network).
 
