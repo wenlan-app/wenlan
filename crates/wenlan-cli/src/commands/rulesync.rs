@@ -21,8 +21,7 @@ use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, Settin
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
 
 use super::skills::{
-    one_line, person_says_yes, review_saved_skill, skill_proposal_line, skill_proposal_summary,
-    SkillReviewChoice,
+    one_line, person_says_yes, review_saved_skill, skill_proposal_line, SkillReviewChoice,
 };
 use crate::{client::WenlanClient, output::ResolvedFormat};
 use wenlan_types::rulesync_skill::{SavedSkillScope, SkillProposalOrigin};

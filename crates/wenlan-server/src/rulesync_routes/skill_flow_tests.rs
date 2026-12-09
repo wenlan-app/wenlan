@@ -76,18 +76,20 @@ fn save(f: &Fixture, agent: &str, body: &str) {
 #[test]
 fn ux_skill_47_five_stacked_saves_are_one_item_and_one_line() {
     let f = held();
-    let bodies: Vec<String> = (1..=5).map(|n| format!("Hand job {n} to a helper.\n")).collect();
+    let bodies: Vec<String> = (1..=5)
+        .map(|n| format!("Hand job {n} to a helper.\n"))
+        .collect();
     let requests: Vec<_> = bodies.iter().map(|body| request(body, &[])).collect();
-    let saves: Vec<_> = requests.iter().map(|request| ("wenlan-cli", request)).collect();
+    let saves: Vec<_> = requests
+        .iter()
+        .map(|request| ("wenlan-cli", request))
+        .collect();
     skills::stack_for_test(&f.setup, &saves).unwrap();
 
     // Every listing sees one card for the skill.
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
-    assert_eq!(
-        skills::skill_proposal_ids(&f.setup.data).unwrap().len(),
-        1
-    );
+    assert_eq!(skills::skill_proposal_ids(&f.setup.data).unwrap().len(), 1);
     let queue = super::review_list::local_queue(&f.setup).unwrap();
     assert_eq!(queue.items.len(), 1, "{:?}", queue.items);
 
@@ -207,10 +209,7 @@ fn ux_skill_47_unsafe_saves_stay_questions() {
             "an added file",
             request(FIRST, &[("notes.md", "More notes.\n")]),
         ),
-        (
-            "a script",
-            request("Run scripts/go.sh when done.\n", &[]),
-        ),
+        ("a script", request("Run scripts/go.sh when done.\n", &[])),
         (
             "a command run by the tool",
             request("Today is !`date`.\n", &[]),

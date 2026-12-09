@@ -8410,7 +8410,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Propose a personal skill with its SKILL.md body, optional text files and tool scope. A plain text change to a skill the person already keeps goes to their tools by itself and is listed with Undo; a new skill, an added or deleted file, a script, a key or a second version waits for the person in `wenlan skills review`. The reply says which. Local stdio only.",
+        description = "Propose a personal skill: SKILL.md body, optional text files, tool scope. A plain text change to a kept skill goes to tools with Undo; others wait for `wenlan skills review`. Local stdio only.",
         annotations(
             title = "Propose a skill",
             read_only_hint = false,

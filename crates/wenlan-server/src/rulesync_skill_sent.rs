@@ -86,7 +86,7 @@ pub(crate) fn is_sent_edit(id: &str) -> bool {
 /// skill Wenlan delivers.
 pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
     (matches!(proposal.origin, SkillProposalOrigin::Tool { .. }) && proposal.changes.is_some()
-        || matches!(proposal.origin, SkillProposalOrigin::Agent { .. }))
+        || matches!(proposal.origin, SkillProposalOrigin::Agent { .. }) && !proposal.from_web)
         && !REFUSED
             .lock()
             .is_ok_and(|refused| refused.contains(&proposal.id))
@@ -820,7 +820,9 @@ fn undo_flowed(
         .map(|target| {
             (
                 target.tool,
-                store.state.sources_matching(target.tool, Some(&flowed.name)),
+                store
+                    .state
+                    .sources_matching(target.tool, Some(&flowed.name)),
             )
         })
         .collect();
@@ -840,9 +842,11 @@ fn undo_flowed(
         "A tool no longer has the skill, so {NOT_UNDOABLE}"
     );
     store.state.declined.extend(flowed.texts);
-    store
-        .state
-        .mark_reviewed(&flowed.name, SavedSkillScope::Shared, delivery.tools.clone());
+    store.state.mark_reviewed(
+        &flowed.name,
+        SavedSkillScope::Shared,
+        delivery.tools.clone(),
+    );
     if let Some(skill) = store.state.kept.get_mut(&flowed.name) {
         skill.shared_reviewed = flowed.reviewed;
     }

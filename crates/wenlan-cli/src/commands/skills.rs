@@ -1591,6 +1591,44 @@ mod tests {
         assert!(!complete_skill_preview(&files));
     }
 
+    /// UX-SKILL-47: a waiting skill is one plain line with the start of its
+    /// ID and no text.
+    #[test]
+    fn ux_skill_47_a_waiting_skill_is_one_plain_line() {
+        let mut proposal = SkillProposal {
+            id: "0123456789abcdef".repeat(4),
+            name: "muse-delegate".into(),
+            origin: SkillProposalOrigin::Agent {
+                agent: "wenlan-cli".into(),
+            },
+            scope: SavedSkillScope::Shared,
+            files: Vec::new(),
+            changes: Some(SkillProposalChanges {
+                removed: Vec::new(),
+                oversized: Vec::new(),
+                permissions: Vec::new(),
+            }),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            from_web: false,
+        };
+        assert_eq!(
+            skill_proposal_line(&proposal),
+            "01234567  muse-delegate: change suggested by an AI tool on this computer\n"
+        );
+        proposal.also_saved_by = vec!["codex".into()];
+        proposal.from_web = true;
+        proposal.changes = None;
+        let line = skill_proposal_line(&proposal);
+        assert!(
+            line.starts_with("01234567  muse-delegate: new skill suggested from a web AI app\n")
+        );
+        assert!(line.contains("codex saved a different version too"));
+        assert!(!line.contains("wenlan-cli"));
+    }
+
     #[test]
     fn ux_skill_16_managed_delta_review_shows_deletions_without_skill_md() {
         let proposal = SkillProposal {

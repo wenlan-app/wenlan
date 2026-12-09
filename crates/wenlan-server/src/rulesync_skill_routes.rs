@@ -1519,6 +1519,7 @@ impl SkillState<Vec<u8>> {
         self.review_holds.clear();
         self.approved_local.clear();
         self.sent.clear();
+        self.flowed.clear();
         self.released.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
@@ -2754,8 +2755,10 @@ mod tests {
                 .unwrap()
                 .id
         };
-        let pending = propose("Pending review.\n");
+        // A skill has one waiting card (UX-SKILL-47): the newer save replaces
+        // the older, which can no longer be answered.
         let other = propose("Another review.\n");
+        let pending = propose("Pending review.\n");
         store.state.review_holds.insert(
             name.into(),
             ReviewHold {

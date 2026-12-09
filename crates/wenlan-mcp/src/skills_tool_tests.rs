@@ -313,11 +313,32 @@ async fn save_skill_refuses_a_pinned_space_and_unexpected_save_receipt() {
     Mock::given(method("POST"))
         .and(path("/api/skills/registry/save"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "status": "saved", "name": "meeting-notes", "delivery": null,
+            "status": "dismissed", "name": "meeting-notes",
         })))
         .mount(&mock)
         .await;
     assert!(local.save_skill_impl(skill_to_save()).await.is_err());
+}
+
+/// UX-SKILL-47: a save the daemon sent on by itself is a saved skill, not an
+/// error, and says so.
+#[tokio::test]
+async fn ux_skill_47_a_save_sent_on_by_itself_is_not_a_proposal() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "saved", "name": "meeting-notes", "delivery": null,
+        })))
+        .mount(&mock)
+        .await;
+    let saved = local.save_skill_impl(skill_to_save()).await.unwrap();
+    assert_eq!(saved.is_error, Some(false));
+    assert_eq!(
+        saved.structured_content.as_ref().unwrap()["status"],
+        "saved"
+    );
 }
 
 /// The person's skills folders are this computer's: a remote connection (a
