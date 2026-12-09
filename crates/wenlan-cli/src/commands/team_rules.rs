@@ -9,7 +9,7 @@
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Subcommand;
 use wenlan_core::skill_registry::printable;
 use wenlan_types::team::{
@@ -227,8 +227,12 @@ pub async fn run(
                         "No change to the team's Rules with that ID is waiting for review."
                     )
                 })?;
+            // Accepting a stale change fails with its note, so it is said once.
+            if accept && proposal.stale {
+                print!("{}", describe_change(&proposal));
+                bail!("{}", stale_note(&proposal));
+            }
             print!("{}", describe(&proposal));
-            ensure!(!(accept && proposal.stale), "{}", stale_note(&proposal));
             let question = if accept {
                 "Make this text the Rules?"
             } else {
@@ -618,6 +622,15 @@ fn place(place: &TeamRulesPlace) -> String {
 /// (before and after), and why it cannot be accepted when the team's
 /// rules moved on since.
 fn describe(proposal: &TeamRulesHostProposal) -> String {
+    let mut out = describe_change(proposal);
+    if proposal.stale {
+        out.push_str(&format!("  {}\n", stale_note(proposal)));
+    }
+    out
+}
+
+/// [`describe`] without the note on a stale change.
+fn describe_change(proposal: &TeamRulesHostProposal) -> String {
     let place = if proposal.space == wenlan_core::rulesync_team::SPACE {
         "Everywhere".to_string()
     } else {
@@ -658,9 +671,6 @@ fn describe(proposal: &TeamRulesHostProposal) -> String {
             out.push_str("    After:\n");
             indented(&mut out, &change.after, "      ");
         }
-    }
-    if proposal.stale {
-        out.push_str(&format!("  {}\n", stale_note(proposal)));
     }
     out
 }

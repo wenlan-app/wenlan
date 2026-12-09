@@ -2271,6 +2271,63 @@ async fn team_rules_offer_on_a_page_without_rules_needs_no_version() {
     assert_eq!(read_rules(&h, &amy.key).await.scopes[0].markdown, TEAM_TEXT);
 }
 
+/// Empty text on a page with no Rules yet offers nothing: it is refused as
+/// the same text, and the page's empty first version is not made either.
+#[tokio::test]
+async fn team_rules_empty_offer_on_a_page_without_rules_writes_nothing() {
+    let h = web_host().await;
+    let amy = h.teammate("Amy", &[]);
+    let before = h.rules_dir().exists().then(|| files_under(&h.rules_dir()));
+    for text in ["", "  \n"] {
+        let (status, body) = offer(&h, &amy.browser(), "everyone", None, text).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text:?}: {body}");
+        assert_eq!(body["code"], "same_text", "{text:?}: {body}");
+    }
+    let after = h.rules_dir().exists().then(|| files_under(&h.rules_dir()));
+    assert_eq!(after, before, "nothing was written");
+    assert!(read_rules(&h, &amy.key).await.scopes.is_empty());
+}
+
+/// Text that fits under the size cap but whose stored offer would not is
+/// refused as too large, with what to do, and nothing is written.
+#[tokio::test]
+async fn team_rules_offer_just_under_the_size_cap_is_refused_as_too_large() {
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
+    let files = files_under(&h.rules_dir());
+    let line = "- Keep each change small.\n";
+    let cap = wenlan_core::shared_space::remote::MAX_VERSION_BYTES;
+    let markdown = line.repeat((cap - 64) / line.len());
+    assert!(markdown.len() <= cap);
+    let library = &h.f.state.library.as_ref().unwrap().library;
+    let reader = library.reader(&amy.member.id, None).unwrap();
+    let refused = rulesync_team::member_offer(
+        h.settings(),
+        &reader,
+        &wenlan_types::team::TeamRulesOffer {
+            space: rulesync_team::SPACE.into(),
+            base: Some(base),
+            markdown,
+            by_ai_tool: false,
+        },
+        wenlan_core::shared_space::version::AuthorKind::Person,
+    );
+    let Err(rulesync_team::OfferError::Refused(refusal)) = refused else {
+        panic!("expected a refusal, got {refused:?}");
+    };
+    assert_eq!(
+        refusal.code,
+        wenlan_types::team::TeamRulesOfferCode::TooLarge
+    );
+    assert!(
+        refusal.error.contains("Make it shorter"),
+        "{}",
+        refusal.error
+    );
+    assert_eq!(files_under(&h.rules_dir()), files, "nothing was written");
+}
+
 /// A member's newer offer on a page replaces their earlier one still
 /// waiting there; another member's offer stays.
 #[tokio::test]

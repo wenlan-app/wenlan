@@ -2184,7 +2184,7 @@ fn own_offers(
         .get(&hosted.page_id)
         .into_iter()
         .flatten()
-        .filter(|proposal| proposal.meta.author.member == member)
+        .filter(|proposal| offered_by(proposal, member))
         .map(|proposal| {
             let state = match decided.get(&proposal.sha) {
                 Some(true) => TeamRulesOfferState::Accepted,
@@ -2326,11 +2326,16 @@ pub fn member_offer(
             None => return Err(offer_refused(TeamRulesOfferCode::NotFound, space, None)),
         }
     };
-    if markdown.len() > remote::MAX_VERSION_BYTES {
+    if offer_file_len(member, kind, &markdown) > remote::MAX_VERSION_BYTES {
         return Err(offer_refused(TeamRulesOfferCode::TooLarge, space, None));
     }
     if check_markdown(&markdown).is_err() {
         return Err(offer_refused(TeamRulesOfferCode::LooksLikeKey, space, None));
+    }
+    // A page with no version yet starts empty, so empty text offers nothing;
+    // it is refused before that first version is made.
+    if seed && markdown.trim().is_empty() {
+        return Err(offer_refused(TeamRulesOfferCode::SameText, space, None));
     }
     if seed {
         // A page with no version yet gets its empty first one, as when the
@@ -2376,6 +2381,22 @@ pub fn member_offer(
         id,
         space: space.to_string(),
     })
+}
+
+/// The size of the file an offer of `markdown` is stored as, at most: its
+/// page ID and parent version have fixed lengths, and the stand-in time is
+/// as long as a stored time can be, so this is known before the page's
+/// version is.
+fn offer_file_len(member: &str, kind: version::AuthorKind, markdown: &str) -> usize {
+    let stand_in = "0".repeat(64);
+    let longest_time = "2000-01-01T00:00:00.000000000+00:00";
+    let mut meta = metadata(markdown, Some(stand_in.clone()), member, kind, longest_time);
+    meta.proposal = true;
+    version::render(
+        &new_page(&format!("{ID_PREFIX}{stand_in}"), markdown),
+        &meta,
+    )
+    .len()
 }
 
 /// Call only for a member the team listener authenticated, with their
@@ -2444,13 +2465,18 @@ fn open_offers<'a>(
         .into_iter()
         .flatten()
         .filter(move |proposal| {
-            proposal.meta.author.member == member
-                && matches!(
-                    proposal.meta.author.kind,
-                    version::AuthorKind::Person | version::AuthorKind::Ai
-                )
+            offered_by(proposal, member)
                 && !already_decided(history, &hosted.page_id, &proposal.sha)
         })
+}
+
+/// Whether `member` or their AI tool made `proposal`.
+fn offered_by(proposal: &version::PageVersion, member: &str) -> bool {
+    proposal.meta.author.member == member
+        && matches!(
+            proposal.meta.author.kind,
+            version::AuthorKind::Person | version::AuthorKind::Ai
+        )
 }
 
 /// Removes `member`'s offer file `sha` on `hosted`'s page; the caller holds

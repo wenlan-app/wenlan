@@ -294,8 +294,10 @@ they read, and the whole new text). Nothing changes until the team's owner
 accepts it. The server refuses, and writes nothing, when the page is not
 there or the member may not read it (the same "not found" for both), when
 the page's Rules changed since that version (it answers the version now),
-when the text is already the Rules, or when a line looks like a password or
-key. Offering the same text again answers the same offer; a newer offer by
+when the text is already the Rules (empty text on a page with no Rules yet
+counts), when a line looks like a password or key, when the change is larger
+than a team Rules page may be (make it shorter), or when part of the page is
+not on the team server yet (try again in a minute). Offering the same text again answers the same offer; a newer offer by
 the same member on the same page replaces their earlier one still waiting.
 For now an offer needs the member's signed-in browser session on the
 team's web page (see *Sign in with Google or GitHub*); a member key and an
