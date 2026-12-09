@@ -784,10 +784,11 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
           : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={exactText} />);
         // The other version follows the same Plain or Exact choice as the main text.
-        const others = proposal.other_versions?.map((other) => (
+        // A reason is said once: a version repeats no reason the one before it gave.
+        const others = proposal.other_versions?.map((other, index, all) => (
           <div key={other.id} className="rules-setup-other-version">
             <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
-            {other.hold && other.hold !== "other_version" && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
+            {other.hold && other.hold !== "other_version" && other.hold !== all[index - 1]?.hold && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
             {shown(other.files, true)}
           </div>
         ));

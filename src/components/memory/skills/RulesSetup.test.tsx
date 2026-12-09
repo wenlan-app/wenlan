@@ -710,7 +710,7 @@ it("UX-SKILL-50: a held change says why it asks once, reads as an update, and ke
   const row = await openNeedRow("Muse delegate: change suggested by an AI tool");
   // Why it asks, and where it came from, are each said once.
   expect(within(row).getAllByText(/It adds a line that can run a command\./u)).toHaveLength(1);
-  expect(within(row).getAllByText(/On this computer\./u)).toHaveLength(1);
+  expect(within(row).getAllByText(/From an AI tool on this computer\./u)).toHaveLength(1);
   // A change is an update, not a new skill.
   expect(within(row).getByRole("button", { name: "Update in all tools" })).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Leave it out" })).toBeInTheDocument();
@@ -725,7 +725,7 @@ it("UX-SKILL-50: a held change says why it asks once, reads as an update, and ke
   const other = row.querySelector<HTMLElement>(".rules-setup-other-version")!;
   expect(other).toHaveTextContent("Hand job two to a helper.");
   // The other version says its own reason.
-  expect(other).toHaveTextContent("Several AI saves of this skill were waiting from before this update. Pick the one to keep.");
+  expect(other).toHaveTextContent("Saved before this update, so it waits for you.");
   expect(other.querySelector("[data-view='plain']")).not.toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "Exact" }));
   expect(other.querySelector("[data-view='exact']")).not.toBeNull();

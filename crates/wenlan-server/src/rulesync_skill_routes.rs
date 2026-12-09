@@ -1475,7 +1475,8 @@ impl SkillState<Vec<u8>> {
                 .map(|target| target.id.to_owned())
                 .collect();
         }
-        proposal.hold = sent::save_hold(setup, self, id, draft, files);
+        // A check that cannot be read shows no reason; the send refuses it.
+        proposal.hold = sent::save_hold(setup, self, id, draft, files).unwrap_or(None);
         let current = self
             .kept
             .get(&draft.name)

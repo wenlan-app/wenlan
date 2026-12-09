@@ -2953,7 +2953,11 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
             RulesReviewContent::SkillProposal { proposal } => {
                 let line = skill_proposal_line(proposal);
                 if let Some(size) = limited {
-                    out.push_str(&format!("\n{}", bounded_review_line(&line, size)));
+                    let (first, rest) = line.split_once('\n').unwrap_or((&line, ""));
+                    out.push_str(&format!("\n{}", bounded_review_line(first, size)));
+                    if !rest.is_empty() {
+                        out.push_str(&format!("\n{rest}"));
+                    }
                 } else {
                     out.push_str(&format!("\n{line}"));
                 }

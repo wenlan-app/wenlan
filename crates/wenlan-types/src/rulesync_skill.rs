@@ -164,9 +164,7 @@ impl SkillHold {
             Self::OtherVersion => "Another AI tool saved a different version.",
             Self::UndoneBefore => "You undid this text before.",
             Self::LeftOutOther => "You left out another version of this skill.",
-            Self::NoSaveTime => {
-                "Several AI saves of this skill were waiting from before this update. Pick the one to keep."
-            }
+            Self::NoSaveTime => "Saved before this update, so it waits for you.",
             Self::SkillChanged => "The skill changed after this was saved.",
             Self::UnderReview => "You are still deciding on this skill.",
             Self::FromAuthor => "This skill came from an author.",

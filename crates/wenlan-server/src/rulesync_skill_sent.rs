@@ -680,7 +680,7 @@ pub(crate) fn flow_agent_save_where(
     );
     // The one decision of why a save is held: the person's list shows the
     // same answer (UX-SKILL-50).
-    if let Some(hold) = save_hold(setup, &store.state, card, draft, &files) {
+    if let Some(hold) = save_hold(setup, &store.state, card, draft, &files)? {
         bail!("{}", hold.sentence());
     }
     let text = text_key(&name, &files)?;
@@ -784,79 +784,77 @@ pub(super) fn save_hold(
     id: &str,
     draft: &Draft,
     files: &SkillFiles,
-) -> Option<SkillHold> {
+) -> anyhow::Result<Option<SkillHold>> {
     if draft.web.is_some() || draft.scope != SavedSkillScope::Shared {
-        return None;
+        return Ok(None);
     }
     let name = &draft.name;
     let kept = state.kept.get(name);
     let before = match kept {
         Some(skill) => skill.shared.clone(),
-        None => setup.adopted_skill_source(name).ok().flatten(),
+        None => setup.adopted_skill_source(name)?,
     };
     if let Some(before) = &before {
         // A save that changes nothing adds nothing that could be a reason.
         if !crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(before, files) {
             if crate::rulesync_routes::skill_text_adds_a_command(before, files) {
-                return Some(SkillHold::RunsCommand);
+                return Ok(Some(SkillHold::RunsCommand));
             }
             if let Err(refusal) =
                 crate::rulesync_routes::web_suggestions::plain_skill_files(name, before, files)
             {
                 if let Some(hold) = refusal.hold() {
-                    return Some(hold);
+                    return Ok(Some(hold));
                 }
             }
             if !files.keys().eq(before.keys()) {
-                return Some(SkillHold::FileAddedOrRemoved);
+                return Ok(Some(SkillHold::FileAddedOrRemoved));
             }
         }
     }
-    if state
-        .revision(name)
-        .is_ok_and(|current| current != draft.base)
-    {
-        return Some(SkillHold::SkillChanged);
+    if state.revision(name)? != draft.base {
+        return Ok(Some(SkillHold::SkillChanged));
     }
-    if text_key(name, files).is_ok_and(|key| {
-        state
-            .declined
-            .iter()
-            .any(|old| old.name == *name && old.key == key)
-    }) {
-        return Some(SkillHold::UndoneBefore);
+    let key = text_key(name, files)?;
+    if state
+        .declined
+        .iter()
+        .any(|old| old.name == *name && old.key == key)
+    {
+        return Ok(Some(SkillHold::UndoneBefore));
     }
     if state.review_holds.contains_key(name) {
-        return Some(SkillHold::UnderReview);
+        return Ok(Some(SkillHold::UnderReview));
     }
-    if setup.skill_from_an_author(name).unwrap_or(false) {
-        return Some(SkillHold::FromAuthor);
+    if setup.skill_from_an_author(name)? {
+        return Ok(Some(SkillHold::FromAuthor));
     }
     if let Some(skill) = kept {
         if !skill.tools.is_empty() {
-            return Some(SkillHold::ToolHasOwnVersion);
+            return Ok(Some(SkillHold::ToolHasOwnVersion));
         }
-        if let Ok(enrolled) = setup.enrolled_target_ids() {
+        {
+            let enrolled = setup.enrolled_target_ids()?;
             let given = rulesync_personal::PERSONAL_TARGETS
                 .iter()
                 .filter(|target| enrolled.contains(target.id))
                 .all(|target| skill.shared_reviewed.contains(&target.tool));
             if !given {
-                return Some(SkillHold::ToolNeverHadIt);
+                return Ok(Some(SkillHold::ToolNeverHadIt));
             }
         }
     }
     let note = state.saved.get(id);
     if note.is_some_and(|note| !note.others.is_empty()) {
-        return Some(SkillHold::OtherVersion);
+        return Ok(Some(SkillHold::OtherVersion));
     }
     if note.is_some_and(|note| note.from_parked) {
-        return Some(SkillHold::LeftOutOther);
+        return Ok(Some(SkillHold::LeftOutOther));
     }
     if !state.saved_alone_with_a_time(id) {
-        return Some(SkillHold::NoSaveTime);
+        return Ok(Some(SkillHold::NoSaveTime));
     }
-    None
+    Ok(None)
 }
 
 /// Every connected tool that has the skill holds exactly `files`.

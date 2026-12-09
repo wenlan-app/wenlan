@@ -3338,18 +3338,19 @@ and wait for evidence that people need them.
   or `wenlan rules review`, then save again. A card that asks says why in one
   plain line picked from the check that stopped it ("It adds a line that can run
   a command.", "It holds text that looks like a key.", "It adds or removes a
-  file.", "You undid this text before.", "Saved before this version of Wenlan
-  kept save times."), in the app and as one line in the terminal; "Another AI
+  file.", "You undid this text before.", "Saved before this update, so it waits
+  for you."), said once per card, in the app and as one line in the terminal; "Another AI
   tool saved a different version." is its own line. A change to a held skill is
-  named the same everywhere (the card, its "updated · Undo" tile and the note
-  after Undo use "Muse delegate", never the slug), says where it came from once,
+  named the same on the card, its "updated · Undo" line and the note after
+  Undo ("Muse delegate"; the skill's own tile keeps its name as every tile
+  on the page does), says where it came from once,
   and is answered with "Update in all tools" and "Leave it out" (`update` and
   `leave-out` in the terminal), not "Use in all tools" and "Dismiss", which stay
-  for a new skill. In Plain view an inline code span stays visible as code with
-  its characters and spaces, and the other version follows the same Plain or
+  for a new skill. In Plain view a line that runs reads "Runs:" with the command shown as
+  code, its characters and spaces intact, and the other version follows the same Plain or
   Exact choice as the shown one. A change to a held skill reads "<Skill name>: change
   suggested by an AI tool" and shows only the lines that change ("Will be
-  added", "Will be removed"); where it came from reads "Saved by an AI tool
+  added", "Will be removed"); where it came from reads "From an AI tool
   on this computer." or "Saved from a web AI app.", never a tool's internal
   name or an id. In the terminal each waiting skill is one plain line with
   the start of its ID and no text; its changes show when the person names
