@@ -69,10 +69,12 @@ selected explicitly with `-p wenlan-app`.
 
 ## Before a person sees it
 
-During the walk above, the lead answers each question for every changed screen, CLI
-output and AI-tool (MCP) reply, and the independent reviewer answers them again. A
-"no" is fixed first, or stated in the report right after the preview link. Where a
-rule in `docs/ux/spec.md` says otherwise, the spec wins.
+During the walk above, the lead answers each question for every changed screen, and
+the independent reviewer answers them again. A change seen only in the terminal or an
+AI tool (MCP) gets the same questions, answered on the real command output or tool
+reply. A "no" is fixed first, or stated at the top of the report (after the preview
+link when there is one). Where a rule in `docs/ux/spec.md` says otherwise, the spec
+wins.
 
 - Remove: can a person remove, undo or hide each item they or an AI tool added, from
   where it is shown? An outdated tile, card or row that cannot be removed is a bug.
@@ -80,7 +82,7 @@ rule in `docs/ux/spec.md` says otherwise, the spec wins.
   (`scripts/real-data-copy.sh`), where the same skill or rule lives in several tools.
 - Numbers: does every cap and count ("show 4", "at most 3") come from the
   maintainer's words or a measurement the PR cites? Otherwise show everything, or
-  ask. Is the change free of caps and settings nobody asked for?
+  ask the maintainer. Does the change add no setting nobody asked for?
 - Long lists: does a list that can outgrow one screen have search or a filter?
 - Navigation: is there one way back, and no two controls on one screen that do the
   same thing?
@@ -91,10 +93,11 @@ rule in `docs/ux/spec.md` says otherwise, the spec wins.
 - Look: are borders and contrast as quiet as the screens around it, and is everything
   on screen something the person needs there?
 - Words: is the text free of internal ids, paths and jargon, of one tool's name in
-  copy meant for any tool, and of "Untitled"? Does English fit at the maintainer's
-  window widths, 1280 and 2000 px, as the spec's wrap rules allow?
+  copy meant for any tool, and of "Untitled"? Does English fit as the spec's wrap
+  rules allow, at the widths they name and at 1280 and 2000 px?
 - Desk: is every open PR and preview of this work on the Director desk (the
-  maintainer's pinned status page, kept by leads) before the report is sent?
+  maintainer's pinned status page, kept by leads; its link is in the lead's project
+  notes) before the report is sent?
 
 ## Helper sessions
 
