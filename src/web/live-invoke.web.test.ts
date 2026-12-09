@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isZoteroUnreachable } from "../lib/zoteroError";
 import { liveInvoke } from "./live-invoke";
 
 describe("production browser adapter", () => {
@@ -27,6 +28,15 @@ describe("production browser adapter", () => {
     expect(first).toMatchObject({ source: "memory", title: "First line", content: req.content, tags: req.tags, metadata: { capture_source: "manual", tags: "a,b", domain: "work" } });
     expect(first.source_id).toMatch(/^manual_/);
     expect(first.source_id).not.toBe(second.source_id);
+  });
+
+  it("says Zotero cannot be reached, not the daemon's 502 reply", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "request Zotero local API" }), { status: 502 })));
+    const failure = await liveInvoke("list_zotero_collections").catch((error) => error);
+    expect(isZoteroUnreachable(failure)).toBe(true);
+    const addFailure = await liveInvoke("add_zotero_source", { collectionKey: "A1", space: "Research" }).catch((error) => error);
+    expect(isZoteroUnreachable(addFailure)).toBe(true);
   });
 
   it("rejects unmapped and native-only commands instead of returning fixtures", async () => {

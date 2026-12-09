@@ -3,6 +3,7 @@
 // Dev preview uses /daemon through Vite; the shipped web build is same-origin.
 
 import { daemonMeetsFloor } from "../lib/daemonVersion";
+import { ZOTERO_UNREACHABLE } from "../lib/zoteroError";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
 import { isWebBuild } from "./runtime";
@@ -138,6 +139,12 @@ function withSpacePaths(value: any): any {
   if ("space_path" in value) out.storage_path = value.space_path ?? null;
   return out;
 }
+// The daemon answers 502 when it cannot reach Zotero on this computer; the
+// Zotero dialog turns this into its own words (see lib/zoteroError).
+const zoteroCall = <T,>(call: () => Promise<T>): Promise<T> =>
+  call().catch((error) => {
+    throw error instanceof HttpError && error.status === 502 ? new Error(ZOTERO_UNREACHABLE) : error;
+  });
 const get = (p: string, headers?: Record<string, string>) => http("GET", p, undefined, headers);
 const post = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("POST", p, b, headers);
 const put = (p: string, b: unknown = {}) => http("PUT", p, b);
@@ -620,9 +627,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_research_dispute: a => { requireSourcePreview(); return get(`/api/research/disputes/${enc(a.id)}${qs({space:a.space})}`); },
   decide_research_dispute: a => { requireSourcePreview(); return post(`/api/research/disputes/${enc(a.id)}/decision`, {space:a.space,expected_payload_digest:a.expectedPayloadDigest,decision:a.decision,reason:a.reason}); },
   get_zotero_disconnect_preview: a => { requireSourcePreview(); return get(`/api/zotero/sources/${enc(a.id)}/disconnect-preview`); },
-  list_zotero_items: a => { requireSourcePreview(); return get(`/api/zotero/items${qs({collection_key:a.collectionKey,expected_server_id:a.expectedServerId})}`); },
-  list_zotero_collections: () => { requireSourcePreview(); return get("/api/zotero/collections"); },
-  add_zotero_source: (a) => { requireSourcePreview(); return post("/api/zotero/sources", { collection_key: a.collectionKey, expected_server_id: a.expectedServerId, space: a.space, item_keys: a.itemKeys }); },
+  list_zotero_items: a => { requireSourcePreview(); return zoteroCall(() => get(`/api/zotero/items${qs({collection_key:a.collectionKey,expected_server_id:a.expectedServerId})}`)); },
+  list_zotero_collections: () => { requireSourcePreview(); return zoteroCall(() => get("/api/zotero/collections")); },
+  add_zotero_source: (a) => { requireSourcePreview(); return zoteroCall(() => post("/api/zotero/sources", { collection_key: a.collectionKey, expected_server_id: a.expectedServerId, space: a.space, item_keys: a.itemKeys })); },
   get_zotero_document: (a) => { requireSourcePreview(); return get(`/api/zotero/documents${qs({source_id:a.sourceId,space:a.space,attachment_key:a.attachmentKey,expected_digest:a.expectedDigest,allow_retained:a.allowRetained})}`); },
   read_zotero_pdf: async (a) => {
     requireSourcePreview();

@@ -19,7 +19,7 @@ import {
 import { presetForEndpoint, type PresetGroup } from "../../../intelligence/providerPresets";
 import { chooseSteepMode } from "../../../../lib/steepMode";
 import { useAskAiCommand } from "../../askAi/AskAiHint";
-import { AppOnlyNote, Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
+import { WebCommandNote, Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { SettingsHelp } from "../SettingsHelp";
@@ -387,7 +387,10 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
           />
           {web ? (
             <Card padding="card">
-              <AppOnlyNote />
+              <div className="flex flex-col gap-2">
+                <WebCommandNote i18nKey="settings.web.localModel" command="wenlan models install" />
+                <WebCommandNote i18nKey="settings.web.apiKey" command="wenlan keys set anthropic" />
+              </div>
             </Card>
           ) : (
             <Card padding="none">
