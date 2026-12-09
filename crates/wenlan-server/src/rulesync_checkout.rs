@@ -261,15 +261,8 @@ struct RenderedCheckout {
     skills: BTreeMap<PathBuf, ProjectSkillFile>,
 }
 
-fn ordered_rule_roots(
-    team: Option<PathBuf>,
-    personal: PathBuf,
-    project: Option<PathBuf>,
-) -> Vec<PathBuf> {
-    team.into_iter()
-        .chain(std::iter::once(personal))
-        .chain(project)
-        .collect()
+fn ordered_rule_roots(personal: PathBuf, project: Option<PathBuf>) -> Vec<PathBuf> {
+    std::iter::once(personal).chain(project).collect()
 }
 
 struct ProjectSkillFile {
@@ -436,17 +429,17 @@ pub(crate) fn refresh(
     }
 }
 
-/// The project layers whose repository is `repo_id`, and the team-wide
-/// layers that go with them: a team's section only alongside a matching
-/// project layer of that team.
+/// The project layers whose repository is `repo_id`. The team-wide layer
+/// goes into the person's own tool rule files, not into checkouts
+/// (UX-RULE-SHARE-3).
 pub(crate) fn layers_for_repo(
     settings: &Path,
     repo_id: Option<&str>,
-) -> Result<(Vec<TeamRuleLayer>, Vec<TeamRuleLayer>)> {
+) -> Result<Vec<TeamRuleLayer>> {
     let Some(id) = repo_id else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Vec::new());
     };
-    let project = rulesync_team::load_project_layers(settings)?
+    Ok(rulesync_team::load_project_layers(settings)?
         .into_iter()
         .filter(|layer| {
             layer
@@ -455,27 +448,7 @@ pub(crate) fn layers_for_repo(
                 .and_then(|project| project.repo_id.as_deref())
                 == Some(id)
         })
-        .collect::<Vec<_>>();
-    let teams = if project.is_empty() {
-        Vec::new()
-    } else {
-        team_layers_for_projects(rulesync_team::load_layers(settings)?, &project)
-    };
-    Ok((project, teams))
-}
-
-fn team_layers_for_projects(
-    teams: Vec<TeamRuleLayer>,
-    projects: &[TeamRuleLayer],
-) -> Vec<TeamRuleLayer> {
-    teams
-        .into_iter()
-        .filter(|team| {
-            projects
-                .iter()
-                .any(|project| rulesync_team::project_layer_belongs_to_team(team, project))
-        })
-        .collect()
+        .collect())
 }
 
 fn refresh_entries(
@@ -613,17 +586,13 @@ pub(crate) fn space_reaches_a_checkout(
         let repo_id = repo_wiki::origin_url(&checkout.repo)
             .as_deref()
             .and_then(rulesync_team::repo_identity);
-        let (project, teams) = layers_for_repo(settings, repo_id.as_deref())?;
-        let reaches = if space == rulesync_team::SPACE {
-            !teams.is_empty()
-        } else {
-            project.iter().any(|layer| {
-                layer
-                    .project
-                    .as_ref()
-                    .is_some_and(|project| project.space == space)
-            })
-        };
+        let project = layers_for_repo(settings, repo_id.as_deref())?;
+        let reaches = project.iter().any(|layer| {
+            layer
+                .project
+                .as_ref()
+                .is_some_and(|project| project.space == space)
+        });
         if reaches {
             return Ok(true);
         }
@@ -680,7 +649,7 @@ impl Job<'_> {
             state,
             checkout,
             master,
-            |project, teams, skills, master| self.render(project, teams, skills, master, generated),
+            |project, skills, master| self.render(project, skills, master, generated),
         )
     }
 
@@ -692,7 +661,6 @@ impl Job<'_> {
         master: Option<&PersonalMaster>,
         render: impl FnOnce(
             &[TeamRuleLayer],
-            &[TeamRuleLayer],
             &ProjectSkills,
             &PersonalMaster,
         ) -> Result<RenderedCheckout>,
@@ -701,11 +669,10 @@ impl Job<'_> {
             .and_then(|_| repo_wiki::origin_url(&checkout.repo))
             .as_deref()
             .and_then(rulesync_team::repo_identity);
-        let (project, teams) = layers_for_repo(&self.settings, repo_id.as_deref())?;
+        let project = layers_for_repo(&self.settings, repo_id.as_deref())?;
         let skills = ProjectSkills::from_layers(&project)?;
         let authorized: BTreeMap<_, _> = project
             .iter()
-            .chain(&teams)
             .map(|layer| Ok((rulesync_layers::key(layer)?, layer)))
             .collect::<Result<_>>()?;
         let keys: BTreeSet<_> = authorized.keys().cloned().collect();
@@ -811,7 +778,6 @@ impl Job<'_> {
                     &self.settings,
                     &checkout.repo,
                     &project,
-                    &teams,
                     &authorized,
                     &mut checkout.local_claude,
                     &mut checkout.local_codex,
@@ -919,7 +885,7 @@ impl Job<'_> {
             .retain(|_, receipts| !receipts.is_empty());
         record = self.save(state_path, &record, &checkout)?;
         // Capture exact bytes before invoking the renderer, which may be slow.
-        let rendered = match render(&project, &teams, &skills, master) {
+        let rendered = match render(&project, &skills, master) {
             Ok(files) => files,
             Err(error) => {
                 result.block(
@@ -1088,7 +1054,6 @@ impl Job<'_> {
                 &self.settings,
                 &checkout.repo,
                 &project,
-                &teams,
                 &authorized,
                 &mut checkout.local_claude,
                 &mut checkout.local_codex,
@@ -1307,7 +1272,6 @@ impl Job<'_> {
     fn render(
         &self,
         project: &[TeamRuleLayer],
-        teams: &[TeamRuleLayer],
         skills: &ProjectSkills,
         master: &PersonalMaster,
         generated: &crate::skill_grow::ToolFileLines,
@@ -1321,14 +1285,8 @@ impl Job<'_> {
         for target in ["claudecode", "codexcli"] {
             let stage = rulesync_renderer::new_stage(&self.setup.data)?;
             let output = stage.path().join("output");
-            // Broadest first: team, then personal, then project.
-            let team_root = if !teams.is_empty() {
-                let input = stage.path().join("team");
-                rulesync_layers::stage(&input, "Team", teams)?;
-                Some(input)
-            } else {
-                None
-            };
+            // Broadest first: personal, then project. The team-wide rules
+            // are in the person's own tool files already.
             let project_root = stage.path().join("project");
             if !project.is_empty() {
                 rulesync_layers::stage(&project_root, "Project", project)?;
@@ -1336,7 +1294,7 @@ impl Job<'_> {
             skills.stage(&project_root)?;
             let personal = stage.path().join("personal");
             // A checkout is one repository's own: the part of rules for other
-            // projects stays in the home files.
+            // projects and the team part stay in the home files.
             let generated = wenlan_core::skill_grow::split_space_part(generated).0;
             let mut source = master.rule_text(target, &generated, &self.setup.home)?;
             if target == "claudecode" {
@@ -1348,11 +1306,7 @@ impl Job<'_> {
                 )?;
             }
             write_root_rule(&personal, &source)?;
-            let roots = ordered_rule_roots(
-                team_root,
-                personal,
-                (!project.is_empty()).then_some(project_root),
-            );
+            let roots = ordered_rule_roots(personal, (!project.is_empty()).then_some(project_root));
             std::fs::create_dir(&output)?;
             self.session.render(
                 stage.path(),
@@ -1377,7 +1331,7 @@ mod tests {
     use wenlan_types::team::{TeamProjectSkill, TeamProjectSkillFile};
 
     #[test]
-    fn rulesync_checkout_team_rules_are_scoped_to_matching_server() {
+    fn rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules() {
         use std::{fs, process::Command};
 
         let scratch = tempfile::tempdir().unwrap();
@@ -1433,18 +1387,12 @@ mod tests {
             proposal_decisions: BTreeMap::new(),
         };
         let first = make_team("first-server", "FIRST_TEAM_RULE");
-        let second = make_team("second-server", "SECOND_TEAM_RULE");
         let matching = make_project("first-server", "first-space", "repo-identity");
         let matching_projects = vec![matching];
-        let selected = team_layers_for_projects(vec![first, second], &matching_projects);
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].markdown, "FIRST_TEAM_RULE");
-        assert!(!selected
-            .iter()
-            .any(|layer| layer.markdown.contains("SECOND_TEAM_RULE")));
-
-        let authorized: BTreeMap<_, _> = selected
-            .iter()
+        // UX-RULE-SHARE-3: the team-wide layer goes to the person's own tool
+        // files, so a checkout gets only its project's rules.
+        let authorized: BTreeMap<_, _> = [&first]
+            .into_iter()
             .chain(&matching_projects)
             .map(|layer| (rulesync_layers::key(layer).unwrap(), layer))
             .collect();
@@ -1460,7 +1408,6 @@ mod tests {
             &scratch.path().join("settings.json"),
             &repo,
             &matching_projects,
-            &selected,
             &authorized,
             &mut claude,
             &mut codex,
@@ -1474,8 +1421,8 @@ mod tests {
         let claude = fs::read_to_string(repo.join("CLAUDE.local.md")).unwrap();
         let codex = fs::read_to_string(repo.join(".codex/config.toml")).unwrap();
         for content in [&claude, &codex] {
-            assert!(content.contains("FIRST_TEAM_RULE"), "{content}");
-            assert!(!content.contains("SECOND_TEAM_RULE"), "{content}");
+            assert!(content.contains("Project rules"), "{content}");
+            assert!(!content.contains("FIRST_TEAM_RULE"), "{content}");
         }
     }
 
@@ -1535,8 +1482,8 @@ mod tests {
                     ..Checkout::default()
                 },
                 Some(&master),
-                |project, team, _, _| {
-                    assert!(project.is_empty() && team.is_empty());
+                |project, _, _| {
+                    assert!(project.is_empty());
                     Ok(RenderedCheckout::default())
                 },
             )
@@ -1547,18 +1494,14 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_ordered_rule_roots_are_team_personal_project() {
-        let roots = ordered_rule_roots(
-            Some(PathBuf::from("team")),
-            PathBuf::from("personal"),
-            Some(PathBuf::from("project")),
-        );
-        assert_eq!(roots, ["team", "personal", "project"].map(PathBuf::from));
+    fn rulesync_ordered_rule_roots_are_personal_then_project() {
+        let roots = ordered_rule_roots(PathBuf::from("personal"), Some(PathBuf::from("project")));
+        assert_eq!(roots, ["personal", "project"].map(PathBuf::from));
     }
 
     #[test]
     #[ignore = "requires WENLAN_TEST_RULESYNC_BINARY pointing to the pinned renderer"]
-    fn rulesync_checkout_claude_and_codex_roots_follow_team_personal_project_order() {
+    fn rulesync_checkout_claude_and_codex_roots_follow_personal_project_order() {
         use crate::rulesync_layers::tests::{hosted_fixture, REMOTE};
         use std::{fs, process::Command};
         assert_eq!(std::env::var("WENLAN_NO_AUTOSTART").as_deref(), Ok("1"));
@@ -1607,9 +1550,8 @@ mod tests {
                     ..Checkout::default()
                 },
                 Some(&master),
-                |project, teams, _, master| {
+                |project, _, master| {
                     assert_eq!(project.len(), 1);
-                    assert_eq!(teams.len(), 1);
                     let mut project = project.to_vec();
                     project[0].skills.push(TeamProjectSkill {
                         name: "checked-procedure".into(),
@@ -1621,7 +1563,6 @@ mod tests {
                     let skills = ProjectSkills::from_layers(&project)?;
                     job.render(
                         &project,
-                        teams,
                         &skills,
                         master,
                         &crate::skill_grow::tfl(&["Personal instruction.".into()]),
@@ -1639,15 +1580,16 @@ mod tests {
         for file in ["CLAUDE.md", "AGENTS.md"] {
             let output = fs::read_to_string(setup.data.join(directory).join(file)).unwrap();
             println!("----- rendered {file} -----\n{output}----- end {file} -----");
-            let team = output.find("Team rules for").unwrap();
+            assert!(!output.contains("Team rules for"), "{file}: {output}");
             let personal = output.find("Personal instruction.").unwrap();
             let project = output.find("Project rules for").unwrap();
-            assert!(team < personal && personal < project, "{file}: {output}");
+            assert!(personal < project, "{file}: {output}");
             assert!(output.contains("Rules are listed from broadest to most specific. When two disagree, follow the later one."));
             // The pinned renderer keeps Wenlan's markers, so the next sync
-            // can still find and replace each layer's block.
+            // can still find and replace the project's block. The team-wide
+            // layer no longer goes into checkouts (UX-RULE-SHARE-3): one block.
             let blocks = crate::rulesync_layers::blocks(&output).unwrap();
-            assert_eq!(blocks.len(), 2, "{file}: {output}");
+            assert_eq!(blocks.len(), 1, "{file}: {output}");
             assert!(
                 blocks
                     .values()
@@ -1960,7 +1902,7 @@ mod tests {
             state,
             checkout,
             Some(&master),
-            |projects, _, _, _| {
+            |projects, _, _| {
                 assert_eq!(projects.len(), 2);
                 Ok(RenderedCheckout::default())
             },
@@ -1982,7 +1924,7 @@ mod tests {
         let state = root.read(state_path, false).unwrap();
         let checkout = read_checkout(text(&state).unwrap().as_bytes()).unwrap();
         let result = job
-            .run_using(state_path, state, checkout, Some(&master), |_, _, _, _| {
+            .run_using(state_path, state, checkout, Some(&master), |_, _, _| {
                 anyhow::bail!("deliberate render failure")
             })
             .unwrap();
@@ -2064,16 +2006,13 @@ mod tests {
                     state,
                     checkout,
                     Some(&master),
-                    |projects, teams, _, _| {
+                    |projects, _, _| {
                         if fail_render.get() {
                             anyhow::bail!("deliberate render failure");
                         }
                         assert_eq!(projects.len(), 1);
-                        let body = format!(
-                            "{}{}Personal advice.\n",
-                            render_fixture_section(&projects[0]),
-                            render_fixture_section(&teams[0])
-                        );
+                        let body =
+                            format!("{}Personal advice.\n", render_fixture_section(&projects[0]),);
                         Ok(RenderedCheckout {
                             rules: BTreeMap::from([(rule.into(), body.into_bytes())]),
                             ..RenderedCheckout::default()
@@ -2150,12 +2089,7 @@ mod tests {
             let project = rulesync_team::load_project_layers(&settings)
                 .unwrap()
                 .remove(0);
-            let team = rulesync_team::load_layers(&settings).unwrap().remove(0);
-            final_approved = format!(
-                "{}{}Personal advice.\n",
-                render_fixture_section(&project),
-                render_fixture_section(&team)
-            );
+            final_approved = format!("{}Personal advice.\n", render_fixture_section(&project));
             final_edited = final_approved.replacen(APPROVED, "Use the checkout checklist.\n", 1);
             assert_eq!(fs::read_to_string(&file).unwrap(), final_edited);
             let answers = crate::rulesync_shared_answers::read(&setup.data).unwrap();

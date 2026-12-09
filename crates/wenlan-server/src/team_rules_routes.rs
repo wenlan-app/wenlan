@@ -15,9 +15,9 @@ use wenlan_core::error::WenlanError;
 use wenlan_core::rulesync_team;
 use wenlan_core::shared_space;
 use wenlan_types::team::{
-    TeamRulesDecisionRequest, TeamRulesHostDecision, TeamRulesHostProposal,
-    TeamRulesHostProposeRequest, TeamRulesReceived, TeamRulesShareRequest, TeamRulesShared,
-    TeamRulesSharedScope,
+    TeamRulesDecisionRequest, TeamRulesEverywhereAnswer, TeamRulesEverywhereRequest,
+    TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest, TeamRulesReceived,
+    TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
 };
 
 use crate::error::ServerError;
@@ -80,8 +80,9 @@ const ONLY_THE_PERSON_RECEIVED: &str =
     "only the person using the daemon on this computer can see the team Rules it received";
 
 /// GET /api/team/rules/received — on a teammate's computer: the team Rules
-/// it last received from each team it is on, and where each page applies.
-/// Nothing in it is written into AI tools' files yet.
+/// it last received from each team it is on, where each page applies,
+/// whether each team's Everywhere rules are switched off here, and whether
+/// tool sync is off (then nothing reaches the AI tools' files).
 pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceived>, ServerError> {
     if crate::rulesync_routes::require_local_person(&headers).is_err() {
         return Err(ServerError::ValidationError(
@@ -93,12 +94,57 @@ pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceive
         let mut received =
             shared_space::received_rules_at(&settings, &crate::rulesync_checkout::repos_here())?;
         received.hosts_team = hosts_here(&settings);
+        received.tool_sync_off = !wenlan_core::rulesync_personal::enabled();
         Ok::<_, WenlanError>(received)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map(Json)
     .map_err(ServerError::from)
+}
+
+/// The refusal of the Everywhere switch to an AI tool, or any caller but
+/// the person.
+const ONLY_THE_PERSON_EVERYWHERE: &str =
+    "only the person using the daemon on this computer can switch a team's Everywhere rules";
+
+/// PUT /api/team/rules/everywhere — on a teammate's computer: keeps one
+/// team's Everywhere rules in this computer's AI tools' files, or out of
+/// them (UX-RULE-SHARE-3). They stay received and listed either way; the
+/// next delivery round adds or removes the team's part. Tool sync is never
+/// turned on here.
+pub(super) async fn everywhere(
+    headers: HeaderMap,
+    Json(request): Json<TeamRulesEverywhereRequest>,
+) -> Result<Json<TeamRulesEverywhereAnswer>, ServerError> {
+    if crate::rulesync_routes::require_local_person(&headers).is_err() {
+        return Err(ServerError::ValidationError(
+            ONLY_THE_PERSON_EVERYWHERE.into(),
+        ));
+    }
+    tokio::task::spawn_blocking(move || {
+        everywhere_at(&shared_space::settings_path(), &request).map(|mut answer| {
+            answer.tool_sync_off = !wenlan_core::rulesync_personal::enabled();
+            answer
+        })
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(ServerError::from)
+}
+
+pub(super) fn everywhere_at(
+    settings: &FilePath,
+    request: &TeamRulesEverywhereRequest,
+) -> Result<TeamRulesEverywhereAnswer, WenlanError> {
+    let switched = shared_space::set_everywhere(settings, request.team.as_deref(), request.on)?;
+    Ok(TeamRulesEverywhereAnswer {
+        team: switched.team,
+        url: switched.url,
+        on: switched.on,
+        tool_sync_off: false,
+    })
 }
 
 /// Whether this computer is a team's server: it then has no membership of
@@ -373,8 +419,13 @@ pub(super) async fn delivery_note(
     }
 }
 
-/// `None` when a checkout on this computer receives the Space's Rules.
+/// `None` when a checkout on this computer receives the Space's Rules. The
+/// team-wide Rules go to teammates' own tool files, not to checkouts, so
+/// there is nothing to say about them here.
 async fn reach_note(settings: std::path::PathBuf, space: String) -> Option<String> {
+    if space == rulesync_team::SPACE {
+        return None;
+    }
     let reaches = tokio::task::spawn_blocking(move || {
         let setup = crate::rulesync_routes::Setup::system()?;
         crate::rulesync_checkout::space_reaches_a_checkout(&setup, &settings, &space)

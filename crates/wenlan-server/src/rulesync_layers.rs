@@ -45,13 +45,56 @@ pub(crate) fn stage(input: &Path, prefix: &str, layers: &[TeamRuleLayer]) -> Res
 
 pub(crate) fn format_layer(prefix: &str, layer: &TeamRuleLayer) -> Result<String> {
     let key = key(layer)?;
-    let body = display_body(&layer.markdown);
-    let name = tool_file_text(&layer.name);
-    let date = tool_file_text(layer.synced_at.get(..10).unwrap_or(&layer.synced_at));
+    let (name, date, body) = layer_text(layer, &layer.synced_at);
     Ok(format!(
         "{START}{key} {} -->\n## {prefix} rules for {name}\n\nLast synced {date}. {RULE_PRECEDENCE}\n\n{body}\n{END}\n",
         layer.revision
     ))
+}
+
+/// A layer's name, the day of `date`, and its rules as plain text for a
+/// tool file.
+fn layer_text(layer: &TeamRuleLayer, date: &str) -> (String, String, String) {
+    (
+        tool_file_text(&layer.name),
+        tool_file_text(date.get(..10).unwrap_or(date)),
+        display_body(&layer.markdown),
+    )
+}
+
+/// One team's Everywhere rules as its section of the team part of the
+/// person's own tool rule files (UX-RULE-SHARE-3): the same text as
+/// [`format_layer`], without the checkout's markers (the home files'
+/// cleanup takes any such block out as an old team block) and with the
+/// sentence that says which rules win.
+pub(crate) fn format_everywhere_layer(layer: &TeamRuleLayer) -> String {
+    let approved = layer.approved_at.as_deref().unwrap_or(&layer.synced_at);
+    let (name, date, body) = layer_text(layer, approved);
+    wenlan_core::rulesync_team_part::team_section(&name, &date, &body)
+}
+
+/// The team part of the person's tool rule files: each team's Everywhere
+/// rules this computer received and keeps on, by team name. `None` when
+/// there are none, or they cannot be read (logged; the part is then left
+/// out until they can).
+pub(crate) fn team_part_at(settings: &Path) -> Option<String> {
+    let layers = match wenlan_core::shared_space::everywhere_layers(settings) {
+        Ok(layers) => layers,
+        Err(error) => {
+            tracing::warn!(%error, "[team rules] received team rules could not be read");
+            return None;
+        }
+    };
+    let part: String = layers.iter().map(format_everywhere_layer).collect();
+    (!part.is_empty()).then_some(part)
+}
+
+/// [`team_part_at`] for this computer, off the async workers.
+pub(crate) async fn team_part_now() -> Option<String> {
+    tokio::task::spawn_blocking(|| team_part_at(&wenlan_core::shared_space::settings_path()))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn display_body(markdown: &str) -> String {

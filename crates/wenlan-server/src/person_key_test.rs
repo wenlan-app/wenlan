@@ -851,8 +851,26 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
         serde_json::json!({"teams": [], "hosts_team": true})
     );
+    // The person's own Everywhere switch reaches the core: on the host
+    // there is no team to switch.
+    let person = HttpRequest::builder()
+        .method("PUT")
+        .uri("/api/team/rules/everywhere")
+        .header("content-type", "application/json")
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(PERSON_KEY_HEADER, test_key())
+        .body(Body::from(r#"{"on":false}"#))
+        .unwrap();
+    let response = app.clone().oneshot(person).await.unwrap();
+    assert!(response.status().is_client_error(), "{}", response.status());
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(refusal(&answer).contains("on no team"), "{answer}");
     for (method, path, body) in [
         ("GET", "/api/team/rules/received", ""),
+        ("PUT", "/api/team/rules/everywhere", r#"{"on":false}"#),
         ("GET", "/api/team/rules/shared", ""),
         (
             "POST",
@@ -909,6 +927,8 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             );
             let expected = if path.ends_with("/received") {
                 "only the person using the daemon on this computer can see the team Rules it received"
+            } else if path.ends_with("/everywhere") {
+                "only the person using the daemon on this computer can switch a team's Everywhere rules"
             } else {
                 "only the person using the daemon on this computer can review the team's Rules"
             };

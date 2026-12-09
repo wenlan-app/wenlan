@@ -1440,15 +1440,33 @@ pub fn space_part_entry(section: &str) -> String {
     format!("{SPACE_PART_MARK}{section}")
 }
 
-/// The generated lines without the part of rules for one project, and that
-/// part when there is one.
+/// Marks the one entry among a tool file's generated lines that holds the
+/// team part: the Everywhere rules of the teams this person is on
+/// ([`crate::rulesync_team_part`]), written last in the file.
+const TEAM_PART_MARK: &str = "\u{1}wenlan-team-part\u{1}";
+
+/// `part` (the whole team part) as an entry of the generated lines a tool
+/// file is built from.
+pub fn team_part_entry(part: &str) -> String {
+    format!("{TEAM_PART_MARK}{part}")
+}
+
+/// The team part among the generated lines, when there is one.
+pub fn team_part(generated: &[String]) -> Option<&str> {
+    generated
+        .iter()
+        .find_map(|entry| entry.strip_prefix(TEAM_PART_MARK))
+}
+
+/// The generated lines without the part of rules for one project and the
+/// team part, and the part of rules for one project when there is one.
 pub fn split_space_part(generated: &[String]) -> (Vec<String>, Option<&str>) {
     let part = generated
         .iter()
         .find_map(|entry| entry.strip_prefix(SPACE_PART_MARK));
     let lines = generated
         .iter()
-        .filter(|entry| !entry.starts_with(SPACE_PART_MARK))
+        .filter(|entry| !entry.starts_with(SPACE_PART_MARK) && !entry.starts_with(TEAM_PART_MARK))
         .cloned()
         .collect();
     (lines, part)

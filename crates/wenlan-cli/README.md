@@ -1290,6 +1290,22 @@ Show the team Rules this computer received from each team you are on.
 wenlan team rules received [OPTIONS]
 ```
 
+##### `wenlan team rules everywhere`
+
+Keep a team's Everywhere rules in your AI tools' rule files on this computer (on, the default), or keep them out (off).
+
+```text
+wenlan team rules everywhere [OPTIONS] <SWITCH>
+```
+
+Arguments:
+
+- `<SWITCH>` Possible values: `on`, `off`.
+
+Options:
+
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+
 ##### `wenlan team rules share`
 
 Share one `##` group of your own rules with the team, after you type yes.
