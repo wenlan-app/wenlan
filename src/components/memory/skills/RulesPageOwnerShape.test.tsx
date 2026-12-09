@@ -338,10 +338,10 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(writing).getByText("Read it aloud once.")).toBeInTheDocument();
     expect(within(writing).queryByText(/\*\*/u)).toBeNull();
     await user.click(within(writing).getByRole("button", { name: "Accept the rules for writing" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: false }));
     await user.click(within(spaces).getByRole("button", { name: "Accept all" }));
     await waitFor(() => expect(mock.mock.calls.filter(([command]) => command === "accept_space_rules")).toHaveLength(20));
-    expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
+    expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: false });
   });
 
   it("UX-SKILL-19: a shared rules tile opened as a tab shows its name, where it applies and its rules read as Markdown, laid out as a doc page", async () => {

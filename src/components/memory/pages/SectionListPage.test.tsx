@@ -647,8 +647,8 @@ describe("section list page", () => {
     const list = await screen.findByRole("region", { name: "To review" });
     const row = (await within(list).findByText("New rules from your pages, in 2 Spaces")).closest("li")!;
     await user.click(within(row).getByRole("button", { name: "Accept all" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: true }));
-    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: true });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s2", thisSpaceOnly: false }));
+    expect(invoke).toHaveBeenCalledWith("accept_space_rules", { spaceId: "s1", thisSpaceOnly: false });
   });
 
 });

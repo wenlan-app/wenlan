@@ -4634,6 +4634,21 @@ pub async fn rules_setup_undo_update(
         .await
 }
 
+/// The person's undo of a rule change Wenlan made by itself (UX-SKILL-51).
+#[tauri::command]
+pub async fn rules_applied_undo(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::rulesync::AppliedChangeUndone, String> {
+    daemon_client(&state)
+        .await
+        .post_json_as_person(
+            &format!("/api/rules/personal/applied/{id}/undo"),
+            &serde_json::json!({}),
+        )
+        .await
+}
+
 /// One held skill's text, for the Skills page's detail of that skill.
 #[tauri::command]
 pub async fn rules_setup_read_held_skill(

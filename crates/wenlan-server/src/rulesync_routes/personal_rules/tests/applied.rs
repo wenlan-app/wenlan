@@ -363,7 +363,7 @@ async fn nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record
         CleanupOutcome::default()
     );
     // The library's one yes is recorded with it.
-    applied::record_the_library_yes_after_cleanup().unwrap();
+    applied::record_the_library_yes_after_cleanup(after.page_rules.clone()).unwrap();
     assert!(wenlan_core::config::load_config().skills_answered);
     drop(scratch);
 }
@@ -498,7 +498,7 @@ async fn ai_page(scratch: &Scratch, n: usize, memories: &[&str]) -> String {
             .iter()
             .enumerate()
             .map(|(at, memory)| {
-                serde_json::json!({"occurrence": 1, "marker": at + 1, "source_kind": "memory",
+                serde_json::json!({"occurrence": at + 1, "marker": at + 1, "source_kind": "memory",
                     "locator": memory, "score": 0.9, "status": "verified"})
             })
             .collect();

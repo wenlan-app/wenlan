@@ -773,14 +773,16 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
     .map_err(|error| ServerError::Internal(error.to_string()))?
     .map_err(server_error)?;
     let _ = outcome;
-    record_the_library_yes_after_cleanup()
+    record_the_library_yes_after_cleanup(super::pages::page_rules_state()?)
 }
 
 /// Once the page rules are no longer unanswered, the library's one yes was
 /// never asked for: Spaces the person accepted one at a time share it now
 /// (UX-SKILL-1). Only while the feature is on.
-pub(crate) fn record_the_library_yes_after_cleanup() -> Result<(), ServerError> {
-    if !page_rules_unanswered()? && wenlan_core::config::load_config().skills_from_library {
+pub(crate) fn record_the_library_yes_after_cleanup(
+    page_rules: PageRulesState,
+) -> Result<(), ServerError> {
+    if !page_rules.is_unanswered() && wenlan_core::config::load_config().skills_from_library {
         crate::skill_grow::record_library_answer(true)?;
     }
     Ok(())

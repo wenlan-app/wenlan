@@ -181,6 +181,13 @@ pub fn origin_is_the_persons(origin: Option<&PersonalRuleOrigin>) -> bool {
     })
 }
 
+/// Whether a shared line's record says Wenlan applied it.
+pub fn is_wenlans(origin: Option<&PersonalRuleOrigin>) -> bool {
+    origin.is_some_and(|origin| {
+        origin.confirmer.as_deref() == Some(WENLAN) && origin.author.is_none()
+    })
+}
+
 fn text_of(line: &str) -> String {
     let line = line.trim();
     normalized(line.strip_prefix("- ").unwrap_or(line))
@@ -225,7 +232,12 @@ pub fn decide(
                     }
                 }
                 AutoOp::Remove => {
-                    if line.person_made || matching(true) {
+                    // A shared line Wenlan did not apply itself (the person's,
+                    // or one whose record says nothing) is never taken out.
+                    let not_wenlans = current.iter().any(|(text, origin)| {
+                        text_of(text) == key && !is_wenlans(origin.as_ref())
+                    });
+                    if line.person_made || not_wenlans {
                         Some(Skip::PersonsLine)
                     } else if !seen.insert(key) {
                         Some(Skip::Repeat)

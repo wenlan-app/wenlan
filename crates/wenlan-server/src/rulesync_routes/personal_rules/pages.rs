@@ -454,7 +454,7 @@ pub(crate) fn page_rules_unanswered() -> Result<bool, ServerError> {
     Ok(page_rules_state()?.is_unanswered())
 }
 
-fn page_rules_state() -> Result<PageRulesState, ServerError> {
+pub(super) fn page_rules_state() -> Result<PageRulesState, ServerError> {
     let setup = data_only_setup();
     if !setup
         .data

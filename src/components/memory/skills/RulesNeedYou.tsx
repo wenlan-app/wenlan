@@ -697,7 +697,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     setBusy(true);
     setFailed(null);
     try {
-      await (accept ? acceptSpaceRules(space.space_id, true) : declineSpaceRules(space.space_id, true));
+      await (accept ? acceptSpaceRules(space.space_id, false) : declineSpaceRules(space.space_id, true));
       answered(space.space_id);
       if (accept) {
         changedPages([space.space_name]);
@@ -718,7 +718,7 @@ function SpacesRow({ rowKey, spaces, open, onToggle, onNote }: {
     try {
       for (const [index, space] of spaces.entries()) {
         setProgress({ at: index + 1, count: spaces.length });
-        await acceptSpaceRules(space.space_id, true);
+        await acceptSpaceRules(space.space_id, false);
         answered(space.space_id);
         done.push(space.space_name);
       }

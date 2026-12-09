@@ -432,6 +432,8 @@ main|get|/api/rules/personal/plan/{id}|wenlan_server::rulesync_routes::personal_
 main|post|/api/rules/personal/apply|wenlan_server::rulesync_routes::personal_rules::apply
 main|get|/api/rules/personal/ai-tool/waiting|wenlan_server::rulesync_routes::personal_rules::ai_tool::waiting
 main|post|/api/rules/personal/ai-tool/answer|wenlan_server::rulesync_routes::personal_rules::ai_tool::answer
+main|get|/api/rules/personal/applied|wenlan_server::rulesync_routes::personal_rules::applied::list
+main|post|/api/rules/personal/applied/{id}/undo|wenlan_server::rulesync_routes::personal_rules::applied::undo
 main|get|/api/rules/personal/history|wenlan_server::rulesync_routes::personal_rules::history
 main|get|/api/rules/personal/history/{id}|wenlan_server::rulesync_routes::personal_rules::history_version
 main|post|/api/rules/personal/history/{id}/propose|wenlan_server::rulesync_routes::personal_rules::propose_restore

@@ -1434,6 +1434,18 @@ export interface RulesReviewList {
   updated?: SkillUpdatedLine[];
   /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
   sent?: ToolChangeSentLine[];
+  /** Rules Wenlan added or took out by itself (UX-SKILL-51): one quiet line each with Undo, never a row. */
+  applied?: AppliedChangeLine[];
+}
+export interface AppliedChangeLine {
+  /** Names this change for Undo. */
+  id: string;
+  kind: "added" | "taken_out";
+  count: number;
+  /** Seconds since 1970. */
+  at: number;
+  /** Held back until a tool's file is reviewed. */
+  waiting?: boolean;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -1572,6 +1584,8 @@ export interface SkillUpdateTaken { name: string; to: string; tools: string[] }
 export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
 /** Puts back the version an update Wenlan took by itself replaced, and leaves that update out. */
+/** Takes back rules Wenlan added or took out by itself, and remembers it so it does not do the same again. */
+export const undoRulesApplied = (id: string) => invoke<{ id: string; kind: AppliedChangeLine["kind"]; count: number }>("rules_applied_undo", { id });
 export const undoRulesSkillUpdate = (id: string) => invoke<SkillUpdateTaken>("rules_setup_undo_update", { id });
 
 /** One held skill's text (its SKILL.md unless `file` names another). */
