@@ -822,6 +822,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            hold: None,
             base_changed: false,
             base_conflict: false,
         };

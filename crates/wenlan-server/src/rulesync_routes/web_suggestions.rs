@@ -97,6 +97,18 @@ impl WebRefusal {
     fn message(self) -> &'static str {
         self.0
     }
+
+    /// The reason an AI tool's save asks, when this refusal is one of the
+    /// plain-change checks (UX-SKILL-49).
+    pub(crate) fn hold(self) -> Option<wenlan_types::rulesync_skill::SkillHold> {
+        use wenlan_types::rulesync_skill::SkillHold;
+        match self {
+            Self::CREDENTIAL => Some(SkillHold::LooksLikeKey),
+            Self::HIDDEN => Some(SkillHold::HiddenText),
+            Self::RUNNABLE | Self::NEW_SCRIPT | Self::NEW_CODE => Some(SkillHold::RunsCommand),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for WebRefusal {

@@ -84,7 +84,18 @@ export function parseRulesSetupDiff(diff: string): { rows: Row[]; fileLabels: st
   return { rows, fileLabels, newlineHunks, deletedFiles };
 }
 
-function cleanPlainLine(line: string): string {
+/** Plain keeps inline code as it was written, so a line that can run reads as one. */
+const CODE_SPAN = /!?`[^`\n]+`/gu;
+const CODE_MARK = /\uE000(\d+)\uE001/gu;
+
+function cleanPlainLine(line: string, keepCode = false): string {
+  if (!keepCode) return cleanMarkdown(line);
+  const spans: string[] = [];
+  const guarded = line.replace(CODE_SPAN, (span) => `\uE000${spans.push(span) - 1}\uE001`);
+  return cleanMarkdown(guarded).replace(CODE_MARK, (_, at: string) => spans[Number(at)]);
+}
+
+function cleanMarkdown(line: string): string {
   return line.trim()
     .replace(/^#{1,6}\s+.*$/u, "")
     .replace(/^\s*(?:[-*+] |\d+[.)] )/u, "")
@@ -204,7 +215,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     } else source.push({ ...row });
     previous = row;
   }
-  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(text)));
+  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(text), true));
   // A run of removed lines then a run of added lines in one hunk is an edit: pair each
   // removed line with the added line most like it, never two unrelated lines.
   for (let index = 0; index < source.length;) {
@@ -239,6 +250,11 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   return { rows, fileLabels: parsed.fileLabels, code, ...(description ? { description } : {}) };
 }
 
+/** A Plain line with its inline code shown as code: monospace, characters intact. */
+export function PlainInline({ text }: { readonly text: string }) {
+  return <>{text.split(/(!?`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="rules-setup-inline-code">{part}</code> : part)}</>;
+}
+
 /** What Plain left out because it is code, so a script is never approved unseen. */
 function codeLines(t: TFunction, code: Record<"added" | "removed", number>): string[] {
   return [
@@ -249,7 +265,8 @@ function codeLines(t: TFunction, code: Record<"added" | "removed", number>): str
 
 /** Spaces a dropped path or mark leaves behind. */
 function tidy(text: string): string {
-  return text.replace(/\s{2,}/gu, " ").replace(/\s+([,.;:!?])/gu, "$1").replace(/^[,;:]\s*/u, "").trim();
+  // A "!" that opens a code span is the mark that makes it run: it keeps its space.
+  return text.replace(/\s{2,}/gu, " ").replace(/\s+([,.;:!?])(?!`)/gu, "$1").replace(/^[,;:]\s*/u, "").trim();
 }
 
 export function plainSkillText(text: string): { rows: string[]; description?: string; code: Record<"added" | "removed", number> } {
@@ -272,7 +289,7 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
         ? <div className="rules-setup-exact-skill">{exactSkillSegments(text).map((segment, index) => segment.code
           ? <pre className="rules-setup-skill-code" key={index}>{shortenHome(segment.text)}</pre>
           : <p className="rules-setup-skill-prose" key={index}>{shortenHome(segment.text)}</p>)}</div>
-        : <ul className="rules-setup-plain-text">{plain?.rows.map((row, index) => <li key={index} dir="auto">{row}</li>)}</ul>}
+        : <ul className="rules-setup-plain-text">{plain?.rows.map((row, index) => <li key={index} dir="auto"><PlainInline text={row} /></li>)}</ul>}
     {plain && codeLines(t, plain.code).map((note) => <p key={note} className="rules-setup-diff-note" dir="auto">{note}</p>)}
   </div>;
 }
@@ -396,7 +413,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
               return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
                 const name = "name" in row ? row.name : undefined;
                 return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">
-                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : row.text}</li>;
+                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : <PlainInline text={row.text} />}</li>;
               })}</ul></div>;
             }) : fileRows.map(({ text, change }, index) => (
               <div key={index} data-change={change} data-code={view === "exact" && isExactCodeRow(text, fileRows, index, path) || undefined} dir="auto">

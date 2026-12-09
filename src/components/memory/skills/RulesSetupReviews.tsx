@@ -543,7 +543,8 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (item.kind === "settings") return [t("rulesSetup.need.whySettings")];
   if (item.kind === "skill_update") return [t("rulesSetup.need.whySkillUpdate")];
   if (item.kind === "skill_proposal") {
-    if (item.proposal.origin.kind === "agent") return skillSavedLines(t, item.proposal);
+    // One line: its parts are not shorter wordings of each other.
+    if (item.proposal.origin.kind === "agent") return [skillSavedLines(t, item.proposal).join(" ")];
     const tool = rulesSetupName(review.review_tools[item.id]?.name);
     return [tool ? t("rulesSetup.need.whySkillFrom", { tool }) : t("rulesSetup.need.whySkillProposalAny")];
   }
@@ -616,9 +617,12 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): 
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
   if (proposal.origin.kind !== "agent") return [];
   const others = proposal.other_versions?.length ? proposal.other_versions : (proposal.also_saved_by ?? []);
+  // Another AI tool's version is already said by its own line.
+  const why = proposal.hold && proposal.hold !== "other_version" ? [t(`rulesSetup.need.hold.${proposal.hold}`)] : [];
   return [
     t(proposal.from_web ? "rulesSetup.need.savedByWeb" : "rulesSetup.need.savedByLocal"),
     ...(others.length ? [t("rulesSetup.need.alsoSavedBy", { count: others.length })] : []),
+    ...why,
   ];
 }
 
@@ -755,7 +759,10 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
   const tool = rulesSetupName(toolName) || t("rulesSetup.thisTool");
   const label = (action: PullbackAction) => {
     if (action === "tool_only") return t("rulesSetup.toolOnly", { tool });
-    if (action === "all_tools") return t("rulesSetup.allTools");
+    // A change to a skill Wenlan holds is an update, not a new skill (UX-SKILL-49).
+    const change = !!proposal?.changes && proposal.origin.kind === "agent";
+    if (action === "all_tools") return t(change ? "rulesSetup.updateAllTools" : "rulesSetup.allTools");
+    if (change) return t("rulesSetup.need.leaveOut");
     // A new version is skipped, the same word as on the Skills page (略過, never 忽略).
     return t(item.kind === "skill_update" ? "rulesSetup.need.skip" : "rulesSetup.dismiss");
   };
@@ -767,21 +774,25 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
       {item.kind === "settings" && (item.answers.length ? <SettingsChanges plan={item.plan} area={!!labelledBy} />
         : <p>{t("rulesSetup.previewFailed")}</p>)}
       {item.kind === "skill_update" && item.update.status.state === "available" && <>{!isCommit(item.update.status.revision) && <p>{item.update.status.revision}</p>}<p>{t("rulesSetup.dismissUpdateExplanation")}</p></>}
-      {proposal && skillSavedLines(t, proposal).map((line) => <p key={line}>{line}</p>)}
+      {/* Opened in a row, the row's own line already says where it came from and why it asks. */}
+      {proposal && !labelledBy && skillSavedLines(t, proposal).map((line) => <p key={line}>{line}</p>)}
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
       {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
       {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}
-      {proposal?.files.length ? labelledBy ? <RulesSetupDiffArea>{proposal.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
-        : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />)}</RulesSetupDiffArea>
-        : proposal.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={proposal.origin.kind === "agent"} />
-          : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={proposal.origin.kind === "agent"} />) : null}
-      {proposal?.other_versions?.map((other) => (
-        <div key={other.id} className="rules-setup-other-version">
-          <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
-          {other.files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact />
-            : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact />)}
-        </div>
-      ))}
+      {proposal && (() => {
+        const exact = proposal.origin.kind === "agent";
+        const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
+          : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={exactText} />);
+        // The other version follows the same Plain or Exact choice as the main text.
+        const others = proposal.other_versions?.map((other) => (
+          <div key={other.id} className="rules-setup-other-version">
+            <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
+            {shown(other.files, true)}
+          </div>
+        ));
+        if (!proposal.files.length && !others?.length) return null;
+        return labelledBy ? <RulesSetupDiffArea>{shown(proposal.files, exact)}{others}</RulesSetupDiffArea> : <>{shown(proposal.files, exact)}{others}</>;
+      })()}
       {proposal?.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
       {!!proposal?.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
       <div className="rules-setup-actions">

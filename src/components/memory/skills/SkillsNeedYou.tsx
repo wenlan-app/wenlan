@@ -15,6 +15,7 @@ import { ReviewToggle, Row } from "./NeedRow";
 import type { ReviewNote } from "./RulesSetupReviews";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel } from "./RulesSetupDiff";
 import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { humanName } from "./rulesSetupText";
 
 export type SkillUpdateItem = RulesReviewItem & { kind: "skill_update" };
 
@@ -305,8 +306,10 @@ export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly Sk
   return count ? <p className="find-skills-muted">{t("rulesSetup.skillList.updatedSummary", { count })}</p> : null;
 }
 
-export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
+export function TileUpdate({ line: raw, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
   const { t } = useTranslation();
+  // An AI tool's save is named as its card names it ("Muse delegate"), never by its slug.
+  const line = raw.from_ai_tool ? { ...raw, name: humanName(raw.name) } : raw;
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   async function undo() {
@@ -322,7 +325,7 @@ export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly
     }
   }
   const days = daysSince(line.at);
-  return <div className="skills-tile-state" data-updated={line.name}>
+  return <div className="skills-tile-state" data-updated={raw.name}>
       <span>{line.from_ai_tool ? t("rulesSetup.skillList.aiUpdated", { name: line.name }) : days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days })} · </span>
       <button type="button" className="rules-need-link" disabled={busy} aria-label={t(line.from_ai_tool ? "rulesSetup.need.undoAiSaveNamed" : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
     </div>;

@@ -26,7 +26,7 @@ use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
-    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
+    SkillDeliveryFile, SkillDeliveryPreview, SkillHold, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
     SkillReviewRequest, PENDING_SKILLS_COMMAND,
 };
@@ -975,6 +975,7 @@ impl Draft {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: self.web.is_some(),
+            hold: None,
         })
     }
 }
@@ -1437,6 +1438,51 @@ impl SkillState<Vec<u8>> {
         Ok(proposal)
     }
 
+    /// Why an AI tool's save of a skill the person holds asks, from the same
+    /// checks that keep it from going on by itself (UX-SKILL-49). `None` for a
+    /// card those checks do not explain: a new skill, or one whose reason is
+    /// not known without the tools' own copies.
+    fn agent_hold(&self, id: &str, draft: &Draft, files: &SkillFiles) -> Option<SkillHold> {
+        if draft.web.is_some() || draft.scope != SavedSkillScope::Shared {
+            return None;
+        }
+        let name = &draft.name;
+        let note = self.saved.get(id);
+        if note.is_some_and(|note| note.at == 0) {
+            return Some(SkillHold::NoSaveTime);
+        }
+        if note.is_some_and(|note| !note.others.is_empty()) {
+            return Some(SkillHold::OtherVersion);
+        }
+        if note.is_some_and(|note| note.from_parked) {
+            return Some(SkillHold::LeftOutOther);
+        }
+        let before = self.kept.get(name)?.shared.as_ref()?;
+        if sent::text_key(name, files).is_ok_and(|key| {
+            self.declined
+                .iter()
+                .any(|old| old.name == *name && old.key == key)
+        }) {
+            return Some(SkillHold::UndoneBefore);
+        }
+        if self
+            .revision(name)
+            .is_ok_and(|current| current != draft.base)
+        {
+            return Some(SkillHold::SkillChanged);
+        }
+        if !files.keys().eq(before.keys()) {
+            return Some(SkillHold::FileAddedOrRemoved);
+        }
+        if let Err(refusal) =
+            crate::rulesync_routes::web_suggestions::plain_skill_files(name, before, files)
+        {
+            return refusal.hold();
+        }
+        crate::rulesync_routes::skill_text_adds_a_command(before, files)
+            .then_some(SkillHold::RunsCommand)
+    }
+
     fn show_one(
         &self,
         id: &str,
@@ -1460,6 +1506,7 @@ impl SkillState<Vec<u8>> {
                 .map(|target| target.id.to_owned())
                 .collect();
         }
+        proposal.hold = self.agent_hold(id, draft, files);
         let current = self
             .kept
             .get(&draft.name)

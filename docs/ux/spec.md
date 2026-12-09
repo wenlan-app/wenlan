@@ -3301,7 +3301,19 @@ and wait for evidence that people need them.
   under an interrupted review keeps its held card as it is, and an AI tool's
   new save of it is refused, telling the AI tool that the person is in the
   middle of reviewing the skill and should finish it in Wenlan's Skills page
-  or `wenlan rules review`, then save again. A change to a held skill reads "<Skill name>: change
+  or `wenlan rules review`, then save again. A card that asks says why in one
+  plain line picked from the check that stopped it ("It adds a line that can run
+  a command.", "It holds text that looks like a key.", "It adds or removes a
+  file.", "You undid this text before.", "Saved before this version of Wenlan
+  kept save times."), in the app and as one line in the terminal; "Another AI
+  tool saved a different version." is its own line. A change to a held skill is
+  named the same everywhere (the card, its "updated · Undo" tile and the note
+  after Undo use "Muse delegate", never the slug), says where it came from once,
+  and is answered with "Update in all tools" and "Leave it out" (`update` and
+  `leave-out` in the terminal), not "Use in all tools" and "Dismiss", which stay
+  for a new skill. In Plain view an inline code span stays visible as code with
+  its characters and spaces, and the other version follows the same Plain or
+  Exact choice as the shown one. A change to a held skill reads "<Skill name>: change
   suggested by an AI tool" and shows only the lines that change ("Will be
   added", "Will be removed"); where it came from reads "Saved by an AI tool
   on this computer." or "Saved from a web AI app.", never a tool's internal

@@ -7,7 +7,7 @@ use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
 use std::fs;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SavedSkillFile, SavedSkillScope, SkillProposal,
+    SaveSkillRequest, SavedSkillFile, SavedSkillScope, SkillHold, SkillProposal,
 };
 
 const NAME: &str = "muse-delegate";
@@ -140,6 +140,7 @@ fn ux_skill_49_a_stack_with_no_save_time_is_one_question_and_sends_nothing() {
     assert_eq!(queue.items.len(), 1, "{:?}", queue.items);
     // The other four texts are kept on the card, not deleted.
     assert_eq!(waiting[0].other_versions.len(), 4, "{waiting:?}");
+    assert_eq!(waiting[0].hold, Some(SkillHold::NoSaveTime));
     let texts: Vec<String> = std::iter::once(&waiting[0])
         .chain(&waiting[0].other_versions)
         .flat_map(|version| version.files.iter())
@@ -288,6 +289,7 @@ fn ux_skill_49_undo_restores_the_oldest_text_and_the_undone_text_asks() {
         save(&f, "wenlan-cli", body);
         assert!(!flow(&f));
         assert_eq!(pending(&f).len(), 1);
+        assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
         assert!(copy(&f).contains(FIRST));
     }
     // A new text still goes on by itself.
@@ -318,6 +320,7 @@ fn ux_skill_49_two_tools_with_different_text_are_one_question() {
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].also_saved_by, ["codex"]);
+    assert_eq!(waiting[0].hold, Some(SkillHold::OtherVersion));
     // The other tool's version is kept on the card, not deleted.
     assert_eq!(waiting[0].other_versions.len(), 1);
     assert!(waiting[0].other_versions[0].files.iter().any(|file| file
@@ -363,27 +366,36 @@ fn ux_skill_49_a_web_save_stays_a_question() {
 #[test]
 fn ux_skill_49_unsafe_saves_stay_questions() {
     let key = "Use Authorization: Bearer Z8sm1sFz7dJ5dKwS9E4nyP2g to call it.\n";
-    let cases: [(&str, SaveSkillRequest); 5] = [
+    let cases: [(&str, SaveSkillRequest, SkillHold); 5] = [
         (
             "a command",
             request("Run it:\n\n```sh\nrm -rf build\n```\n", &[]),
+            SkillHold::RunsCommand,
         ),
-        ("a key", request(key, &[])),
+        ("a key", request(key, &[]), SkillHold::LooksLikeKey),
         (
             "an added file",
             request(FIRST, &[("notes.md", "More notes.\n")]),
+            SkillHold::FileAddedOrRemoved,
         ),
-        ("a script", request("Run scripts/go.sh when done.\n", &[])),
+        (
+            "a script",
+            request("Run scripts/go.sh when done.\n", &[]),
+            SkillHold::RunsCommand,
+        ),
         (
             "a command run by the tool",
             request("Today is !`date`.\n", &[]),
+            SkillHold::RunsCommand,
         ),
     ];
-    for (what, request) in cases {
+    for (what, request, hold) in cases {
         let f = held();
         skills::propose_for_test(&f.setup, "wenlan-cli", &request).unwrap();
         assert!(!flow(&f), "{what} went on by itself");
         assert_eq!(pending(&f).len(), 1, "{what}");
+        // The card says why it asks, from the check that stopped it.
+        assert_eq!(pending(&f)[0].hold, Some(hold), "{what}");
         assert!(copy(&f).contains(FIRST), "{what}");
         assert!(lines(&f).is_empty(), "{what}");
     }

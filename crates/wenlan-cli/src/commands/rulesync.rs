@@ -928,10 +928,13 @@ pub enum ReviewAction {
     /// `keep-own-version` for a file that no longer holds the shared rules).
     #[value(aliases = ["keep-removed", "keep-own-version"])]
     ToolOnly,
-    /// Use the change in all tools.
+    /// Use the change in all tools (`update` for an AI tool's change to a
+    /// skill Wenlan holds).
+    #[value(alias = "update")]
     AllTools,
-    /// Leave this out (`skip` for a skill's new version).
-    #[value(hide = true, alias = "skip")]
+    /// Leave this out (`skip` for a skill's new version, `leave-out` for an
+    /// AI tool's change to a skill Wenlan holds).
+    #[value(hide = true, aliases = ["skip", "leave-out"])]
     Dismiss,
     /// Put the tool back to the earlier version (`put-back` for a removed
     /// file, or to put the shared rules back in a file).
@@ -1514,6 +1517,11 @@ fn item_notice(item: &RulesReviewItem) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+pub(super) fn review_answers_for_test(item: &RulesReviewItem) -> String {
+    item_answers(item)
+}
+
 /// The answers a person can type for `item`, as the review list shows them.
 fn item_answers(item: &RulesReviewItem) -> String {
     let tool_edit = matches!(item.content, RulesReviewContent::ToolEdit { .. });
@@ -1628,6 +1636,17 @@ async fn answer_item(
 /// the shared rules says "Keep <tool>'s own version" and "Put the shared rules
 /// back", so their words match.
 fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str {
+    // An AI tool's change to a skill Wenlan holds is an update to leave out,
+    // the words its card uses (UX-SKILL-49).
+    if let RulesReviewContent::SkillProposal { proposal } = &item.content {
+        if super::skills::is_held_change(proposal) {
+            match answer {
+                PullbackAction::AllTools => return "update",
+                PullbackAction::Dismiss => return "leave-out",
+                _ => {}
+            }
+        }
+    }
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return answer_word(answer);
     };

@@ -1357,7 +1357,12 @@ export interface RulesSkillProposal {
   other_versions?: RulesSkillProposal[];
   /** A web AI app suggested it, not a tool on this computer. */
   from_web?: boolean;
+  /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-49). */
+  hold?: RulesSkillHold;
 }
+
+export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
+  | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed";
 
 /** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
 export interface SkippedTool {

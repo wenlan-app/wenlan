@@ -28,6 +28,17 @@ describe("UX-SKILL-49: a waiting skill is worded plainly", () => {
     const other = proposal({});
     expect(skillSavedLines(t, proposal({ other_versions: [other] }))).toHaveLength(2);
   });
+  it("says why a held save asks, from the check that stopped it, in every language", () => {
+    const reasons = ["runs_command", "looks_like_key", "hidden_text", "file_added_or_removed", "undone_before", "left_out_other", "no_save_time", "skill_changed"] as const;
+    for (const language of ["en", "zh-Hans", "zh-Hant"]) {
+      const words = i18n.getFixedT(language);
+      const lines = reasons.map((hold) => skillSavedLines(words, proposal({ hold })).slice(-1)[0]);
+      expect(new Set(lines).size).toBe(reasons.length);
+    }
+    expect(skillSavedLines(t, proposal({ hold: "runs_command" }))).toEqual(["Saved by an AI tool on this computer.", "It adds a line that can run a command."]);
+    // Another AI tool's version is already said by its own line.
+    expect(skillSavedLines(t, proposal({ hold: "other_version", also_saved_by: ["codex"] }))).toHaveLength(2);
+  });
   it("is worded in Traditional Chinese too", () => {
     const hant = i18n.getFixedT("zh-Hant");
     expect(skillProposalTitle(hant, proposal({ changes: { removed: [] } }))).toBe("Muse delegate：AI 工具建議的改動");

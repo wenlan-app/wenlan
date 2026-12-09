@@ -115,6 +115,51 @@ pub struct SkillProposal {
     /// A web AI app suggested it, not an AI tool on this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_web: bool,
+    /// Why an AI tool's save of a skill the person holds asks instead of going
+    /// on by itself: the check that stopped it (UX-SKILL-49).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<SkillHold>,
+}
+
+/// The check that stopped an AI tool's save from going to the tools by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillHold {
+    /// The save adds a line or file that can run a command.
+    RunsCommand,
+    /// The save holds text that looks like a key or password.
+    LooksLikeKey,
+    /// The save holds text a person could not see.
+    HiddenText,
+    /// The save adds or removes a file.
+    FileAddedOrRemoved,
+    /// Another AI tool saved a different version.
+    OtherVersion,
+    /// The person undid or left out this text before.
+    UndoneBefore,
+    /// The person left out another version of this skill, and this one came up.
+    LeftOutOther,
+    /// Saved before Wenlan kept save times.
+    NoSaveTime,
+    /// The skill changed after this save was drafted.
+    SkillChanged,
+}
+
+impl SkillHold {
+    /// The reason in plain words, for the terminal.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Self::RunsCommand => "It adds a line that can run a command.",
+            Self::LooksLikeKey => "It holds text that looks like a key.",
+            Self::HiddenText => "It holds text you could not see.",
+            Self::FileAddedOrRemoved => "It adds or removes a file.",
+            Self::OtherVersion => "Another AI tool saved a different version.",
+            Self::UndoneBefore => "You undid this text before.",
+            Self::LeftOutOther => "You left out another version of this skill.",
+            Self::NoSaveTime => "Saved before this version of Wenlan kept save times.",
+            Self::SkillChanged => "The skill changed after this was saved.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
