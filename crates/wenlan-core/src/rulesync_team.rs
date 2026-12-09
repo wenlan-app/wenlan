@@ -2402,7 +2402,7 @@ pub fn member_offer(
         ));
     }
     let head = head.ok_or_else(|| offer_refused(TeamRulesOfferCode::Unreadable, space, None))?;
-    if head.page.body == markdown {
+    if head.page.body.trim() == markdown.trim() {
         return Err(offer_refused(TeamRulesOfferCode::SameText, space, None));
     }
     let id = write_proposal(
@@ -2868,8 +2868,6 @@ fn readable_head(
     Ok(approved_head(&history, &hosted.page_id)?.cloned())
 }
 
-/// Whether the page's approved `head` is still the version the person read.
-/// A page they read with no version may since have its empty first one.
 /// Whether a member who offers a change on top of `base` saw the page as
 /// it is: members are sent no page that holds no rules (an empty first
 /// version, or every rule taken off), so no base matches such a page.
@@ -2880,6 +2878,8 @@ fn member_saw(head: Option<&version::PageVersion>, base: Option<&str>) -> bool {
     }
 }
 
+/// Whether the page's approved `head` is still the version the person read.
+/// A page they read with no version may since have its empty first one.
 fn still_seen(head: Option<&version::PageVersion>, seen: Option<&str>) -> bool {
     match (head, seen) {
         (Some(head), Some(seen)) => head.sha == seen,
@@ -3693,5 +3693,52 @@ mod member_rules_tests {
             .and_then(|scope| scope.head);
         unshare_rule_group(&t.settings, "Roadmap", "Writing", seen.as_deref()).unwrap();
         assert!(t.read_as(&member).scopes.is_empty());
+    }
+
+    /// A page every rule was taken off is not sent, so a member offers on
+    /// top of no version and is taken; an offer on the rules as they were
+    /// before they were taken off is out of date; empty text offers nothing.
+    #[test]
+    fn an_offer_on_a_page_whose_rules_were_all_taken_off() {
+        let t = team();
+        t.space("Roadmap", false);
+        t.share("Roadmap", "Writing");
+        let head = |t: &Team| {
+            host_shared_rules(&t.settings)
+                .unwrap()
+                .scopes
+                .into_iter()
+                .find(|scope| scope.space == "Roadmap")
+                .and_then(|scope| scope.head)
+        };
+        let old = head(&t).expect("the shared rules have a version");
+        unshare_rule_group(&t.settings, "Roadmap", "Writing", Some(&old)).unwrap();
+        assert_ne!(head(&t).as_deref(), Some(old.as_str()));
+
+        let member = t.reader();
+        assert!(t.read_as(&member).scopes.is_empty());
+        let reader = t.library.reader(&member.id, None).unwrap();
+        let offer = |base: Option<&str>, markdown: &str| {
+            let offer = TeamRulesOffer {
+                space: "Roadmap".into(),
+                base: base.map(str::to_string),
+                markdown: markdown.into(),
+                by_ai_tool: false,
+            };
+            member_offer(&t.settings, &reader, &offer, version::AuthorKind::Person)
+        };
+        let refusal = |result: Result<TeamRulesOfferReceipt, OfferError>| match result {
+            Err(OfferError::Refused(refusal)) => refusal.code,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+
+        assert_eq!(
+            refusal(offer(Some(&old), "- Keep it shorter.\n")),
+            TeamRulesOfferCode::Stale
+        );
+        assert_eq!(refusal(offer(None, "")), TeamRulesOfferCode::SameText);
+        let receipt = offer(None, "- Keep it shorter.\n")
+            .unwrap_or_else(|error| panic!("offer refused: {error}"));
+        assert_eq!(receipt.space, "Roadmap");
     }
 }
