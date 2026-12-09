@@ -1335,7 +1335,7 @@ fn ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Run `wenlan rules sync` from your own terminal to send your rules to Claude Code.",
+            "If your rules are not in Claude Code yet, run `wenlan rules sync` from your own terminal.",
         ));
 
     let requests: Vec<_> = requests.try_iter().collect();

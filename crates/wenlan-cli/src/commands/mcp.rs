@@ -97,7 +97,7 @@ pub async fn run_connect(
                 if adopted {
                     if agent_identity.is_some() || session.session.is_some() {
                         if explain_ai {
-                            println!("Run `wenlan rules sync` from your own terminal to send your rules to {}.", display_name(agent));
+                            println!("If your rules are not in {} yet, run `wenlan rules sync` from your own terminal.", display_name(agent));
                         }
                     } else {
                         match sync_and_confirm_delivery(&local, agent).await {

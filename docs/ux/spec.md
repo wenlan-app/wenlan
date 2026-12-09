@@ -3348,9 +3348,9 @@ and wait for evidence that people need them.
   `wenlan rules status`; a quiet connect, as from setup or init, says that in
   one line on stderr. Only this tool's own state is reported, never another
   tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
-  nothing about rules. From an AI session nothing is sent: the line says to
-  run `wenlan rules sync` from your own terminal, and setup run by an AI tool
-  prints it for a tool it newly connects. When nothing has been brought in
+  nothing about rules. From an AI session nothing is sent: the line says that
+  if your rules are not in the tool yet, run `wenlan rules sync` from your own
+  terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
   yet, connect keeps its note on how to bring it in.
   原文：真實環境測試 2026-12，維護者同意「a tool connected after setup gets your rules without a second step」（2026-12-09 00:11Z）。
   Tests `ux_cli_12_connect_sends_adopted_rules_in_the_same_step`,

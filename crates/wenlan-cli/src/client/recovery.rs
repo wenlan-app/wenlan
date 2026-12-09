@@ -22,14 +22,21 @@ pub fn is_connect_failure(error: &anyhow::Error) -> bool {
 /// host, and for any other error, `None`, so the caller prints the whole
 /// chain with its cause.
 pub fn connect_failure_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
-    if !is_local_daemon_url(base_url) {
-        return None;
-    }
-    let transport = error.chain().position(|cause| {
+    let (transport, failed) = error.chain().enumerate().find_map(|(index, cause)| {
         cause
             .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_connect)
+            .filter(|error| error.is_connect())
+            .map(|error| (index, error))
     })?;
+    // Decide from the request that failed: `wenlan login <server>` reaches a
+    // team server while the daemon address is still this computer's.
+    let local = is_local_daemon_url(base_url)
+        && failed
+            .url()
+            .is_none_or(|url| is_local_daemon_url(url.as_str()));
+    if !local {
+        return None;
+    }
     // Nothing of ours above it, or only the request name.
     if transport <= 1 {
         return Some("Wenlan is not running — `wenlan start` starts it".to_owned());
@@ -214,6 +221,31 @@ mod tests {
             assert!(!shown.contains("Wenlan is not running"), "{shown}");
             assert!(shown.contains("error sending request"), "{shown}");
         }
+    }
+
+    /// `wenlan login <server>` reaches a team server while the daemon address
+    /// is still this computer's: an unreachable server is not "Wenlan is not
+    /// running", and its own sentence stays.
+    #[tokio::test]
+    async fn ux_cli_4_a_failed_request_to_another_host_keeps_its_own_sentence() {
+        // A name that never resolves fails at connect, with no network needed.
+        let error = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post("http://team.invalid:9/auth/device")
+            .send()
+            .await
+            .expect_err("a .invalid name never resolves");
+        assert!(error.is_connect(), "{error:?}");
+        let error = anyhow::Error::new(error).context("https://team.example cannot be reached");
+        assert!(super::connect_failure_line(&error, LOCAL).is_none());
+        let shown = super::display_error_at(&error, LOCAL);
+        assert!(
+            shown.starts_with("https://team.example cannot be reached"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Wenlan is not running"), "{shown}");
     }
 
     #[test]
