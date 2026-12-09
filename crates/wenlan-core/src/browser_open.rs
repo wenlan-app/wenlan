@@ -79,6 +79,30 @@ pub fn open_with_pass(
     Ok(launcher.remove_once_read(BROWSER_WAIT))
 }
 
+/// Hands a launcher (or, on Windows, the address) to the browser. On macOS
+/// `open` returns once the browser has it, so a failure (no app for web
+/// pages) is seen here and the caller can fall back. Elsewhere `other` opens
+/// it without waiting: `xdg-open` may stay running as long as the browser.
+pub fn open_launcher(
+    path: &std::path::Path,
+    other: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = other;
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(path)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("open exited with {status}")))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    other(path)
+}
+
 /// Windows: the address goes to the browser directly. Another account
 /// without administrator rights cannot read this account's process command
 /// lines there, so the pass stays with this account.

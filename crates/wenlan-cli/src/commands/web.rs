@@ -29,7 +29,7 @@ pub async fn run(client: &WenlanClient, target: Option<&OpenTarget>) -> anyhow::
         Some(answer) => {
             let opened = browser_open::open_with_pass(
                 &browser_open::browser_url_with_pass(client.base_url(), &answer.pass, target),
-                |path| open::that_detached(path),
+                |path| browser_open::open_launcher(path, |p| open::that_detached(p)),
             )
             .with_context(|| format!("open {plain} in the default browser"))?;
             println!("{}", if opened { OPENED } else { NOT_OPENED });

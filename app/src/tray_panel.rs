@@ -247,6 +247,27 @@ fn browser_target(
     }
 }
 
+/// Where the browser goes: an id that is not a page id never reaches the
+/// address, and Home opens instead.
+fn web_target(target: &TrayPanelTarget) -> Option<wenlan_core::browser_open::OpenTarget> {
+    browser_target(target).unwrap_or_else(|e| {
+        log::warn!("[tray-panel] not a page id; opening Wenlan's home: {e}");
+        None
+    })
+}
+
+/// Whether the browser took over. Not seen reading the launcher is not a
+/// failure: a slow browser or a noatime disk opens the tab anyway, and
+/// showing the app too would open Wenlan twice. Only a failed launch falls
+/// back to the app.
+fn browser_opened(launch: Result<bool, String>) -> Result<(), String> {
+    let read = launch?;
+    if !read {
+        log::warn!("[tray-panel] browser did not read the launcher within the wait");
+    }
+    Ok(())
+}
+
 /// Open the requested destination using the configured preference. Failures fall
 /// back to the main window so the tray always provides a way into Wenlan.
 pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), String> {
@@ -261,11 +282,7 @@ pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), St
         .as_deref()
         == Some("web")
     {
-        // An id that is not a page id never reaches the address: open Home.
-        let browser_target = browser_target(&target).unwrap_or_else(|e| {
-            log::warn!("[tray-panel] not a page id; opening Wenlan's home: {e}");
-            None
-        });
+        let browser_target = web_target(&target);
         let browser_result = match client.browser_pass().await {
             Ok(pass) => {
                 let url = wenlan_core::browser_open::browser_url_with_pass(
@@ -273,24 +290,15 @@ pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), St
                     &pass.pass,
                     browser_target.as_ref(),
                 );
-                tokio::task::spawn_blocking(move || {
+                let launch = tokio::task::spawn_blocking(move || {
                     wenlan_core::browser_open::open_with_pass(&url, |path| {
-                        open::that_detached(path)
+                        wenlan_core::browser_open::open_launcher(path, |p| open::that_detached(p))
                     })
                 })
                 .await
                 .map_err(|e| e.to_string())
-                .and_then(|r| r.map_err(|e| e.to_string()))
-                .map(|read| {
-                    // Not seen read is not a failure: a slow browser or a
-                    // noatime disk opens the tab anyway, and showing the app
-                    // too would open Wenlan twice.
-                    if !read {
-                        log::warn!(
-                            "[tray-panel] browser did not read the launcher within the wait"
-                        );
-                    }
-                })
+                .and_then(|r| r.map_err(|e| e.to_string()));
+                browser_opened(launch)
             }
             Err(e) => Err(e.to_string()),
         };
@@ -299,6 +307,12 @@ pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), St
             Err(e) => log::warn!("[tray-panel] could not open browser; showing the app: {e}"),
         }
     }
+    // The app gets the same rule as the browser: a bad id opens Home.
+    let target = if browser_target(&target).is_err() {
+        TrayPanelTarget::Home
+    } else {
+        target
+    };
     let for_main = app.clone();
     app.run_on_main_thread(move || {
         crate::reveal_main_window(&for_main);
@@ -401,6 +415,24 @@ mod tests {
         for id in ["", "a/b", "x\"><script>alert(1)</script>"] {
             assert!(browser_target(&page(id)).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn web_mode_opens_home_for_a_bad_id_and_trusts_a_started_browser() {
+        use wenlan_core::browser_open::OpenTarget;
+        let page = |page_id: &str| TrayPanelTarget::Page {
+            page_id: page_id.into(),
+        };
+        assert_eq!(web_target(&page("x\"><b>")), None);
+        assert_eq!(
+            web_target(&page("ok-1")),
+            Some(OpenTarget::Page("ok-1".into()))
+        );
+        // Launched but not seen read: the browser has it, the app stays shut.
+        assert_eq!(browser_opened(Ok(false)), Ok(()));
+        assert_eq!(browser_opened(Ok(true)), Ok(()));
+        // A launch that failed falls back to the app.
+        assert!(browser_opened(Err("open exited with 1".into())).is_err());
     }
 
     #[test]
