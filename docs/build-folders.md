@@ -60,8 +60,8 @@ install -m 755 scripts/cargo-low-disk-linker.sh ~/.cargo/low-disk-linker.sh
 linker = "/Users/<you>/.cargo/low-disk-linker.sh"
 ```
 
-Cargo looks for config from the folder a build runs in up to the home folder, so a
-setting inside one checkout never reaches sibling checkouts (`~/Repos/wenlan-*`) or
+Cargo reads config from the folder a build runs in up to the root, plus
+`~/.cargo/config.toml`, so a setting inside one checkout never reaches sibling checkouts (`~/Repos/wenlan-*`) or
 Codex worktrees (`~/.codex/worktrees/*`); the user-level file does. It also applies
 to other Rust projects on the computer: they link exactly as before, except that
 they too stop below the floor. A project whose own config sets a linker keeps it.
