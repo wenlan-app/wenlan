@@ -123,7 +123,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   </DetailReadingFrame></div>;
   const actions = share.actionsFor(entry);
   return <>
-    <TileFrame title={heading} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+    <TileFrame title={heading} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
       actions={actions.length > 0 || share.noticeView ? <>
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {share.noticeView}

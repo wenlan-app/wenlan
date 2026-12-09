@@ -1578,7 +1578,7 @@ and wait for evidence that people need them.
   ("Stop sharing"; "Remove from team" on a team tile whose heading and text
   match none of the owner's own rules, with the same one yes) or from their
   own tile's tab ("Stop sharing" with the place, beside its one "Shared with
-  the team" line); that own tile carries a "Shared with team" tag in the list.
+  the team" line); that own tile carries an "Also in team rules" tag (the tab shows only the line) in the list.
   Until the owner's own rules are read, a team tile offers neither. After
   each, the page (not the tile, which may move or go) says
   what happened and offers Undo where it is safe: Undo of a share takes it

@@ -1126,9 +1126,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-2: a rule already shared says so and its place is offered as already shared", async () => {
     mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }, { space: "Roadmap", markdown: DELEGATION }, { space: "Website", markdown: "" }]));
     const section = await rulesTileSection();
-    await waitFor(() => expect(tileTags(section)).toContain("Shared with team"));
+    await waitFor(() => expect(tileTags(section)).toContain("Also in team rules"));
     const tab = await openTile(section, OWN_DELEGATION);
-    expect(within(tab).getByText("Shared with team")).toHaveClass("skills-tile-tag");
+    expect(within(tab).queryByText("Also in team rules")).toBeNull();
     expect(within(tab).getByText("Shared with the team: Everywhere and Roadmap")).toBeInTheDocument();
     await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
     const dialog = screen.getByRole("dialog");
@@ -1231,7 +1231,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: TEAM_DELEGATION });
-    expect(tileTags(section)).not.toContain("Shared with team");
+    expect(tileTags(section)).not.toContain("Also in team rules");
     const tab = await openTile(section, OWN_DELEGATION);
     expect(within(tab).queryByText(/^Shared with the team:/)).toBeNull();
     await userEvent.click(within(tab).getByRole("button", { name: "Share with team" }));
