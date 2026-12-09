@@ -312,16 +312,18 @@ export function takenOutRules(applied: readonly AppliedChangeLine[] | undefined)
   return set;
 }
 
-/** A tile every rule of which Wenlan took out of the tools: it stays listed
- *  and counted, but no tool gets it. */
-function notSent(body: string, taken: ReadonlySet<string>): boolean {
-  if (!taken.size) return false;
-  const rules = body.split("\n").filter((line) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line))
-    .map((line) => normalizedRule(line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")));
-  return rules.length > 0 && rules.every((rule) => taken.has(rule));
+/** How many of a tile's rules Wenlan took out of the tools, and how many it
+ *  holds. A rules page reads as its managed lines, any other body as its
+ *  list items. */
+function takenOutCount(body: string, taken: ReadonlySet<string>, page?: Page): { out: number; total: number } {
+  if (!taken.size) return { out: 0, total: 0 };
+  const managed = page && isHowIWorkPage(page) ? parseHowIWorkLines(body, page).map((line) => line.text) : [];
+  const rules = (managed.length ? managed : body.split("\n").filter((line) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line))
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ""))).map(normalizedRule);
+  return { out: rules.filter((rule) => taken.has(rule)).length, total: rules.length };
 }
 
-export type RuleTile = { key: string; notSent?: boolean; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
+export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
   /** A group of the person's own rules that may be shared with the team. */
   shareHeading?: string;
   /** Where on the team's Rules this person's group already is. */
@@ -619,12 +621,17 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const entries: RuleTile[] = data ? storeRuleEntries(data, t, i18n.resolvedLanguage, waitingReviewKeys, team) : [];
   if (team) entries.push(...teamRuleEntries(team, data, t));
   const taken = takenOutRules(applied);
-  for (const entry of entries) if ((entry.key.startsWith("shared-") || entry.key.startsWith("tool-")) && notSent(entry.body, taken)) entry.notSent = true;
+  for (const entry of entries) {
+    if (!entry.key.startsWith("shared-") && !entry.key.startsWith("tool-")) continue;
+    const { out, total } = takenOutCount(entry.body, taken);
+    if (out > 0 && out === total) entry.notSent = true;
+  }
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   for (const { page, label, space } of spacePages) {
     const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
-    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId });
+    const { out, total } = takenOutCount(page.content ?? "", taken, page);
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId, ...(out > 0 && out === total ? { notSent: true } : out > 0 ? { notSentCount: out } : {}) });
   }
   for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page });
   // A rules page with no Space is only known to be a page: it carries no where chip.
@@ -709,7 +716,7 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}{!entry.notSent && !!entry.notSentCount && <span className="skills-tile-tag" data-testid="rule-not-sent-some">{t("rulesSetup.store.notSentSome", { count: entry.notSentCount })}</span>}</span>
       </button>
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}

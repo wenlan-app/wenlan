@@ -802,6 +802,28 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     expect(screen.getAllByTestId("rule-not-sent")).toHaveLength(1);
   });
 
+  it("UX-SKILL-52: a Space tile says which of its rules were taken out of the tools (all, some, none, undone)", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (id: string, content: string) => ({ id, title: `How I work — ${id}`, content, space: null }) as unknown as Page;
+    const applied = [
+      { id: "c1", kind: "taken_out", count: 3, at: 1, texts: ["Cite the source.", "Keep it short", "Plain words."] },
+      { id: "c2", kind: "taken_out", count: 1, at: 2, waiting: true, texts: ["Never sent: held back."] },
+    ];
+    const spaces = [
+      ["research", "- Cite the source.\n- Keep it short!"],
+      ["writing", "- Plain words.\n- Use active voice."],
+      ["design", "- Use a grid."],
+      ["held", "- Never sent: held back."],
+    ] as const;
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} applied={applied as never}
+      spacePages={spaces.map(([space, body]) => ({ page: page(space, body), label: space, space }))} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const tile = (id: string) => document.querySelector<HTMLElement>(`[data-page-id="${id}"]`)!;
+    expect(within(tile("research")).getByText("Not sent to your tools")).toBeInTheDocument();
+    expect(within(tile("writing")).getByText("1 not sent to your tools")).toBeInTheDocument();
+    expect(within(tile("design")).queryByText(/not sent/i)).toBeNull();
+    expect(within(tile("held")).queryByText(/not sent/i)).toBeNull();
+  });
+
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
     const owner = createOwnerRulesFixture();
     let release: () => void = () => {};
