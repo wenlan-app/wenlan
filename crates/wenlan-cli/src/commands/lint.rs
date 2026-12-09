@@ -61,7 +61,10 @@ pub async fn run(
     {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("wenlan lint: {error:#}");
+            eprintln!(
+                "wenlan lint: {}",
+                crate::client::recovery::display_error(&error)
+            );
             return ExitCode::from(2);
         }
     };
@@ -202,6 +205,23 @@ mod tests {
     #[test]
     fn a_fresh_store_without_a_model_source_exits_zero() {
         let report = fresh_store_report();
+
+        assert!(report.complete());
+        assert_eq!(report.totals().actionable_findings(), 0);
+        assert_eq!(exit_code(&report), 0);
+    }
+
+    #[test]
+    fn ux_cli_13_an_empty_default_pages_report_exits_zero() {
+        let report = report(vec![check(
+            "pages.projection.identity",
+            LintOutcome::Pass,
+            LintSeverity::Info,
+            LintApplicability::ExpectedEmpty,
+            Pre::ExpectedEmpty,
+            LintSummaryCode::ExpectedEmpty,
+            None,
+        )]);
 
         assert!(report.complete());
         assert_eq!(report.totals().actionable_findings(), 0);

@@ -1903,6 +1903,7 @@ carrying the authority of agreement.
 | `core/export/knowledge.rs::run_truth_cutover` | `pub` | no | **yes** | `server/cmd_cutover.rs::run` | `core/export/knowledge.rs::plan_truth_cutover` |
 | `core/kg_quality.rs::verify_entity` | `pub` | no | no | — | `core/kg_quality.rs::entity_self_retrieval` |
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
+| `core/lint/tests.rs::missing_default_pages_root_with_active_pages_stays_incomplete` | `private` | no | no | — | `core/db.rs::insert_page_with_kind` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
 | `core/post_write/page_create.rs::attach_page_sources_checked` | `private` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |

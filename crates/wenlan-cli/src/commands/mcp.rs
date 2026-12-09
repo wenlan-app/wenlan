@@ -64,6 +64,9 @@ pub async fn run_connect(
     client: &crate::client::WenlanClient,
     args: ConnectArgs,
     quiet: bool,
+    explain_ai: bool,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
 ) -> Result<bool> {
     let agent = agent_name_for_client(args.client);
     let dry_run = args.dry_run;
@@ -74,13 +77,89 @@ pub async fn run_connect(
     }
     if !dry_run {
         register_connected_tool(client, agent).await;
-        if !quiet {
-            if let Some(step) = rules_next_step(client, agent).await {
-                println!("{step}");
+        let agent_identity = crate::space_context::resolve_agent_name(
+            agent_name,
+            env::var("WENLAN_AGENT_NAME").ok().as_deref(),
+        );
+        let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+        if wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .any(|target| target.agent == agent)
+        {
+            if let Ok(local) = crate::client::WenlanClient::for_local_rules_with_identity(
+                agent_name,
+                session.session.as_ref(),
+            ) {
+                let adopted = local
+                    .rules_setup_status()
+                    .await
+                    .is_ok_and(|status| status.enabled && status.adopted);
+                if adopted {
+                    if agent_identity.is_some() || session.session.is_some() {
+                        if explain_ai {
+                            println!("Run `wenlan rules sync` from your own terminal to send your rules to {}.", display_name(agent));
+                        }
+                    } else {
+                        match sync_and_confirm_delivery(&local, agent).await {
+                            Some(true) if !quiet => {
+                                println!("Your rules are now in {}.", display_name(agent))
+                            }
+                            Some(false) if quiet => eprintln!(
+                                "wenlan: your rules are not in {} yet. Run `wenlan rules status`.",
+                                display_name(agent)
+                            ),
+                            Some(false) => println!(
+                                "Your rules are not in {} yet. Run `wenlan rules status`.",
+                                display_name(agent)
+                            ),
+                            _ => {}
+                        }
+                    }
+                } else if !quiet {
+                    if let Some(step) = rules_next_step(&local, agent).await {
+                        println!("{step}");
+                    }
+                }
             }
         }
     }
     Ok(added)
+}
+
+async fn sync_and_confirm_delivery(
+    client: &crate::client::WenlanClient,
+    agent: &str,
+) -> Option<bool> {
+    use wenlan_types::skills::RulesDeliveryState::*;
+    if client.sync_rules_as_person().await.is_err() {
+        return Some(false);
+    }
+    let delivery = match client.rules_delivery().await {
+        Ok(value) => value,
+        Err(_) => return Some(false),
+    };
+    match delivery
+        .tools
+        .iter()
+        .find(|tool| tool.id == agent)
+        .map(|tool| &tool.state)
+    {
+        Some(Delivered | CoveredByAnotherFile) => Some(true),
+        Some(OutOfDate | Blocked | OverLimit | FolderMissing) => Some(false),
+        _ => None,
+    }
+}
+
+fn display_name(agent: &str) -> &'static str {
+    match agent {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "gemini-cli" => "Gemini CLI",
+        "cursor" => "Cursor",
+        "claude-desktop" => "Claude Desktop",
+        "vscode" => "VS Code",
+        _ => "your tool",
+    }
 }
 
 /// After a connect, say how to send the person's rules to the tool when they

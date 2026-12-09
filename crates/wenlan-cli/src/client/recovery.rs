@@ -9,6 +9,52 @@ use crate::commands::service;
 pub(crate) const NO_SERVICE_HINT: &str =
     "Wenlan is not running and no background service is set up — run `wenlan start`";
 
+/// Whether an anyhow error contains the transport-level connection failure.
+pub fn is_connect_failure(error: &anyhow::Error) -> bool {
+    connect_failure_line(error, &crate::client::origin_host_from_env()).is_some()
+}
+
+/// What to print when the daemon could not be reached: Wenlan's own sentences
+/// (not running, how to start it, why a start failed) on one line, without
+/// the request name and the transport error under them ("error sending
+/// request", "Connection refused (os error 61)"), which tell a person
+/// nothing they can act on. Only for a daemon on this computer: for another
+/// host, and for any other error, `None`, so the caller prints the whole
+/// chain with its cause.
+pub fn connect_failure_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
+    if !is_local_daemon_url(base_url) {
+        return None;
+    }
+    let transport = error.chain().position(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_connect)
+    })?;
+    // Nothing of ours above it, or only the request name.
+    if transport <= 1 {
+        return Some("Wenlan is not running — `wenlan start` starts it".to_owned());
+    }
+    // The context right above the transport error names the request.
+    let ours = (transport - 1).max(1);
+    let line = error
+        .chain()
+        .take(ours)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ");
+    Some(line)
+}
+
+/// One line for a connect failure, the whole chain for anything else.
+pub(crate) fn display_error(error: &anyhow::Error) -> String {
+    display_error_at(error, &crate::client::origin_host_from_env())
+}
+
+/// [`display_error`] for a named daemon address.
+pub(crate) fn display_error_at(error: &anyhow::Error, base_url: &str) -> String {
+    connect_failure_line(error, base_url).unwrap_or_else(|| format!("{error:#}"))
+}
+
 pub(crate) fn autostart_allowed(env_no_autostart: Option<&str>, recovery_enabled: bool) -> bool {
     recovery_enabled && matches!(env_no_autostart, None | Some(""))
 }
@@ -97,6 +143,88 @@ mod tests {
     use super::{
         autostart_allowed, connect_failure_hint, is_local_daemon_url, poll_health, NO_SERVICE_HINT,
     };
+
+    /// A real refused connection, as `WenlanClient::send` gets it.
+    async fn refused() -> anyhow::Error {
+        anyhow::Error::new(
+            reqwest::get("http://127.0.0.1:1/api/example")
+                .await
+                .unwrap_err(),
+        )
+    }
+
+    const LOCAL: &str = "http://127.0.0.1:1";
+    const GENERIC: &str = "Wenlan is not running — `wenlan start` starts it";
+    const WHAT: &str = "GET http://127.0.0.1:1/api/example failed";
+
+    fn assert_plain(line: &str) {
+        for forbidden in ["os error", "/api/", " failed", "error sending request"] {
+            assert!(!line.contains(forbidden), "{line}");
+        }
+        assert_eq!(line.lines().count(), 1, "{line}");
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_connect_failure_line_for_each_chain_send_builds() {
+        // No automatic start: hint, request name, transport error.
+        let hint = connect_failure_hint(LOCAL);
+        let no_start = refused().await.context(WHAT).context(hint.clone());
+        let line = super::connect_failure_line(&no_start, LOCAL).unwrap();
+        assert_eq!(line, hint);
+        assert_plain(&line);
+
+        // The start failed: what to do, why, request name, transport error.
+        let did_not_come_up = refused()
+            .await
+            .context(WHAT)
+            .context(NO_SERVICE_HINT)
+            .context("the daemon did not come up on its own — run `wenlan doctor` to see why");
+        let line = super::connect_failure_line(&did_not_come_up, LOCAL).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "the daemon did not come up on its own — run `wenlan doctor` to see why: {NO_SERVICE_HINT}"
+            )
+        );
+        assert_plain(&line);
+
+        // Started, still no answer: one sentence, request name, transport error.
+        let no_answer = refused().await.context(WHAT).context(
+            "the daemon was started but http://127.0.0.1:1 still does not answer — run `wenlan doctor`",
+        );
+        let line = super::connect_failure_line(&no_answer, LOCAL).unwrap();
+        assert!(line.starts_with("the daemon was started but"), "{line}");
+        assert_plain(&line);
+
+        for error in [no_start, did_not_come_up, no_answer] {
+            assert!(super::connect_failure_line(&error, "https://example.invalid").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line() {
+        let bare = refused().await;
+        let named = refused().await.context(WHAT);
+        for error in [bare, named] {
+            let line = super::connect_failure_line(&error, LOCAL).unwrap();
+            assert_eq!(line, GENERIC);
+            // Another host: never "Wenlan is not running"; the cause stays.
+            assert!(super::connect_failure_line(&error, "https://example.invalid").is_none());
+            let shown = super::display_error_at(&error, "https://example.invalid");
+            assert!(!shown.contains("Wenlan is not running"), "{shown}");
+            assert!(shown.contains("error sending request"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain() {
+        let error = anyhow::anyhow!("refused by Wenlan").context("saving the rule");
+        assert!(super::connect_failure_line(&error, LOCAL).is_none());
+        assert_eq!(
+            super::display_error_at(&error, LOCAL),
+            "saving the rule: refused by Wenlan"
+        );
+    }
 
     #[test]
     fn ux_cli_4_connect_failure_hint_names_the_next_command_for_a_loopback_daemon() {

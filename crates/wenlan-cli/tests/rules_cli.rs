@@ -34,6 +34,76 @@ fn personal_rules_cli(state: &Path) -> Command {
     cmd
 }
 
+#[cfg(unix)]
+fn connected_cursor_cli(state: &Path, base: &str, session: Option<&str>) -> Command {
+    connected_tool_cli(state, base, session, "cursor")
+}
+
+#[cfg(unix)]
+fn connected_tool_cli(state: &Path, base: &str, session: Option<&str>, tool: &str) -> Command {
+    fs::create_dir_all(state.join("unused-data-root")).unwrap();
+    fs::write(state.join("unused-data-root/person.key"), "a".repeat(64)).unwrap();
+    let mut cmd = personal_rules_cli(state);
+    cmd.env("WENLAN_HOST", base)
+        .env("WENLAN_RULESYNC", "1")
+        .current_dir(state)
+        .args(["connect", tool]);
+    if let Some(session) = session {
+        cmd.env("WENLAN_SESSION", session);
+    }
+    cmd
+}
+
+#[cfg(unix)]
+fn connect_routes(adopted: bool, sync_response: Option<&str>) -> Vec<(&'static str, String)> {
+    connect_routes_with_delivery_state(adopted, sync_response, "delivered")
+}
+
+#[cfg(unix)]
+fn connect_routes_with_delivery_state(
+    adopted: bool,
+    sync_response: Option<&str>,
+    delivery_state: &str,
+) -> Vec<(&'static str, String)> {
+    let agent = json!({
+        "id":"cursor", "name":"cursor", "agent_type":"other", "description":null,
+        "enabled":true, "trust_level":"trusted", "last_seen_at":null,
+        "memory_count":0, "created_at":0, "updated_at":0
+    });
+    // Every field the daemon always sends; a short answer would not parse.
+    let status = json!({
+        "enabled":true, "adopted":adopted, "can_adopt":!adopted, "can_restore":adopted,
+        "in_sync":false, "proposals":[], "review_tools":{}
+    });
+    // Another tool's blocked row comes first: it is never this tool's answer.
+    let delivery = json!({"tools":[{
+        "id":"codex", "display_name":"Codex", "connected":true, "method":"file",
+        "state":"blocked", "rule_count":1
+    },{
+        "id":"cursor", "display_name":"Cursor", "connected":true, "method":"file",
+        "state":delivery_state, "rule_count":1
+    }]});
+    // The rules calls ask for health first; spare answers are never asked for.
+    let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
+    let mut routes = vec![("GET /api/health", health); 4];
+    routes.extend([
+        ("POST /api/agents", agent.to_string()),
+        ("GET /api/rules/setup/status", status.to_string()),
+    ]);
+    if let Some(response) = sync_response {
+        routes.push(("POST /api/rules/setup/sync", response.to_string()));
+        // Asked after every sync: this tool's row decides what is said.
+        routes.push(("GET /api/skills/delivery", delivery.to_string()));
+    } else if !adopted {
+        let delivery = json!({"tools":[{
+            "id":"cursor", "display_name":"Cursor", "connected":true, "method":"file",
+            "state":"on_request", "rule_count":1
+        }]});
+        routes.push(("GET /api/skills/delivery", delivery.to_string()));
+    }
+    routes
+}
+
 #[test]
 fn rules_switch_persists_and_environment_overrides_it() {
     let state = tempfile::tempdir().unwrap();
@@ -69,6 +139,202 @@ fn rules_switch_persists_and_environment_overrides_it() {
         .assert()
         .success();
     assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_sends_adopted_rules_in_the_same_step() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({
+        "written":[".cursor/rules/wenlan.mdc"], "blocked":[], "proposals":[], "message":"done"
+    });
+    let (base, requests) = spawn_stub(connect_routes(true, Some(&report.to_string())));
+
+    let mut cmd = connected_cursor_cli(state.path(), &base, None);
+    cmd.env("WENLAN_RULESYNC", "0");
+    let output = cmd
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Your rules are now in Cursor."));
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/agents")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/skills/delivery")
+            .count(),
+        1
+    );
+    assert_eq!(requests.len(), 4);
+    assert!(output.get_output().stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_says_when_the_rules_did_not_arrive() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({
+        "written":[".cursor/rules/wenlan.mdc"], "blocked":[], "proposals":[], "message":"done"
+    });
+    let (base, requests) = spawn_stub(connect_routes_with_delivery_state(
+        true,
+        Some(&report.to_string()),
+        "out_of_date",
+    ));
+
+    connected_cursor_cli(state.path(), &base, None)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Your rules are not in Cursor yet")
+                .and(predicate::str::contains("`wenlan rules status`")),
+        );
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/skills/delivery")
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_quiet_connect_syncs_without_output() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({"written":[],"blocked":[],"proposals":[],"message":"done"});
+    let (base, requests) = spawn_stub(connect_routes(true, Some(&report.to_string())));
+    let mut cmd = connected_cursor_cli(state.path(), &base, None);
+    cmd.arg("--quiet");
+
+    let output = cmd.assert().success().get_output().clone();
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        1
+    );
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can() {
+    let state = tempfile::tempdir().unwrap();
+    let (base, requests) = spawn_stub(connect_routes(true, None));
+
+    connected_cursor_cli(state.path(), &base, Some("codex:fixture"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("`wenlan rules sync`"));
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0
+    );
+    assert_eq!(requests.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in() {
+    let state = tempfile::tempdir().unwrap();
+    let (base, requests) = spawn_stub(connect_routes(false, None));
+
+    connected_cursor_cli(state.path(), &base, None)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Your rules are not in Cursor yet"));
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0
+    );
+    assert_eq!(requests.len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_says_when_this_tools_file_is_blocked() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({
+        "written":[], "blocked":["Cursor rules file is read only"], "proposals":[], "message":"blocked"
+    });
+    let (base, requests) = spawn_stub(connect_routes_with_delivery_state(
+        true,
+        Some(&report.to_string()),
+        "blocked",
+    ));
+
+    connected_cursor_cli(state.path(), &base, None)
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("Your rules are not in Cursor yet")
+                .and(predicate::str::contains("`wenlan rules status`")),
+        );
+
+    let requests: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route != "GET /api/health")
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        1
+    );
 }
 
 #[cfg(unix)]
@@ -1209,10 +1475,20 @@ fn personal_rule_changes_refuse_piped_or_ai_confirmation() {
             .assert()
             .failure()
             .stderr(predicate::str::contains("outside an AI session"));
-        for_agent_session(personal_rules_cli(state.path()).args(args))
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("outside an AI session"));
+        let (base, requests) = spawn_stub(vec![(
+            "GET /api/health",
+            json!({"status":"ok","db_initialized":true,"version":"test"}).to_string(),
+        )]);
+        for_agent_session(
+            personal_rules_cli(state.path())
+                .env("WENLAN_HOST", base)
+                .args(args),
+        )
+        .write_stdin("yes\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("outside an AI session"));
+        assert!(requests.try_iter().next().is_none());
     }
     assert!(!state.path().join("unused-data-root").exists());
 }
@@ -1799,4 +2075,109 @@ fn ux_skill_39_rules_add_and_remove_say_why_a_tool_was_left_out() {
     let shown = String::from_utf8(output).unwrap();
     assert!(shown.contains(skipped), "{shown}");
     assert!(shown.contains("Codex needs review"), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connect_reports_only_this_tools_delivery_row() {
+    // The sync report names a block on another tool every time: it must
+    // never be reported as Cursor's.
+    for (state_name, expected) in [
+        ("delivered", Some("Your rules are now in Cursor.")),
+        (
+            "covered_by_another_file",
+            Some("Your rules are now in Cursor."),
+        ),
+        ("blocked", Some("Your rules are not in Cursor yet")),
+        ("out_of_date", Some("Your rules are not in Cursor yet")),
+        ("over_limit", Some("Your rules are not in Cursor yet")),
+        ("folder_missing", Some("Your rules are not in Cursor yet")),
+        ("no_rules", None),
+        ("on_request", None),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let report = json!({
+            "written":[], "blocked":["Harbor rules file is read only"], "proposals":[], "message":"done"
+        });
+        let (base, requests) = spawn_stub(connect_routes_with_delivery_state(
+            true,
+            Some(&report.to_string()),
+            state_name,
+        ));
+        let output = connected_cursor_cli(state.path(), &base, None)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{state_name}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        match expected {
+            Some(expected) => assert!(stdout.contains(expected), "{state_name}: {stdout}"),
+            None => assert!(!stdout.contains("rules"), "{state_name}: {stdout}"),
+        }
+        assert!(output.stderr.is_empty(), "{state_name}");
+        assert_eq!(
+            requests
+                .try_iter()
+                .filter(|(route, _)| route == "GET /api/skills/delivery")
+                .count(),
+            1,
+            "{state_name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_connecting_a_tool_that_gets_no_rule_file_says_nothing_about_rules() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({"written":[], "blocked":[], "proposals":[], "message":"done"});
+    let (base, requests) = spawn_stub(connect_routes(true, Some(&report.to_string())));
+
+    let output = connected_tool_cli(state.path(), &base, None, "vscode")
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains("rules"), "{stdout}");
+    let rules_calls: Vec<_> = requests
+        .try_iter()
+        .filter(|(route, _)| route.contains("/api/rules/") || route.contains("/api/skills/"))
+        .collect();
+    assert!(rules_calls.is_empty(), "{rules_calls:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive() {
+    let state = tempfile::tempdir().unwrap();
+    let report = json!({"written":[], "blocked":[], "proposals":[], "message":"done"});
+    let not_yet = "wenlan: your rules are not in Cursor yet. Run `wenlan rules status`.\n";
+    // This tool's file is blocked.
+    let (base, _) = spawn_stub(connect_routes_with_delivery_state(
+        true,
+        Some(&report.to_string()),
+        "blocked",
+    ));
+    let output = connected_cursor_cli(state.path(), &base, None)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), not_yet);
+
+    // The sync call itself fails: the stub has no answer for it.
+    let state = tempfile::tempdir().unwrap();
+    let (base, _) = spawn_stub(connect_routes(true, None));
+    let output = connected_cursor_cli(state.path(), &base, None)
+        .arg("--quiet")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), not_yet);
 }
