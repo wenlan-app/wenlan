@@ -148,7 +148,12 @@ async fn listens(base_url: &str) -> bool {
         return false;
     };
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let Ok(addresses) = tokio::net::lookup_host((host, port)).await else {
+    // A slow resolver must not stall `wenlan open`.
+    let lookup = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        tokio::net::lookup_host((host, port)),
+    );
+    let Ok(Ok(addresses)) = lookup.await else {
         return false;
     };
     // Each address gets its own short wait: on Windows `localhost` can try a

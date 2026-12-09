@@ -121,14 +121,20 @@ pub(crate) enum Started {
 /// `--no-menubar` hides it until the next plain start.
 pub async fn start(no_menubar: bool) -> Result<()> {
     let root = wenlan_core::config::data_root();
-    // The choice is saved first so the icon the daemon starts follows it,
-    // and put back if Wenlan does not start: a refused start changes nothing.
+    // The choice is saved first so the icon the daemon starts follows it.
+    // A start refused before it touched the service changes nothing, so the
+    // earlier choice is put back; after a later failure the daemon may
+    // already have read it, so it stays.
     let was_enabled = !icon::icon_off(&root);
     icon::set_icon_enabled(&root, !no_menubar)?;
     let started = match start_background().await {
         Ok(started) => started,
         Err(error) => {
-            let _ = icon::set_icon_enabled(&root, was_enabled);
+            if error.downcast_ref::<OwnershipRefusal>().is_some() {
+                if let Err(restore) = icon::set_icon_enabled(&root, was_enabled) {
+                    eprintln!("Could not put the menu bar icon choice back: {restore:#}");
+                }
+            }
             return Err(error);
         }
     };
