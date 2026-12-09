@@ -262,6 +262,28 @@ mod tests {
         let content = String::from_utf8(bytes).unwrap();
         assert!(content.contains("Exec=\"/tmp/dir\\\\\\\\with\\\\\\\\slashes\" --data-dir"));
     }
+    #[cfg(unix)]
+    #[test]
+    fn icon_helper_starts_outside_the_terminal_process_group() {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("5");
+        super::detach_from_terminal(&mut command);
+        let mut child = command.spawn().unwrap();
+        let pgid = |pid: u32| {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "pgid=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let own = pgid(std::process::id());
+        let helper = pgid(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(helper, child.id().to_string());
+        assert_ne!(helper, own);
+    }
+
     #[test]
     fn readiness_prioritizes_visible_owner_before_child_exit() {
         assert_eq!(icon_readiness(true, false, true), IconReadiness::App);
@@ -918,7 +940,8 @@ pub(super) fn register_icon(host: &str) -> Result<()> {
 pub(super) fn start_icon(root: &Path, host: &str) -> Result<std::process::Child> {
     let executable = find_icon_executable()?;
     let root = std::path::absolute(root)?;
-    std::process::Command::new(&executable)
+    let mut command = std::process::Command::new(&executable);
+    command
         .arg("--data-dir")
         .arg(&root)
         .arg("--host")
@@ -926,9 +949,28 @@ pub(super) fn start_icon(root: &Path, host: &str) -> Result<std::process::Child>
         .env("WENLAN_DATA_DIR", &root)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    detach_from_terminal(&mut command);
+    command
         .spawn()
         .with_context(|| format!("start {}", executable.display()))
+}
+
+/// The icon outlives the terminal that turned it on: closing that window
+/// hangs up its process groups, so the helper starts in a group of its own.
+fn detach_from_terminal(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
