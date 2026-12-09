@@ -17,7 +17,7 @@ type ConfirmedSpacesProps = {
   readonly labels: SpacesOverviewLabels;
   readonly filter: string;
   readonly noResults: boolean;
-  readonly pageCounts: ReadonlyMap<string, number>;
+  readonly pageCounts: ReadonlyMap<string, number> | null;
   readonly pendingIds: readonly string[];
   readonly lens: AssetLens;
   readonly onSelect: (name: string) => void;
@@ -57,7 +57,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
                 readOnly={props.readOnly}
                 spaces={props.allSpaces}
                 labels={props.labels}
-                pageCount={props.pageCounts.get(space.name) ?? 0}
+                pageCount={props.pageCounts === null ? null : (props.pageCounts.get(space.name) ?? 0)}
                 pending={props.pendingIds.includes(space.id)}
                 onSelect={props.onSelect}
                 onStar={props.onStar}
@@ -79,7 +79,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
                   readOnly={props.readOnly}
                   spaces={props.allSpaces}
                   labels={props.labels}
-                  pageCount={props.pageCounts.get(space.name) ?? 0}
+                  pageCount={props.pageCounts === null ? null : (props.pageCounts.get(space.name) ?? 0)}
                   pending={props.pendingIds.includes(space.id)}
                   canMoveUp={canMoveUp}
                   canMoveDown={canMoveDown}

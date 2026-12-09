@@ -375,7 +375,7 @@ export function SectionListPage({
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
-  const ruleCount = section === "rules" && sections.loaded && (!showStore || overview.data !== undefined)
+  const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? sections.bySection.rules.length + storeRuleCount(overview.data) : null;
   const headerCount = skillCount || ruleCount;
   const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);

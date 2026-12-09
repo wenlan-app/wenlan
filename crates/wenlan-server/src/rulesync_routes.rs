@@ -1042,6 +1042,68 @@ pub(crate) fn tool_label(target: &PersonalTarget) -> RulesSetupTool {
     }
 }
 
+/// How many rules a rule file holds: its list items ("-", "*", "+" or "1."),
+/// the same count the Rules page shows. Headings, generated comments, fenced
+/// code and the lines that continue an item are not rules of their own.
+fn rule_item_count(text: &str) -> usize {
+    let mut count = 0;
+    let mut in_comment = false;
+    let mut fence: Option<char> = None;
+    for line in text.lines() {
+        let mut rest = line;
+        let mut kept = String::new();
+        loop {
+            if in_comment {
+                match rest.find("-->") {
+                    Some(end) => {
+                        rest = &rest[end + 3..];
+                        in_comment = false;
+                    }
+                    None => {
+                        rest = "";
+                        break;
+                    }
+                }
+            }
+            match rest.find("<!--") {
+                Some(start) => {
+                    kept.push_str(&rest[..start]);
+                    rest = &rest[start + 4..];
+                    in_comment = true;
+                }
+                None => break,
+            }
+        }
+        kept.push_str(rest);
+        let trimmed = kept.trim_start();
+        if let Some(marker) = trimmed.chars().next().filter(|c| matches!(c, '`' | '~')) {
+            if trimmed.chars().take_while(|c| *c == marker).count() >= 3 {
+                match fence {
+                    Some(open) if open == marker => fence = None,
+                    None => fence = Some(marker),
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let tail = trimmed.strip_prefix(['-', '*', '+']).or_else(|| {
+            let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+            if digits == 0 {
+                return None;
+            }
+            trimmed[digits..].strip_prefix(['.', ')'])
+        });
+        if tail.is_some_and(|tail| tail.starts_with(char::is_whitespace) && !tail.trim().is_empty())
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
 pub(crate) fn tool_for_path(path: &Path) -> Option<&'static PersonalTarget> {
     if path == Path::new(".claude.json") || path == Path::new(".mcp.json") {
         return personal_target("claudecode");
@@ -1394,14 +1456,7 @@ impl Setup {
                         delivery.observed.as_ref().unwrap_or(&delivery.delivered),
                         Snapshot::Absent
                     ) => {}
-                Kind::Rule { source, .. } => {
-                    row.counts.rules += source
-                        .lines()
-                        .filter(|line| {
-                            !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                        })
-                        .count()
-                }
+                Kind::Rule { source, .. } => row.counts.rules += rule_item_count(source),
                 Kind::PersonalFile => match location_of(path).map(|location| location.feature) {
                     Some(PersonalFeature::Commands) => row.counts.commands += 1,
                     Some(PersonalFeature::Subagents) => row.counts.subagents += 1,
@@ -9245,10 +9300,10 @@ mod tests {
     fn status_counts_gemini_and_antigravity_deliveries_separately() {
         let f = Fixture::new();
         fs::create_dir_all(f.setup.home.join(".gemini/config")).unwrap();
-        f.write(".gemini/GEMINI.md", "Gemini instruction.\n");
+        f.write(".gemini/GEMINI.md", "- Gemini instruction.\n");
         f.write(
             ".gemini/config/GEMINI.md",
-            "Antigravity instruction.\nAnother instruction.\n",
+            "- Antigravity instruction.\n- Another instruction.\n",
         );
         f.adopt_from_plan();
         f.sync_with("");
@@ -9273,15 +9328,16 @@ mod tests {
             let Kind::Rule { source, .. } = &manifest.delivered[Path::new(path)].kind else {
                 panic!("missing rule delivery")
             };
-            let count = source
-                .lines()
-                .filter(|line| {
-                    !line.trim().is_empty() && !line.trim_start().starts_with(['#', '<'])
-                })
-                .count();
+            let count = rule_item_count(source);
             assert!(count > 0);
             assert_eq!(row.counts.rules, count);
         }
+    }
+
+    #[test]
+    fn rule_item_count_counts_list_items_like_the_rules_page() {
+        let text = "# Title\n<!-- generated -->\nIntro line.\n\n## One\n- a rule\n  continues here\n  - nested rule\n* star rule\n1. numbered\n2) numbered too\n-\n```\n- not a rule\n```\n<!-- hidden\n- also not -->\nPlain prose is no rule.\n";
+        assert_eq!(rule_item_count(text), 5);
     }
 
     const SHARED: &str = "# Shared\n\nOne rule.\nSecond rule.\n";
