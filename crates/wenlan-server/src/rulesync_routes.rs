@@ -79,6 +79,8 @@ mod share_rules;
 mod skill_ai_tool_tests;
 #[cfg(test)]
 mod skill_flow_tests;
+#[cfg(test)]
+mod skill_twin_tests;
 mod skill_update;
 mod storage;
 mod tool_change;

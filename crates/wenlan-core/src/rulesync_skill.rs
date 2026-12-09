@@ -290,6 +290,59 @@ fn check_path_collisions(paths: impl IntoIterator<Item = impl AsRef<str>>) -> Re
     Ok(())
 }
 
+/// A skill's text as it reads, with what a person never sees left out: line
+/// endings, trailing spaces, blank lines at the end or after the front
+/// matter, and how a front-matter value is written (plain, quoted or folded).
+fn reading_of(bytes: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return bytes.to_vec();
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    let (front, body) = match text.strip_prefix("---\n").and_then(|rest| {
+        let end = rest.find("\n---\n").map(|at| (at, 5)).or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), 4)))?;
+        Some((rest[..end.0].to_owned(), rest[(end.0 + end.1).min(rest.len())..].to_owned()))
+    }) {
+        Some((front, body)) => (Some(front), body),
+        None => (None, text),
+    };
+    let lines = |text: &str| -> String {
+        text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_matches('\n').to_owned()
+    };
+    let front = front.map(|front| match serde_yaml::from_str::<serde_yaml::Value>(&front) {
+        Ok(serde_yaml::Value::Mapping(map)) => map
+            .into_iter()
+            .map(|(key, value)| match value {
+                serde_yaml::Value::String(text) => format!("{key:?}: {:?}", text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                other => format!("{key:?}: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => lines(&front),
+    });
+    let mut reading = String::new();
+    if let Some(front) = front {
+        reading.push_str("---\n");
+        reading.push_str(&front);
+        reading.push_str("\n---\n");
+    }
+    reading.push_str(&lines(&body));
+    reading.into_bytes()
+}
+
+/// Whether two copies of a skill hold the same text and files once what a
+/// person never sees is left out (line endings, trailing spaces, a blank line
+/// at the end, a description written plain, quoted or folded).
+pub fn same_skill_reading(a: &SkillFiles, b: &SkillFiles) -> bool {
+    a.len() == b.len()
+        && a.iter().all(|(path, bytes)| {
+            b.get(path).is_some_and(|other| {
+                bytes == other
+                    || (path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                        && reading_of(bytes) == reading_of(other))
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,5 +444,19 @@ mod tests {
 
         files.insert(PathBuf::from("assets/NEW.md"), Vec::new());
         assert!(preview_changes("review-notes", &files, &previous, &changed, &removed).is_err());
+    }
+
+    #[test]
+    fn same_skill_reading_ignores_what_a_person_never_sees() {
+        let files = |text: &str| SkillFiles::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
+        let plain = files("---\nname: eli5\ndescription: Explain it simply\n---\n\nBody.\n");
+        let crlf = files("---\r\nname: eli5\r\ndescription: Explain it simply\r\n---\r\nBody.   \r\n\r\n");
+        let quoted = files("---\nname: eli5\ndescription: \"Explain it simply\"\n---\nBody.\n");
+        let folded = files("---\nname: eli5\ndescription: >\n  Explain it\n  simply\n---\nBody.\n");
+        for other in [&crlf, &quoted, &folded] {
+            assert!(same_skill_reading(&plain, other));
+        }
+        assert!(!same_skill_reading(&plain, &files("---\nname: eli5\ndescription: Explain it simply\n---\nBody!\n")));
+        assert!(!same_skill_reading(&plain, &files("---\nname: eli5\ndescription: Explain it\n---\nBody.\n")));
     }
 }

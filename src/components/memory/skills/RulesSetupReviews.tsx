@@ -608,8 +608,13 @@ export function deletedFromOnlyTool(card: Pick<PullbackCard, "files" | "removed"
 }
 
 /** A waiting skill's title: a change to a skill Wenlan holds reads as an update of that skill (UX-SKILL-50). */
-export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal): string {
+export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = (id) => id): string {
   const name = humanName(proposal.name);
+  if (proposal.twin) {
+    const { newer, older } = proposal.twin;
+    const other = older.length === 1 ? toolName(older[0]) : t("rulesSetup.need.skillTwinOthers", { count: older.length });
+    return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
+  }
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
 }
 

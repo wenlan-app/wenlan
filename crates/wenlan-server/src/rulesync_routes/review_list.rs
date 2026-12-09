@@ -540,6 +540,15 @@ pub(super) fn proposal_tool(
 }
 
 fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
+    // Tools that keep their own copy: use the newer one, or keep each own
+    // (UX-SKILL-53). Nothing else is offered.
+    if proposal.twin.is_some() {
+        return RulesReviewItem {
+            id: proposal.id.clone(),
+            answers: vec![PullbackAction::AllTools, PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillProposal { proposal },
+        };
+    }
     let mut answers = vec![PullbackAction::AllTools];
     if proposal_tool(&proposal).is_some() {
         answers.insert(0, PullbackAction::ToolOnly);
@@ -824,6 +833,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
             base_changed: false,
             base_conflict: false,

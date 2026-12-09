@@ -295,6 +295,7 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools }:
             return <RemovedRow key={row.key} rowKey={row.key} item={item} review={review} onNote={onNote} skipped={row.tools.some((tool) => skipping.has(tool))} />;
           }
           if (review && item.kind === "skill_proposal" && item.proposal.origin.kind !== "agent") {
+            if (item.proposal.twin) return <TwinSkillRow key={row.key} rowKey={row.key} item={item} open={isOpen} onToggle={onToggle} onNote={onNote} />;
             return <SkillRow key={row.key} rowKey={row.key} item={item} review={review} open={isOpen} onToggle={onToggle} onNote={onNote} />;
           }
           return <ItemRow key={row.key} rowKey={row.key} item={item} review={review} open={isOpen} onToggle={onToggle} onNote={onNote}
@@ -498,6 +499,67 @@ function skillBlockedLines(t: TFunction, language: string | undefined, blocked: 
   if (!tools.length) return [t("rulesSetup.need.skillBlockedUnknown")];
   const list = toolList(language, tools);
   return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
+}
+
+/** One skill several tools each keep as their own, different copy (UX-SKILL-53): one plain line
+ *  on who is newer, See changes between the newer and the next copy, and two answers. Nothing is greyed:
+ *  the newer copy goes to the tools that already hold the skill. */
+function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
+  readonly rowKey: string; readonly item: RulesReviewItem & { kind: "skill_proposal" };
+  readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
+}) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const client = useQueryClient();
+  const { proposal } = item;
+  const twin = proposal.twin!;
+  const name = humanName(proposal.name);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const scope = { kind: "tool" as const, tool: twin.newer };
+  async function answer(keep: boolean) {
+    setBusy(true);
+    setFailed(null);
+    try {
+      if (keep) await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
+      else {
+        const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
+        if (!isSkillPreview(result) || result.delivery.blocked.length) throw new Error("Skill review is blocked");
+        await reviewRulesSkill({ id: proposal.id, action: "accept", scope, token: result.delivery.token });
+      }
+      await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
+      client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
+      await dropAnswered(client, (other) => other.id === item.id);
+      onNote({ failed: false, message: keep ? t("rulesSetup.need.skillTwinKept", { name }) : t("rulesSetup.need.skillSaved", { name }) });
+    } catch (error) {
+      setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
+    } finally {
+      await refreshRulesSetup(client, true);
+      setBusy(false);
+    }
+  }
+  const actions = <>
+    <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(false)}>{t("rulesSetup.need.skillTwinUseNewer")}</Button>
+    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void answer(true)}>{t("rulesSetup.need.skillTwinKeep")}</Button>
+  </>;
+  return (
+    <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal, savedToolName)} open={open}
+      extra={<>
+        <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.skillTwinNewer", { tool: savedToolName(twin.newer) })}</p>
+        <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
+          {t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>
+        {failed && <p className="rules-setup-note" role="alert">{failed}</p>}
+      </>}
+      actions={actions} narrowActions={actions}>
+      <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+        {proposal.files.map((file) => <section key={file.path} className="rules-need-change">
+          {proposal.files.length > 1 && <h3><RulesSetupFileLabel path={file.path} /></h3>}
+          {file.diff ? <RulesSetupDiff diff={file.diff} exact />
+            : file.text !== null ? <RulesSetupSkillText text={file.text} /> : <p className="rules-need-sub">{rulesSetupMessage(t)}</p>}
+        </section>)}
+      </article></RulesSetupDiffArea>
+    </Row>
+  );
 }
 
 /** A tool name short enough for its "<tool> only" button to share one row

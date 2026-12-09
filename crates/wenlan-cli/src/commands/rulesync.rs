@@ -932,11 +932,11 @@ pub enum ReviewAction {
     ToolOnly,
     /// Use the change in all tools (`update` for an AI tool's change to a
     /// skill Wenlan holds).
-    #[value(alias = "update")]
+    #[value(aliases = ["update", "newer"])]
     AllTools,
     /// Leave this out (`skip` for a skill's new version, `leave-out` for an
     /// AI tool's change to a skill Wenlan holds).
-    #[value(hide = true, aliases = ["skip", "leave-out"])]
+    #[value(hide = true, aliases = ["skip", "leave-out", "keep"])]
     Dismiss,
     /// Put the tool back to the earlier version (`put-back` for a removed
     /// file, or to put the shared rules back in a file).
@@ -1801,6 +1801,10 @@ async fn answer_item(
         }
         RulesReviewContent::SkillProposal { proposal } => {
             let (choice, scope) = match action {
+                // The newer copy goes to the tools that hold the skill.
+                PullbackAction::AllTools if proposal.twin.is_some() => {
+                    (SkillReviewChoice::Accept, Some(proposal.scope))
+                }
                 PullbackAction::AllTools => {
                     (SkillReviewChoice::Accept, Some(SavedSkillScope::Shared))
                 }
@@ -1856,6 +1860,13 @@ fn answer_label(item: &RulesReviewItem, answer: PullbackAction) -> &'static str 
     // An AI tool's change to a skill Wenlan holds is an update to leave out,
     // the words its card uses (UX-SKILL-50).
     if let RulesReviewContent::SkillProposal { proposal } = &item.content {
+        if proposal.twin.is_some() {
+            match answer {
+                PullbackAction::AllTools => return "newer",
+                PullbackAction::Dismiss => return "keep",
+                _ => {}
+            }
+        }
         if super::skills::is_held_change(proposal) {
             match answer {
                 PullbackAction::AllTools => return "update",
@@ -4240,6 +4251,64 @@ mod tests {
                 expected
             );
         }
+    }
+
+    /// UX-SKILL-53: tools that keep their own different copy of a skill are one
+    /// item, answered `newer` or `keep`, and listed as one line.
+    #[test]
+    fn ux_skill_53_a_twin_skill_is_one_item_answered_newer_or_keep() {
+        use wenlan_types::rulesync_skill::{
+            SavedSkillScope, SavedSkillTool, SkillProposal, SkillProposalOrigin, SkillTwin,
+        };
+        let proposal = SkillProposal {
+            id: "0123456789abcdef".repeat(4),
+            name: "eli5".into(),
+            origin: SkillProposalOrigin::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            files: Vec::new(),
+            changes: None,
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            twin: Some(SkillTwin {
+                newer: SavedSkillTool::ClaudeCode,
+                older: vec![SavedSkillTool::Codex],
+            }),
+            hold: None,
+        };
+        let item = RulesReviewItem {
+            id: proposal.id.clone(),
+            answers: vec![PullbackAction::AllTools, PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillProposal { proposal },
+        };
+        assert_eq!(answer_label(&item, PullbackAction::AllTools), "newer");
+        assert_eq!(answer_label(&item, PullbackAction::Dismiss), "keep");
+        assert_eq!(review_answers_for_test(&item), "newer, keep");
+        assert!(matches!(
+            ReviewAction::from_str("newer", true),
+            Ok(ReviewAction::AllTools)
+        ));
+        assert!(matches!(
+            ReviewAction::from_str("keep", true),
+            Ok(ReviewAction::Dismiss)
+        ));
+        let listed = review_for_a_person(&RulesReviewList {
+            items: vec![item],
+            ..Default::default()
+        });
+        assert!(
+            listed.contains("Eli5 differs between Claude Code and Codex"),
+            "{listed}"
+        );
+        assert!(listed.contains("Claude Code's copy is newer."), "{listed}");
+        assert_eq!(listed.matches("Eli5").count(), 1, "{listed}");
     }
 
     #[test]

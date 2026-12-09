@@ -1359,6 +1359,8 @@ export interface RulesSkillProposal {
   from_web?: boolean;
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
+  /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
+  twin?: { newer: string; older: string[] };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"

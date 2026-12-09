@@ -381,7 +381,14 @@ pub(super) async fn review_saved_skill(
                 .is_none_or(|delivery| delivery.blocked.is_empty()),
             "Resolve the blocked paths and review this skill again."
         );
-        if is_held_change(&proposal) && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared {
+        if proposal.twin.is_some() {
+            format!(
+                "Use the newer {} in every tool that has it?",
+                one_line(&proposal.name)
+            )
+        } else if is_held_change(&proposal)
+            && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared
+        {
             format!("Update {} in all tools?", one_line(&proposal.name))
         } else {
             format!(
@@ -390,6 +397,8 @@ pub(super) async fn review_saved_skill(
                 saved_skill_scope_words(scope.unwrap_or(proposal.scope))
             )
         }
+    } else if proposal.twin.is_some() {
+        format!("Keep each tool's own {}?", one_line(&proposal.name))
     } else if is_held_change(&proposal) {
         format!("Leave out the change to {}?", one_line(&proposal.name))
     } else {
@@ -640,11 +649,30 @@ fn human_name(slug: &str) -> String {
         .join(" ")
 }
 
+/// "Eli5 differs between Codex and Claude Code", or "and 2 others".
+pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillTwin) -> String {
+    let second = match twin.older.as_slice() {
+        [only] => only.display_name().to_owned(),
+        others => format!("{} others", others.len()),
+    };
+    format!("{name} differs between {} and {second}", twin.newer.display_name())
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let id: String = proposal.id.chars().take(8).collect();
     let name = human_name(&one_line(&proposal.name));
+    if let Some(twin) = &proposal.twin {
+        return format!(
+            "{}  {}\n  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n",
+            one_line(&id),
+            twin_title(&name, twin),
+            twin.newer.display_name(),
+            one_line(&id),
+            if twin.older.len() == 1 { twin.older[0].display_name().to_owned() } else { "the other tools".to_owned() },
+        );
+    }
     let what = match &proposal.origin {
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
@@ -1704,6 +1732,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
         };
         assert_eq!(
@@ -1751,6 +1780,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
         };
         let new = SkillProposal {
@@ -1791,6 +1821,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: Some(SkillHold::RunsCommand),
         };
         assert_eq!(
@@ -1836,6 +1867,7 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],

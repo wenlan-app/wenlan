@@ -52,6 +52,8 @@ const MAX_QUIET_DRAFTS: usize = 200;
 pub(crate) mod ai_tool;
 #[path = "rulesync_skill_sent.rs"]
 mod sent;
+#[path = "rulesync_skill_twin.rs"]
+mod twin;
 #[cfg(test)]
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
@@ -164,6 +166,7 @@ async fn save_skill(
                     scope: request.scope,
                     source: Candidate::Agent { agent, files },
                     web: None,
+                    twin: None,
                 };
                 let proposal = store.state.propose_agent(draft).map_err(conflict)?;
                 store.save().map_err(failed_store)?;
@@ -399,6 +402,7 @@ pub(crate) fn propose_web_skill(
             base_changed: checked.base_changed,
             base_conflict: checked.base_conflict,
         }),
+        twin: None,
     };
     let proposal = store.state.propose_agent(draft)?;
     store.save()?;
@@ -593,6 +597,11 @@ fn prepare_skill_review(
         .context("this skill proposal is no longer current")?;
     let enrolled = setup.enrolled_target_ids()?;
     let mut proposal = store.state.show(setup, id, draft, &enrolled)?;
+    // Tools that keep their own copy of this skill and take the newer one.
+    let holders: BTreeSet<SavedSkillTool> = match (&draft.twin, draft.scope) {
+        (Some(twin), SavedSkillScope::Tool { tool }) => twin.holders(tool),
+        _ => BTreeSet::new(),
+    };
     let scope = scope
         .or_else(|| {
             store
@@ -625,7 +634,9 @@ fn prepare_skill_review(
         .iter()
         .filter(|target| match scope {
             SavedSkillScope::Shared => recipients.is_none_or(|tools| tools.contains(&target.tool)),
-            SavedSkillScope::Tool { tool } => tool == target.tool,
+            SavedSkillScope::Tool { tool } => {
+                tool == target.tool || holders.contains(&target.tool)
+            }
         })
         .map(|target| {
             (
@@ -649,6 +660,11 @@ fn prepare_skill_review(
     store
         .state
         .mark_reviewed(&name, scope, delivery.tools.clone());
+    for holder in &holders {
+        if let Some(variants) = store.state.kept.get_mut(&name) {
+            variants.record_recipient(*holder);
+        }
+    }
     let files = delivery.changes();
     let blocked = delivery.report.blocked.clone();
     let preview = SkillDeliveryPreview {
@@ -900,6 +916,11 @@ struct Draft<Content = Vec<u8>> {
     /// ids stay what they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web: Option<WebDraft>,
+    /// Set when other tools keep their own, different copy of this new
+    /// skill: this draft is the newest copy, and its card asks once for all
+    /// of them (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    twin: Option<twin::TwinInfo>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -982,6 +1003,7 @@ impl Draft {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: self.web.is_some(),
+            twin: None,
             hold: None,
         })
     }
@@ -1070,7 +1092,7 @@ impl<Content> Variants<Content> {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ReviewHold {
     proposal: String,
     scope: SavedSkillScope,
@@ -1111,6 +1133,11 @@ struct SkillState<Content = Vec<u8>> {
     /// skill's texts are forgotten when the skill is removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     declined: Vec<DeclinedText>,
+    /// Copies of one skill in different tools that the person chose to keep
+    /// as they are, each a fingerprint of the texts: one of them changing
+    /// asks again (UX-SKILL-53).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    kept_twins: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1150,6 +1177,7 @@ impl<Content> Default for SkillState<Content> {
             parked: BTreeMap::new(),
             flowed: Vec::new(),
             declined: Vec::new(),
+            kept_twins: BTreeSet::new(),
         }
     }
 }
@@ -1236,6 +1264,7 @@ impl SkillState<Vec<u8>> {
                     base: self.revision(name)?,
                     source: Candidate::Delivery,
                     web: None,
+                    twin: None,
                 };
                 self.proposals.entry(fingerprint(&draft)?).or_insert(draft);
                 let target = rulesync_personal::PERSONAL_TARGETS
@@ -1437,6 +1466,7 @@ impl SkillState<Vec<u8>> {
         enrolled: &BTreeSet<&str>,
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled)?;
+        twin::show(&setup.home, draft, &mut proposal);
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
@@ -1542,6 +1572,10 @@ impl SkillState<Vec<u8>> {
             {
                 self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
             }
+            // Keeping each tool's own: it asks again only if a copy changes.
+            if let Some(twin) = &draft.twin {
+                self.kept_twins.insert(twin.key.clone());
+            }
             if let (Candidate::Delivery, SavedSkillScope::Tool { tool }) =
                 (&draft.source, draft.scope)
             {
@@ -1604,9 +1638,21 @@ impl SkillState<Vec<u8>> {
                 changes,
             } => {
                 ensure!(
-                    matches!(scope, SavedSkillScope::Shared) || scope == draft.scope,
+                    if draft.twin.is_some() {
+                        scope == draft.scope
+                    } else {
+                        matches!(scope, SavedSkillScope::Shared) || scope == draft.scope
+                    },
                     "accept for the tool that changed the skill or share across tools"
                 );
+                if let (Some(twin), None) = (&draft.twin, interrupted) {
+                    // The person chose to replace these copies with the newer one.
+                    for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
+                        self.ignored.remove(&copy_folder);
+                        self.released.remove(&copy_folder);
+                        self.approved_local.insert(copy_folder, copy);
+                    }
+                }
                 if interrupted.is_none() {
                     let scanning_root = SkillHome::open(home)?;
                     let current = scanning_root.package(folder, snapshot.tool)?;
@@ -1639,6 +1685,19 @@ impl SkillState<Vec<u8>> {
                 (files, snapshot.modes())
             }
         };
+        if let SavedSkillScope::Tool { tool } = scope {
+            // The tools that hold their own copy take the newer one too; no
+            // other tool is given the skill.
+            let others = self
+                .proposals
+                .get(&id)
+                .and_then(|draft| draft.twin.as_ref())
+                .map(|twin| twin.holders(tool))
+                .unwrap_or_default();
+            for other in others.into_iter().filter(|&other| other != tool) {
+                self.keep(&name, SavedSkillScope::Tool { tool: other }, files.clone(), modes.clone());
+            }
+        }
         self.keep(&name, scope, files, modes);
         if let (Some(folder), Some(skill)) = (written_in, self.kept.get_mut(&name)) {
             skill.written_in = Some(folder);
@@ -1817,6 +1876,7 @@ fn map_drafts<From, To>(
                     base: draft.base,
                     source,
                     web: draft.web,
+                    twin: draft.twin,
                 },
             ))
         })
@@ -1911,6 +1971,7 @@ fn map_skill_state<From, To>(
         parked,
         flowed,
         declined: state.declined,
+        kept_twins: state.kept_twins,
     })
 }
 
@@ -2230,6 +2291,7 @@ pub(crate) fn propose_for_test(
             files,
         },
         web: None,
+        twin: None,
     })?;
     store.save()?;
     Ok(proposal)
@@ -2269,6 +2331,7 @@ pub(crate) fn stack_for_test(setup: &Setup, saves: &[(&str, &SaveSkillRequest)])
                 files: skills::uploaded_files(request)?,
             },
             web: None,
+            twin: None,
         };
         store.state.proposals.insert(fingerprint(&draft)?, draft);
     }
@@ -2619,6 +2682,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let registry_read = held.is_some();
     let nothing = BTreeMap::new();
     let held = held.unwrap_or(&nothing);
+    let home_path = home.to_owned();
     let home = SkillHome::open(home)?;
     let mut candidates = home.candidates(unmanaged);
     candidates.extend(
@@ -2629,7 +2693,7 @@ pub(crate) fn collect_tool_proposals_beside(
     let mut store = SkillStore::open(data)?;
     // Keep immutable agent drafts and interrupted reviews. Refresh other
     // tool drafts from disk and saved-skill deliveries from enrollment.
-    let holds = &store.state.review_holds;
+    let holds = store.state.review_holds.clone();
     store.state.proposals.retain(|id, draft| {
         matches!(draft.source, Candidate::Agent { .. })
             || holds
@@ -2639,7 +2703,36 @@ pub(crate) fn collect_tool_proposals_beside(
     store.state.quiet.clear();
     let mut blocked = BTreeMap::new();
     let mut credentials = BTreeMap::new();
-    for (folder, tool) in candidates {
+    // Names several tools each hold as their own new skill: settled as one
+    // skill after the pass (UX-SKILL-53).
+    let leaf = |folder: &Path| {
+        folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+    };
+    let mut twin_names: BTreeMap<String, usize> = BTreeMap::new();
+    if registry_read {
+        for folder in candidates.keys().filter(|folder| !managed.contains_key(*folder)) {
+            if let Some(name) = leaf(folder) {
+                *twin_names.entry(name).or_default() += 1;
+            }
+        }
+        twin_names.retain(|name, count| {
+            *count > 1
+                && !held.contains_key(name)
+                && !store.state.kept.contains_key(name)
+                && !holds.contains_key(name)
+                && !managed.keys().any(|other| leaf(other).as_deref() == Some(name))
+        });
+    }
+    let mut work: std::collections::VecDeque<(PathBuf, SavedSkillTool, bool)> = candidates
+        .into_iter()
+        .map(|(folder, tool)| (folder, tool, false))
+        .collect();
+    let mut own_copies: BTreeMap<String, Vec<twin::OwnCopy>> = BTreeMap::new();
+    loop {
+    while let Some((folder, tool, alone)) = work.pop_front() {
         if folder.ancestors().any(|path| unmanaged.contains(path)) {
             continue;
         }
@@ -2709,6 +2802,16 @@ pub(crate) fn collect_tool_proposals_beside(
                 == Some(&files)
         {
             continue;
+        }
+        if baseline.is_none() && !alone {
+            if let Some(name) = leaf(&folder).filter(|name| twin_names.contains_key(name)) {
+                own_copies.entry(name).or_default().push(twin::OwnCopy {
+                    folder,
+                    tool,
+                    current,
+                });
+                continue;
+            }
         }
         if store.state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
             // A skill only this tool has, that the person chose to leave
@@ -2798,12 +2901,25 @@ pub(crate) fn collect_tool_proposals_beside(
                 changes,
             },
             web: None,
+            twin: None,
         };
         let id = fingerprint(&draft)?;
         if quiet {
             store.state.quiet.insert(id.clone());
         }
         store.state.proposals.insert(id, draft);
+    }
+    for (name, copies) in std::mem::take(&mut own_copies) {
+        match twin::settle(&mut store.state, &home_path, &name, copies, &mut blocked)? {
+            twin::Settled::Done => {}
+            twin::Settled::Alone(copies) => {
+                work.extend(copies.into_iter().map(|copy| (copy.folder, copy.tool, true)));
+            }
+        }
+    }
+    if work.is_empty() {
+        break;
+    }
     }
     store
         .state
@@ -2863,6 +2979,7 @@ mod tests {
                     files: files.clone(),
                 },
                 web: None,
+                twin: None,
             })
             .unwrap();
         store.save().unwrap();
@@ -2920,6 +3037,8 @@ mod tests {
                 },
 
                 web: None,
+
+                twin: None,
             })
             .unwrap();
         store.save().unwrap();
@@ -2970,6 +3089,7 @@ mod tests {
                     files: files("Pending review.\n"),
                 },
                 web: None,
+                twin: None,
             })
             .unwrap()
             .id;
@@ -2983,6 +3103,7 @@ mod tests {
             base,
             source: Candidate::Delivery,
             web: None,
+            twin: None,
         };
         let other = fingerprint(&other_draft).unwrap();
         store.state.proposals.insert(other.clone(), other_draft);
@@ -3044,6 +3165,7 @@ mod tests {
                 files: files(body),
             },
             web: None,
+            twin: None,
         };
         let held = store
             .state

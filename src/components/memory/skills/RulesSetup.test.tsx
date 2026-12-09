@@ -745,6 +745,39 @@ it("UX-SKILL-50: a held change's buttons and reason are worded in Chinese too", 
   }
 });
 
+const twinCard = () => ({ id: "twin", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+  id: "twin", name: "eli5", origin: { kind: "tool", tool: "claude_code" }, scope: { kind: "tool", tool: "claude_code" },
+  twin: { newer: "claude_code", older: ["codex"] },
+  files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -2,1 +2,1 @@\n-Older body.\n+Newer body.\n" }],
+} });
+
+it("UX-SKILL-53: tools that keep their own different copy are one card with two plain answers", async () => {
+  mock.mockImplementation(async (command, args) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [twinCard()], review_tools: {} }
+      : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Eli5 differs between Claude Code and Codex");
+  expect(within(row).getAllByText("Claude Code’s copy is newer.")).toHaveLength(1);
+  expect(within(row).getByRole("button", { name: "Use the newer one everywhere" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Keep each tool’s own" })).toBeEnabled();
+  expect(row.textContent).not.toMatch(/Use in all tools|Replaces|can’t write|Off:/u);
+  await userEvent.click(within(row).getByRole("button", { name: "Use the newer one everywhere" }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "claude_code" }, token: "t" } }));
+});
+
+it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [twinCard()], review_tools: {} } : undefined);
+  for (const [language, use, keep] of [["zh-Hans", "全部都用较新的", "各用各的"], ["zh-Hant", "全部都用較新的", "各用各的"]]) {
+    cleanup();
+    await i18n.changeLanguage(language);
+    mount(<RulesSetupSettings onSkills />);
+    const row = await needRow(/Eli5/u);
+    expect(within(row).getByRole("button", { name: use })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: keep })).toBeInTheDocument();
+  }
+});
+
 it("ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them", async () => {
   const conflict = { base_changed: true, base_conflict: true };
   mount(<RulesSetupReviews review={{ review_tools: {}, items: [

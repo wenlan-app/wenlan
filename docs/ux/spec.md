@@ -3655,6 +3655,28 @@ and wait for evidence that people need them.
   thing differently, something that runs or holds a key, a delete, and a
   first skill from a new author), 2026-12-09.
   Tests named `ux_skill_50_*`.
+- **UX-SKILL-53** `shipped` One skill that several tools each keep as their
+  own copy is one thing, not one card for each tool. When the copies read the
+  same once what a person never sees is left out (line endings, spaces at the
+  end of a line, a blank line at the end, a description written plain, quoted
+  or folded), it is one skill already in sync and nothing is shown. When they
+  really differ it is one card: "Eli5 differs between Claude Code and Codex"
+  (or "and 2 others"), one plain line, "Claude Code's copy is newer." (by
+  when each copy was last changed), See changes (the newer copy against the
+  next different one), and two answers: "Use the newer one everywhere"
+  (writes the newer copy into the other tools that already hold this skill,
+  and into no other tool; their older copies stay recoverable with Restore)
+  and "Keep each tool's own" (asks again only if one of the copies changes).
+  The card has no greyed-out button, no list of tools Wenlan cannot write
+  and no "Replaces their own versions" line. In the terminal it is one item
+  in `wenlan rules review`, answered `newer` or `keep`, and it counts as one
+  in every "waiting" count. A copy that runs something or holds a key, a
+  folder Wenlan cannot write (unreadable, a link elsewhere, a Git checkout)
+  and a skill Wenlan already holds keep their own questions and reasons
+  (UX-SKILL-42, UX-SKILL-46).
+  Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
+  the same thing differently, and one card for one thing", 2026-12-09.
+  Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.
 
 ## From the terminal
 
