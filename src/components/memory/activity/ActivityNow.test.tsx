@@ -45,9 +45,12 @@ describe("ActivityNow", () => {
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
     }));
 
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/no model is set up/i)).toBeInTheDocument();
-    expect(screen.getByText(/no writing model is set up/i)).toBeInTheDocument();
+    const line = await screen.findByTestId("activity-now-blocked");
+    expect(line).toHaveTextContent(/waits until an AI model is set up/i);
+    expect(line).toHaveTextContent(/Settings › Intelligence/);
+    expect(line).toHaveTextContent("wenlan setup --model");
+    expect(screen.queryByText(/no model is set up|no writing model/i)).toBeNull();
+    expect(screen.queryByText("Blocked")).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
   });
 
@@ -161,8 +164,8 @@ describe("ActivityNow", () => {
       state: "blocked",
       everyday: { job: "everyday", lane: "external", model: "chosen", mode: "pinned_unavailable", available: false },
     }));
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/its model is unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/the AI model you chose is running again/i);
+    expect(screen.queryByText(/its model is unavailable/i)).toBeNull();
     expect(screen.queryByText(/no .* model|choose a model|turn on/i)).toBeNull();
   });
 
