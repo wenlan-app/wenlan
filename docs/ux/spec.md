@@ -3439,10 +3439,26 @@ and wait for evidence that people need them.
   older heading, is answered with just its ID: the person types yes or no in
   their own terminal, never from an AI session or piped input. `wenlan rules
   status` lists a tool that gets the rules when it asks as "on request".
+  The list (`wenlan rules review` with no id) cuts an item's first line to
+  two rows of the terminal and its change to one screen, and names
+  `wenlan rules review <id>` to show the item whole. It cuts only for a
+  person at their own terminal whose size can be read; an AI session or
+  piped output gets the list whole. `wenlan rules review <id>` with no
+  answer, run by the person in their own terminal, shows that item whole
+  and exits zero (it used to stop with an error that named the answers); an
+  item nobody can answer yet still says so.
   Tests `ux_cli_11_review_takes_the_start_of_an_id`,
   `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
-  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request` and
-  `heading_card_can_be_kept_from_the_terminal`.
+  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request`,
+  `heading_card_can_be_kept_from_the_terminal`,
+  `ux_cli_11_review_list_uses_two_rows_and_one_screen`,
+  `ux_cli_11_review_list_is_cut_only_for_a_person_at_a_sized_terminal`,
+  `ux_cli_11_plan_cut_notes_follow_each_change`,
+  `ux_cli_11_review_of_an_id_alone_shows_the_item_or_asks`,
+  `ux_cli_11_review_of_one_item_is_never_cut`,
+  `ux_cli_11_a_short_review_list_is_unchanged`,
+  `ux_cli_11_piped_and_ai_review_lists_keep_long_items_whole` and
+  `ux_cli_11_one_item_view_is_for_the_persons_own_terminal`.
 - **UX-CLI-12** `shipped` A tool connected after setup gets your rules
   without a second step. `wenlan connect <tool>`, when not run from an AI
   session, sends the rules already brought in to that tool in the same step
