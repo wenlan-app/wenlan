@@ -793,12 +793,18 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
   });
 
   it("UX-SKILL-42: an installed skill opens with the person's additions and Remove, which asks first", async () => {
-    mountTab("frontend-design");
+    const owner = createOwnerRulesFixture();
+    mountTab("frontend-design", (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("This managed registry skill does not use a folder preflight.");
+      return owner(command, args, clear);
+    });
     const detail = (await screen.findByRole("heading", { level: 1, name: "frontend-design" })).closest(".tile-tab") as HTMLElement;
     expect(await within(detail).findByText("Installed from anthropics/skills.")).toBeInTheDocument();
     expect(within(detail).getByRole("textbox")).toBeInTheDocument();
     await userEvent.click(within(detail).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_remove", { name: "frontend-design" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_remove", { name: "frontend-design", shared: false }));
+    expect(mock.mock.calls.some(([command]) => command === "skills_remove_preview")).toBe(false);
+    expect(mock.mock.calls.some(([command]) => command === "skills_remove_preview")).toBe(false);
   });
 
   it("UX-SKILL-13, UX-SKILL-42: a refused removal says why, and a reason Wenlan has no words for comes through as it is", async () => {

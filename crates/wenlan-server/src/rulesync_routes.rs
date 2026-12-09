@@ -80,6 +80,8 @@ mod skill_ai_tool_tests;
 #[cfg(test)]
 mod skill_flow_tests;
 mod skill_remove;
+pub(crate) use skill_remove::is_skill_name;
+pub(crate) use skill_remove::validate_expected_skill_folders;
 pub(crate) use skill_remove::RemoveRefused;
 mod skill_update;
 mod storage;

@@ -1341,18 +1341,39 @@ impl WenlanClient {
             .await
     }
 
-    /// POST /api/skills/registry/remove, as the person. `tool` is the rules
-    /// target id of the one tool to remove a tool-only skill from.
+    /// Preview the exact folders a removal would take from this computer.
+    pub async fn preview_remove_skill_as_person(
+        &self,
+        name: &str,
+        tool: Option<&str>,
+    ) -> Result<wenlan_types::skill_registry::SkillRemovePreview> {
+        self.post_json_as_person(
+            "/api/skills/registry/remove/preview",
+            &wenlan_types::skill_registry::SkillRemovePreviewRequest {
+                name: name.to_string(),
+                tool: tool.map(str::to_string),
+            },
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// Remove only after the person confirmed the previewed folder list.
     pub async fn remove_skill_as_person(
         &self,
         name: &str,
         tool: Option<&str>,
+        shared: bool,
+        expected_folders: Option<&[String]>,
     ) -> Result<wenlan_types::skill_registry::SkillRemoveResponse> {
         self.post_json_as_person(
             "/api/skills/registry/remove",
             &wenlan_types::skill_registry::SkillRemoveRequest {
                 name: name.to_string(),
                 tool: tool.map(str::to_string),
+                shared,
+                expected_folders: expected_folders.map(|folders| folders.to_vec()),
             },
             None,
             false,

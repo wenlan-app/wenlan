@@ -181,6 +181,10 @@ const describe = (name: string) => `Use when the work calls for ${name.replace(/
 /** The managed tools, by Wenlan's tool ids, as the daemon lists them. */
 const MANAGED = ["claudecode", "codexcli", "copilotcli", "cursor", "geminicli", "antigravity-ide", "opencode", "musecode"];
 const TARGET: Readonly<Record<string, string>> = { "claude-code": "claudecode", codex: "codexcli", "gemini-cli": "geminicli" };
+const SKILL_ROOT: Readonly<Record<string, string>> = {
+  claudecode: ".claude/skills", codexcli: ".agents/skills", copilotcli: ".copilot/skills", cursor: ".cursor/skills",
+  geminicli: ".gemini/skills", "antigravity-ide": ".gemini/config/skills", opencode: ".config/opencode/skills", musecode: ".config/muse/skills",
+};
 /** Kept for every tool but on disk in only some of them. */
 const PARTLY: Readonly<Record<string, string[]>> = { "orca-cli": ["claudecode", "codexcli"], orchestration: ["codexcli"] };
 export const OWNER_SKILLS: HeldSkill[] = [
@@ -282,6 +286,25 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
   const removedSkills = new Set<string>();
   const applied = new Set<string>();
   const answeredSpaces = new Set<string>();
+  const previewRemoval = (name: string, tool?: string) => {
+    // Managed registry/saved skills are removed from Wenlan's store, not from
+    // the tool folders that supplied their content. The server returns no
+    // folder candidates for them, even if a stale local scan still lists one.
+    if (!tool && ([...OWNER_INSTALLED, ...takenIn].some((skill) => skill.name === name))) {
+      return { folders: [] as string[], shared: false };
+    }
+    const held = OWNER_SKILLS.find((skill) => skill.name === name);
+    if (held) {
+      const delivered = sharedHeld.has(name) ? MANAGED : held.delivered ?? [];
+      const folders = delivered.filter((id) => !tool || id === tool)
+        .map((id) => SKILL_ROOT[id] ? `~/${SKILL_ROOT[id]}/${name}` : undefined)
+        .filter((path): path is string => path !== undefined);
+      return { folders, shared: folders.some((path) => path === `~/.agents/skills/${name}`) };
+    }
+    const local = [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL].find((skill) => skill.name === name && (!tool || skill.tool === tool));
+    const folders = local ? [local.path] : [];
+    return { folders, shared: folders.some((path) => path === `~/.agents/skills/${name}`) };
+  };
   return (command: string, args: Record<string, unknown> | undefined, clear: boolean): unknown => {
     const items = clear ? [] : reviewItems(skillWait).filter((item) => !resolved.has(item.id)
       // Apply puts back the Codex file too, so its card goes with the plan;
@@ -321,9 +344,10 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "rules_setup_held_skills": return { skills: [...OWNER_SKILLS.map((skill) => sharedHeld.has(skill.name) ? { ...skill, delivered: MANAGED } : skill), ...takenIn.map((skill): HeldSkill => ({
         name: skill.name, description: skill.description, store: "registry", scope: { kind: "every" }, delivered: MANAGED }))], tools: MANAGED };
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
+      case "skills_remove_preview": return previewRemoval(String(args?.name), args?.tool as string | undefined);
       case "skills_remove":
         removedSkills.add(String(args?.name));
-        return { removed: String(args?.name) };
+        return { removed: String(args?.name), folders: previewRemoval(String(args?.name), args?.tool as string | undefined).folders };
       case "skills_scan_local": return [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL];
       case "skills_import_local": {
         const names = (args?.names as string[] | undefined) ?? [];

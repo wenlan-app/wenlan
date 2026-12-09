@@ -124,8 +124,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const removedNote = useRemovedNote();
   // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
   const removedLines = [
-    ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, tools: note.tool ? [targetDisplayName(note.tool)] : [], recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
-    ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], tools: line.tools, recoveryPending: !!line.recovery_pending })),
+    ...removedNote.map((note) => ({ id: JSON.stringify(note.undoId ? ["undo", note.undoId] : ["note", note.name, note.tool ?? null]), name: note.name, undoId: note.undoId, kept: note.kept, folders: note.folders, tools: note.tool ? [targetDisplayName(note.tool)] : [], undoUnavailable: note.undoUnavailable, recoveryPending: !!data?.removed?.find((line) => line.id === note.undoId)?.recovery_pending })),
+    ...(data?.removed ?? []).filter((line) => !removedNote.some((note) => note.undoId === line.id)).map((line) => ({ id: JSON.stringify(["undo", line.id]), name: line.name, undoId: line.id, kept: [] as readonly string[], folders: line.folders, tools: line.tools, undoUnavailable: false, recoveryPending: !!line.recovery_pending })),
   ].filter((line) => line.tools.length === 0
     ? line.recoveryPending || !held.some((skill) => skill.name === line.name)
     : line.recoveryPending || (!local.some((skill) => skill.name === line.name && !!skill.tool && line.tools.includes(targetDisplayName(skill.tool)))
@@ -176,7 +176,7 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
-      {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
+      {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
       <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}

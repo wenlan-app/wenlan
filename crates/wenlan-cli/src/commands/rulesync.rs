@@ -2870,6 +2870,9 @@ fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
             )
             .unwrap();
         }
+        for folder in &line.folders {
+            writeln!(out, "    {}", one_line(folder)).unwrap();
+        }
     }
     out
 }
@@ -3712,7 +3715,10 @@ mod tests {
     #[test]
     fn ux_cli_11_a_short_review_list_is_unchanged() {
         let text = super::review_for_a_person(&bounded_review("Removed".into(), "- old\n".into()));
-        assert_eq!(text, "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n");
+        assert_eq!(
+            text,
+            "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n"
+        );
     }
 
     /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
@@ -4970,24 +4976,31 @@ mod tests {
                 id: id.into(),
                 name: "forget".into(),
                 tools: tools.iter().map(|tool| tool.to_string()).collect(),
+                folders: Vec::new(),
                 at: 0,
                 recovery_pending,
             }
         };
+        let mut first = line("removed:skill:2-b", &["Muse Code"], false);
+        first.folders = vec![
+            "/home/me/.agents/skills/forget".into(),
+            "/home/me/.codex/skills/forget".into(),
+        ];
+        let mut recovery = line("removed:skill:3-c", &["Codex"], true);
+        recovery.folders = vec!["/home/me/.agents/skills/forget".into()];
         let review = RulesReviewList {
-            removed: vec![
-                line("removed:skill:2-b", &["Muse Code"], false),
-                line("removed:skill:1-a", &[], false),
-                line("removed:skill:3-c", &["Codex"], true),
-            ],
+            removed: vec![first, line("removed:skill:1-a", &[], false), recovery],
             ..RulesReviewList::default()
         };
         assert_eq!(
             review_for_a_person(&review),
             "Nothing to review.\n\nRemoved by you\n\
              \x20 forget removed from Muse Code.  Undo: wenlan rules review removed:skill:2-b\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n\
+             \x20\x20\x20\x20/home/me/.codex/skills/forget\n\
              \x20 forget removed from Wenlan.  Undo: wenlan rules review removed:skill:1-a\n\
-             \x20 forget removal needs recovery; your files are preserved.  Retry Undo: wenlan rules review removed:skill:3-c\n"
+             \x20 forget removal needs recovery; your files are preserved.  Retry Undo: wenlan rules review removed:skill:3-c\n\
+             \x20\x20\x20\x20/home/me/.agents/skills/forget\n"
         );
         assert_eq!(
             removed_line(&review, "removed:skill:2").unwrap().id,

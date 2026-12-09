@@ -1443,6 +1443,8 @@ export interface SkillRemovedLine {
   name: string;
   /** The tools whose copy was taken away, by display name. */
   tools: string[];
+  /** Exact source folders taken away, for the row and Undo. */
+  folders?: string[];
   at: number;
   /** The removal stopped before Wenlan could prove recovery is complete. */
   recovery_pending?: boolean;
@@ -7064,11 +7066,25 @@ export interface SkillRemoveResult {
   undoId?: string;
   /** The tools whose changed copy stayed, by display name. */
   kept?: string[];
+  /** Exact source folders set aside for Undo. */
+  folders?: string[];
 }
 
-/** `tool`: a skill only that tool has, so only its folder goes. */
-export async function removeSkill(name: string, tool?: string): Promise<SkillRemoveResult> {
-  return invoke("skills_remove", tool ? { name, tool } : { name });
+export interface SkillRemovePreview {
+  /** Every exact source folder the matching removal will take. */
+  folders: string[];
+  /** At least one folder is the shared `.agents/skills` source. */
+  shared: boolean;
+}
+
+/** Read the exact folders before asking someone to remove a skill. */
+export async function previewSkillRemoval(name: string, tool?: string): Promise<SkillRemovePreview> {
+  return invoke("skills_remove_preview", tool ? { name, tool } : { name });
+}
+
+/** Remove only the exact folders shown by `previewSkillRemoval`. */
+export async function removeSkill(name: string, tool: string | undefined, shared: boolean, expectedFolders?: string[]): Promise<SkillRemoveResult> {
+  return invoke("skills_remove", { name, ...(tool ? { tool } : {}), shared, ...(expectedFolders !== undefined ? { expectedFolders } : {}) });
 }
 
 export async function refreshInstalledSkills(): Promise<SkillUpdateOutcome[]> {

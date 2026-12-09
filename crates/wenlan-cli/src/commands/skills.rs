@@ -1248,6 +1248,9 @@ fn removed_for_a_person(removed: &SkillRemoveResponse) -> String {
         Some(_) => format!("Removed {name}.\n"),
         None => format!("Removed {name}. Your own folders were left alone.\n"),
     };
+    for folder in &removed.folders {
+        out.push_str(&format!("  {}\n", one_line(folder)));
+    }
     if !removed.kept.is_empty() {
         out.push_str(&format!(
             "A copy you changed was kept in {}.\n",
@@ -1278,6 +1281,9 @@ struct RemovalPlan {
     question: String,
     /// The one tool to remove from, by rules id, when the person named it.
     tool: Option<&'static str>,
+    /// Authorizes removal from every matching shared tool folder.
+    shared: bool,
+    expected_folders: Option<Vec<String>>,
 }
 
 /// Where the skill is kept decides what its removal deletes: Wenlan's own
@@ -1287,9 +1293,12 @@ fn removal_plan(
     name: &str,
     tool: Option<&'static PersonalTarget>,
     held: Option<&InstalledSkillRow>,
-    taken_in: bool,
-    local: Option<&LocalSkill>,
+    managed: bool,
+    local: &[LocalSkill],
+    folders: Option<&[String]>,
+    shared: bool,
 ) -> Result<RemovalPlan> {
+    let folder_list = folders.unwrap_or(&[]);
     let name = one_line(name);
     let keeps_it = || {
         anyhow::anyhow!(
@@ -1310,49 +1319,92 @@ fn removal_plan(
             one_line(&row.skill.name),
             scope_words(&row.skill.scope)
         )];
+        lines.extend(folder_list.iter().map(|folder| one_line(folder)));
         if !row.additions.trim().is_empty() {
             lines.push("It has your additions. They are removed with it.".to_string());
         }
         return Ok(RemovalPlan {
             lines,
-            question: format!(
-                "Remove {name} from Wenlan and from each AI tool Wenlan copied it to?"
-            ),
+            question: if shared {
+                format!("Remove {name} from Wenlan and its shared tool folders?")
+            } else {
+                format!("Remove {name} from Wenlan and from each AI tool Wenlan copied it to?")
+            },
             tool: None,
+            shared,
+            expected_folders: folders.map(|folders| folders.to_vec()),
         });
     }
-    if taken_in {
+    if managed {
         if tool.is_some() {
             return Err(keeps_it());
         }
-        return Ok(RemovalPlan {
-            lines: vec![format!(
-                "Removes {name} from Wenlan and from every tool Wenlan copied it to. \
+        let mut lines = vec![format!(
+            "Removes {name} from Wenlan and from every tool Wenlan copied it to. \
                  A copy you changed in a tool is kept."
-            )],
-            question: format!("Remove {name} from Wenlan and your AI tools?"),
+        )];
+        lines.extend(folder_list.iter().map(|folder| one_line(folder)));
+        return Ok(RemovalPlan {
+            lines,
+            question: if shared {
+                format!("Remove {name} from Wenlan and its shared tool folders?")
+            } else {
+                format!("Remove {name} from Wenlan and your AI tools?")
+            },
             tool: None,
+            shared,
+            expected_folders: folders.map(|folders| folders.to_vec()),
         });
     }
-    let Some(local) = local else {
+    let target = tool;
+    let matching: Vec<_> = local
+        .iter()
+        .filter(|skill| skill.name == name)
+        .filter(|skill| target.is_none_or(|target| skill.tool.as_deref() == Some(target.id)))
+        .collect();
+    if matching.is_empty() && folder_list.is_empty() && target.is_none() {
         bail!(
             "Wenlan holds no skill named {name:?} and none of your AI tools has one. See them \
              with: wenlan skills list, wenlan skills scan"
         );
-    };
-    let named = tool.or_else(|| local.tool.as_deref().and_then(personal_target));
-    let tool_name = named.map_or("your AI tool", |target| target.tool.display_name());
-    let mut lines = vec![format!("Deletes the folder {name} from {tool_name}.")];
-    // The scan lists a name once, so its folder is the named tool's only when
-    // that is the tool it was found in.
-    if tool.is_none_or(|tool| local.tool.as_deref() == Some(tool.id)) {
-        lines.push(one_line(&local.path));
     }
+    let named = target.or_else(|| {
+        (matching.len() == 1)
+            .then(|| matching[0].tool.as_deref().and_then(personal_target))
+            .flatten()
+    });
+    let tool_name = if shared {
+        "Codex shared folders"
+    } else {
+        named.map_or("your AI tool", |target| target.tool.display_name())
+    };
+    let mut lines = vec![format!("Deletes the folder {name} from {tool_name}.")];
+    lines.extend(folder_list.iter().map(|folder| one_line(folder)));
     Ok(RemovalPlan {
         lines,
-        question: format!("Delete {name} from {tool_name}?"),
-        tool: tool.map(|tool| tool.id),
+        question: if shared {
+            format!("Delete {name} from all of these shared tool folders?")
+        } else {
+            format!("Delete {name} from {tool_name}?")
+        },
+        tool: target.map(|target| target.id),
+        shared,
+        expected_folders: folders.map(|folders| folders.to_vec()),
     })
+}
+
+fn needs_removal_preview(
+    held: Option<&InstalledSkillRow>,
+    saved: bool,
+    taken_in: bool,
+    local: &[LocalSkill],
+    tool_selected: bool,
+) -> bool {
+    tool_selected || (held.is_none() && !saved && (taken_in || !local.is_empty()))
+}
+
+fn is_saved_skill_store(store: HeldSkillStore) -> bool {
+    store == HeldSkillStore::Saved
 }
 
 async fn remove(
@@ -1374,29 +1426,61 @@ async fn remove(
         })
         .transpose()?;
     let held = client.list_skills().await?;
-    let row = held.skills.iter().find(|row| row.skill.name == name);
-    let (taken_in, local) = if row.is_some() {
-        (false, None)
-    } else {
-        let taken_in = client
-            .held_skills_as_person()
+    let row = tool
+        .is_none()
+        .then(|| held.skills.iter().find(|row| row.skill.name == name))
+        .flatten();
+    let (saved, taken_in, local) = if row.is_some() {
+        (false, false, Vec::new())
+    } else if tool.is_some() {
+        let local = client
+            .scan_local_skills()
             .await?
             .skills
+            .into_iter()
+            .filter(|skill| skill.name == name)
+            .collect();
+        (false, false, local)
+    } else {
+        let held_by_person = client.held_skills_as_person().await?;
+        let store = held_by_person
+            .skills
             .iter()
-            .any(|skill| skill.name == name && skill.store == HeldSkillStore::Personal);
-        let local = if taken_in {
-            None
+            .find(|skill| skill.name == name)
+            .map(|skill| skill.store);
+        let saved = store.is_some_and(is_saved_skill_store);
+        let taken_in = store == Some(HeldSkillStore::Personal);
+        let local = if saved {
+            Vec::new()
         } else {
             client
                 .scan_local_skills()
                 .await?
                 .skills
                 .into_iter()
-                .find(|skill| skill.name == name)
+                .filter(|skill| skill.name == name)
+                .collect()
         };
-        (taken_in, local)
+        (saved, taken_in, local)
     };
-    let plan = removal_plan(name, tool, row, taken_in, local.as_ref())?;
+    let preview = if needs_removal_preview(row, saved, taken_in, &local, tool.is_some()) {
+        Some(
+            client
+                .preview_remove_skill_as_person(name, tool.map(|target| target.id))
+                .await?,
+        )
+    } else {
+        None
+    };
+    let plan = removal_plan(
+        name,
+        tool,
+        row,
+        saved || taken_in,
+        &local,
+        preview.as_ref().map(|preview| preview.folders.as_slice()),
+        preview.as_ref().is_some_and(|preview| preview.shared),
+    )?;
     for line in &plan.lines {
         println!("{line}");
     }
@@ -1409,7 +1493,14 @@ async fn remove(
         println!("Nothing was removed.");
         return Ok(());
     }
-    let removed = client.remove_skill_as_person(name, plan.tool).await?;
+    let removed = client
+        .remove_skill_as_person(
+            name,
+            plan.tool,
+            plan.shared,
+            plan.expected_folders.as_deref(),
+        )
+        .await?;
     show(format, quiet, &removed, removed_for_a_person)
 }
 
@@ -2485,7 +2576,7 @@ mod tests {
         );
         let client = WenlanClient::for_test(&base).with_person_key_root(empty.path());
         let refusal = client
-            .remove_skill_as_person("meeting-notes", None)
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2530,7 +2621,7 @@ mod tests {
         let (_keys, key) = person_key_root();
         let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
         let removed = client
-            .remove_skill_as_person("meeting-notes", None)
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap();
         assert_eq!(
@@ -2551,7 +2642,7 @@ mod tests {
 
         let as_tool = WenlanClient::from_env_with_context(Some("claude-code"), None).unwrap();
         let refusal = as_tool
-            .remove_skill_as_person("meeting-notes", None)
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2569,7 +2660,7 @@ mod tests {
         let (_keys, _) = person_key_root();
         let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
         let removed = client
-            .remove_skill_as_person("forget", Some("musecode"))
+            .remove_skill_as_person("forget", Some("musecode"), false, None)
             .await
             .unwrap();
         assert_eq!(removed.undo_id.as_deref(), Some("removed:skill:1-abc"));
@@ -2577,6 +2668,30 @@ mod tests {
         let sent = served.join().unwrap();
         assert!(
             sent.ends_with(r#"{"name":"forget","tool":"musecode"}"#),
+            "{sent}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_skill_42_a_shared_remove_sends_explicit_authorization() {
+        let (base, served) = one_request(r#"{"removed":"forget"}"#);
+        let (_keys, _) = person_key_root();
+        let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
+        client
+            .remove_skill_as_person(
+                "forget",
+                Some("codexcli"),
+                true,
+                Some(&[
+                    "/home/me/.agents/skills/forget".into(),
+                    "/home/me/.codex/skills/forget".into(),
+                ]),
+            )
+            .await
+            .unwrap();
+        let sent = served.join().unwrap();
+        assert!(
+            sent.ends_with(r#"{"name":"forget","tool":"codexcli","shared":true,"expectedFolders":["/home/me/.agents/skills/forget","/home/me/.codex/skills/forget"]}"#),
             "{sent}"
         );
     }
@@ -2591,6 +2706,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn managed_skills_skip_preview_but_taken_in_and_tool_only_need_it() {
+        let row = held("forget", "o/r", Scope::All, "");
+        let local = [local_skill(Some("musecode"))];
+        assert!(!needs_removal_preview(Some(&row), false, false, &[], false));
+        assert!(needs_removal_preview(None, false, true, &[], false));
+        assert!(needs_removal_preview(None, false, false, &local, false));
+        assert!(!needs_removal_preview(None, false, false, &[], false));
+        assert!(needs_removal_preview(Some(&row), false, false, &[], true));
+
+        let saved = is_saved_skill_store(HeldSkillStore::Saved);
+        assert!(!needs_removal_preview(None, saved, false, &[], false));
+        assert!(!needs_removal_preview(None, saved, false, &local, false));
+    }
+
     /// UX-SKILL-42: before the question, the person reads what is deleted
     /// and where, in the words of the kind of skill it is.
     #[test]
@@ -2600,7 +2730,9 @@ mod tests {
             None,
             None,
             false,
-            Some(&local_skill(Some("musecode"))),
+            &[local_skill(Some("musecode"))],
+            Some(&["/home/me/.config/muse/skills/forget".into()]),
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -2613,7 +2745,7 @@ mod tests {
         assert_eq!(tool_only.question, "Delete forget from Muse Code?");
         assert_eq!(tool_only.tool, None);
 
-        let taken_in = removal_plan("forget", None, None, true, None).unwrap();
+        let taken_in = removal_plan("forget", None, None, true, &[], None, false).unwrap();
         assert_eq!(
             taken_in.lines,
             [
@@ -2624,7 +2756,7 @@ mod tests {
         assert_eq!(taken_in.tool, None);
 
         let row = held("forget", "o/r", Scope::All, "");
-        let installed = removal_plan("forget", None, Some(&row), true, None).unwrap();
+        let installed = removal_plan("forget", None, Some(&row), true, &[], None, false).unwrap();
         assert_eq!(installed.lines, ["forget  All Spaces, from o/r"]);
         assert_eq!(
             installed.question,
@@ -2632,7 +2764,7 @@ mod tests {
         );
         let added = held("forget", "local", Scope::All, "Mine.");
         assert_eq!(
-            removal_plan("forget", None, Some(&added), false, None)
+            removal_plan("forget", None, Some(&added), false, &[], None, false)
                 .unwrap()
                 .lines,
             [
@@ -2640,6 +2772,43 @@ mod tests {
                 "It has your additions. They are removed with it."
             ]
         );
+    }
+
+    #[test]
+    fn ux_skill_42_a_shared_removal_lists_every_folder_and_requires_explicit_authorization() {
+        let mut first = local_skill(Some("codexcli"));
+        first.path = "/home/me/.agents/skills/forget".into();
+        let mut second = local_skill(Some("codexcli"));
+        second.path = "/home/me/.codex/skills/forget".into();
+        let folders = [
+            "/home/me/.agents/skills/forget".into(),
+            "/home/me/.codex/skills/forget".into(),
+        ];
+        let plan = removal_plan(
+            "forget",
+            None,
+            None,
+            false,
+            &[first, second],
+            Some(&folders),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(
+            plan.lines,
+            [
+                "Deletes the folder forget from Codex shared folders.",
+                "/home/me/.agents/skills/forget",
+                "/home/me/.codex/skills/forget"
+            ]
+        );
+        assert_eq!(
+            plan.question,
+            "Delete forget from all of these shared tool folders?"
+        );
+        assert!(plan.shared);
+        assert_eq!(plan.tool, None);
     }
 
     /// UX-SKILL-42: `--tool` takes the id, the agent id or the display name
@@ -2657,7 +2826,9 @@ mod tests {
             muse,
             None,
             false,
-            Some(&local_skill(Some("musecode"))),
+            &[local_skill(Some("musecode"))],
+            Some(&["/home/me/.config/muse/skills/forget".into()]),
+            false,
         )
         .unwrap();
         assert_eq!(named.tool, Some("musecode"));
@@ -2668,7 +2839,9 @@ mod tests {
             muse,
             None,
             false,
-            Some(&local_skill(Some("claudecode"))),
+            &[local_skill(Some("claudecode"))],
+            None,
+            false,
         )
         .unwrap();
         assert_eq!(other.lines, ["Deletes the folder forget from Muse Code."]);
@@ -2678,12 +2851,12 @@ mod tests {
             "Wenlan keeps forget for every tool. Remove it without --tool, and it leaves them all.";
         let row = held("forget", "o/r", Scope::All, "");
         for refused in [
-            removal_plan("forget", muse, Some(&row), false, None),
-            removal_plan("forget", muse, None, true, None),
+            removal_plan("forget", muse, Some(&row), false, &[], None, false),
+            removal_plan("forget", muse, None, true, &[], None, false),
         ] {
             assert_eq!(refused.unwrap_err().to_string(), kept);
         }
-        assert!(removal_plan("forget", None, None, false, None)
+        assert!(removal_plan("forget", None, None, false, &[], None, false)
             .unwrap_err()
             .to_string()
             .starts_with("Wenlan holds no skill named \"forget\" and none of your AI tools"));
@@ -2696,10 +2869,16 @@ mod tests {
             removed: "forget".into(),
             undo_id: Some("removed:skill:1-abc".into()),
             kept: vec!["Claude Code".into(), "Cursor".into()],
+            folders: vec![
+                "/home/me/.agents/skills/forget".into(),
+                "/home/me/.codex/skills/forget".into(),
+            ],
         };
         assert_eq!(
             removed_for_a_person(&removed),
             "Removed forget.\n\
+             \x20\x20/home/me/.agents/skills/forget\n\
+             \x20\x20/home/me/.codex/skills/forget\n\
              A copy you changed was kept in Claude Code and Cursor.\n\
              To undo: wenlan rules review removed:skill:1-abc\n"
         );
@@ -2709,7 +2888,7 @@ mod tests {
         };
         assert_eq!(
             removed_for_a_person(&tool_only),
-            "Removed forget.\nTo undo: wenlan rules review removed:skill:1-abc\n"
+            "Removed forget.\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\nTo undo: wenlan rules review removed:skill:1-abc\n"
         );
     }
 

@@ -337,7 +337,7 @@ export function TileUpdate({ line: raw, onNote }: { readonly line: DoneLine; rea
  *  tools whose changed copy stayed come only with the answer to Remove. */
 export const REMOVED_NOTE_KEY = ["skills", "removed-note"] as const;
 export interface RemovedNote {
-  readonly name: string; readonly undoId?: string; readonly createdAt?: number; readonly kept: readonly string[]; readonly tool?: string;
+  readonly name: string; readonly undoId?: string; readonly createdAt?: number; readonly kept: readonly string[]; readonly folders?: readonly string[]; readonly tool?: string; readonly undoUnavailable?: boolean;
   readonly held?: HeldSkill; readonly local?: readonly LocalSkill[];
 }
 
@@ -348,14 +348,14 @@ export function useRemovedNote(): readonly RemovedNote[] {
 }
 
 /** "Removed forget · Undo" (UX-SKILL-42): Undo is there while Wenlan still holds what it took away. */
-export function TileRemoved({ name, undoId, kept = [], recoveryPending = false, onNote }: {
-  readonly name: string; readonly undoId?: string; readonly kept?: readonly string[]; readonly recoveryPending?: boolean; readonly onNote: (note: ReviewNote) => void;
+export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPending = false, undoUnavailable = false, onNote }: {
+  readonly name: string; readonly undoId?: string; readonly kept?: readonly string[]; readonly folders?: readonly string[]; readonly recoveryPending?: boolean; readonly undoUnavailable?: boolean; readonly onNote: (note: ReviewNote) => void;
 }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   async function undo() {
-    if (!undoId) return;
+    if (!undoId || undoUnavailable) return;
     setBusy(true);
     try {
       await undoRulesSkillUpdate(undoId);
@@ -374,7 +374,16 @@ export function TileRemoved({ name, undoId, kept = [], recoveryPending = false, 
       onNote({ failed: false, message: t("rulesSetup.skillList.undoneRemove", { name }) });
       await Promise.all([refreshRulesSetup(client, true, true), client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY })]);
     } catch (error) {
-      onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
+      const message = isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : error instanceof Error ? error.message : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed");
+      if (message.includes("can no longer be undone")) {
+        client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [
+          ...(old ?? []).filter((note) => note.undoId !== undoId),
+          { name, undoId, kept, folders, undoUnavailable: true },
+        ]);
+        onNote({ failed: true, message: t("rulesSetup.skillList.undoCannotRestore", { name, message }) });
+      } else {
+        onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name, message }) });
+      }
     } finally {
       setBusy(false);
     }
@@ -384,7 +393,7 @@ export function TileRemoved({ name, undoId, kept = [], recoveryPending = false, 
     : kept.length > 0
       ? t("rulesSetup.skillList.removedKeptLine", { name, tools: toolList(i18n.resolvedLanguage, kept) })
       : t("rulesSetup.skillList.removedLine", { name });
-  return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}
-    {undoId && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></>}
+  return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}{folders.length > 0 && <> · {t("rulesSetup.skillList.removedFolders", { folders: folders.join(", ") })}</>}
+    {undoId && !undoUnavailable && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></>}
   </p>;
 }

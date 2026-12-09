@@ -26,8 +26,8 @@ use wenlan_core::skill_registry::{
 };
 use wenlan_types::skill_registry::{
     InstalledSkillsResponse, LocalSkill, LocalSkillsResponse, SkillImportRequest,
-    SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview, SkillRemoveRequest,
-    SkillRemoveResponse, SkillSearchResponse,
+    SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview, SkillRemovePreview,
+    SkillRemovePreviewRequest, SkillRemoveRequest, SkillRemoveResponse, SkillSearchResponse,
 };
 
 use crate::error::ServerError;
@@ -74,6 +74,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/skills/registry/install",
             post(handle_registry_install),
+        )
+        .route(
+            "/api/skills/registry/remove/preview",
+            post(handle_registry_remove_preview),
         )
         .route("/api/skills/registry/remove", post(handle_registry_remove))
 }
@@ -445,7 +449,15 @@ async fn remove_in(
 ) -> Result<SkillRemoveResponse, ServerError> {
     require_person(world, headers)?;
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
-    let (name, tool) = (request.name, request.tool);
+    let (name, tool, shared, expected_folders) = (
+        request.name,
+        request.tool,
+        request.shared,
+        request.expected_folders,
+    );
+    if !crate::rulesync_routes::is_skill_name(&name) {
+        return Err(remove_error(RegistryError::NotFound));
+    }
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
     on_disk(move || {
         match delivery {
@@ -455,13 +467,29 @@ async fn remove_in(
                 ));
             }
             Delivery::Legacy(tools) => {
-                registry::remove(&root, &name, &tools).map_err(remove_error)?
+                let folders = legacy_skill_folders(&root, &tools, &name);
+                registry::remove(&root, &name, &tools).map_err(remove_error)?;
+                return Ok(SkillRemoveResponse {
+                    removed: name,
+                    undo_id: None,
+                    kept: Vec::new(),
+                    folders: folders
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect(),
+                });
             }
             // One tool's copy: only a skill that tool alone has.
             Delivery::Rulesync(Some(_)) if tool.is_some() => {
                 let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
                 return setup
-                    .remove_local_skill(&root, &name, tool.as_deref())
+                    .remove_local_skill(
+                        &root,
+                        &name,
+                        tool.as_deref(),
+                        shared,
+                        expected_folders.as_deref(),
+                    )
                     .map_err(removal_error)?
                     .ok_or_else(|| remove_error(RegistryError::NotFound));
             }
@@ -469,6 +497,45 @@ async fn remove_in(
                 return Err(remove_error(RegistryError::NotFound));
             }
             Delivery::Rulesync(home) => {
+                if tool.is_none() && expected_folders.is_some() && home.is_some() {
+                    let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
+                    let managed = registry::list_installed(&root)
+                        .iter()
+                        .any(|skill| skill.name == name)
+                        || registry::personal_sources(&root)
+                            .map_err(internal)?
+                            .contains_key(&name)
+                        || rulesync_registry::kept_skill_names(&setup.data)
+                        .map_err(internal)?
+                        .contains(&name);
+                    if managed {
+                        return Err(ServerError::Conflict(format!(
+                            "{name} is managed in Wenlan. Refresh the skill list, then remove the managed skill there."
+                        )));
+                    }
+                }
+                if home.is_some() && tool.is_none() {
+                    let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
+                    let managed_registry = registry::list_installed(&root)
+                        .iter()
+                        .any(|skill| skill.name == name);
+                    let managed_saved = rulesync_registry::kept_skill_names(&setup.data)
+                        .map_err(internal)?
+                        .contains(&name);
+                    if !managed_registry && !managed_saved {
+                        let folders = setup
+                            .preview_remove_skill(&root, &name, None)
+                            .map_err(removal_error)?
+                            .unwrap_or_default();
+                        let paths: Vec<_> = folders.into_iter().map(PathBuf::from).collect();
+                        crate::rulesync_routes::validate_expected_skill_folders(
+                            expected_folders.as_deref(),
+                            &paths,
+                            shared,
+                        )
+                        .map_err(removal_error)?;
+                    }
+                }
                 let legacy_removed = match rulesync_registry::with_sources_lock(|| {
                     registry::remove(&root, &name, &[])
                 })
@@ -502,13 +569,20 @@ async fn remove_in(
                     // person's tools have (UX-SKILL-42).
                     if home.is_some() {
                         let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
-                        if let Some(removed) =
-                            setup.remove_adopted_skill(&name).map_err(removal_error)?
+                        if let Some(removed) = setup
+                            .remove_adopted_skill(&name, shared, expected_folders.as_deref())
+                            .map_err(removal_error)?
                         {
                             return Ok(removed);
                         }
                         if let Some(removed) = setup
-                            .remove_local_skill(&root, &name, None)
+                            .remove_local_skill(
+                                &root,
+                                &name,
+                                None,
+                                shared,
+                                expected_folders.as_deref(),
+                            )
                             .map_err(removal_error)?
                         {
                             return Ok(removed);
@@ -534,9 +608,68 @@ async fn remove_in(
             removed: name,
             undo_id: None,
             kept: Vec::new(),
+            folders: Vec::new(),
         })
     })
     .await?
+}
+
+async fn preview_remove_in(
+    world: &World,
+    headers: &HeaderMap,
+    request: SkillRemovePreviewRequest,
+) -> Result<SkillRemovePreview, ServerError> {
+    require_person(world, headers)?;
+    if !crate::rulesync_routes::is_skill_name(&request.name) {
+        return Err(remove_error(RegistryError::NotFound));
+    }
+    let (root, delivery) = (world.root.clone(), world.delivery.clone());
+    let (name, tool) = (request.name, request.tool);
+    let folders = on_disk(move || match delivery {
+        Delivery::Rulesync(Some(_)) => {
+            let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
+            Ok::<_, ServerError>(
+                setup
+                    .preview_remove_skill(&root, &name, tool.as_deref())
+                    .map_err(removal_error)?
+                    .unwrap_or_default(),
+            )
+        }
+        Delivery::Legacy(tools) => {
+            if tool.is_some() {
+                return Err(ServerError::Conflict(
+                    "Removing a skill from one tool needs Wenlan's personal rules.".into(),
+                ));
+            }
+            Ok(legacy_skill_folders(&root, &tools, &name)
+                .into_iter()
+                .map(|path| path.display().to_string())
+                .collect())
+        }
+        Delivery::Rulesync(None) => Ok(Vec::new()),
+    })
+    .await??;
+    let shared = folders.iter().any(|folder| {
+        Path::new(folder).parent().is_some_and(|parent| {
+            parent.ends_with(Path::new(wenlan_core::skill_locations::AGENT_SKILLS_DIR))
+        })
+    });
+    Ok(SkillRemovePreview { folders, shared })
+}
+
+fn legacy_skill_folders(root: &Path, tools: &[PathBuf], name: &str) -> Vec<PathBuf> {
+    if rulesync_personal::enabled()
+        || !registry::list_installed(root)
+            .iter()
+            .any(|skill| skill.name == name)
+    {
+        return Vec::new();
+    }
+    tools
+        .iter()
+        .map(|tool| tool.join(name))
+        .filter(|folder| folder.join(registry::MANAGED_MARKER).is_file())
+        .collect()
 }
 
 /// A refusal or a busy setup is the person's to read; anything else failed.
@@ -611,6 +744,16 @@ pub async fn handle_registry_remove(
 ) -> Result<Json<SkillRemoveResponse>, ServerError> {
     Ok(Json(
         remove_in(&World::system().await?, &headers, request).await?,
+    ))
+}
+
+/// Return the exact tool folders a removal would take before confirmation.
+pub async fn handle_registry_remove_preview(
+    headers: HeaderMap,
+    Json(request): Json<SkillRemovePreviewRequest>,
+) -> Result<Json<SkillRemovePreview>, ServerError> {
+    Ok(Json(
+        preview_remove_in(&World::system().await?, &headers, request).await?,
     ))
 }
 

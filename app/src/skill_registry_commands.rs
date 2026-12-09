@@ -16,7 +16,8 @@ use wenlan_core::skill_registry::{
 };
 use wenlan_types::skill_registry::{
     InstalledSkillRow, SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview,
-    SkillRemoveRequest, SkillRemoveResponse, SkillSearchResponse,
+    SkillRemovePreview, SkillRemovePreviewRequest, SkillRemoveRequest, SkillRemoveResponse,
+    SkillSearchResponse,
 };
 
 use crate::state::AppState;
@@ -150,12 +151,35 @@ pub async fn skills_remove(
     state: tauri::State<'_, State>,
     name: String,
     tool: Option<String>,
+    shared: bool,
+    expected_folders: Option<Vec<String>>,
 ) -> Result<SkillRemoveResponse, String> {
     let client = state.read().await.client.clone();
     client
         .post_json_as_person(
             "/api/skills/registry/remove",
-            &SkillRemoveRequest { name, tool },
+            &SkillRemoveRequest {
+                name,
+                tool,
+                shared,
+                expected_folders,
+            },
+        )
+        .await
+}
+
+/// Check the exact skill folders a removal would take, before asking the person.
+#[tauri::command]
+pub async fn skills_remove_preview(
+    state: tauri::State<'_, State>,
+    name: String,
+    tool: Option<String>,
+) -> Result<SkillRemovePreview, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json_as_person(
+            "/api/skills/registry/remove/preview",
+            &SkillRemovePreviewRequest { name, tool },
         )
         .await
 }

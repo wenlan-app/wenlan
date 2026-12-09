@@ -10,11 +10,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
 import { confirmAction } from "../../../lib/confirmAction";
+import type { HeldSkill, LocalSkill } from "../../../lib/tauri";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { SectionListPage } from "../pages/SectionListPage";
 import { SkillTabView } from "./TileTabView";
 import { SkillsList } from "./SkillsList";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
+import { REMOVED_NOTE_KEY } from "./SkillsNeedYou";
 import { refreshRulesSetup } from "./useRulesSetup";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
 
@@ -34,6 +36,10 @@ function world(removal: { kept?: string[]; undoId?: string | null; alsoInCodex?:
   const gone = () => state.removed && !state.undone;
   const answer: Answer = async (command, args, clear) => {
     switch (command) {
+      case "skills_remove_preview":
+        return args?.name === "last30days" && args.tool === "claudecode"
+          ? { folders: ["~/.claude/skills/last30days"], shared: false }
+          : { folders: [], shared: false };
       case "skills_remove":
         state.removed = true;
         state.undone = false;
@@ -145,29 +151,134 @@ describe("UX-SKILL-42: a skill only one tool has opens as a tab", () => {
 });
 
 describe("UX-SKILL-42: Remove asks first, in the words of the skill's kind", () => {
+  it("UX-SKILL-42: removing a shared-root skill names the shared folder and what loses access, then sends shared=true", async () => {
+    const owner = createOwnerRulesFixture();
+    const { onBackToList, client } = mountTab("last30days", async (command, args, clear) => {
+      if (command === "skills_remove_preview") return { folders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"], shared: true };
+      if (command === "skills_scan_local") return [
+        { name: "last30days", path: "~/.agents/skills/last30days", tool: "codexcli", description: "Shared" },
+        { name: "last30days", path: "~/.codex/skills/last30days", tool: "codexcli", description: "Legacy Codex copy" },
+        { name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Claude copy" },
+      ];
+      if (command === "skills_remove") return { removed: "last30days", undoId: UNDO_ID, folders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"] };
+      if (command === "rules_setup_review_list") {
+        const list = await owner(command, args, clear) as object;
+        return { ...list, removed: [{ id: UNDO_ID, name: "last30days", tools: ["Codex"], folders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"], at: Math.floor(Date.now() / 1000) }] };
+      }
+      return owner(command, args, clear);
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(String(ask.mock.calls[0]?.[0])).toContain("~/.agents/skills/last30days");
+    expect(String(ask.mock.calls[0]?.[0])).toContain("AI tools that read it will lose this skill. You can undo this.");
+    expect(String(ask.mock.calls[0]?.[0])).toContain("~/.codex/skills/last30days");
+    expect(String(ask.mock.calls[0]?.[0])).not.toContain("~/.claude/skills/last30days");
+    expect(calls("skills_remove")).toEqual([["skills_remove", { name: "last30days", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"] }]]);
+    await waitFor(() => expect(onBackToList).toHaveBeenCalled());
+    expect(client.getQueryData<Array<{ undoId?: string; folders?: string[] }>>(REMOVED_NOTE_KEY)?.find((note) => note.undoId === UNDO_ID)?.folders).toEqual(["~/.agents/skills/last30days", "~/.codex/skills/last30days"]);
+  });
+
+  it("UX-SKILL-42: the removed line keeps every folder path beside Undo", async () => {
+    const client = newClient();
+    mountList(createOwnerRulesFixture(), client);
+    await screen.findByRole("heading", { level: 1, name: /Skills/ });
+    client.setQueryData(REMOVED_NOTE_KEY, [{ name: "last30days", undoId: UNDO_ID, kept: [], tool: "codexcli", folders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"] }]);
+    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("Folders: ~/.agents/skills/last30days, ~/.codex/skills/last30days"));
+  });
+
+  it("UX-SKILL-42: an uncertain skill preview states the limitation and does not ask or remove", async () => {
+    const owner = createOwnerRulesFixture();
+    mountTab("last30days", async (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("Wenlan cannot yet list every tool folder this saved skill would remove. Review its destinations in wenlan rules status --sync before removing it.");
+      if (command === "skills_scan_local") return [{ name: "last30days", path: "~/.claude/skills/last30days", tool: "claudecode", description: "Skill" }];
+      return owner(command, args, clear);
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan can't verify every folder this skill would affect, so it wasn't removed.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("wenlan rules status --sync");
+    expect(ask).not.toHaveBeenCalled();
+    expect(calls("skills_remove")).toEqual([]);
+  });
+
+  it("UX-SKILL-42: an installed copy takes precedence over a same-name personal skill and skips preflight", async () => {
+    const owner = createOwnerRulesFixture();
+    const answer: Answer = async (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("Managed registry removal has no folder preview.");
+      if (command === "skills_installed") {
+        const rows = await owner(command, args, clear) as Array<Record<string, unknown>>;
+        return [...rows, { name: "orca-cli", source: "example/skills", skillId: "orca-cli", repoPath: "skills/orca-cli", commit: "1", hash: "h", verdict: "pass", scope: { kind: "all" }, description: "CLI helper", installedAt: 1, updatedAt: 1, additions: "" }];
+      }
+      return owner(command, args, clear);
+    };
+    const { onBackToList, client } = mountTab("orca-cli", answer);
+    await userEvent.click(within(await tabOf("orca-cli")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "orca-cli", shared: false }]]));
+    expect(calls("skills_remove_preview")).toEqual([]);
+    expect(ask.mock.calls[0]?.[0]).toBe("Remove orca-cli from Wenlan and your AI tools?");
+    expect(ask.mock.calls[0]?.[1]).toEqual({ confirm: "Remove", cancel: "Cancel" });
+    expect(client.getQueryData<Array<{ name: string }>>(HELD_SKILLS_KEY)?.some((item) => item.name === "orca-cli")).toBe(true);
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    cleanup();
+    mountList(answer, client);
+    expect(await screen.findByRole("button", { name: "Open orca-cli" })).toBeInTheDocument();
+  });
+
+  it("UX-SKILL-42: removing a saved-only skill removes its tile without preview or Undo", async () => {
+    const owner = createOwnerRulesFixture();
+    let removed = false;
+    const answer: Answer = async (command, args, clear) => {
+      if (command === "skills_remove_preview") throw new Error("Saved-skill removal does not use a folder preview.");
+      if (command === "skills_remove") { removed = true; return { removed: "hooks-setup" }; }
+      if (command === "skills_installed") {
+        const rows = await owner(command, args, clear) as Array<Record<string, unknown>>;
+        return removed ? rows : [...rows, { name: "hooks-setup", source: "example/skills", skillId: "hooks-setup", repoPath: "skills/hooks-setup", commit: "1", hash: "h", verdict: "pass", scope: { kind: "all" }, description: "Hooks guide", installedAt: 1, updatedAt: 1, additions: "" }];
+      }
+      if (command === "skills_scan_local") return (await owner(command, args, clear) as LocalSkill[]).filter((skill) => skill.name !== "hooks-setup");
+      if (command === "rules_setup_held_skills") {
+        const list = await owner(command, args, clear) as { skills: Array<Record<string, unknown>>; tools: string[] };
+        return { ...list, skills: list.skills.filter((skill) => !removed || skill.name !== "hooks-setup").map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "saved" } : skill) };
+      }
+      return owner(command, args, clear);
+    };
+    const { onBackToList, client } = mountTab("hooks-setup", answer);
+    await userEvent.click(within(await tabOf("hooks-setup")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "hooks-setup", shared: false }]]));
+    expect(calls("skills_remove_preview")).toEqual([]);
+    expect(ask.mock.calls[0]?.[1]).toEqual({ confirm: "Remove", cancel: "Cancel" });
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    await waitFor(() => expect(client.getQueryData<HeldSkill[]>(HELD_SKILLS_KEY)?.some((skill) => skill.name === "hooks-setup")).toBe(false));
+    cleanup();
+    mountList(answer, client);
+    await screen.findByRole("heading", { level: 1, name: /Skills/ });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open hooks-setup" })).toBeNull());
+  });
+
   it("UX-SKILL-42: a skill only one tool has asks to delete that tool's folder and removes it from that tool only", async () => {
     const { answer } = world();
     const { onBackToList } = mountTab("last30days", answer);
     await userEvent.click(within(await tabOf("last30days")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(ask).toHaveBeenCalledOnce());
-    expect(ask).toHaveBeenCalledWith("Remove last30days from Claude Code? Its folder is deleted. You can undo this.",
+    expect(ask).toHaveBeenCalledWith("Remove last30days from Claude Code? Its folder is deleted. You can undo this.\n\n~/.claude/skills/last30days",
       { confirm: "Remove", cancel: "Cancel", tone: "neutral" });
-    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "last30days", tool: "claudecode" }]]));
+    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "last30days", tool: "claudecode", shared: false, expectedFolders: ["~/.claude/skills/last30days"] }]]));
     await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
   });
 
   it("UX-SKILL-42: a skill Wenlan took in asks about every tool it copied it to and is removed by name", async () => {
-    const { answer } = world();
+    const base = world().answer;
+    const folders = ["~/.claude/skills/orca-cli", "~/.codex/skills/orca-cli"];
+    const answer: Answer = (command, args, clear) => command === "skills_remove_preview"
+      ? { folders, shared: false } : base(command, args, clear);
     const { onBackToList } = mountTab("orca-cli", answer);
     const tab = await tabOf("orca-cli");
     expect(readRecentPlaces().map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:orca-cli"]);
     await userEvent.click(await within(tab).findByRole("button", { name: "Remove" }));
     await waitFor(() => expect(ask).toHaveBeenCalledOnce());
-    expect(ask).toHaveBeenCalledWith("Remove orca-cli from Wenlan and from every tool Wenlan copied it to? You can undo this.",
+    expect(ask).toHaveBeenCalledWith(`Remove orca-cli from Wenlan and from every tool Wenlan copied it to? You can undo this.\n\n${folders.join("\n")}`,
       { confirm: "Remove", cancel: "Cancel", tone: "neutral" });
     // No tool is named, so Wenlan takes it from every tool; a name in two tools never needs the "which tool" answer.
-    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "orca-cli" }]]));
-    expect(Object.keys(calls("skills_remove")[0][1] as object)).toEqual(["name"]);
+    await waitFor(() => expect(calls("skills_remove")).toEqual([["skills_remove", { name: "orca-cli", shared: false, expectedFolders: folders }]]));
+    expect(Object.keys(calls("skills_remove")[0][1] as object)).toEqual(["name", "shared", "expectedFolders"]);
     await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
     // Recent no longer lists it.
     expect(readRecentPlaces()).toEqual([]);
@@ -434,7 +545,7 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
       return owner(command, args, clear);
     };
     mountList(answer, client);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan could not finish removing last30days");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wenlan couldn't finish removing last30days. Use Undo");
     expect(screen.getByRole("button", { name: "Undo removing last30days" })).toBeInTheDocument();
   });
 
@@ -450,7 +561,8 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
       return answer(command, args, clear);
     }, client);
     await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("last30days could not be put back");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Undo can't restore last30days: This removal can no longer be undone.");
     expect(removedLine("last30days")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo removing last30days" })).toBeNull();
   });
 });

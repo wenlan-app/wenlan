@@ -6,8 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  LOCAL_SKILL_SOURCE, listHeldSkills, readHeldSkill, listInstalledSkills, removeSkill, scanLocalSkills,
-  type HeldSkill, type LocalSkill,
+  LOCAL_SKILL_SOURCE, listHeldSkills, readHeldSkill, listInstalledSkills, previewSkillRemoval, removeSkill, scanLocalSkills,
+  type HeldSkill, type LocalSkill, type SkillRemovePreview,
 } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces";
@@ -46,28 +46,45 @@ function TileGone({ message, back, onBack }: { readonly message: string; readonl
   </DetailReadingFrame></div>;
 }
 
+function isSharedSkillsFolder(path: string, name: string): boolean {
+  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
+  const end = parts.length - 1;
+  return parts[end] === name && parts[end - 1] === "skills" && parts[end - 2] === ".agents";
+}
+
 /** Remove, for every kind of skill (UX-SKILL-42): it asks first, then the tab
  *  closes and the Skills page says what went, with Undo while Wenlan holds what
  *  it took away. `tool`: a skill only that tool has, so only its folder goes. */
-function RemoveSkill({ name, ask, tool, undoable, onRemoved }: {
-  readonly name: string; readonly ask: string; readonly tool?: string; readonly undoable: boolean; readonly onRemoved: () => void;
+interface SkillRemovalPlan {
+  readonly ask: string;
+  readonly undoable: boolean;
+  readonly preserveHeld: boolean;
+  readonly preview?: SkillRemovePreview;
+}
+
+function RemoveSkill({ name, tool, getPlan, onRemoved }: {
+  readonly name: string; readonly tool?: string; readonly getPlan: () => Promise<SkillRemovalPlan>; readonly onRemoved: () => void;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
+  const [checking, setChecking] = useState(false);
+  const [previewError, setPreviewError] = useState<string>();
   const remove = useMutation({
-    mutationFn: () => removeSkill(name, tool),
-    onSuccess: async (result) => {
+    mutationFn: (request: { shared: boolean; expectedFolders?: string[]; preserveHeld: boolean }) => removeSkill(name, tool, request.shared, request.expectedFolders),
+    onSuccess: async (result, request) => {
       await client.cancelQueries({ queryKey: RULES_REVIEW_QUERY_KEY });
-      forgetRecentPlace({ kind: "skill", id: name });
+      if (!request.preserveHeld) forgetRecentPlace({ kind: "skill", id: name });
       const restoredHeld = client.getQueryData<HeldSkill[]>(HELD_SKILLS_KEY)?.find((item) => item.name === name);
       const restoredLocal = client.getQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY)?.filter((item) => item.name === name && (!tool || item.tool === tool));
       // The tile leaves the list at once; the lists are read again behind it.
-      client.setQueryData<HeldSkill[]>(HELD_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name));
-      client.setQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name || (!!tool && item.tool !== tool)));
-      client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [...(old ?? []).filter((note) => result.undoId ? note.undoId !== result.undoId : !!note.undoId || note.name !== name || note.tool !== tool), {
-        name, undoId: result.undoId, createdAt: Date.now(), kept: result.kept ?? [], ...(tool ? { tool } : {}),
-        ...(result.undoId && restoredHeld ? { held: restoredHeld } : {}), ...(result.undoId && restoredLocal?.length ? { local: restoredLocal } : {}),
-      }]);
+      if (!request.preserveHeld) {
+        client.setQueryData<HeldSkill[]>(HELD_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name));
+        client.setQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name || (!!tool && item.tool !== tool)));
+        client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [...(old ?? []).filter((note) => result.undoId ? note.undoId !== result.undoId : !!note.undoId || note.name !== name || note.tool !== tool), {
+          name, undoId: result.undoId, createdAt: Date.now(), kept: result.kept ?? [], folders: result.folders ?? [], ...(tool ? { tool } : {}),
+          ...(result.undoId && restoredHeld ? { held: restoredHeld } : {}), ...(result.undoId && restoredLocal?.length ? { local: restoredLocal } : {}),
+        }]);
+      }
       if (result.undoId) client.setQueryData<import("../../../lib/tauri").RulesReviewList>(RULES_REVIEW_QUERY_KEY, (old) => old && ({
         ...old,
         removed: [...(old.removed ?? []).filter((line) => line.id !== result.undoId), {
@@ -80,11 +97,32 @@ function RemoveSkill({ name, ask, tool, undoable, onRemoved }: {
     },
   });
   const askRemove = async () => {
-    // What can be undone asks plainly; what cannot keeps the red button.
-    if (await confirmAction(ask, { confirm: t("findSkills.remove"), cancel: t("common.cancel"), ...(undoable ? { tone: "neutral" as const } : {}) })) remove.mutate();
+    setChecking(true);
+    setPreviewError(undefined);
+    try {
+      const plan = await getPlan();
+      const preview = plan.preview ?? { folders: [], shared: false };
+      const sharedPath = preview.shared ? preview.folders.find((path) => isSharedSkillsFolder(path, name)) : undefined;
+      if (preview.shared && !sharedPath) throw new Error(t("rulesSetup.skillList.removePreviewIncomplete"));
+      const otherFolders = preview.folders.filter((path) => path !== sharedPath);
+      const confirmation = preview.shared
+        ? `${plan.ask}\n\n${t("rulesSetup.skillList.removeSharedEffect", { path: sharedPath })}${otherFolders.length ? ` ${t("rulesSetup.skillList.removeSharedAlso", { folders: otherFolders.join(", ") })}` : ""}`
+        : `${plan.ask}${preview.folders.length ? `\n\n${preview.folders.join("\n")}` : ""}`;
+      if (await confirmAction(confirmation, { confirm: t("findSkills.remove"), cancel: t("common.cancel"), ...(plan.undoable ? { tone: "neutral" as const } : {}) })) {
+        remove.mutate({ shared: preview.shared, ...(plan.preview ? { expectedFolders: preview.folders } : {}), preserveHeld: plan.preserveHeld });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setPreviewError(message.includes("cannot yet list every tool folder")
+        ? t("rulesSetup.skillList.removePreviewSavedSourceFailed")
+        : t("rulesSetup.skillList.removePreviewFailed", { message }));
+    } finally {
+      setChecking(false);
+    }
   };
   return <>
-    <button type="button" className="find-skills-link-button" disabled={remove.isPending} onClick={() => void askRemove()}>{t("findSkills.remove")}</button>
+    <button type="button" className="find-skills-link-button" disabled={remove.isPending || checking} onClick={() => void askRemove()}>{t("findSkills.remove")}</button>
+    {previewError && <p role="alert" className="find-skills-note">{previewError}</p>}
     {remove.isError && <p role="alert" className="find-skills-note">{t("findSkills.removeFailed", { message: refusalText(remove.error, t) })}</p>}
   </>;
 }
@@ -108,7 +146,7 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
   const waiting = !!waitingReview(readHealth(review) === "failed" ? undefined : review.data, name);
   const read = useQuery({ queryKey: ["held-skill", name], queryFn: () => readHeldSkill(name), retry: false, staleTime: 30_000, enabled: !!skill });
-  const installedList = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: skill?.store === "registry", retry: false });
+  const installedList = useQuery({ queryKey: INSTALLED_SKILLS_KEY, queryFn: listInstalledSkills, enabled: skill?.store === "registry" || skill?.store === "personal" || skill?.store === "saved", retry: false });
   const installed = installedList.data?.find((item) => item.name === name);
   const [used, setUsed] = useState(false);
   const use = useInAllTools(name, () => setUsed(true));
@@ -129,8 +167,10 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
             aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
             {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
           {/* Any size: Wenlan sets the folder aside unchanged, and Undo moves it back. */}
-          {tool && <RemoveSkill name={name} tool={tool} undoable onRemoved={onBackToList}
-            ask={t("rulesSetup.skillList.removeLocal", { name, tool: targetDisplayName(tool) })} />}
+          {tool && <RemoveSkill name={name} tool={tool} onRemoved={onBackToList} getPlan={async () => ({
+            ask: t("rulesSetup.skillList.removeLocal", { name, tool: targetDisplayName(tool) }), undoable: true, preserveHeld: false,
+            preview: await previewSkillRemoval(name, tool),
+          })} />}
           {use.refused && <p className="find-skills-note" role="alert">{t(use.refusedForKey ? "rulesSetup.skillList.useHoldsKey" : use.refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name })}</p>}
           {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
         </>}>{null}</TileFrame>
@@ -143,17 +183,36 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const more = (read.data?.files.length ?? 1) - 1;
   const canShare = !!source && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
   // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.
-  const taken = skill.store === "personal";
+  const personal = skill.store === "personal";
+  const taken = personal && !installed;
   const removeKnown = taken || skill.store === "saved" || installedList.isSuccess || installedList.isError;
-  const ask = taken ? t("rulesSetup.skillList.removeTaken", { name })
-    : installed?.source === LOCAL_SKILL_SOURCE ? t("findSkills.removeLocalConfirm", { name }) : t("findSkills.removeConfirm", { name });
   const actions = canShare || use.isError || installed || removeKnown ? <>
     {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
       aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
       {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
     {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
     {installed && <InstalledParts key={name} skill={installed} />}
-    {removeKnown && <RemoveSkill key={name} name={name} ask={ask} undoable={taken} onRemoved={onBackToList} />}
+    {removeKnown && <RemoveSkill key={name} name={name} onRemoved={onBackToList} getPlan={async () => {
+      let rows = installedList.data;
+      if (personal && !installedList.isSuccess) {
+        let result = await installedList.refetch();
+        if (!result.data) result = await installedList.refetch();
+        if (!result.data) throw new Error(t("rulesSetup.skillList.removeManagedCheckFailed"));
+        rows = result.data;
+      } else if (!installedList.isSuccess && !installedList.isError) {
+        rows = (await installedList.refetch()).data;
+      }
+      const managedCopy = rows?.find((item) => item.name === name);
+      const personalOnly = personal && !managedCopy;
+      const preserveHeld = personal && !!managedCopy;
+      return {
+        ask: personalOnly ? t("rulesSetup.skillList.removeTaken", { name })
+          : managedCopy?.source === LOCAL_SKILL_SOURCE ? t("findSkills.removeLocalConfirm", { name }) : t("findSkills.removeConfirm", { name }),
+        undoable: personalOnly,
+        preserveHeld,
+        ...(personalOnly ? { preview: await previewSkillRemoval(name) } : {}),
+      };
+    }} />}
   </> : undefined;
   return (
     <TileFrame title={name} chips={<SkillTags skill={skill} />} description={description ?? undefined} origin={skillOrigin(t, skill, installed)} actions={actions}>

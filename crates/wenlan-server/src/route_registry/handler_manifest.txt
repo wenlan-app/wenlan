@@ -470,6 +470,7 @@ main|get|/api/skills/registry/local|wenlan_server::skill_registry_routes::handle
 main|post|/api/skills/registry/import|wenlan_server::skill_registry_routes::handle_registry_import_local
 main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::handle_registry_install
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
+main|post|/api/skills/registry/remove/preview|wenlan_server::skill_registry_routes::handle_registry_remove_preview
 main|post|/api/person/browser-pass|wenlan_server::person_key::handle_browser_pass
 main|get|/api/person/here|wenlan_server::person_key::handle_person_here
 main|get|/api/remote-link/status|wenlan_server::remote_link_routes::status

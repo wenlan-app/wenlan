@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use wenlan_core::{
     rulesync_adopt::AdoptedSkill,
     rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS},
+    skill_locations::AGENT_SKILLS_DIR,
     skill_registry,
 };
 use wenlan_types::{
@@ -161,17 +162,26 @@ struct Copy<Content = Vec<u8>> {
 
 trait Place {
     fn tool(&self) -> &str;
+    fn location(&self) -> &Path;
 }
 
 impl Place for SetAside {
     fn tool(&self) -> &str {
         &self.tool
     }
+
+    fn location(&self) -> &Path {
+        &self.location
+    }
 }
 
 impl<Content> Place for Copy<Content> {
     fn tool(&self) -> &str {
         &self.tool
+    }
+
+    fn location(&self) -> &Path {
+        &self.location
     }
 }
 
@@ -235,7 +245,8 @@ impl Records {
                 || removed.at >= oldest
                 || !removal_has_terminal_layout(home, root, removed)
         });
-        self.copied.retain(|removed| removed.at >= oldest);
+        self.copied
+            .retain(|removed| removed.at >= oldest || removed.complete == Some(false));
     }
 
     fn is_empty(&self) -> bool {
@@ -254,6 +265,18 @@ fn removal_has_terminal_layout(
     root: &FileRoot,
     removed: &SetAsideRemoval,
 ) -> bool {
+    let Ok(area) = area(&removed.id) else {
+        return false;
+    };
+    let Ok(children) = root.children(&area) else {
+        return false;
+    };
+    if children.iter().any(|path| {
+        !(removed.copies.iter().any(|copy| copy.aside == *path)
+            || matches!(removed.held, Held::Adopted { .. }) && *path == area.join(HELD))
+    }) {
+        return false;
+    }
     if removed.copies.is_empty() {
         return removed.complete != Some(false);
     }
@@ -263,10 +286,7 @@ fn removal_has_terminal_layout(
         let source = home.read(&copy.folder, true);
         let aside = root.read(&copy.aside, true);
         match (source, aside) {
-            // A set-aside copy already gone leaves nothing to keep.
-            (Ok(Snapshot::Absent), Ok(Snapshot::Directory { .. } | Snapshot::Absent)) => {
-                all_returned = false
-            }
+            (Ok(Snapshot::Absent), Ok(Snapshot::Directory { .. })) => all_returned = false,
             (Ok(Snapshot::Directory { .. }), Ok(Snapshot::Absent)) => all_set_aside = false,
             _ => return false,
         }
@@ -452,6 +472,53 @@ fn tool_names<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
         .collect()
 }
 
+fn candidate_folders(paths: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+    let mut paths: Vec<_> = paths
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn shared_folder(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.ends_with(Path::new(AGENT_SKILLS_DIR)))
+}
+
+fn check_expected_folders(
+    expected: Option<&[String]>,
+    paths: &[PathBuf],
+    include_shared: bool,
+) -> Result<()> {
+    let has_shared = paths.iter().any(|path| shared_folder(path));
+    if has_shared && !include_shared {
+        return refuse("Confirm the shared skills folder before removing it.".into());
+    }
+    let expected = expected
+        .ok_or_else(|| RemoveRefused("Check the skill folders before removing it.".into()))?;
+    let actual = candidate_folders(paths.iter().cloned());
+    let mut expected = expected.to_vec();
+    expected.sort();
+    expected.dedup();
+    ensure!(
+        actual == expected,
+        RemoveRefused(
+            "The skill folders changed since you checked them. Check again before removing the skill.".into()
+        )
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_expected_skill_folders(
+    expected: Option<&[String]>,
+    paths: &[PathBuf],
+    include_shared: bool,
+) -> Result<()> {
+    check_expected_folders(expected, paths, include_shared)
+}
+
 fn line<Content, Copies: Place>(
     removed: &Removed<Content, Copies>,
     recovery_pending: bool,
@@ -460,6 +527,11 @@ fn line<Content, Copies: Place>(
         id: removed.id.clone(),
         name: removed.name.clone(),
         tools: tool_names(removed.copies.iter().map(Place::tool)),
+        folders: removed
+            .copies
+            .iter()
+            .map(|copy| copy.location().display().to_string())
+            .collect(),
         at: removed.at,
         recovery_pending,
     }
@@ -474,9 +546,96 @@ fn named_tool(tool: &str) -> Option<&'static PersonalTarget> {
     })
 }
 
-fn is_skill_name(name: &str) -> bool {
+pub(crate) fn is_skill_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('.') || name.contains('\\') {
+        return false;
+    }
     let mut parts = Path::new(name).components();
     matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
+}
+
+fn validate_stored_copy(
+    id: &str,
+    name: &str,
+    tool: &str,
+    folder: &Path,
+    location: &Path,
+    home: &Path,
+) -> Result<()> {
+    area(id)?;
+    ensure!(is_skill_name(name), "{RECORD} names a skill wrongly");
+    let target = personal_target(tool).context("{RECORD} names an unknown tool")?;
+    ensure!(
+        target
+            .skill_roots()
+            .any(|root| folder == Path::new(root).join(name)),
+        "{RECORD} names a tool folder wrongly"
+    );
+    ensure!(
+        location == home.join(folder),
+        "{RECORD} names a tool location wrongly"
+    );
+    Ok(())
+}
+
+fn validate_set_aside(removed: &SetAsideRemoval, home: &Path) -> Result<()> {
+    let root = area(&removed.id)?;
+    ensure!(
+        is_skill_name(&removed.name),
+        "{RECORD} names a skill wrongly"
+    );
+    for (index, copy) in removed.copies.iter().enumerate() {
+        validate_stored_copy(
+            &removed.id,
+            &removed.name,
+            &copy.tool,
+            &copy.folder,
+            &copy.location,
+            home,
+        )?;
+        ensure!(
+            copy.aside == root.join(index.to_string()),
+            "{RECORD} names a recovery folder wrongly"
+        );
+    }
+    Ok(())
+}
+
+fn validate_copied<Content>(removed: &CopiedRemoval<Content>, home: &Path) -> Result<()> {
+    area(&removed.id)?;
+    ensure!(
+        is_skill_name(&removed.name),
+        "{RECORD} names a skill wrongly"
+    );
+    for copy in &removed.copies {
+        validate_stored_copy(
+            &removed.id,
+            &removed.name,
+            &copy.tool,
+            &copy.folder,
+            &copy.location,
+            home,
+        )?;
+        ensure!(
+            matches!(
+                copy.entries.get(&copy.folder),
+                Some(Snapshot::Directory { .. })
+            ),
+            "{RECORD} has no recovery root"
+        );
+        for path in copy.entries.keys() {
+            let relative = path
+                .strip_prefix(&copy.folder)
+                .context("{RECORD} contains a path outside its tool folder")?;
+            ensure!(
+                relative
+                    .components()
+                    .all(|component| matches!(component, Component::Normal(_))),
+                "{RECORD} contains a wrongly formed recovery path"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// A tool folder holding this skill, found fresh on disk.
@@ -569,6 +728,10 @@ impl std::error::Error for Stranded {}
 /// Moves the person's folder into Wenlan's area: one rename on one volume.
 /// Across volumes Wenlan copies it, checks the copy, then deletes the
 /// folder; if the deletion stops, what it deleted comes back from the copy.
+/// A process already holding a file open can still write after the copy was
+/// checked and before deletion. OS-level locks cannot portably fence handles
+/// owned by another process, so this narrow concurrent-write window remains
+/// a known limitation of cross-device moves.
 fn set_aside(home: &FileRoot, root: &FileRoot, copy: &SetAside) -> Result<()> {
     let location = copy.location.display();
     match rename(home, &copy.folder, root, &copy.aside) {
@@ -1176,6 +1339,12 @@ impl Setup {
             }
             _ => bail!("{RECORD} is not a file"),
         };
+        for removed in &records.removed {
+            validate_set_aside(removed, &self.home)?;
+        }
+        for removed in &records.copied {
+            validate_copied(removed, &self.home)?;
+        }
         Ok((seen, records))
     }
 
@@ -1335,6 +1504,86 @@ impl Setup {
         Ok(lines)
     }
 
+    pub(crate) fn preview_remove_skill(
+        &self,
+        registry_root: &Path,
+        name: &str,
+        tool: Option<&str>,
+    ) -> Result<Option<Vec<String>>> {
+        if !is_skill_name(name) {
+            return Ok(None);
+        }
+        if tool.is_none()
+            && wenlan_core::rulesync_personal::enabled()
+            && skill_registry::list_installed(registry_root)
+                .iter()
+                .any(|skill| skill.name == name)
+        {
+            return Ok(Some(Vec::new()));
+        }
+        if tool.is_none() && rulesync_registry::kept_skill_names(&self.data)?.contains(name) {
+            return Ok(Some(Vec::new()));
+        }
+        if tool.is_none() {
+            if let Some(folders) = self.preview_adopted_skill(name)? {
+                return Ok(Some(folders));
+            }
+        }
+        self.preview_local_skill(registry_root, name, tool)
+    }
+
+    fn preview_local_skill(
+        &self,
+        registry_root: &Path,
+        name: &str,
+        tool: Option<&str>,
+    ) -> Result<Option<Vec<String>>> {
+        let target = match tool {
+            Some(tool) => Some(named_tool(tool).ok_or_else(|| {
+                RemoveRefused(format!("Wenlan does not know a tool called {tool}."))
+            })?),
+            None => None,
+        };
+        let _lock = self.lock()?;
+        let home = self.home_files()?;
+        let mut found = holders(&home, name);
+        if let Some(target) = target {
+            found.retain(|found| found.target.id == target.id);
+        }
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let held =
+            rulesync_registry::with_sources_lock(|| skill_registry::list_installed(registry_root))?
+                .iter()
+                .any(|skill| skill.name == name)
+                || rulesync_registry::kept_skill_names(&self.data)?.contains(name)
+                || self.adopted_skill_names()?.contains(name);
+        if held {
+            return refuse(format!(
+                "Wenlan keeps {name} for every tool. Remove it without naming a tool, and it leaves them all."
+            ));
+        }
+        let names = tool_names(found.iter().map(|found| found.target.id));
+        if names.len() > 1 {
+            return refuse(format!(
+                "{name} is in {}. Say which one to remove.",
+                and_list(&names.iter().map(String::as_str).collect::<Vec<_>>())
+            ));
+        }
+        if found.iter().any(|found| found.link) {
+            let found = found.iter().find(|found| found.link).expect("checked link");
+            return refuse(format!(
+                "{name} in {} is a link to another folder, so Wenlan won't remove it. Remove the link yourself: {}",
+                found.target.tool.display_name(),
+                self.home.join(&found.folder).display()
+            ));
+        }
+        Ok(Some(candidate_folders(
+            found.iter().map(|found| self.home.join(&found.folder)),
+        )))
+    }
+
     /// A skill only the person's tools have, never held by Wenlan, leaves
     /// the tool folder (or, with `tool`, the one tool) it is in. `Ok(None)`:
     /// no tool has it.
@@ -1343,6 +1592,8 @@ impl Setup {
         registry_root: &Path,
         name: &str,
         tool: Option<&str>,
+        include_shared: bool,
+        expected_folders: Option<&[String]>,
     ) -> Result<Option<SkillRemoveResponse>> {
         if !is_skill_name(name) {
             return Ok(None);
@@ -1391,6 +1642,14 @@ impl Setup {
                 self.home.join(&found.folder).display()
             ));
         }
+        check_expected_folders(
+            expected_folders,
+            &found
+                .iter()
+                .map(|found| self.home.join(&found.folder))
+                .collect::<Vec<_>>(),
+            include_shared,
+        )?;
         let id = new_id();
         let area = area(&id)?;
         let removed = Removed {
@@ -1427,6 +1686,11 @@ impl Setup {
             removed: name.to_owned(),
             undo_id: Some(removed.id),
             kept: Vec::new(),
+            folders: removed
+                .copies
+                .iter()
+                .map(|copy| copy.location.display().to_string())
+                .collect(),
         }))
     }
 
@@ -1560,10 +1824,72 @@ impl Setup {
         self.save(&manifest)
     }
 
+    fn preview_adopted_skill(&self, name: &str) -> Result<Option<Vec<String>>> {
+        if !is_skill_name(name) || !self.data.try_exists()? {
+            return Ok(None);
+        }
+        let _lock = self.lock()?;
+        rulesync_registry::check_skill_format(&self.data)?;
+        let Some(manifest) = self.load()?.filter(|manifest| manifest.adopted) else {
+            return Ok(None);
+        };
+        let skills: Vec<_> = manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == name)
+            .collect();
+        if skills.is_empty() {
+            return Ok(None);
+        }
+        for skill in &skills {
+            validate_adopted_skill_locations(skill)?;
+        }
+        let home = self.home_files()?;
+        let mut folders = BTreeMap::<PathBuf, &str>::new();
+        for skill in &skills {
+            for (tool, places) in &skill.locations {
+                for folder in places {
+                    folders.insert(folder.clone(), tool.as_str());
+                }
+            }
+        }
+        for target in PERSONAL_TARGETS {
+            for root in target.skill_roots() {
+                let folder = Path::new(root).join(name);
+                if !folders.contains_key(&folder)
+                    && manifest.delivered.iter().any(|(path, delivery)| {
+                        path.starts_with(&folder) && !is_rule(&delivery.kind)
+                    })
+                {
+                    folders.insert(folder, target.id);
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        for (folder, _) in folders {
+            match home.read(&folder, true)? {
+                Snapshot::Directory { .. }
+                    if delivered_as_is(&home, &folder, &manifest.delivered)? =>
+                {
+                    candidates.push(self.home.join(folder));
+                }
+                Snapshot::Absent | Snapshot::Directory { .. } | Snapshot::Symlink { .. } => {}
+                _ => {}
+            }
+        }
+        Ok(Some(candidate_folders(candidates)))
+    }
+
     /// A skill Wenlan took in leaves Wenlan and every tool it delivered to.
     /// A tool copy the person changed stays and is named in `kept`.
     /// `Ok(None)`: Wenlan did not take in a skill by this name.
-    pub(crate) fn remove_adopted_skill(&self, name: &str) -> Result<Option<SkillRemoveResponse>> {
+    pub(crate) fn remove_adopted_skill(
+        &self,
+        name: &str,
+        include_shared: bool,
+        expected_folders: Option<&[String]>,
+    ) -> Result<Option<SkillRemoveResponse>> {
         if !is_skill_name(name) || !self.data.try_exists()? {
             return Ok(None);
         }
@@ -1648,6 +1974,14 @@ impl Setup {
                 });
             }
         }
+        check_expected_folders(
+            expected_folders,
+            &copies
+                .iter()
+                .map(|copy| copy.location.clone())
+                .collect::<Vec<_>>(),
+            include_shared,
+        )?;
         let paths: BTreeSet<PathBuf> = folders.keys().cloned().collect();
         let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
         let held = Held::Adopted {
@@ -1716,6 +2050,11 @@ impl Setup {
             removed: name.to_owned(),
             undo_id: Some(removed.id),
             kept: tool_names(kept.iter().map(|kept| kept.tool.as_str())),
+            folders: removed
+                .copies
+                .iter()
+                .map(|copy| copy.location.display().to_string())
+                .collect(),
         }))
     }
 
@@ -1957,8 +2296,226 @@ mod tests {
     }
 
     fn remove(f: &Fixture, tool: Option<&str>) -> Result<Option<SkillRemoveResponse>> {
+        let folders = f
+            .setup
+            .preview_remove_skill(&f.setup.data.join("registry"), "forget", tool)?
+            .unwrap_or_default();
+        let shared = folders.iter().any(|folder| {
+            Path::new(folder)
+                .parent()
+                .is_some_and(|parent| parent.ends_with(Path::new(AGENT_SKILLS_DIR)))
+        });
+        f.setup.remove_local_skill(
+            &f.setup.data.join("registry"),
+            "forget",
+            tool,
+            shared,
+            Some(&folders),
+        )
+    }
+
+    #[test]
+    fn ux_skill_42_skill_names_cannot_be_paths_or_hidden_names() {
+        fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+            fn walk(root: &Path, at: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+                let mut entries: Vec<_> = fs::read_dir(at)
+                    .unwrap()
+                    .map(|entry| entry.unwrap())
+                    .collect();
+                entries.sort_by_key(|entry| entry.file_name());
+                for entry in entries {
+                    let path = entry.path();
+                    let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                    let kind = entry.file_type().unwrap();
+                    if kind.is_dir() {
+                        out.insert(relative, b"directory".to_vec());
+                        walk(root, &path, out);
+                    } else if kind.is_file() {
+                        out.insert(relative, fs::read(path).unwrap());
+                    } else if kind.is_symlink() {
+                        out.insert(
+                            relative,
+                            fs::read_link(path)
+                                .unwrap()
+                                .display()
+                                .to_string()
+                                .into_bytes(),
+                        );
+                    }
+                }
+            }
+            let mut out = BTreeMap::new();
+            if root.exists() {
+                walk(root, root, &mut out);
+            }
+            out
+        }
+
+        let f = Fixture::plain();
+        let before = f.entries("");
+        let before_data = snapshot(&f.setup.data);
+        for name in ["", ".", "..", "../x", "a/b", "/abs", "a\\b", ".hidden"] {
+            assert!(
+                f.setup
+                    .remove_local_skill(&f.setup.data.join("registry"), name, None, false, None)
+                    .unwrap()
+                    .is_none(),
+                "accepted {name:?}"
+            );
+            assert!(f
+                .setup
+                .remove_adopted_skill(name, false, None)
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(f.entries(""), before, "invalid names changed fake trees");
+        assert_eq!(
+            snapshot(&f.setup.data),
+            before_data,
+            "invalid names changed data"
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_codex_shared_root_requires_opt_in_and_undo_restores_each_folder() {
+        let f = Fixture::plain();
+        let folders = [".agents/skills/forget", ".codex/skills/forget"];
+        for folder in folders {
+            skill(&f, folder);
+        }
+        let before: Vec<_> = folders.iter().map(|folder| f.entries(folder)).collect();
+        let refusal = f.setup.remove_local_skill(
+            &f.setup.data.join("registry"),
+            "forget",
+            Some("codexcli"),
+            false,
+            None,
+        );
+        assert!(refused(refusal).contains("shared skills folder"));
+        for folder in folders {
+            assert_eq!(
+                f.entries(folder),
+                before[if folder.starts_with(".agents") { 0 } else { 1 }]
+            );
+        }
+        assert!(refused(f.setup.remove_local_skill(
+            &f.setup.data.join("registry"),
+            "forget",
+            Some("codexcli"),
+            true,
+            Some(&[]),
+        ))
+        .contains("changed since you checked"));
+
+        let expected: Vec<String> = folders
+            .iter()
+            .map(|folder| f.setup.home.join(folder).display().to_string())
+            .collect();
+        let removed = f
+            .setup
+            .remove_local_skill(
+                &f.setup.data.join("registry"),
+                "forget",
+                Some("codexcli"),
+                true,
+                Some(&expected),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed.folders.len(), 2);
+        for folder in folders {
+            assert!(!f.setup.home.join(folder).exists());
+        }
+        let area = area(removed.undo_id.as_deref().unwrap()).unwrap();
+        assert!(!f
+            .setup
+            .data
+            .join(AREA)
+            .join(area.file_name().unwrap())
+            .join("SKILL.md")
+            .exists());
         f.setup
-            .remove_local_skill(&f.setup.data.join("registry"), "forget", tool)
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        for (folder, expected) in folders.iter().zip(before) {
+            assert_eq!(f.entries(folder), expected);
+        }
+    }
+
+    #[test]
+    fn ux_skill_42_codex_only_removal_leaves_another_shared_skill_untouched() {
+        let f = Fixture::plain();
+        skill(&f, ".codex/skills/forget");
+        skill(&f, ".agents/skills/other");
+        let other_before = f.entries(".agents/skills/other");
+
+        let removed = remove(&f, Some("codexcli"))
+            .unwrap()
+            .expect("Codex skill removed");
+        assert_eq!(removed.folders.len(), 1);
+        assert!(removed.folders[0].ends_with("/.codex/skills/forget"));
+        assert_eq!(f.entries(".agents/skills/other"), other_before);
+
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(f.entries(".agents/skills/other"), other_before);
+    }
+
+    #[test]
+    fn ux_skill_42_unlisted_set_aside_copy_survives_expiry() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        remove(&f, None).unwrap().unwrap();
+        let copy = set_aside(&f)[0].join("0/SKILL.md");
+        let record = f.setup.data.join(RECORD);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        json["removed"][0]["copies"] = serde_json::json!([]);
+        fs::write(&record, serde_json::to_vec(&json).unwrap()).unwrap();
+        age(&f, 30);
+        f.setup.removed_lines().unwrap();
+        assert!(copy.is_file());
+        assert!(record.is_file());
+    }
+
+    #[test]
+    fn ux_skill_42_expired_records_with_tampered_paths_are_refused_unchanged() {
+        for (field, value) in [
+            ("folder", "../outside"),
+            ("folder", "../../outside"),
+            ("folder", "/outside"),
+            ("folder", ".claude/skills/forget"),
+            ("aside", "../../outside"),
+            ("id", "removed:../../outside"),
+        ] {
+            let f = Fixture::plain();
+            skill(&f, MUSE);
+            let removed = remove(&f, None).unwrap().unwrap();
+            let record_path = f.setup.data.join(RECORD);
+            let mut record: serde_json::Value =
+                serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+            if field == "id" {
+                record["removed"][0][field] = value.into();
+            } else {
+                record["removed"][0]["copies"][0][field] = value.into();
+                record["removed"][0]["at"] = 1.into();
+            }
+            fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+            let record_bytes = fs::read(&record_path).unwrap();
+            let aside = f.setup.data.join(AREA).join(
+                area(removed.undo_id.as_deref().unwrap())
+                    .unwrap()
+                    .file_name()
+                    .unwrap(),
+            );
+            let folder_before = f.entries(MUSE);
+            let area_before = fs::read_dir(&aside).unwrap().count();
+            assert!(f.setup.removed_lines().is_err(), "{field}={value}");
+            assert_eq!(fs::read(&record_path).unwrap(), record_bytes);
+            assert_eq!(fs::read_dir(&aside).unwrap().count(), area_before);
+            assert_eq!(f.entries(MUSE), folder_before);
+        }
     }
 
     fn refused(result: Result<Option<SkillRemoveResponse>>) -> String {
@@ -2300,6 +2857,19 @@ mod tests {
             fs::read(set_aside_area.join("0/z.md")).unwrap(),
             b"recorded\n"
         );
+        let changed_and_backup = f.entries("");
+        let id_before_repair: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
+        let id_before_repair = id_before_repair["removed"][0]["id"].as_str().unwrap();
+        let undo_error = format!(
+            "{:#}",
+            f.setup.undo_removed_skill(id_before_repair).unwrap_err()
+        );
+        assert!(
+            undo_error.contains("Something is already at"),
+            "{undo_error}"
+        );
+        assert_eq!(f.entries(""), changed_and_backup, "Undo kept both versions");
         assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
         age(&f, 30);
         assert_eq!(
@@ -2573,27 +3143,57 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_42_a_removal_past_its_time_is_deleted_with_its_folder() {
+    fn ux_skill_42_an_expired_removal_with_a_missing_setaside_copy_stays_recoverable() {
         let f = Fixture::plain();
         skill(&f, MUSE);
         skill(&f, ".config/muse/skills/other");
-        remove(&f, None).unwrap().expect("removed");
-        f.setup
-            .remove_local_skill(&f.setup.data.join("registry"), "other", None)
+        let first_id = remove(&f, None).unwrap().expect("removed").undo_id.unwrap();
+        let second_id = f
+            .setup
+            .remove_local_skill(
+                &f.setup.data.join("registry"),
+                "other",
+                None,
+                false,
+                Some(
+                    &f.setup
+                        .preview_remove_skill(&f.setup.data.join("registry"), "other", None)
+                        .unwrap()
+                        .unwrap(),
+                ),
+            )
             .unwrap()
-            .expect("removed");
+            .expect("removed")
+            .undo_id
+            .unwrap();
         let areas = set_aside(&f);
         assert_eq!(areas.len(), 2);
         // One set-aside folder is already gone: the other still goes.
-        fs::remove_dir_all(&areas[1]).unwrap();
+        let ids = [first_id, second_id];
+        let missing_id = ids
+            .iter()
+            .find(|id| f.setup.data.join(area(id).unwrap()) == areas[1])
+            .expect("the damaged area belongs to a recorded removal");
+        let missing_id = missing_id.clone();
+        let removed_later_id = ids.iter().find(|id| *id != &missing_id).unwrap();
+        let removed_later_id = removed_later_id.clone();
+        fs::remove_dir_all(areas[1].join("0")).unwrap();
 
         age(&f, 13);
         assert_eq!(f.setup.removed_lines().unwrap().len(), 2, "still undoable");
-        assert_eq!(set_aside(&f).len(), 1);
+        assert_eq!(
+            set_aside(&f).len(),
+            2,
+            "both recovery areas remain before expiry"
+        );
         age(&f, 15);
-        assert!(f.setup.removed_lines().unwrap().is_empty());
-        assert!(set_aside(&f).is_empty());
-        assert!(!f.setup.data.join(RECORD).exists());
+        let remaining = f.setup.removed_lines().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, missing_id);
+        assert!(remaining[0].recovery_pending);
+        assert_ne!(remaining[0].id, removed_later_id);
+        assert_eq!(set_aside(&f), vec![areas[1].clone()]);
+        assert!(f.setup.data.join(RECORD).is_file());
     }
 
     #[test]
@@ -2631,6 +3231,26 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_42_an_expired_record_stays_when_both_skill_copies_are_missing() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let removed = remove(&f, None).unwrap().expect("removed");
+        let recovery_path = f
+            .setup
+            .data
+            .join(area(removed.undo_id.as_deref().unwrap()).unwrap());
+        let recovery = set_aside(&f).pop().unwrap();
+        fs::remove_dir_all(recovery.join("0")).unwrap();
+        age(&f, 15);
+
+        let lines = f.setup.removed_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].recovery_pending);
+        assert!(f.setup.data.join(RECORD).is_file());
+        assert!(recovery_path.is_dir());
+    }
+
+    #[test]
     fn ux_skill_42_a_completed_adopted_removal_with_no_tool_copies_expires() {
         let f = adopted();
         for tool in [".claude", ".agents"] {
@@ -2639,11 +3259,7 @@ mod tests {
                 "---\nname: forget\n---\nChanged locally.\n",
             );
         }
-        let removed = f
-            .setup
-            .remove_adopted_skill("forget")
-            .unwrap()
-            .expect("removed");
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
         let id = removed.undo_id.unwrap();
         let mut record: serde_json::Value =
             serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
@@ -2682,8 +3298,8 @@ mod tests {
         let removed: CopiedRemoval<B64> = Removed {
             id: id.clone(),
             name: "forget".into(),
-            at: now(),
-            complete: Some(true),
+            at: now().saturating_sub(15 * 24 * 60 * 60),
+            complete: Some(false),
             residual: false,
             held: Held::Local {
                 tool: "musecode".into(),
@@ -2733,6 +3349,7 @@ mod tests {
                 id: format!("{ID}1-abc"),
                 name: "forget".into(),
                 tools: vec!["Muse Code".into()],
+                folders: vec!["~/.config/muse/skills/forget".into()],
                 at: 1,
                 recovery_pending: false,
             }],
@@ -2764,6 +3381,48 @@ mod tests {
         })
     }
 
+    fn remove_adopted(f: &Fixture, name: &str) -> Result<Option<SkillRemoveResponse>> {
+        let folders = f
+            .setup
+            .preview_remove_skill(&f.setup.data.join("registry"), name, None)?
+            .unwrap_or_default();
+        let shared = folders.iter().any(|folder| {
+            Path::new(folder)
+                .parent()
+                .is_some_and(|parent| parent.ends_with(Path::new(AGENT_SKILLS_DIR)))
+        });
+        f.setup.remove_adopted_skill(name, shared, Some(&folders))
+    }
+
+    #[test]
+    fn ux_skill_42_adopted_preview_names_every_folder_and_shared_needs_opt_in() {
+        let f = adopted();
+        let folders = f
+            .setup
+            .preview_remove_skill(&f.setup.data.join("registry"), "forget", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(folders.len(), 2);
+        assert!(folders
+            .iter()
+            .any(|folder| folder.ends_with(".agents/skills/forget")));
+        assert!(refused(
+            f.setup
+                .remove_adopted_skill("forget", false, Some(&folders))
+        )
+        .contains("shared skills folder"));
+        let removed = f
+            .setup
+            .remove_adopted_skill("forget", true, Some(&folders))
+            .unwrap()
+            .unwrap();
+        assert_eq!(removed.folders, folders);
+        f.setup
+            .undo_removed_skill(removed.undo_id.as_deref().unwrap())
+            .unwrap();
+        assert!(f.setup.adopted_skill_names().unwrap().contains("forget"));
+    }
+
     fn held_skill(manifest: &super::super::Manifest) -> serde_json::Value {
         serde_json::to_value(
             manifest
@@ -2792,7 +3451,7 @@ mod tests {
         );
         f.setup.save(&manifest).unwrap();
 
-        let result = f.setup.remove_adopted_skill("forget");
+        let result = f.setup.remove_adopted_skill("forget", false, None);
         assert!(result.is_err(), "tampered manifest should be refused");
         assert!(f.setup.home.join(".claude/skills/forget").is_dir());
         assert!(f.setup.home.join(".agents/skills/forget").is_dir());
@@ -2816,11 +3475,7 @@ mod tests {
         let before = f.entries("");
         let held = f.setup.load().unwrap().unwrap();
 
-        let removed = f
-            .setup
-            .remove_adopted_skill("forget")
-            .unwrap()
-            .expect("removed");
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
         assert!(removed.kept.is_empty(), "{removed:?}");
         assert!(!f.setup.home.join(".claude/skills/forget").exists());
         assert!(!f.setup.home.join(".agents/skills/forget").exists());
@@ -2849,11 +3504,7 @@ mod tests {
         assert!(before.len() > 200);
         let held = f.setup.load().unwrap().unwrap();
 
-        let removed = f
-            .setup
-            .remove_adopted_skill("forget")
-            .unwrap()
-            .expect("removed");
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
         assert!(removed.kept.is_empty(), "{removed:?}");
         assert!(!f.setup.home.join(".claude/skills/forget").exists());
         assert!(!f.setup.home.join(".agents/skills/forget").exists());
@@ -2889,7 +3540,7 @@ mod tests {
         let held = f.setup.load().unwrap().unwrap();
         let _hooked = Hooked::stop_at(1);
 
-        let words = refused(f.setup.remove_adopted_skill("forget"));
+        let words = refused(remove_adopted(&f, "forget"));
         assert!(words.contains("left everything as it was"), "{words}");
         assert_eq!(f.entries(""), before);
         let back = f.setup.load().unwrap().unwrap();
@@ -2905,11 +3556,7 @@ mod tests {
         let changed = "---\nname: forget\ndescription: Forget a memory\n---\nMy own words.\n";
         f.write(".claude/skills/forget/SKILL.md", changed);
 
-        let removed = f
-            .setup
-            .remove_adopted_skill("forget")
-            .unwrap()
-            .expect("removed");
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
         assert_eq!(removed.kept, ["Claude Code"]);
         assert!(!f.setup.home.join(".agents/skills/forget").exists());
         assert_eq!(f.text(".claude/skills/forget/SKILL.md"), changed);
@@ -2943,7 +3590,7 @@ mod tests {
             )
             .unwrap();
             rulesync_registry::pending_skill_reviews(
-                &f.setup.data,
+                &f.setup,
                 &BTreeSet::from(["claudecode", "codexcli"]),
             )
             .unwrap()
@@ -2956,7 +3603,11 @@ mod tests {
     #[test]
     fn ux_skill_42_a_skill_wenlan_does_not_hold_is_not_an_adopted_removal() {
         let f = adopted();
-        assert!(f.setup.remove_adopted_skill("other").unwrap().is_none());
+        assert!(f
+            .setup
+            .remove_adopted_skill("other", false, None)
+            .unwrap()
+            .is_none());
         // The local path does not take a skill Wenlan holds from one tool.
         let words = refused(remove(&f, Some("claudecode")));
         assert!(

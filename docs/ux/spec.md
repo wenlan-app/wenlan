@@ -3285,6 +3285,10 @@ and wait for evidence that people need them.
   read again; the line stays for 14 days, then Wenlan deletes the folders it
   set aside, and a skill Wenlan installed or saved has no Undo. A refused removal says
   "Couldn't remove: …" in the tab and the skill stays.
+  Before any Remove, Wenlan names the exact source folders it will take; if
+  one is `~/.agents/skills/<name>`, it says tools reading that shared folder
+  will lose the skill, and the Undo line lists every folder it took. It removes
+  only if the folders still match that question. 原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
   A tab whose skill is no longer held (removed, renamed) says so in one line
   with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter

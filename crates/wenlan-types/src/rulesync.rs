@@ -699,6 +699,9 @@ pub struct SkillRemovedLine {
     pub name: String,
     /// The tools whose copy was taken away, by display name.
     pub tools: Vec<String>,
+    /// Exact folders taken away, for explaining every affected copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
     /// The removal stopped before Wenlan could prove every folder is safe to expire.
