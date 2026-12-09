@@ -355,7 +355,10 @@ pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) 
     if let Some(Some(own)) = earlier_own {
         // A section with the current heading and date but other rules is
         // the person's edit: checked before any team section is left out.
-        if edited_current_section(&own, part) {
+        let placed = part
+            .filter(|part| has_trace(&own, part))
+            .and_then(|part| place_last(&own, part).own().map(str::to_owned));
+        if edited_current_section(placed.as_deref().unwrap_or(&own), part) {
             return None;
         }
         // Any other team section left (the current part, or an older one)
@@ -651,6 +654,22 @@ mod tests {
         let stale = team_section("A", "2026-11-01", "- Old rule.\n");
         let live = format!("{own}\n{stale}- my line\n");
         assert_eq!(own_of_brought_in(&live, Some(&part), Some(&earlier)), None);
+        // Both parts exact, with the person's line after the current one:
+        // that line is theirs, not an edit of the team's section.
+        for live in [
+            format!("{own}\n{part}- my line\n\n{earlier}"),
+            format!("{own}\n{earlier}\n{part}- my line\n"),
+        ] {
+            let kept = own_of_brought_in(&live, Some(&part), Some(&earlier)).expect(&live);
+            assert!(
+                kept.contains("- my line") && kept.contains("- Keep it short."),
+                "{kept}"
+            );
+            assert!(
+                !kept.contains("Read the diff") && !kept.contains("Write the test"),
+                "{kept}"
+            );
+        }
     }
 
     #[test]
