@@ -1586,9 +1586,10 @@ mod tests {
             assert!(personal < project, "{file}: {output}");
             assert!(output.contains("Rules are listed from broadest to most specific. When two disagree, follow the later one."));
             // The pinned renderer keeps Wenlan's markers, so the next sync
-            // can still find and replace each layer's block.
+            // can still find and replace the project's block. The team-wide
+            // layer no longer goes into checkouts (UX-RULE-SHARE-3): one block.
             let blocks = crate::rulesync_layers::blocks(&output).unwrap();
-            assert_eq!(blocks.len(), 2, "{file}: {output}");
+            assert_eq!(blocks.len(), 1, "{file}: {output}");
             assert!(
                 blocks
                     .values()
