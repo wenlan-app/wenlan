@@ -16,7 +16,8 @@ use wenlan_core::rulesync_team;
 use wenlan_core::shared_space;
 use wenlan_types::team::{
     TeamRulesDecisionRequest, TeamRulesEverywhereAnswer, TeamRulesEverywhereRequest,
-    TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest, TeamRulesReceived,
+    TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesHostProposeRequest,
+    TeamRulesOfferAnswer, TeamRulesOfferRequest, TeamRulesOfferWithdrawRequest, TeamRulesReceived,
     TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
 };
 
@@ -145,6 +146,65 @@ pub(super) fn everywhere_at(
         on: switched.on,
         tool_sync_off: false,
     })
+}
+
+/// POST /api/team/rules/offer — on a teammate's computer: offers the whole
+/// new text of one of a team's Rules pages to the team's owner, with this
+/// computer's member key. The person or their AI tool may send it: it
+/// changes nothing until the owner accepts (UX-RULE-SHARE-5). A request
+/// that is not the person's own goes as their AI tool, and the owner sees
+/// it so. Tool sync need not be on. On the computer that hosts the team the
+/// Rules change there instead.
+pub(super) async fn offer(
+    headers: HeaderMap,
+    Json(request): Json<TeamRulesOfferRequest>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let settings = offer_settings().await?;
+    shared_space::offer_team_rules(
+        &settings,
+        request.team.as_deref(),
+        &request.space,
+        &request.markdown,
+        by_ai_tool,
+    )
+    .await
+    .map(Json)
+    .map_err(ServerError::from)
+}
+
+/// POST /api/team/rules/offer/{id}/withdraw — on a teammate's computer:
+/// takes back the member's own offer that still waits for the owner.
+pub(super) async fn withdraw_offer(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    request: Option<Json<TeamRulesOfferWithdrawRequest>>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
+    let team = request.and_then(|Json(request)| request.team);
+    let settings = offer_settings().await?;
+    shared_space::withdraw_team_offer(&settings, team.as_deref(), &id, by_ai_tool)
+        .await
+        .map(Json)
+        .map_err(ServerError::from)
+}
+
+/// The sharing settings for an offer, unless this computer hosts the team
+/// (then its Rules change here, by `propose`).
+async fn offer_settings() -> Result<std::path::PathBuf, ServerError> {
+    let settings = shared_space::settings_path();
+    let hosts = tokio::task::spawn_blocking({
+        let settings = settings.clone();
+        move || hosts_here(&settings)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?;
+    if hosts {
+        return Err(ServerError::ValidationError(
+            shared_space::OFFER_ON_THE_HOST.into(),
+        ));
+    }
+    Ok(settings)
 }
 
 /// Whether this computer is a team's server: it then has no membership of

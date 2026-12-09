@@ -1015,6 +1015,10 @@ pub struct TeamRulesReceivedTeam {
     /// AI tools' files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub everywhere_off: bool,
+    /// This member's own offers to the team's Rules and where each stands,
+    /// as last received.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<TeamRulesOwnOffer>,
 }
 
 /// `PUT /api/team/rules/everywhere`: keep one team's Everywhere rules in
@@ -1040,6 +1044,97 @@ pub struct TeamRulesEverywhereAnswer {
     /// files either way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tool_sync_off: bool,
+}
+
+/// The fixed refusals of choosing a team on this computer (`--team`), and
+/// of an offer on the team's own host. They name no team, address or text,
+/// so an AI tool may be told them as they are.
+pub mod team_choice {
+    pub const ON_NO_TEAM: &str =
+        "This computer is on no team. Join one with: wenlan team join <INVITE LINK>";
+    pub const SEVERAL_TEAMS: &str = "This computer is on more than one team. Name one with --team.";
+    pub const NO_SUCH_TEAM: &str =
+        "This computer is on no team of that name. See your teams with: wenlan team rules received";
+    pub const NAME_CLASH: &str =
+        "More than one team has that name. Name it by its address instead.";
+    /// An offer on the computer that hosts the team: its Rules change there.
+    pub const OFFER_ON_THE_HOST: &str = "This computer hosts the team, so its rules change here: wenlan team rules propose --space NAME FILE";
+
+    /// Whether `reason` is exactly one of the refusals above.
+    pub fn is_fixed(reason: &str) -> bool {
+        [
+            ON_NO_TEAM,
+            SEVERAL_TEAMS,
+            NO_SUCH_TEAM,
+            NAME_CLASH,
+            OFFER_ON_THE_HOST,
+        ]
+        .contains(&reason)
+    }
+}
+
+/// Body of `POST /api/team/rules/offer` on a teammate's computer: offer the
+/// whole new text of one of a team's Rules pages to its owner. The person
+/// or their AI tool may send it; it changes nothing until the owner
+/// accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRulesOfferRequest {
+    /// The team's name or address; needed when this computer is on more
+    /// than one team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// `everyone` for the team-wide page, else the team Space's name.
+    pub space: String,
+    /// The whole new text of the page.
+    pub markdown: String,
+}
+
+/// Body of `POST /api/team/rules/offer/{id}/withdraw`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamRulesOfferWithdrawRequest {
+    /// The team's name or address; needed only when this computer is on
+    /// more than one team and has not received the offer in its list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+}
+
+/// What the team server did with an offer, or with taking one back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum TeamRulesOfferOutcome {
+    /// The offer waits for the owner's decision.
+    Sent { id: String, space: String },
+    /// The member's own waiting offer is gone.
+    Withdrawn { id: String, space: String },
+    /// Nothing was written on the team server.
+    Refused {
+        code: TeamRulesOfferCode,
+        /// The team server's own words.
+        error: String,
+        /// With `stale`: the page's approved text now, as this computer
+        /// just received it, to redraft from. `None` when it could not be
+        /// read, or the page has no rules.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current_markdown: Option<String>,
+    },
+}
+
+/// Answer to `POST /api/team/rules/offer` and its withdraw route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesOfferAnswer {
+    /// The team's name, as the server last said. `None` until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The team server's address.
+    pub url: String,
+    /// The offer went as the person's AI tool (the request was not the
+    /// person's own).
+    #[serde(default)]
+    pub by_ai_tool: bool,
+    #[serde(flatten)]
+    pub outcome: TeamRulesOfferOutcome,
 }
 
 /// One received Rules page and where its rules apply.

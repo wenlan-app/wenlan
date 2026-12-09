@@ -868,6 +868,39 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         .unwrap();
     let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert!(refusal(&answer).contains("on no team"), "{answer}");
+    // An offer to the team's Rules is open to an AI tool too (UX-RULE-SHARE-5),
+    // but this computer hosts the team: every caller is told to propose here.
+    for identity in ["person", "agent", "ai-tool"] {
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/team/rules/offer")
+            .header("content-type", "application/json");
+        let request = match identity {
+            "person" => request
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, test_key()),
+            "agent" => request.header("x-agent-name", "codex"),
+            _ => request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE),
+        };
+        let request = request
+            .body(Body::from(r#"{"space":"everyone","markdown":"- A rule"}"#))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{identity}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            refusal(&answer),
+            wenlan_core::shared_space::OFFER_ON_THE_HOST,
+            "{identity}: {answer}"
+        );
+    }
     for (method, path, body) in [
         ("GET", "/api/team/rules/received", ""),
         ("PUT", "/api/team/rules/everywhere", r#"{"on":false}"#),

@@ -1999,11 +1999,15 @@ async fn offer(
     .await
 }
 
-async fn withdraw_offer(h: &Host, session: &str, id: &str) -> (StatusCode, serde_json::Value) {
+async fn withdraw_offer(
+    h: &Host,
+    caller: &Caller<'_>,
+    id: &str,
+) -> (StatusCode, serde_json::Value) {
     json_reply(
         offer_post(
             h,
-            &Caller::Session(session),
+            caller,
             &format!("offers/{id}/withdraw"),
             serde_json::json!({}),
         )
@@ -2370,22 +2374,85 @@ async fn team_rules_newer_offer_replaces_the_members_earlier_one() {
     assert_eq!(mine[0].id, second["id"].as_str().unwrap());
 }
 
-/// An AI tool's own key cannot offer, a member key cannot either (offering
-/// takes the person's signed-in browser for now), and a removed member's
-/// session is refused; nothing is written either way.
+/// A member's own key may offer and take back an offer (as the person, or
+/// as their AI tool when it says so); an AI tool's own key cannot, the
+/// member key opens no other library write, and a removed member is
+/// refused. Nothing is written by a refused request.
 #[tokio::test]
-async fn team_rules_offer_refuses_keys_and_a_removed_member() {
+async fn team_rules_offer_takes_the_member_key_only() {
     let h = host_with_rules().await;
     let amy = h.teammate("Amy", &[]);
     let base = revision_of(&read_rules(&h, &amy.key).await, rulesync_team::SPACE);
     let files = files_under(&h.rules_dir());
+
     let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &amy.member.id, "Cursor").unwrap();
-    for key in [tool.as_str(), amy.key.as_str()] {
-        let (status, _) = offer(&h, &Caller::Key(key), "everyone", Some(&base), OFFERED).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-    }
+    let (status, _) = offer(&h, &Caller::Key(&tool), "everyone", Some(&base), OFFERED).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Another library write with the member key: still a person's step.
+    let other_write = team_router(h.f.state.clone())
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/team/v1/library/spaces")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {}", amy.key))
+                .body(Body::from(r#"{"name":"Launch"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(other_write.status(), StatusCode::FORBIDDEN);
+    assert_eq!(files_under(&h.rules_dir()), files);
+
+    // The member's key, as the person.
+    let (status, receipt) =
+        offer(&h, &Caller::Key(&amy.key), "everyone", Some(&base), OFFERED).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].author_name.as_deref(), Some("Amy"));
+    assert!(!waiting[0].by_ai_tool);
+    // The tool key cannot take it back; the member key can.
+    let id = receipt["id"].as_str().unwrap();
+    let (status, _) = withdraw_offer(&h, &Caller::Key(&tool), id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = withdraw_offer(&h, &Caller::Key(&amy.key), id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+
+    // The member's key, on behalf of their AI tool.
+    let (status, receipt) = json_reply(
+        offer_post(
+            &h,
+            &Caller::Key(&amy.key),
+            "offers",
+            serde_json::json!({
+                "space": "everyone",
+                "base": base,
+                "markdown": OFFERED,
+                "by_ai_tool": true,
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(waiting[0].by_ai_tool);
+    let files = files_under(&h.rules_dir());
+
     team::remove_member(&h.f.state.team_path, &amy.member.id).unwrap();
-    let (status, _) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
+    let (status, _) = offer(
+        &h,
+        &Caller::Key(&amy.key),
+        "everyone",
+        Some(&base),
+        "- Later.\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = offer(&h, &amy.browser(), "everyone", Some(&base), "- Later.\n").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(files_under(&h.rules_dir()), files);
 }
@@ -2401,18 +2468,18 @@ async fn team_rules_offer_is_withdrawn_only_by_its_member() {
     let (_, receipt) = offer(&h, &amy.browser(), "everyone", Some(&base), OFFERED).await;
     let id = receipt["id"].as_str().unwrap();
 
-    let (status, body) = withdraw_offer(&h, &bo.session, id).await;
+    let (status, body) = withdraw_offer(&h, &bo.browser(), id).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["code"], "not_found");
     assert_eq!(rules::proposals_at(h.settings()).unwrap().len(), 1);
-    let (status, body) = withdraw_offer(&h, &amy.session, id).await;
+    let (status, body) = withdraw_offer(&h, &amy.browser(), id).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["space"], "everyone");
     assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
     assert!(read_rules(&h, &amy.key).await.offers.is_empty());
-    let (status, _) = withdraw_offer(&h, &amy.session, id).await;
+    let (status, _) = withdraw_offer(&h, &amy.browser(), id).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = withdraw_offer(&h, &amy.session, "not-an-id").await;
+    let (status, _) = withdraw_offer(&h, &amy.browser(), "not-an-id").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -2442,4 +2509,231 @@ async fn team_rules_offer_goes_stale_when_the_page_moves_on() {
         state(read_rules(&h, &amy.key).await),
         wenlan_types::team::TeamRulesOfferState::NotNow
     );
+}
+
+/// The team listener on a real address, as a teammate's computer reaches
+/// it.
+async fn listening(h: &Host) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = team_router(h.f.state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+/// How a request reaches a teammate's own daemon.
+#[derive(Clone, Copy, Debug)]
+enum LocalCaller {
+    Person,
+    /// The AI-tool server's marker (`wenlan-mcp`).
+    AiTool,
+    /// A terminal that named an AI tool.
+    Agent,
+}
+
+async fn local_post(
+    app: &crate::router::AppRouter,
+    caller: LocalCaller,
+    path: &str,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    use wenlan_types::requests::{
+        CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE, PERSON_KEY_HEADER,
+    };
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json");
+    let request = match caller {
+        LocalCaller::Person => request
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, crate::person_key::test_key()),
+        LocalCaller::AiTool => request.header(CALLER_HEADER, MCP_CALLER_VALUE),
+        LocalCaller::Agent => request.header("x-agent-name", "codex"),
+    };
+    json_reply(
+        app.clone()
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await
+}
+
+/// UX-RULE-SHARE-5: a teammate's own daemon offers a change through the
+/// team server with the member key: the person's request goes as the
+/// person, an AI tool's as their AI tool. An offer can be taken back, and an
+/// out-of-date one comes back with the page's text now; the owner still
+/// decides every offer.
+#[tokio::test]
+async fn ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_tool() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::tests::library_rules::ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_tool",
+        &[],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let h = host_with_rules().await;
+    let amy = h.teammate("Amy", &[]);
+    let url = listening(&h).await;
+    // Amy's computer is on the team, and has received its Rules.
+    let settings = wenlan_core::shared_space::settings_path();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let me = wenlan_types::team::TeamMe {
+        member_id: amy.member.id.clone(),
+        name: "Amy".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(wenlan_types::team::TeamInfo {
+            id: "fixture-team".into(),
+            name: Some("Acme".into()),
+        }),
+        role: wenlan_types::team::TeamRole::Member,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    };
+    wenlan_core::shared_space::remember_membership(&settings, &url, &amy.key, &me).unwrap();
+    wenlan_core::shared_space::keep_received_for_test(
+        &settings,
+        &url,
+        &amy.key,
+        &amy.member.id,
+        read_rules(&h, &amy.key).await,
+    )
+    .unwrap();
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState::default(),
+    )));
+
+    // The person's own request.
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/offer",
+        serde_json::json!({ "space": "everyone", "markdown": OFFERED }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["outcome"], "sent", "{answer}");
+    assert_eq!(answer["by_ai_tool"], false);
+    assert_eq!(answer["team"], "Acme");
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].author_name.as_deref(), Some("Amy"));
+    assert!(!waiting[0].by_ai_tool && !waiting[0].stale);
+
+    // An AI tool is not refused: its offer goes as Amy's AI tool, and
+    // replaces her earlier one on the page.
+    for (caller, markdown) in [
+        (LocalCaller::Agent, "- The agent's draft.\n"),
+        (LocalCaller::AiTool, "- The AI tool's draft.\n"),
+    ] {
+        let (status, answer) = local_post(
+            &app,
+            caller,
+            "/api/team/rules/offer",
+            serde_json::json!({ "space": "Everywhere", "markdown": markdown }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{caller:?}: {answer}");
+        assert_eq!(answer["by_ai_tool"], true, "{caller:?}: {answer}");
+        let waiting = rules::proposals_at(h.settings()).unwrap();
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        assert!(waiting[0].by_ai_tool);
+        assert_eq!(waiting[0].proposal.markdown, markdown);
+    }
+    let id = rules::proposals_at(h.settings()).unwrap()[0]
+        .proposal
+        .id
+        .clone();
+    // Amy's list on her computer shows the offer waiting.
+    let received =
+        wenlan_core::shared_space::received_rules_at(&settings, &Default::default()).unwrap();
+    assert_eq!(received.teams[0].offers.len(), 1);
+    assert_eq!(received.teams[0].offers[0].id, id);
+    assert_eq!(
+        received.teams[0].offers[0].state,
+        wenlan_types::team::TeamRulesOfferState::Open
+    );
+
+    // Taken back.
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::AiTool,
+        &format!("/api/team/rules/offer/{id}/withdraw"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["outcome"], "withdrawn", "{answer}");
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+
+    // The owner changes the page; Amy's next offer, on the version she
+    // received, is out of date and comes back with the text now.
+    let owners = h.propose(rulesync_team::SPACE, "- The owner's own change.\n");
+    rules::decide_at(h.settings(), &owners, true).unwrap();
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/offer",
+        serde_json::json!({ "space": "everyone", "markdown": OFFERED }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["outcome"], "refused", "{answer}");
+    assert_eq!(answer["code"], "stale", "{answer}");
+    assert_eq!(answer["current_markdown"], "- The owner's own change.\n");
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+    // Redrafted on the text now, it goes.
+    let (_, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/offer",
+        serde_json::json!({ "space": "everyone", "markdown": OFFERED }),
+    )
+    .await;
+    assert_eq!(answer["outcome"], "sent", "{answer}");
+}
+
+/// The member key's one library write: the offer paths, by POST, and no
+/// other path or key.
+#[test]
+fn only_the_offer_paths_open_to_a_member_key() {
+    use team::CredentialKind::{BrowserSession, LegacyKey, ToolKey};
+    let offers = "/team/v1/library/rules/offers";
+    let withdraw = "/team/v1/library/rules/offers/abc/withdraw";
+    assert!(member_key_may_offer(LegacyKey, &Method::POST, offers));
+    assert!(member_key_may_offer(LegacyKey, &Method::POST, withdraw));
+    for (kind, method, path) in [
+        (ToolKey, Method::POST, offers),
+        (ToolKey, Method::POST, withdraw),
+        (BrowserSession, Method::POST, offers),
+        (LegacyKey, Method::PUT, offers),
+        (LegacyKey, Method::DELETE, withdraw),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/offers/"),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/rules/offers//withdraw",
+        ),
+        (
+            LegacyKey,
+            Method::POST,
+            "/team/v1/library/rules/offers/a/b/withdraw",
+        ),
+        (LegacyKey, Method::POST, "/team/v1/library/rules/offers/abc"),
+        (LegacyKey, Method::POST, "/team/v1/library/publish"),
+        (LegacyKey, Method::POST, "/team/v1/library/spaces"),
+        (LegacyKey, Method::POST, "/team/v1/library/rules"),
+    ] {
+        assert!(
+            !member_key_may_offer(kind, &method, path),
+            "{kind:?} {method} {path}"
+        );
+    }
 }

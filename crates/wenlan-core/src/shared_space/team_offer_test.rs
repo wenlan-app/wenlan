@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A teammate's computer offers a change to a team's Rules page.
+
+use std::sync::{Arc, Mutex};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use wenlan_types::team::{
+    TeamInfo, TeamMe, TeamMemberRules, TeamMemberRulesScope, TeamRole, TeamRulesOfferState,
+    TeamRulesOwnOffer,
+};
+
+use super::*;
+
+const KEY: &str = "fixture-key";
+const OLD: &str = "- Write the test first.\n";
+const NOW: &str = "- Write the test first.\n- Keep it short.\n";
+
+fn me() -> TeamMe {
+    TeamMe {
+        member_id: "m1".into(),
+        name: "Amy".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(TeamInfo {
+            id: "team-1".into(),
+            name: Some("Acme".into()),
+        }),
+        role: TeamRole::Member,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    }
+}
+
+fn rules(markdown: &str, revision: char, offers: Vec<TeamRulesOwnOffer>) -> TeamMemberRules {
+    TeamMemberRules {
+        team: "Acme".into(),
+        etag: revision.to_string().repeat(64),
+        scopes: vec![TeamMemberRulesScope {
+            space: rulesync_team::SPACE.into(),
+            space_id: None,
+            repo_id: None,
+            markdown: markdown.into(),
+            revision: revision.to_string().repeat(64),
+            approved_at: None,
+        }],
+        offers,
+    }
+}
+
+/// A fake team server: each request is answered by `answer` (method and
+/// path, body) as a status and JSON body. Every request is recorded.
+struct FakeServer {
+    url: String,
+    seen: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+type Answer = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
+
+async fn fake_server(answer: Arc<Answer>) -> FakeServer {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut raw = Vec::new();
+            let mut buffer = [0; 4096];
+            let (head, body) = loop {
+                let read = stream.read(&mut buffer).await.unwrap();
+                raw.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&raw).to_string();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length || read == 0 {
+                        break (head.to_string(), body.to_string());
+                    }
+                }
+                if read == 0 {
+                    break (text, String::new());
+                }
+            };
+            let line = head.lines().next().unwrap_or_default();
+            let mut parts = line.split(' ');
+            let request = format!(
+                "{} {}",
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default()
+            );
+            log.lock().unwrap().push((request.clone(), body.clone()));
+            let (status, reply) = answer(&request, &body);
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    FakeServer { url, seen }
+}
+
+struct Member {
+    _dir: tempfile::TempDir,
+    settings: std::path::PathBuf,
+}
+
+/// A computer on the team at `url` that last received `OLD` at revision
+/// `a…`.
+fn member(url: &str) -> Member {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join(super::super::SETTINGS_FILE);
+    super::super::remember_membership(&settings, url, KEY, &me()).unwrap();
+    received_rules::keep_received_for_test(&settings, url, KEY, "m1", rules(OLD, 'a', Vec::new()))
+        .unwrap();
+    Member {
+        _dir: dir,
+        settings,
+    }
+}
+
+/// The offer names the version this computer received, goes with the
+/// AI-tool label when asked, and the member's list shows it afterwards.
+#[tokio::test]
+async fn an_offer_names_the_received_version_and_lists_the_offer() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/rules/offers" => {
+            (200, r#"{"id":"offer-1","space":"everyone"}"#.into())
+        }
+        "GET /team/v1/library/rules" => (
+            200,
+            serde_json::to_string(&rules(
+                OLD,
+                'a',
+                vec![TeamRulesOwnOffer {
+                    id: "offer-1".into(),
+                    space: rulesync_team::SPACE.into(),
+                    offered_at: "2026-12-09T00:00:00Z".into(),
+                    state: TeamRulesOfferState::Open,
+                }],
+            ))
+            .unwrap(),
+        ),
+        _ => (404, String::new()),
+    }))
+    .await;
+    let m = member(&server.url);
+
+    let answer = offer_team_rules(&m.settings, None, "Everywhere", NOW, true)
+        .await
+        .unwrap();
+    assert_eq!(answer.team.as_deref(), Some("Acme"));
+    assert!(answer.by_ai_tool);
+    assert_eq!(
+        answer.outcome,
+        TeamRulesOfferOutcome::Sent {
+            id: "offer-1".into(),
+            space: rulesync_team::SPACE.into()
+        }
+    );
+    let seen = server.seen.lock().unwrap().clone();
+    assert_eq!(seen[0].0, "POST /team/v1/library/rules/offers");
+    let sent: TeamRulesOffer = serde_json::from_str(&seen[0].1).unwrap();
+    assert_eq!(sent.space, rulesync_team::SPACE);
+    assert_eq!(sent.base, Some("a".repeat(64)));
+    assert_eq!(sent.markdown, NOW);
+    assert!(sent.by_ai_tool);
+    let team = super::super::received_rules_at(&m.settings, &Default::default())
+        .unwrap()
+        .teams
+        .remove(0);
+    assert_eq!(team.offers.len(), 1);
+    assert_eq!(team.offers[0].id, "offer-1");
+}
+
+/// An out-of-date offer: the team's Rules are read once more, and the
+/// refusal carries the page's text now.
+#[tokio::test]
+async fn an_out_of_date_offer_reads_the_rules_once_and_carries_the_text_now() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/rules/offers" => (
+            409,
+            serde_json::json!({
+                "code": "stale",
+                "error": "The team's rules changed since you read them.",
+                "current_revision": "c".repeat(64),
+            })
+            .to_string(),
+        ),
+        "GET /team/v1/library/rules" => (
+            200,
+            serde_json::to_string(&rules(NOW, 'c', Vec::new())).unwrap(),
+        ),
+        _ => (404, String::new()),
+    }))
+    .await;
+    let m = member(&server.url);
+
+    let answer = offer_team_rules(&m.settings, Some("Acme"), "everyone", "- Mine.\n", false)
+        .await
+        .unwrap();
+    let TeamRulesOfferOutcome::Refused {
+        code,
+        current_markdown,
+        ..
+    } = answer.outcome
+    else {
+        panic!("expected a refusal, got {answer:?}");
+    };
+    assert_eq!(code, TeamRulesOfferCode::Stale);
+    assert_eq!(current_markdown.as_deref(), Some(NOW));
+    let seen = server.seen.lock().unwrap().clone();
+    let reads = seen
+        .iter()
+        .filter(|(request, _)| request == "GET /team/v1/library/rules")
+        .count();
+    assert_eq!(reads, 1, "{seen:?}");
+    // The next offer names the version just read.
+    let kept = load(&m.settings, &server.url).unwrap().unwrap();
+    assert_eq!(
+        kept.scope(rulesync_team::SPACE).unwrap().revision,
+        "c".repeat(64)
+    );
+}
+
+/// A taken-back offer is found in the list received; a removed key is
+/// refused in plain words.
+#[tokio::test]
+async fn a_withdraw_finds_its_team_and_a_removed_key_is_refused() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/rules/offers/offer-1/withdraw" => {
+            (200, r#"{"id":"offer-1","space":"everyone"}"#.into())
+        }
+        "POST /team/v1/library/rules/offers" => (401, String::new()),
+        "GET /team/v1/library/rules" => (
+            200,
+            serde_json::to_string(&rules(OLD, 'a', Vec::new())).unwrap(),
+        ),
+        _ => (404, String::new()),
+    }))
+    .await;
+    let m = member(&server.url);
+    let answer = withdraw_team_offer(&m.settings, None, "offer-1", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.outcome,
+        TeamRulesOfferOutcome::Withdrawn {
+            id: "offer-1".into(),
+            space: rulesync_team::SPACE.into()
+        }
+    );
+    let refused = offer_team_rules(&m.settings, None, "everyone", NOW, false)
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("no longer accepts this member key"),
+        "{refused}"
+    );
+}
+
+/// The computer that hosts the team says where its rules change; nothing
+/// is sent.
+#[tokio::test]
+async fn the_team_host_is_pointed_to_propose() {
+    let server = fake_server(Arc::new(|_: &str, _: &str| (500, String::new()))).await;
+    let m = member(&server.url);
+    std::fs::write(
+        rulesync_team::team_path(&m.settings),
+        serde_json::json!({"format": 1, "id": "team-1", "members": []}).to_string(),
+    )
+    .unwrap();
+    for team in [None, Some("Acme")] {
+        let refused = offer_team_rules(&m.settings, team, "everyone", NOW, false)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains(OFFER_ON_THE_HOST), "{refused}");
+    }
+    assert!(server.seen.lock().unwrap().is_empty());
+}

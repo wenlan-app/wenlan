@@ -131,6 +131,11 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/team/rules/everywhere", put(rules::everywhere))
         .route("/api/team/rules/share", post(rules::share))
         .route("/api/team/rules/unshare", post(rules::unshare))
+        .route("/api/team/rules/offer", post(rules::offer))
+        .route(
+            "/api/team/rules/offer/{id}/withdraw",
+            post(rules::withdraw_offer),
+        )
         .route("/api/team/rules/proposals", post(rules::proposals))
         .route("/api/team/rules/propose", post(rules::propose))
         .route(
@@ -2477,6 +2482,7 @@ async fn require_member(State(state): State<TeamState>, mut req: Request, next: 
     }
     if route_class(req.uri().path()) == RouteClass::Library
         && !matches!(*req.method(), Method::GET | Method::HEAD)
+        && !member_key_may_offer(credential.kind(), req.method(), req.uri().path())
     {
         return (
             StatusCode::FORBIDDEN,
@@ -2784,6 +2790,25 @@ const ROUTE_TABLE: &[(RouteClass, [bool; 3])] = &[
     (RouteClass::Account, [true, false, true]),
     (RouteClass::Other, [true, false, false]),
 ];
+
+/// The one library write a member's own key may make: offering a change to
+/// the team's Rules, or taking back their own offer. An offer changes
+/// nothing until the owner accepts it as a person. Tool keys never reach
+/// the library ([`ROUTE_TABLE`]); every other library write needs a person
+/// session.
+fn member_key_may_offer(kind: team::CredentialKind, method: &Method, path: &str) -> bool {
+    const OFFERS: &str = "/team/v1/library/rules/offers";
+    if kind != team::CredentialKind::LegacyKey || *method != Method::POST {
+        return false;
+    }
+    if path == OFFERS {
+        return true;
+    }
+    path.strip_prefix(OFFERS)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.strip_suffix("/withdraw"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+}
 
 fn credential_may_reach(kind: team::CredentialKind, path: &str) -> bool {
     let column = match kind {

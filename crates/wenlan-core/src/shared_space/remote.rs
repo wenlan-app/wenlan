@@ -349,6 +349,93 @@ pub(super) async fn library_rules(
         .map_err(|_| SyncError::Unavailable(format!("{url} is not a Wenlan team server")))
 }
 
+/// What a team server answered to a Rules offer, or to taking one back.
+#[derive(Debug)]
+pub(super) enum OfferReply {
+    Done(wenlan_types::team::TeamRulesOfferReceipt),
+    /// Nothing was written; the server says why.
+    Refused(wenlan_types::team::TeamRulesOfferRefusal),
+}
+
+/// The most bytes of an offer answer read: a receipt or a refusal.
+const MAX_OFFER_ANSWER_BYTES: usize = 64 * 1024;
+
+/// Offers new text for one of the team's Rules pages, with the member key.
+/// It waits for the owner's decision on the server.
+pub(super) async fn offer_rules(
+    url: &str,
+    key: &str,
+    offer: &wenlan_types::team::TeamRulesOffer,
+) -> Result<OfferReply, SyncError> {
+    let url = check_url(url)?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/rules/offers"))
+        .bearer_auth(key)
+        .json(offer);
+    offer_reply(&url, request).await
+}
+
+/// Takes back the member's own offer `id` that still waits, with the member
+/// key.
+pub(super) async fn withdraw_rules_offer(
+    url: &str,
+    key: &str,
+    id: &str,
+) -> Result<OfferReply, SyncError> {
+    let url = check_url(url)?;
+    let id = urlencoding_component(id).map_err(|error| SyncError::Unavailable(error.into()))?;
+    let request = library_client()?
+        .post(format!("{url}/team/v1/library/rules/offers/{id}/withdraw"))
+        .bearer_auth(key)
+        .json(&serde_json::json!({}));
+    offer_reply(&url, request).await
+}
+
+async fn offer_reply(url: &str, request: reqwest::RequestBuilder) -> Result<OfferReply, SyncError> {
+    let mut response = request
+        .send()
+        .await
+        .map_err(|error| unreachable(url, error))?;
+    let status = response.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| unreachable(url, error))?
+    {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_OFFER_ANSWER_BYTES {
+            return Err(SyncError::Unavailable(format!(
+                "{url} is not a Wenlan team server"
+            )));
+        }
+    }
+    if status.is_success() {
+        return serde_json::from_slice(&body)
+            .map(OfferReply::Done)
+            .map_err(|_| SyncError::Unavailable(format!("{url} is not a Wenlan team server")));
+    }
+    if matches!(
+        status,
+        reqwest::StatusCode::NOT_FOUND
+            | reqwest::StatusCode::CONFLICT
+            | reqwest::StatusCode::UNPROCESSABLE_ENTITY
+    ) {
+        if let Ok(refusal) = serde_json::from_slice(&body) {
+            return Ok(OfferReply::Refused(refusal));
+        }
+    }
+    Err(match status {
+        reqwest::StatusCode::UNAUTHORIZED => SyncError::Revoked(refused(url, status)),
+        // A team server from before members' keys could send offers.
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND => SyncError::Refused(
+            "the team server does not take rule change offers yet; the team's Wenlan may need updating"
+                .into(),
+        ),
+        _ => SyncError::Unavailable(refused(url, status)),
+    })
+}
+
 async fn call_team(
     url: &str,
     key: &str,
