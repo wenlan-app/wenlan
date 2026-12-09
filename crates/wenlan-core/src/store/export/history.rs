@@ -137,6 +137,8 @@ pub const HISTORY_TABLES: &[HistoryTable] = &[
         Some("ts"),
     ),
     table("thing_history", Log::Main, None, Some("ts")),
+    // The stable export key stays `preference.seen_again` although the table
+    // now also holds gotchas and lessons.
     table(
         "preference_seen_again",
         Log::Main,
