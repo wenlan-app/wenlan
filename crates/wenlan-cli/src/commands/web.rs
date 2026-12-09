@@ -96,19 +96,19 @@ fn daemon_step(answers: bool, is_service: bool, autostart_allowed: bool) -> Daem
 const COULD_NOT_START: &str =
     "Wenlan could not start. Run `wenlan start` to see why, or `wenlan doctor`.";
 
-/// Whether something answers at `base_url`. Only a refused connection means
-/// the daemon is off: one that is slow to answer is still there, and starting
-/// it again would restart it.
+/// Whether Wenlan answers its health check at `base_url`. Only a successful
+/// answer counts: a refused, timed-out or failed connection means it is not
+/// running (on Windows a closed port can time out instead of refusing).
 async fn answers(base_url: &str) -> bool {
     let Ok(http) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(2))
         .build()
     else {
-        return true;
+        return false;
     };
     match http.get(format!("{base_url}/api/health")).send().await {
-        Ok(_) => true,
-        Err(error) => !error.is_connect(),
+        Ok(response) => response.status().is_success(),
+        Err(_) => false,
     }
 }
 
