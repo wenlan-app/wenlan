@@ -634,9 +634,7 @@ fn prepare_skill_review(
         .iter()
         .filter(|target| match scope {
             SavedSkillScope::Shared => recipients.is_none_or(|tools| tools.contains(&target.tool)),
-            SavedSkillScope::Tool { tool } => {
-                tool == target.tool || holders.contains(&target.tool)
-            }
+            SavedSkillScope::Tool { tool } => tool == target.tool || holders.contains(&target.tool),
         })
         .map(|target| {
             (
@@ -1695,7 +1693,12 @@ impl SkillState<Vec<u8>> {
                 .map(|twin| twin.holders(tool))
                 .unwrap_or_default();
             for other in others.into_iter().filter(|&other| other != tool) {
-                self.keep(&name, SavedSkillScope::Tool { tool: other }, files.clone(), modes.clone());
+                self.keep(
+                    &name,
+                    SavedSkillScope::Tool { tool: other },
+                    files.clone(),
+                    modes.clone(),
+                );
             }
         }
         self.keep(&name, scope, files, modes);
@@ -2713,7 +2716,10 @@ pub(crate) fn collect_tool_proposals_beside(
     };
     let mut twin_names: BTreeMap<String, usize> = BTreeMap::new();
     if registry_read {
-        for folder in candidates.keys().filter(|folder| !managed.contains_key(*folder)) {
+        for folder in candidates
+            .keys()
+            .filter(|folder| !managed.contains_key(*folder))
+        {
             if let Some(name) = leaf(folder) {
                 *twin_names.entry(name).or_default() += 1;
             }
@@ -2723,7 +2729,9 @@ pub(crate) fn collect_tool_proposals_beside(
                 && !held.contains_key(name)
                 && !store.state.kept.contains_key(name)
                 && !holds.contains_key(name)
-                && !managed.keys().any(|other| leaf(other).as_deref() == Some(name))
+                && !managed
+                    .keys()
+                    .any(|other| leaf(other).as_deref() == Some(name))
         });
     }
     let mut work: std::collections::VecDeque<(PathBuf, SavedSkillTool, bool)> = candidates
@@ -2732,94 +2740,95 @@ pub(crate) fn collect_tool_proposals_beside(
         .collect();
     let mut own_copies: BTreeMap<String, Vec<twin::OwnCopy>> = BTreeMap::new();
     loop {
-    while let Some((folder, tool, alone)) = work.pop_front() {
-        if folder.ancestors().any(|path| unmanaged.contains(path)) {
-            continue;
-        }
-        let baseline = managed.get(&folder);
-        let current = match home.package(&folder, tool) {
-            Ok(Some(snapshot)) => snapshot,
-            problem => {
-                if let Err(error) = &problem {
-                    if let Some(protected) = error.downcast_ref::<SkillCredentials>() {
-                        let target = rulesync_personal::PERSONAL_TARGETS
-                            .iter()
-                            .find(|target| target.tool == tool)
-                            .map(|target| target.id.to_owned());
-                        credentials.extend(
-                            protected
+        while let Some((folder, tool, alone)) = work.pop_front() {
+            if folder.ancestors().any(|path| unmanaged.contains(path)) {
+                continue;
+            }
+            let baseline = managed.get(&folder);
+            let current = match home.package(&folder, tool) {
+                Ok(Some(snapshot)) => snapshot,
+                problem => {
+                    if let Err(error) = &problem {
+                        if let Some(protected) = error.downcast_ref::<SkillCredentials>() {
+                            let target = rulesync_personal::PERSONAL_TARGETS
+                                .iter()
+                                .find(|target| target.tool == tool)
+                                .map(|target| target.id.to_owned());
+                            credentials.extend(
+                                protected
+                                    .0
+                                    .iter()
+                                    .map(|path| (path.clone(), target.clone())),
+                            );
+                            let paths = protected
                                 .0
                                 .iter()
-                                .map(|path| (path.clone(), target.clone())),
-                        );
-                        let paths = protected
-                            .0
-                            .iter()
-                            .map(|path| path.display().to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        blocked.insert(
-                            folder,
-                            (
-                                Code::SkillUnreadable,
-                                format!("{CREDENTIAL_FILE_REASON} {paths}"),
-                            ),
-                        );
-                        continue;
+                                .map(|path| path.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            blocked.insert(
+                                folder,
+                                (
+                                    Code::SkillUnreadable,
+                                    format!("{CREDENTIAL_FILE_REASON} {paths}"),
+                                ),
+                            );
+                            continue;
+                        }
+                        #[cfg(windows)]
+                        if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|error| error.kind() == ErrorKind::Unsupported)
+                        {
+                            blocked.insert(folder, (Code::SkillUnreadable, format!("{error:#}")));
+                            continue;
+                        }
                     }
-                    #[cfg(windows)]
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|error| error.kind() == ErrorKind::Unsupported)
+                    if baseline.is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md")))
                     {
-                        blocked.insert(folder, (Code::SkillUnreadable, format!("{error:#}")));
-                        continue;
-                    }
-                }
-                if baseline.is_some_and(|skill| skill.files.contains_key(Path::new("SKILL.md"))) {
-                    let reason = match problem {
+                        let reason = match problem {
                         Err(error) => (Code::SkillUnreadable, format!(
                             "Cannot read this managed skill ({error:#}). Fix the folder and run `wenlan rules status --sync`."
                         )),
                         _ => (Code::SkillEntryMissing, "The managed SKILL.md is missing. Put it back and run `wenlan rules status --sync`.".into()),
                     };
-                    blocked.insert(folder, reason);
+                        blocked.insert(folder, reason);
+                    }
+                    continue;
                 }
+            };
+            let files = current.files();
+            if unchanged_tool_skill(&current, baseline, store.state.approved_local.get(&folder)) {
                 continue;
             }
-        };
-        let files = current.files();
-        if unchanged_tool_skill(&current, baseline, store.state.approved_local.get(&folder)) {
-            continue;
-        }
-        // The folder a skill was taken in from holds exactly what Wenlan
-        // holds: it is not a new skill, and delivery leaves it alone.
-        if baseline.is_none()
-            && folder
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| held.get(name))
-                == Some(&files)
-        {
-            continue;
-        }
-        if baseline.is_none() && !alone {
-            if let Some(name) = leaf(&folder).filter(|name| twin_names.contains_key(name)) {
-                own_copies.entry(name).or_default().push(twin::OwnCopy {
-                    folder,
-                    tool,
-                    current,
-                });
+            // The folder a skill was taken in from holds exactly what Wenlan
+            // holds: it is not a new skill, and delivery leaves it alone.
+            if baseline.is_none()
+                && folder
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| held.get(name))
+                    == Some(&files)
+            {
                 continue;
             }
-        }
-        if store.state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
-            // A skill only this tool has, that the person chose to leave
-            // there (or removed from Wenlan), stays there and says nothing.
-            if baseline.is_none() {
-                continue;
+            if baseline.is_none() && !alone {
+                if let Some(name) = leaf(&folder).filter(|name| twin_names.contains_key(name)) {
+                    own_copies.entry(name).or_default().push(twin::OwnCopy {
+                        folder,
+                        tool,
+                        current,
+                    });
+                    continue;
+                }
             }
-            blocked.insert(
+            if store.state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
+                // A skill only this tool has, that the person chose to leave
+                // there (or removed from Wenlan), stays there and says nothing.
+                if baseline.is_none() {
+                    continue;
+                }
+                blocked.insert(
                 folder,
                 (
                     Code::SkillDismissed,
@@ -2827,61 +2836,62 @@ pub(crate) fn collect_tool_proposals_beside(
                         .into(),
                 ),
             );
-            continue;
-        }
-        let Some(name) = folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| skills::skill_name(name))
-        else {
-            blocked.insert(folder, (Code::SkillNameInvalid, "Rename the skill folder to use lowercase letters, digits, and hyphens, then run `wenlan rules status --sync`.".into()));
-            continue;
-        };
-        if holds.contains_key(name) {
-            blocked.insert(folder, (Code::SkillReviewInterrupted, format!(
+                continue;
+            }
+            let Some(name) = folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| skills::skill_name(name))
+            else {
+                blocked.insert(folder, (Code::SkillNameInvalid, "Rename the skill folder to use lowercase letters, digits, and hyphens, then run `wenlan rules status --sync`.".into()));
+                continue;
+            };
+            if holds.contains_key(name) {
+                blocked.insert(folder, (Code::SkillReviewInterrupted, format!(
                 "This skill has an interrupted review. Run `{PENDING_SKILLS_COMMAND}` to review it again."
             )));
-            continue;
-        }
-        let changes = baseline.and_then(|baseline| ToolSkillChanges::between(baseline, &current));
-        let validation = match &changes {
-            Some(changes) => skills::preview_changes(
-                name,
-                &files,
-                &changes.previous,
-                &changes.changed_paths,
-                &changes.removed_paths,
-            )
-            .map(|_| ()),
-            None => skills::preview(name, &files).map(|_| ()),
-        };
-        // A new skill under a name Wenlan holds nothing for, in any tool,
-        // stays in its tool and asks nothing (UX-SKILL-46).
-        let quiet = baseline.is_none()
-            && changes.is_none()
-            && registry_read
-            && !held.contains_key(name)
-            && !store.state.kept.contains_key(name)
-            && !managed
-                .keys()
-                .any(|other| other.file_name().is_some_and(|leaf| leaf == name));
-        if let Err(error) = validation {
-            // One Wenlan cannot take in stays where it is just the same.
-            if !quiet {
-                blocked.insert(folder, (Code::SkillProposalFailed, format!("Cannot propose this skill ({error:#}). Fix the files and run `wenlan rules status --sync`.")));
-            }
-            continue;
-        }
-        if quiet {
-            if store.state.quiet.len() >= MAX_QUIET_DRAFTS {
                 continue;
             }
-        } else {
-            if store.state.waiting() >= MAX_AGENT_PROPOSALS * 2 {
-                blocked.insert(folder, (Code::SkillQueueFull, format!("The skill review queue is full. Review some entries with `{PENDING_SKILLS_COMMAND}`, then sync again.")));
+            let changes =
+                baseline.and_then(|baseline| ToolSkillChanges::between(baseline, &current));
+            let validation = match &changes {
+                Some(changes) => skills::preview_changes(
+                    name,
+                    &files,
+                    &changes.previous,
+                    &changes.changed_paths,
+                    &changes.removed_paths,
+                )
+                .map(|_| ()),
+                None => skills::preview(name, &files).map(|_| ()),
+            };
+            // A new skill under a name Wenlan holds nothing for, in any tool,
+            // stays in its tool and asks nothing (UX-SKILL-46).
+            let quiet = baseline.is_none()
+                && changes.is_none()
+                && registry_read
+                && !held.contains_key(name)
+                && !store.state.kept.contains_key(name)
+                && !managed
+                    .keys()
+                    .any(|other| other.file_name().is_some_and(|leaf| leaf == name));
+            if let Err(error) = validation {
+                // One Wenlan cannot take in stays where it is just the same.
+                if !quiet {
+                    blocked.insert(folder, (Code::SkillProposalFailed, format!("Cannot propose this skill ({error:#}). Fix the files and run `wenlan rules status --sync`.")));
+                }
                 continue;
             }
-            blocked.insert(
+            if quiet {
+                if store.state.quiet.len() >= MAX_QUIET_DRAFTS {
+                    continue;
+                }
+            } else {
+                if store.state.waiting() >= MAX_AGENT_PROPOSALS * 2 {
+                    blocked.insert(folder, (Code::SkillQueueFull, format!("The skill review queue is full. Review some entries with `{PENDING_SKILLS_COMMAND}`, then sync again.")));
+                    continue;
+                }
+                blocked.insert(
                 folder.clone(),
                 (
                     Code::ReviewNeeded,
@@ -2890,36 +2900,40 @@ pub(crate) fn collect_tool_proposals_beside(
                 ),
                 ),
             );
+            }
+            let draft = Draft {
+                name: name.into(),
+                scope: SavedSkillScope::Tool { tool },
+                base: store.state.revision(name)?,
+                source: Candidate::Tool {
+                    folder,
+                    snapshot: current,
+                    changes,
+                },
+                web: None,
+                twin: None,
+            };
+            let id = fingerprint(&draft)?;
+            if quiet {
+                store.state.quiet.insert(id.clone());
+            }
+            store.state.proposals.insert(id, draft);
         }
-        let draft = Draft {
-            name: name.into(),
-            scope: SavedSkillScope::Tool { tool },
-            base: store.state.revision(name)?,
-            source: Candidate::Tool {
-                folder,
-                snapshot: current,
-                changes,
-            },
-            web: None,
-            twin: None,
-        };
-        let id = fingerprint(&draft)?;
-        if quiet {
-            store.state.quiet.insert(id.clone());
-        }
-        store.state.proposals.insert(id, draft);
-    }
-    for (name, copies) in std::mem::take(&mut own_copies) {
-        match twin::settle(&mut store.state, &home_path, &name, copies, &mut blocked)? {
-            twin::Settled::Done => {}
-            twin::Settled::Alone(copies) => {
-                work.extend(copies.into_iter().map(|copy| (copy.folder, copy.tool, true)));
+        for (name, copies) in std::mem::take(&mut own_copies) {
+            match twin::settle(&mut store.state, &home_path, &name, copies, &mut blocked)? {
+                twin::Settled::Done => {}
+                twin::Settled::Alone(copies) => {
+                    work.extend(
+                        copies
+                            .into_iter()
+                            .map(|copy| (copy.folder, copy.tool, true)),
+                    );
+                }
             }
         }
-    }
-    if work.is_empty() {
-        break;
-    }
+        if work.is_empty() {
+            break;
+        }
     }
     store
         .state

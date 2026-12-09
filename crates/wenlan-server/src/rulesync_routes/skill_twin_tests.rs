@@ -97,7 +97,10 @@ fn ux_skill_53_copies_that_differ_are_one_card_and_the_newer_wins() {
     assert_eq!(twin.newer, SavedSkillTool::ClaudeCode);
     assert_eq!(twin.older, [SavedSkillTool::Codex]);
     let diff = card.files[0].diff.as_deref().unwrap();
-    assert!(diff.contains("Newer body") && diff.contains("Older body"), "{diff}");
+    assert!(
+        diff.contains("Newer body") && diff.contains("Older body"),
+        "{diff}"
+    );
 
     answer(&f, &card.id, SkillReviewAction::Accept);
     assert!(f.text(CODEX).contains("Newer body"));

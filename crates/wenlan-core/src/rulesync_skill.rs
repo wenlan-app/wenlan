@@ -297,28 +297,48 @@ fn reading_of(bytes: &[u8]) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.to_vec();
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    let text = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let (front, body) = match text.strip_prefix("---\n").and_then(|rest| {
-        let end = rest.find("\n---\n").map(|at| (at, 5)).or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), 4)))?;
-        Some((rest[..end.0].to_owned(), rest[(end.0 + end.1).min(rest.len())..].to_owned()))
+        let end = rest
+            .find("\n---\n")
+            .map(|at| (at, 5))
+            .or_else(|| rest.strip_suffix("\n---").map(|r| (r.len(), 4)))?;
+        Some((
+            rest[..end.0].to_owned(),
+            rest[(end.0 + end.1).min(rest.len())..].to_owned(),
+        ))
     }) {
         Some((front, body)) => (Some(front), body),
         None => (None, text),
     };
     let lines = |text: &str| -> String {
-        text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_matches('\n').to_owned()
-    };
-    let front = front.map(|front| match serde_yaml::from_str::<serde_yaml::Value>(&front) {
-        Ok(serde_yaml::Value::Mapping(map)) => map
-            .into_iter()
-            .map(|(key, value)| match value {
-                serde_yaml::Value::String(text) => format!("{key:?}: {:?}", text.split_whitespace().collect::<Vec<_>>().join(" ")),
-                other => format!("{key:?}: {other:?}"),
-            })
+        text.lines()
+            .map(str::trim_end)
             .collect::<Vec<_>>()
-            .join("\n"),
-        _ => lines(&front),
-    });
+            .join("\n")
+            .trim_matches('\n')
+            .to_owned()
+    };
+    let front = front.map(
+        |front| match serde_yaml::from_str::<serde_yaml::Value>(&front) {
+            Ok(serde_yaml::Value::Mapping(map)) => map
+                .into_iter()
+                .map(|(key, value)| match value {
+                    serde_yaml::Value::String(text) => format!(
+                        "{key:?}: {:?}",
+                        text.split_whitespace().collect::<Vec<_>>().join(" ")
+                    ),
+                    other => format!("{key:?}: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => lines(&front),
+        },
+    );
     let mut reading = String::new();
     if let Some(front) = front {
         reading.push_str("---\n");
@@ -337,7 +357,9 @@ pub fn same_skill_reading(a: &SkillFiles, b: &SkillFiles) -> bool {
         && a.iter().all(|(path, bytes)| {
             b.get(path).is_some_and(|other| {
                 bytes == other
-                    || (path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                    || (path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
                         && reading_of(bytes) == reading_of(other))
             })
         })
@@ -448,15 +470,23 @@ mod tests {
 
     #[test]
     fn same_skill_reading_ignores_what_a_person_never_sees() {
-        let files = |text: &str| SkillFiles::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
+        let files =
+            |text: &str| SkillFiles::from([(PathBuf::from("SKILL.md"), text.as_bytes().to_vec())]);
         let plain = files("---\nname: eli5\ndescription: Explain it simply\n---\n\nBody.\n");
-        let crlf = files("---\r\nname: eli5\r\ndescription: Explain it simply\r\n---\r\nBody.   \r\n\r\n");
+        let crlf =
+            files("---\r\nname: eli5\r\ndescription: Explain it simply\r\n---\r\nBody.   \r\n\r\n");
         let quoted = files("---\nname: eli5\ndescription: \"Explain it simply\"\n---\nBody.\n");
         let folded = files("---\nname: eli5\ndescription: >\n  Explain it\n  simply\n---\nBody.\n");
         for other in [&crlf, &quoted, &folded] {
             assert!(same_skill_reading(&plain, other));
         }
-        assert!(!same_skill_reading(&plain, &files("---\nname: eli5\ndescription: Explain it simply\n---\nBody!\n")));
-        assert!(!same_skill_reading(&plain, &files("---\nname: eli5\ndescription: Explain it\n---\nBody.\n")));
+        assert!(!same_skill_reading(
+            &plain,
+            &files("---\nname: eli5\ndescription: Explain it simply\n---\nBody!\n")
+        ));
+        assert!(!same_skill_reading(
+            &plain,
+            &files("---\nname: eli5\ndescription: Explain it\n---\nBody.\n")
+        ));
     }
 }

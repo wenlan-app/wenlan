@@ -752,7 +752,7 @@ const twinCard = () => ({ id: "twin", kind: "skill_proposal", answers: ["all_too
 } });
 
 it("UX-SKILL-53: tools that keep their own different copy are one card with two plain answers", async () => {
-  mock.mockImplementation(async (command, args) => command === "rules_setup_status" ? status
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [twinCard()], review_tools: {} }
       : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
   mount(<RulesSetupSettings onSkills />);

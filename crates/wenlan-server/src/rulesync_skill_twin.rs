@@ -20,9 +20,7 @@ use wenlan_types::rulesync_skill::{
     SavedSkillScope, SavedSkillTool, SkillProposal, SkillTwin, PENDING_SKILLS_COMMAND,
 };
 
-use super::{
-    Candidate, Draft, ManagedSkill, SkillHome, SkillState, MAX_AGENT_PROPOSALS,
-};
+use super::{Candidate, Draft, ManagedSkill, SkillHome, SkillState, MAX_AGENT_PROPOSALS};
 
 /// A tool's own copy of the skill, as another tool's draft sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,7 +200,10 @@ pub(super) fn settle(
             changes: None,
         },
         web: None,
-        twin: Some(TwinInfo { key, copies: others }),
+        twin: Some(TwinInfo {
+            key,
+            copies: others,
+        }),
     };
     state.proposals.insert(fingerprint(&draft)?, draft);
     Ok(Settled::Done)
@@ -241,17 +242,17 @@ pub(super) fn show(setup_home: &Path, draft: &Draft, proposal: &mut SkillProposa
         return;
     }
     let before = read.files();
-    proposal
-        .files
-        .retain(|file| before.get(Path::new(&file.path)).map(Vec::as_slice) != file.text.as_deref().map(str::as_bytes));
+    proposal.files.retain(|file| {
+        before.get(Path::new(&file.path)).map(Vec::as_slice)
+            != file.text.as_deref().map(str::as_bytes)
+    });
     for file in &mut proposal.files {
         let old = before
             .get(Path::new(&file.path))
             .and_then(|bytes| std::str::from_utf8(bytes).ok());
         if let (Some(old), Some(new)) = (old, file.text.as_deref()) {
-            let diff = wenlan_core::rulesync_personal::describe_personal_file_change(
-                &file.path, old, new,
-            );
+            let diff =
+                wenlan_core::rulesync_personal::describe_personal_file_change(&file.path, old, new);
             file.diff = Some(skill_registry::printable(&diff).replace('\t', "<U+0009>"));
         }
     }
@@ -266,9 +267,9 @@ pub(super) fn unchanged_copies(
     let mut read = Vec::new();
     for copy in &twin.copies {
         let current = scanning.package(&copy.folder, copy.tool)?;
-        let Some(current) = current.filter(|current| {
-            fingerprint(current).ok().as_deref() == Some(copy.hash.as_str())
-        }) else {
+        let Some(current) = current
+            .filter(|current| fingerprint(current).ok().as_deref() == Some(copy.hash.as_str()))
+        else {
             anyhow::bail!(
                 "a tool edited this skill again. Run `wenlan rules status --sync` to review the current files"
             );

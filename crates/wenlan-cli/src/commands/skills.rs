@@ -655,7 +655,10 @@ pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillT
         [only] => only.display_name().to_owned(),
         others => format!("{} others", others.len()),
     };
-    format!("{name} differs between {} and {second}", twin.newer.display_name())
+    format!(
+        "{name} differs between {} and {second}",
+        twin.newer.display_name()
+    )
 }
 
 /// One plain line for a waiting skill, with the start of its ID: what the
