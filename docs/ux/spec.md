@@ -1328,11 +1328,13 @@ and wait for evidence that people need them.
   part (from Wenlan's own note, not the file's date); a tool is shown as
   covered by another file only while that file holds the part. It
   says what is in the file, not that the AI followed it.
-  Team rules no longer go in these global tool files. On the first person-run
-  sync after this change, including a background sync, Wenlan removes old team
-  sections once, keeps every other line, records the move in rule history, and
-  says so once. A
-  section whose markers were changed stays in place with a reason.
+  The old marked team sections no longer go in these global tool files. On
+  the first person-run sync after that change, including a background sync,
+  Wenlan removes old team sections once, keeps every other line, records the
+  move in rule history, and says so once. A
+  section whose markers were changed stays in place with a reason. A team's
+  Everywhere rules come back to these files only as the unmarked team part
+  of UX-RULE-SHARE-3, on a teammate's computer.
   A rule is written into these files, and into the files of UX-SKILL-6, as
   words to read and nothing else: a word starting with `@` is written with
   `&#64;`, the marks of an HTML comment with `&lt;!--` and `--&gt;`, and
@@ -1360,18 +1362,20 @@ and wait for evidence that people need them.
   renders approved project skills from those Spaces. Shared skills have a
   plain name and description and Markdown or text files. A refused sync
   removes the revoked project's rules and skills from that directory.
-  The member's team rules go only to local copies of repositories bound to
-  that team's Spaces. A matching checkout gets team sections, then that
-  repository's project sections. Claude Code reads them from
+  The team layer (the team-wide Rules) goes into the member's own tool rule
+  files as UX-RULE-SHARE-3 says, not into checkouts. A project layer goes
+  only to local copies of the repository bound to that team Space. A
+  matching checkout gets the personal rules, then that repository's project
+  sections. Claude Code reads them from
   `CLAUDE.local.md`. Codex reads them from `.codex/config.toml` only when the
   person already trusts that checkout in Codex. Wenlan never trusts it for
   them; otherwise it says Codex will not get the rules there. Wenlan leaves a
   Codex config it did not write alone and explains why. These local files go
   in the repository's Git exclude list, not `.gitignore`. Other tools do not
-  yet get team rules in each repository.
-  Rules are listed from broadest to most specific: team, then personal, then
-  project. The text says "Rules are listed from broadest to most specific. When
-  two disagree, follow the later one." An offline member keeps the
+  yet get a project's rules in each repository.
+  In a checkout, rules are listed from broadest to most specific: personal,
+  then project. The text says "Rules are listed from broadest to most
+  specific. When two disagree, follow the later one." An offline member keeps the
   last synced layer and sees its date. A refused sync removes its access and
   layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
   A person with Write on that Space can decide each proposal once. Shared
@@ -1394,7 +1398,7 @@ and wait for evidence that people need them.
   repository name in the proposed rule. A preference with no Space still goes
   into the person's own rules; a Space without bound project rules also uses
   personal rules. Claude Code reads `CLAUDE.local.md` after the personal file, so its
-  team rules come after personal rules across those files.
+  project rules come after personal rules across those files.
   A team-library Space (one the team host makes with `wenlan team
   create-space` or from the app's share window) is different for now.
   Making it also makes its empty Rules page, and the team-wide page if there
@@ -1486,12 +1490,11 @@ and wait for evidence that people need them.
   `rulesync_literal_0228_upload_refusal_requires_new_confirmation`,
   `rulesync_refresh_reconciles_team_decisions_and_revoked_layers`,
   `rulesync_background_refresh_keeps_confirmed_proposals_after_edits_or_missing_files`,
-  `rulesync_checkout_waiting_team_edit_delivers_new_project_section_in_same_file`,
   `rulesync_shared_edits_get_does_not_write_answers`,
   `rulesync_declined_shared_edit_restores_approved_lines`,
   `rulesync_checkout_declined_shared_edit_restores_approved_lines_on_person_sync`,
   `rulesync_checkout_stale_shared_edit_cannot_be_sent`,
-  `checkout_local_files_get_team_and_project_rules_in_a_matching_repo`,
+  `checkout_local_files_get_project_rules_in_a_matching_repo`,
   `checkout_local_files_skip_a_repo_of_no_team_project`,
   `checkout_codex_config_written_only_when_trusted`,
   `checkout_codex_config_refuses_a_file_that_is_not_wenlans`,
@@ -1510,7 +1513,6 @@ and wait for evidence that people need them.
   `rulesync_home_migration_waits_until_a_legacy_block_is_removed`,
   `rulesync_checkout_codex_quoted_edit_stays_waiting_for_confirmation`,
   `rulesync_checkout_refusal_reopens_only_live_files`,
-  `rulesync_checkout_rebase_error_in_one_file_allows_other_file_to_update`,
   `rulesync_checkout_codex_rebase_checks_trust_and_tracking_first`,
   `rulesync_background_home_cleanup_records_team_rules_migration`,
   `rulesync_checkout_revocation_saves_hand_edits_and_removes_local_rules`,
@@ -1520,7 +1522,7 @@ and wait for evidence that people need them.
   `checkout_local_files_without_a_receipt_are_left_for_review`,
   `checkout_local_exclude_uses_the_linked_worktree_common_dir`,
   `rulesync_checkout_does_not_load_team_for_an_unmatched_origin`,
-  `rulesync_checkout_team_rules_are_scoped_to_matching_server`,
+  `rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules`,
   `checkout_local_tracked_files_are_refused_without_changes`,
   `checkout_local_negated_ignore_refuses_both_files`,
   `checkout_local_written_files_are_not_staged_by_git_add_all`,
@@ -1542,8 +1544,8 @@ and wait for evidence that people need them.
   `preference_without_a_space_still_goes_to_personal_rules`,
   `preference_in_a_space_without_project_rules_is_unchanged`,
   `checkout_codex_files_for_a_real_codex_run` (ignored unless explicitly run),
-  `rulesync_ordered_rule_roots_are_team_personal_project`,
-  `rulesync_checkout_claude_and_codex_roots_follow_team_personal_project_order` (ignored unless explicitly run),
+  `rulesync_ordered_rule_roots_are_personal_then_project`,
+  `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order` (ignored unless explicitly run),
   `repo_wiki_legacy_precedence_is_read_and_team_precedes_project`,
   `rulesync_shared_edits_answer_requires_yes_or_no`,
   `rulesync_shared_edits_refuses_ai_or_pipes_before_request`,
@@ -1605,8 +1607,9 @@ and wait for evidence that people need them.
   filter chips are left out. A computer that does not
   host a team, or manages one on a server elsewhere, shows the page as
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
-  ask once at a terminal. Nothing goes to teammates' computers by itself, and
-  no AI tool can share or take back (the routes are person-only).
+  ask once at a terminal. A shared rule reaches teammates' computers as the
+  team's approved Rules do (UX-RULE-SHARE-3), and no AI tool can share or
+  take back (the routes are person-only).
   Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
   `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
   same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
@@ -1666,6 +1669,38 @@ and wait for evidence that people need them.
   `a_page_markdown_splits_otherwise_is_refused`,
   `team_rules_share_names_only_team_spaces`, and
   `team_rules_share_routes_refuse_a_computer_that_is_not_the_host`.
+- **UX-RULE-SHARE-3** `shipped` On a teammate's computer, the team's
+  approved Rules it received go to the AI tools by themselves. The team-wide
+  Rules (Everywhere) go into the person's own rule file of each tool their
+  Wenlan keeps in sync, after everything else in it: one section per team,
+  headed "Team rules for" and the team's name, saying it is kept by Wenlan
+  from the team's approved rules, when they were last approved, and "My own
+  rules above win when they disagree with these." That sentence is the one
+  place that says which rules win. Wenlan rewrites the section on each sync;
+  an AI tool's edit inside it, or text added after it, is dropped and
+  written over, never proposed or kept as the person's own rule, and the
+  person's own rules never hold its text. Restore gives back the tool files
+  exactly as they were before Wenlan. A team Space's Rules (One project) go
+  only to the local rule files Wenlan keeps for a copy of the repository
+  the team linked to that Space (UX-SKILL-9). The person can keep one team's
+  Everywhere rules off this computer: `wenlan team rules everywhere off
+  [--team <name>]` (and `on`), or `PUT /api/team/rules/everywhere`, person
+  only. Off, they are still received and listed, and the next sync takes
+  the section out. `wenlan team rules received` says for each team whether
+  its Everywhere rules are in the tool files or off, with the command to
+  change it, and says when tool sync is off, so nothing reaches the tools;
+  Wenlan never turns sync on by itself. A member given only some Spaces gets
+  no team-wide Rules. The computer that hosts a team keeps none of its own
+  team's received Rules, so its owner's shared rules are not written twice.
+  英文字句與「自己的規則優先」（團隊規則放在個人規則之後）待 Qi-Xuan 確認（2026-12-09）。
+  Tests `real_setup_new_user_homes_come_in_sync_and_go_back`,
+  `rulesync_team_part_is_last_and_never_the_persons`,
+  `an_edit_inside_the_team_part_is_dropped_and_own_edits_stay`,
+  `everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts`,
+  `the_host_and_a_space_only_member_get_no_everywhere_layer`,
+  `rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules`,
+  `everywhere_parses_needs_the_person_and_is_listed`, and
+  `team_rules_routes_refuse_an_ai_tool`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

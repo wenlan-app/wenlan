@@ -277,7 +277,33 @@ arrived, whether the server answered last time, and each page with where
 it applies: everywhere, or one project and whether this computer has that
 project's repository. On the computer that hosts the team it says so and
 points to `wenlan team rules shared`, since the host receives nothing from
-its own team. These Rules are not written into AI tools' files yet.
+its own team.
+
+Where the received Rules go on a teammate's computer:
+
+- **Everywhere** (the team-wide Rules): into the person's own rule file of
+  each AI tool their Wenlan keeps in sync, at the end, one section per team
+  ("Team rules for" and the team's name). The section says the person's own
+  rules above it win when the two disagree. Wenlan rewrites it on each sync;
+  an edit an AI tool makes inside it is dropped, never proposed or kept as the
+  person's own rule, and Restore gives the tool files back as they were
+  before Wenlan.
+- **One project** (a team Space's Rules): into the local rule files Wenlan
+  keeps for a copy of the repository the team linked to that Space
+  (`wenlan repo rules-checkout`), not into the tool files of every project.
+  Checkouts no longer get the team-wide Rules; those are in the tool files
+  already.
+
+`wenlan team rules everywhere off --team "Our team"` keeps that team's
+Everywhere rules out of this computer's AI tools (they are still received
+and listed); `on` puts them back. With one team, `--team` may be left out.
+The next sync adds or removes the section. Only the person can switch it,
+from a terminal or the local daemon; AI tools cannot. Nothing reaches the
+tool files while tool sync is off (`wenlan rules on` turns it on; Wenlan
+never does by itself), and `received` says so. A member given only some
+Spaces gets no team-wide Rules, and the computer that hosts the team keeps
+none of its own team's received Rules, so its owner's shared rules are not
+written twice.
 
 `wenlan team update Amy --access Product` changes what someone can use,
 `wenlan team remove Amy` removes them, and `wenlan team new-key Amy` replaces
