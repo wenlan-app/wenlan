@@ -90,8 +90,8 @@ fn page_rule(text: &str, id: &str, line: usize) -> PageRule {
         author: None,
         proposer: None,
         person_made: false,
-        source_page_id: String::new(),
-        source_quote: String::new(),
+        source_page_id: format!("source-{id}"),
+        source_quote: text.into(),
     }
 }
 

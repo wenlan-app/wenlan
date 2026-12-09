@@ -42,6 +42,10 @@ pub(in crate::rulesync_routes) struct AutoUpdate {
     /// memories are remembered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<String>,
+    /// Normalised texts of the lines Undo left in place (the person's now):
+    /// they are not remembered as undone.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub undo_kept: BTreeSet<String>,
 }
 
 impl AutoUpdate {
@@ -53,7 +57,19 @@ impl AutoUpdate {
         }
         if let Some(id) = self.undo {
             if let Some(change) = manifest.auto_changes.iter_mut().find(|old| old.id == id) {
-                let (texts, memories) = change.remembered();
+                let kept = &self.undo_kept;
+                let went = AutoChange {
+                    lines: change
+                        .lines
+                        .iter()
+                        .filter(|line| {
+                            !kept.contains(&wenlan_core::skill_grow::normalized(&line.text))
+                        })
+                        .cloned()
+                        .collect(),
+                    ..change.clone()
+                };
+                let (texts, memories) = went.remembered();
                 change.state = AutoState::Undone;
                 // Only the undo of an addition says "do not add this
                 // again". Putting back what was taken out remembers
@@ -73,6 +89,10 @@ pub(in crate::rulesync_routes) struct Extras {
     /// The change moves page rules into shared for the first time.
     pub merge: bool,
     pub auto: Option<AutoUpdate>,
+    /// Undo of an addition: the lines it expects to leave in place are
+    /// checked again under the rules lock, so a confirm that landed since
+    /// the read is never removed.
+    pub undo_of_addition: Option<AutoChange>,
 }
 
 /// The records of lines Wenlan itself confirmed. Only a line new in this
@@ -130,6 +150,46 @@ pub(crate) enum AutoOutcome {
     Waiting { id: String },
     /// Every line was left out (undone before, the person's own, a repeat).
     Nothing,
+}
+
+/// A line of an addition that is the person's now (they confirmed or edited
+/// it since) stays: Undo takes back only what Wenlan did. Returns the
+/// normalised texts that stay, and the lines that go.
+fn split_persons(
+    manifest: &Manifest,
+    change: &AutoChange,
+) -> Result<(BTreeSet<String>, Vec<AutoLine>)> {
+    let current = shared_lines(manifest)?;
+    let mut kept = BTreeSet::new();
+    let mut going = Vec::new();
+    for line in &change.lines {
+        let key = wenlan_core::skill_grow::normalized(&line.text);
+        let persons = current.iter().any(|(text, origin)| {
+            rule_auto::text_of(text) == key && rule_auto::origin_is_the_persons(origin.as_ref())
+        });
+        if persons {
+            kept.insert(key);
+        } else {
+            going.push(line.clone());
+        }
+    }
+    Ok((kept, going))
+}
+
+/// Under the rules lock: the lines Undo meant to leave are still the ones
+/// that stay. A confirm that landed since the read is refused, not removed.
+pub(super) fn recheck_undo(
+    manifest: &Manifest,
+    change: &AutoChange,
+    auto: Option<&AutoUpdate>,
+) -> Result<()> {
+    let (kept, _) = split_persons(manifest, change)?;
+    let expected = auto.map(|auto| &auto.undo_kept);
+    ensure!(
+        expected == Some(&kept),
+        "Your rules changed while this was being undone. Try Undo again."
+    );
+    Ok(())
 }
 
 /// The shared rules with each line's record.
@@ -213,6 +273,7 @@ impl Setup {
                 by_wenlan: true,
                 record: Some(waiting),
                 undo: None,
+                undo_kept: BTreeSet::new(),
             })?;
             Ok(AutoOutcome::Waiting {
                 id: change.id.clone(),
@@ -260,7 +321,9 @@ impl Setup {
                     by_wenlan: true,
                     record: Some(change.clone()),
                     undo: None,
+                    undo_kept: BTreeSet::new(),
                 }),
+                ..Default::default()
             },
             render,
         );
@@ -277,6 +340,7 @@ impl Setup {
                         by_wenlan: true,
                         record: Some(change.clone()),
                         undo: None,
+                        undo_kept: BTreeSet::new(),
                     })?;
                 }
                 Ok(AutoOutcome::Applied {
@@ -316,10 +380,11 @@ impl Setup {
             count: change.lines.len(),
             kept: 0,
         };
-        let undo = AutoUpdate {
+        let mut undo = AutoUpdate {
             by_wenlan: false,
             record: None,
             undo: Some(change.id.clone()),
+            undo_kept: BTreeSet::new(),
         };
         if change.state == AutoState::Waiting {
             // Nothing was written yet: it only must not come back.
@@ -331,20 +396,10 @@ impl Setup {
             // The inverse of an addition takes its lines out of shared; the
             // inverse of a removal puts them back.
             AutoOp::Add => {
-                // A line that is the person's now (they confirmed or edited
-                // it since) stays: Undo takes back only what Wenlan did.
-                let current = shared_lines(&manifest)?;
-                let persons = |line: &AutoLine| {
-                    let key = wenlan_core::skill_grow::normalized(&line.text);
-                    current.iter().any(|(text, origin)| {
-                        rule_auto::text_of(text) == key
-                            && rule_auto::origin_is_the_persons(origin.as_ref())
-                    })
-                };
-                let (kept, going): (Vec<_>, Vec<_>) =
-                    change.lines.iter().partition(|line| persons(line));
+                let (kept, going) = split_persons(&manifest, &change)?;
                 done.kept = kept.len();
                 done.count = going.len();
+                undo.undo_kept = kept;
                 (
                     PageRuleSnapshot::default(),
                     going
@@ -372,6 +427,7 @@ impl Setup {
             Extras {
                 merge: false,
                 auto: Some(undo),
+                undo_of_addition: (change.op == AutoOp::Add).then(|| change.clone()),
             },
             render,
         )?;
@@ -400,6 +456,7 @@ impl Setup {
                 by_wenlan: true,
                 record: Some(record),
                 undo: None,
+                undo_kept: BTreeSet::new(),
             }
             .commit(&mut manifest);
         }
@@ -582,6 +639,12 @@ pub(crate) fn auto_line(rule: &PageRule, evidence: &Evidence) -> AutoLine {
     }
 }
 
+/// A line with no source page recorded cannot be judged: it stays where it
+/// is, never taken out and never moved by the cleanup.
+pub(crate) fn not_judged(rule: &PageRule) -> bool {
+    !rule.person_made && rule.location.page_id.is_some() && rule.source_page_id.is_empty()
+}
+
 /// The evidence behind each rule of `snapshot`, in order. A line the person
 /// made, and a confirmed preference, passes without a lookup.
 pub(crate) async fn rule_evidence(
@@ -593,18 +656,18 @@ pub(crate) async fn rule_evidence(
     for rule in &snapshot.rules {
         let evidence = match (&rule.location.page_id, rule.person_made) {
             (_, true) | (None, _) => Evidence::the_persons_own(),
-            (Some(page_id), false) => {
+            (Some(_), false) if not_judged(rule) => Evidence::default(),
+            (Some(_), false) => {
                 // The same judgment as the nightly pass: on the page the
                 // line was taken from and what it quotes there, not on the
-                // rules page it now sits on. A line kept before those were
-                // recorded falls back to its own page.
-                let (source, quote) = if rule.source_page_id.is_empty() {
-                    (page_id.as_str(), rule.source_text.as_str())
-                } else {
-                    (rule.source_page_id.as_str(), rule.source_quote.as_str())
-                };
-                wenlan_core::rule_evidence::line_evidence_with(db, &mut reads, source, quote)
-                    .await?
+                // rules page it now sits on.
+                wenlan_core::rule_evidence::line_evidence_with(
+                    db,
+                    &mut reads,
+                    &rule.source_page_id,
+                    &rule.source_quote,
+                )
+                .await?
             }
         };
         out.push(evidence);
@@ -652,6 +715,9 @@ impl Setup {
         };
         let mut failing = Vec::new();
         for (rule, evidence) in snapshot.rules.iter().zip(evidence) {
+            if not_judged(rule) {
+                continue;
+            }
             if evidence.passes() || rule.person_made {
                 passing.rules.push(rule.clone());
             } else {
@@ -709,7 +775,9 @@ impl Setup {
                     by_wenlan: true,
                     record,
                     undo: None,
+                    undo_kept: BTreeSet::new(),
                 }),
+                ..Default::default()
             },
             render,
         )?;
@@ -806,6 +874,17 @@ async fn cleanup_may_run() -> Result<bool, ServerError> {
     }))
 }
 
+/// A slow library read in the cleanup backs it off, like a slow write does.
+async fn cleanup_read<T>(
+    read: impl std::future::Future<Output = Result<T, ServerError>>,
+) -> Result<T, ServerError> {
+    let result = library_within(LIBRARY_WAIT, read).await;
+    if matches!(&result, Err(ServerError::Conflict(reason)) if reason == refusal::RULES_BUSY) {
+        cleanup_waited(true);
+    }
+    result
+}
+
 async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
     if cleanup_backing_off() || !cleanup_may_run().await? {
         return Ok(());
@@ -817,16 +896,12 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
             state.lint_config.page_root().map(Path::to_path_buf),
         )
     };
-    let snapshot = library_within(
-        LIBRARY_WAIT,
-        crate::skill_grow::page_rules::all(&db, root.as_deref()),
-    )
-    .await?;
+    let snapshot = cleanup_read(crate::skill_grow::page_rules::all(&db, root.as_deref())).await?;
     if !snapshot.has_candidates() {
         return Ok(());
     }
-    let evidence = library_within(LIBRARY_WAIT, rule_evidence(&db, &snapshot)).await?;
-    let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
+    let evidence = cleanup_read(rule_evidence(&db, &snapshot)).await?;
+    let generated = cleanup_read(tool_lines_within(state, LIBRARY_WAIT)).await?;
     let outcome = tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);

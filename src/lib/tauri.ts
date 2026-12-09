@@ -1585,7 +1585,9 @@ export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rul
 export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
 /** Puts back the version an update Wenlan took by itself replaced, and leaves that update out. */
 /** Takes back rules Wenlan added or took out by itself, and remembers it so it does not do the same again. */
-export const undoRulesApplied = (id: string) => invoke<{ id: string; kind: AppliedChangeLine["kind"]; count: number }>("rules_applied_undo", { id });
+/** `count` lines were taken out or put back; `kept` stayed because they are the person's now. */
+export interface AppliedUndone { id: string; kind: AppliedChangeLine["kind"]; count: number; kept?: number }
+export const undoRulesApplied = (id: string) => invoke<AppliedUndone>("rules_applied_undo", { id });
 export const undoRulesSkillUpdate = (id: string) => invoke<SkillUpdateTaken>("rules_setup_undo_update", { id });
 
 /** One held skill's text (its SKILL.md unless `file` names another). */

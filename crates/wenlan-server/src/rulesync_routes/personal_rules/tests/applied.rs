@@ -866,6 +866,13 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
     want.push(true);
 
     assert_eq!(rules.len(), 37);
+    // Each line says which page it was taken from and what it quotes there.
+    for rule in &mut rules {
+        if let Some(page) = rule.location.page_id.clone() {
+            rule.source_page_id = page;
+            rule.source_quote = rule.source_text.clone();
+        }
+    }
     let snapshot = PageRuleSnapshot {
         rules: rules.clone(),
         ..Default::default()
@@ -948,4 +955,114 @@ fn a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_wh
         wenlan_types::rulesync::RulesToolState::NeedsReview
     );
     assert!(codex.reason_code.is_some(), "{codex:?}");
+}
+
+/// A line with no source page recorded is not judged: the cleanup neither
+/// takes it out nor moves it, and the evidence read never lets it pass.
+#[test]
+fn a_line_without_a_source_page_is_not_judged_and_stays_where_it_is() {
+    let f = adopted_fixture();
+    let generated = ["Old kept line.".to_string()];
+    f.sync_generated(&generated);
+    let mut rule = page_rule("Old kept line.", "page-a", 1);
+    rule.source_page_id = String::new();
+    rule.source_quote = String::new();
+    assert!(applied::not_judged(&rule));
+    let snapshot = PageRuleSnapshot {
+        rules: vec![rule],
+        ..Default::default()
+    };
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
+    let outcome = f
+        .setup
+        .cleanup_blocking(
+            &tool_lines,
+            snapshot,
+            &[Evidence::default()],
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(outcome, CleanupOutcome::default());
+    assert!(manifest(&f).auto_changes.is_empty());
+    assert!(!shared(&f).contains("Old kept line."));
+}
+
+/// Undo remembers only the lines it took out, not the ones that stayed.
+#[test]
+fn undo_remembers_only_the_lines_it_took_out() {
+    let f = page_rules_moved_fixture();
+    let AutoOutcome::Applied { id, .. } = add(
+        &f,
+        vec![
+            page_rule("Stays mine.", "page-b", 2),
+            page_rule("Goes away.", "page-c", 2),
+        ],
+        None,
+    ) else {
+        panic!("not applied");
+    };
+    let mut stored = manifest(&f);
+    let at = stored
+        .master
+        .shared
+        .split_inclusive('\n')
+        .position(|line| line.contains("Stays mine."))
+        .unwrap();
+    for record in &mut stored.personal_rule_origins {
+        if record.layer == super::PersonalRuleLayer::Shared {
+            record.lines[at].as_mut().unwrap().confirmer = Some("person".into());
+        }
+    }
+    f.setup.save(&stored).unwrap();
+    let undone = f
+        .setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!((undone.count, undone.kept), (1, 1), "{undone:?}");
+    let after = manifest(&f);
+    assert!(after
+        .auto_undone
+        .iter()
+        .any(|text| text.contains("goesaway")));
+    assert!(after
+        .auto_undone
+        .iter()
+        .all(|text| !text.contains("staysmine")));
+}
+
+/// A confirm that lands between the read and the locked write is refused,
+/// never removed.
+#[test]
+fn undo_refuses_when_a_line_became_the_persons_after_the_read() {
+    let f = page_rules_moved_fixture();
+    let AutoOutcome::Applied { .. } = add(&f, vec![page_rule("Late confirm.", "page-b", 2)], None)
+    else {
+        panic!("not applied");
+    };
+    let mut stored = manifest(&f);
+    let at = stored
+        .master
+        .shared
+        .split_inclusive('\n')
+        .position(|line| line.contains("Late confirm."))
+        .unwrap();
+    for record in &mut stored.personal_rule_origins {
+        if record.layer == super::PersonalRuleLayer::Shared {
+            record.lines[at].as_mut().unwrap().confirmer = Some("person".into());
+        }
+    }
+    let change = stored.auto_changes[0].clone();
+    // The read saw the line as Wenlan's: nothing expected to stay.
+    let stale = applied::AutoUpdate {
+        by_wenlan: false,
+        record: None,
+        undo: Some(change.id.clone()),
+        undo_kept: BTreeSet::new(),
+    };
+    let error = applied::recheck_undo(&stored, &change, Some(&stale)).unwrap_err();
+    assert!(error.to_string().contains("Try Undo again"), "{error}");
 }

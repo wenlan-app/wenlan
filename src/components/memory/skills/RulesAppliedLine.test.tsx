@@ -53,6 +53,19 @@ describe("rules applied line", () => {
     expect(api.refresh).toHaveBeenCalled();
   });
 
+  it("Undo says some lines stayed, or that nothing was taken out when all stayed", async () => {
+    api.undo.mockResolvedValueOnce({ id: "c1", kind: "added", count: 2, kept: 1 });
+    const first = renderLine([added]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Took those rules back out. Wenlan will not add them again. 1 rule stayed because it is yours now.")).toBeTruthy();
+    first.unmount();
+    api.undo.mockResolvedValueOnce({ id: "c1", kind: "added", count: 0, kept: 3 });
+    const second = renderLine([added]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("3 rules stayed because they are yours now.")).toBeTruthy();
+    expect(second.container.textContent).not.toMatch(/Took/u);
+  });
+
   it("a change held for a tool's file review shows no Undo", () => {
     renderLine([{ ...added, waiting: true }]);
     expect(screen.getByText("3 rules wait: a tool's rule file needs your review first")).toBeTruthy();

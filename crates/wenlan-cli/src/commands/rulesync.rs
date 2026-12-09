@@ -1528,6 +1528,8 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
 /// What an Undo of a change Wenlan made says, in the web app's words.
 fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
     let mut out = match undone.kind {
+        // Every line stayed: nothing was taken out, so it says nothing was.
+        AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
             "Took {} out of your tools. Wenlan will not add {} again.\n",
             plural(undone.count, "rule"),
@@ -3666,8 +3668,15 @@ mod tests {
             undone_message(&undone(AppliedChangeKind::TakenOut, 1, 0)),
             "Put 1 rule back in your tools. Wenlan will not take it out again.\n"
         );
-        assert!(undone_message(&undone(AppliedChangeKind::Added, 0, 1))
-            .contains("1 rule stayed because it is yours now."));
+        // Every line stayed: nothing is said to be taken out.
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 0, 1)),
+            "1 rule stayed because it is yours now.\n"
+        );
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
+            "Took 1 rule out of your tools. Wenlan will not add it again.\n2 rules stayed because they are yours now.\n"
+        );
     }
 
     #[test]

@@ -2015,6 +2015,9 @@ impl Setup {
         let by_wenlan = extras.auto.as_ref().is_some_and(|auto| auto.by_wenlan);
         let _lock = self.lock()?;
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        if let Some(change) = &extras.undo_of_addition {
+            applied::recheck_undo(&manifest, change, extras.auto.as_ref())?;
+        }
         let pages = if extras.merge {
             PagePlan::Merge(snapshot)
         } else {
