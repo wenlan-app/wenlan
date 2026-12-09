@@ -112,6 +112,36 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
   });
 
+  it("UX-SKILL-42: the search narrows the tiles by name and description as you type, with the chosen tool, and Escape clears it", async () => {
+    mount();
+    await screen.findByRole("heading", { level: 1, name: "Skills · 39" });
+    const box = skillTiles().getByRole("searchbox", { name: "Search your skills" });
+    await userEvent.type(box, "ORCA");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(1);
+    expect(openSkill("orca-cli")).toBeVisible();
+    // The counts on the chips and in the title stay what the person has.
+    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeVisible();
+    await userEvent.clear(box);
+    // A description matches too, and every word must be there.
+    await userEvent.type(box, "production web");
+    expect(openSkill("frontend-design")).toBeVisible();
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(1);
+    await userEvent.clear(box);
+    await userEvent.type(box, "zzz");
+    expect(skillTiles().queryAllByRole("listitem")).toHaveLength(0);
+    expect(skillTiles().getByRole("status")).toHaveTextContent("No skill matches “zzz”.");
+    await userEvent.keyboard("{Escape}");
+    expect(box).toHaveValue("");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
+    await userEvent.type(box, "harness-retro");
+    expect(openSkill("harness-retro")).toBeVisible();
+    await userEvent.clear(box);
+    // With a tool chosen, the search stays inside that tool's skills.
+    await userEvent.click(skillTiles().getByRole("button", { name: /^Codex · \d+$/ }));
+    await userEvent.type(box, "harness-retro");
+    expect(skillTiles().queryByRole("button", { name: "Open harness-retro" })).toBeNull();
+  });
+
   it("UX-SKILL-42: a command the tool deleted says so, and its answers are remove or put back", async () => {
     mount();
     const list = await needList();

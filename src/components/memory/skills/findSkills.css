@@ -76,6 +76,10 @@
 .skills-detail-what { margin: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
 .skills-detail-from { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
 /* Skills tiles and tool filters. */
+.skills-list-search { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--mem-control-border); border-radius: var(--mem-control-radius); background: var(--mem-card-surface); color: var(--mem-text-secondary); }
+.skills-list-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--mem-text); font: 14px var(--mem-font-body); }
+.skills-list-search:focus-within { box-shadow: 0 0 0 2px var(--mem-focus-ring); }
+.skills-list-none { margin: 0; color: var(--mem-text-secondary); font-size: 14px; }
 .skills-list-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .skills-list-filters button { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 32px; padding: 0 10px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-6); background: var(--mem-card-surface); color: var(--mem-text); font: 13px var(--mem-font-body); cursor: pointer; }
 .skills-list-filters button[aria-pressed="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }

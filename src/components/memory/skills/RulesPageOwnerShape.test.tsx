@@ -79,6 +79,25 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () => {
+  it("UX-SKILL-19: the search narrows the rule tiles by title and by the rules inside, and says when nothing matches", async () => {
+    mount();
+    const section = await rulesTileSection();
+    const tiles = () => [...section.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")];
+    const total = tiles().length;
+    const box = within(section).getByRole("searchbox", { name: "Search your rules" });
+    await userEvent.type(box, "delegation");
+    expect(tiles().map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Delegation"]);
+    await userEvent.clear(box);
+    // Words inside a rule match too, not only the tile's title.
+    await userEvent.type(box, "rebase merging");
+    expect(tiles().map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Git rules"]);
+    await userEvent.clear(box);
+    await userEvent.type(box, "zzz");
+    expect(tiles()).toHaveLength(0);
+    expect(within(section).getByRole("status")).toHaveTextContent("No rule matches “zzz”.");
+    await userEvent.keyboard("{Escape}");
+    expect(tiles()).toHaveLength(total);
+  });
   it("UX-SKILL-19: the pill counts exactly the rows of the one list, and no banner or tool rows repeat them", async () => {
     mount();
     const list = await needList();
