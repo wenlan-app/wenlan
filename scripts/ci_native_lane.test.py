@@ -69,6 +69,8 @@ class NativeLaneTests(unittest.TestCase):
         for path in [
             "app/src/lib.rs",
             "app/tauri.conf.json",
+            "crates/wenlan-remote-link/src/remote_relay/shutdown.rs",
+            "crates/wenlan-remote-link/src/remote_relay/store.rs",
             "scripts/first-run/windows-zip.ps1",
             "scripts/stage-onnxruntime-windows.ps1",
             "crates/wenlan-core/build.rs",
@@ -106,6 +108,7 @@ class NativeLaneTests(unittest.TestCase):
                 )
             for files in (
                 ["crates/c/src/shared.rs", "app/src/lib.rs"],
+                ["crates/wenlan-remote-link/src/remote_relay/shutdown.rs"],
                 ["scripts/first-run/windows-nsis.ps1"],
             ):
                 self.assertTrue(

@@ -91,6 +91,9 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/notes/proposals"),
         (Method::Get, "/api/notes/proposals/{id}"),
         (Method::Get, "/api/profile/narrative"),
+        // Remote Link: the person-key status read and the one-shot notice take.
+        (Method::Get, "/api/remote-link/status"),
+        (Method::Post, "/api/remote-link/notice/take"),
         (Method::Get, "/api/knowledge/count"),
         (Method::Get, "/api/onboarding/milestones"),
         (Method::Get, "/api/import/state"),

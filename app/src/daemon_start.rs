@@ -168,17 +168,81 @@ static OWNER_DECISION: Mutex<()> = Mutex::new(());
 static UPDATE_INSTALL_LEASE: AtomicBool = AtomicBool::new(false);
 const UPDATE_INSTALL_BUSY: &str = "Wenlan is installing an update; try again after it finishes.";
 
+pub(crate) fn is_update_install_busy(error: &str) -> bool {
+    error == UPDATE_INSTALL_BUSY
+}
+
+fn acquire_update_lock_file(path: &std::path::Path) -> Result<std::fs::File, String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open the reparse point itself so a symlink cannot redirect this
+        // coordination lock to an unrelated file.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| "Could not open the update coordination lock".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Could not inspect the update coordination lock".to_string())?;
+    if !metadata.is_file() {
+        return Err("The update coordination lock is not a regular file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+            return Err("The update coordination lock has unsafe ownership or permissions".into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("The update coordination lock cannot be a reparse point".into());
+        }
+    }
+    fs2::FileExt::try_lock_exclusive(&file).map_err(|_| UPDATE_INSTALL_BUSY.to_string())?;
+    Ok(file)
+}
+
 /// Inhibits app-owned process starts while an installer takes over. Acquisition
 /// is serialized with daemon spawns; the caller also holds the remote controller
 /// mutex so a remote spawn cannot pass its check while the lease is acquired.
-pub(crate) struct UpdateInstallLease;
+pub(crate) struct UpdateInstallLease {
+    _file_lock: std::fs::File,
+}
 
 pub(crate) fn acquire_update_install_lease() -> Result<UpdateInstallLease, String> {
     with_owner_decision(|| {
         if UPDATE_INSTALL_LEASE.swap(true, Ordering::SeqCst) {
             return Err(UPDATE_INSTALL_BUSY.into());
         }
-        Ok(UpdateInstallLease)
+        let result = (|| {
+            let path = crate::identity_paths::app_data_dir().join("remote-link-update.lock");
+            let parent = path
+                .parent()
+                .ok_or_else(|| "Could not locate the update lock directory".to_string())?;
+            std::fs::create_dir_all(parent)
+                .map_err(|_| "Could not create the update lock directory".to_string())?;
+
+            let file = acquire_update_lock_file(&path)?;
+            Ok(UpdateInstallLease { _file_lock: file })
+        })();
+        if result.is_err() {
+            UPDATE_INSTALL_LEASE.store(false, Ordering::SeqCst);
+        }
+        result
     })
 }
 
@@ -1957,6 +2021,30 @@ mod version_heal_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_install_lock_is_exclusive_across_open_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("update.lock");
+        let first = super::acquire_update_lock_file(&path).unwrap();
+        assert!(super::acquire_update_lock_file(&path).is_err());
+        drop(first);
+        assert!(super::acquire_update_lock_file(&path).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_install_lock_refuses_symlink_paths() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target");
+        let link = directory.path().join("update.lock");
+        std::fs::write(&target, b"leave unchanged").unwrap();
+        symlink(&target, &link).unwrap();
+        assert!(super::acquire_update_lock_file(&link).is_err());
+        assert_eq!(std::fs::read(target).unwrap(), b"leave unchanged");
+    }
+
     #[tokio::test]
     async fn delayed_original_stop_must_finish_before_recovery() {
         use super::{wait_for_original_stop, ProcessPresence};

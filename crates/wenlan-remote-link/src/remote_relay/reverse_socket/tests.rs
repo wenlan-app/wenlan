@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::remote_relay::now_ms;
 use crate::remote_relay::reverse_protocol::{decode_body, HeaderMap};
@@ -6,6 +6,20 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_tungstenite::accept_hdr_async;
+
+#[tokio::test]
+async fn failed_transport_task_is_still_joined_as_closed_for_supervisor_retry() {
+    let task = tokio::spawn(async { Err(RelayError::Unavailable) });
+    let connection = ReverseConnection {
+        connection_id: "a".repeat(64),
+        stop: None,
+        task: Some(task),
+    };
+    // The owner loop has already observed the transport failure and will retry;
+    // shutdown confirms local closure rather than treating that failure as a
+    // reason to stop the supervisor.
+    assert!(connection.shutdown().await.is_ok());
+}
 
 fn device() -> DeviceCredential {
     DeviceCredential {

@@ -956,6 +956,11 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/skills/registry/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting AI-proposed personal skill files, tool names and delivery tokens for the local AI tool's question box; no Page records |
 | `POST` | `/api/skills/registry/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a personal skill proposal the person accepted in the AI tool's question box |
 | `POST` | `/api/skills/registry/save` | main | no | not_applicable | `none` | — | saved skill or pending proposal from uploaded tool files |
+| `GET` | `/api/remote-link/status` | main | no | not_applicable | `none` | — | RemoteLinkStatus: fixed lifecycle status and retry counters only; no profile or credential data |
+| `POST` | `/api/remote-link/reload` | main | no | not_applicable | `none` | — | RemoteLinkStatus: person-key-gated lifecycle command; fixed status only |
+| `POST` | `/api/remote-link/stop` | main | no | not_applicable | `none` | — | RemoteLinkStatus: person-key-gated lifecycle command; fixed status only |
+| `POST` | `/api/remote-link/test` | main | no | not_applicable | `none` | — | RemoteLinkTestResponse: live relay/backend connectivity result with fixed error enum |
+| `POST` | `/api/remote-link/notice/take` | main | no | not_applicable | `none` | — | RemoteLinkNotice: one-shot stopped/expired category only |
 | `POST` | `/api/spaces/{name}/wiki/rules/proposals/{id}/accept` | main | no | not_applicable | `none` | — | receipt of a reviewed repository file change |
 | `POST` | `/api/spaces/{name}/wiki/rules/proposals/{id}/dismiss` | main | no | not_applicable | `none` | — | receipt of a reviewed repository file change |
 | `POST` | `/api/spaces/{name}/wiki/rules/proposals` | main | no | not_applicable | `none` | — | proposal diffs from repository files bound to the selected Space |
@@ -1925,7 +1930,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::apply_create` | `private` | no | no | — | `core/shared_space/mod.rs::apply_create_untitled_body`, `core/shared_space/mod.rs::apply_sources`, `core/shared_space/mod.rs::free_title` |
 | `core/shared_space/mod.rs::apply_version` | `private` | no | no | — | `core/shared_space/mod.rs::apply_sources`, `core/shared_space/mod.rs::free_title` |
 | `core/shared_space/mod.rs::held_space_of` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/shared_space/mod.rs::reload` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/shared_space/mod.rs::reload` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::stop_page_shares_in` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
 | `core/shared_space/mod.rs::sync_shared_spaces` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/shared_space/mod.rs::run_pass` |

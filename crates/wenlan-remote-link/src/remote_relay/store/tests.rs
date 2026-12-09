@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 use super::*;
 
 fn fixture() -> (tempfile::TempDir, Store) {
@@ -65,6 +65,61 @@ fn native_profile_survives_reload_but_frontend_view_and_debug_exclude_secrets() 
         assert!(!debug.contains(value));
     }
     assert_eq!(restored.view().space, "review");
+}
+
+#[test]
+fn pending_enrollment_deadline_survives_reload_and_only_confirmed_states_clear_it() {
+    let (_dir, store) = fixture();
+    let configured = store.configure(None, "review").unwrap();
+    let enabled = store.enable(configured.revision()).unwrap();
+    let credential = device();
+    let pending_until = super::super::now_ms() + 30_000;
+    let pending = store
+        .attach_pending_device(enabled.revision(), credential.clone(), pending_until)
+        .unwrap();
+    assert_eq!(pending.pending_enrollment_until(), Some(pending_until));
+    let restored = Store {
+        directory: store.directory.clone(),
+    }
+    .load()
+    .unwrap()
+    .unwrap();
+    assert_eq!(restored.pending_enrollment_until(), Some(pending_until));
+
+    let active = store
+        .mark_device_active(pending.revision(), &credential.id)
+        .unwrap();
+    assert_eq!(active.pending_enrollment_until(), None);
+    assert_eq!(active.revision(), pending.revision());
+
+    let pending = store
+        .attach_pending_device(active.revision(), credential.clone(), pending_until)
+        .unwrap();
+    let cleared = store
+        .clear_expired_pending_device(pending.revision(), &credential.id, Some(pending_until))
+        .unwrap();
+    assert!(cleared.enabled());
+    assert!(cleared.device().is_none());
+    assert_eq!(cleared.pending_enrollment_until(), None);
+    assert_ne!(cleared.revision(), pending.revision());
+}
+
+#[test]
+fn legacy_pending_credential_can_be_cleared_without_a_saved_deadline() {
+    let (_dir, store) = fixture();
+    let configured = store.configure(None, "review").unwrap();
+    let enabled = store.enable(configured.revision()).unwrap();
+    let credential = device();
+    let pending = store
+        .attach_device(enabled.revision(), credential.clone())
+        .unwrap();
+    assert_eq!(pending.pending_enrollment_until(), None);
+
+    let cleared = store
+        .clear_expired_pending_device(pending.revision(), &credential.id, None)
+        .unwrap();
+    assert!(cleared.enabled());
+    assert!(cleared.device().is_none());
 }
 
 #[test]

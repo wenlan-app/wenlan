@@ -10,7 +10,7 @@ import { maintainAuthority } from './cleanup.ts';
 import { boundedStore } from './bounded-store.ts';
 import { domainVerification } from './domain-verification.ts';
 import { ReverseChannelUnavailable, ReverseConnections } from './reverse-connections.ts';
-import { authenticateReverseDevice, beginReverseActivation, commitReverseActivation, reverseConnectionCurrent, type OwnedState } from './reverse-devices.ts';
+import { authenticateReverseDevice, beginReverseActivation, commitReverseActivation, reverseConnectionCurrent, reverseEnrollmentStatus, type OwnedState } from './reverse-devices.ts';
 import { verifyConnectorContract } from './connector-check.ts';
 import { oauthStore } from './oauth-store.ts';
 import { knownClientName } from './client-identity.ts';
@@ -52,7 +52,7 @@ interface Admission { retryAfter: number; limit?: string; refund?: string }
 /** What a request presents before the relay has checked it. */
 type Claim = { kind: 'anonymous' } | { kind: 'grant' } | { kind: 'device'; id: string };
 
-const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/connect|reverse\/status)|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
+const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/(?:connect|status|enrollment))|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
 
 function claimOf(request: Request, path: string): Claim {
   const bearer = request.headers.get('authorization') ?? '';
@@ -418,6 +418,13 @@ export class RelayAuthority extends DurableObject<Env> {
         const { id, token } = deviceCredential(request);
         if (!await authenticateReverseDevice(this.store, id, token)) return failure(401, 'Device authentication failed');
         return await this.shard(id).fetch(request);
+      }
+      if (url.pathname === '/devices/reverse/enrollment' && request.method === 'GET') {
+        const { id, token } = deviceCredential(request);
+        const status = await reverseEnrollmentStatus(this.store, id, token);
+        return status
+          ? Response.json({ status }, { headers: { 'cache-control': 'no-store' } })
+          : failure(401, 'Device authentication failed');
       }
       if (request.method === 'GET') {
         if (url.pathname === '/icon.png') return new Response(icon, { headers: { 'content-type': 'image/png' } });

@@ -2431,8 +2431,8 @@ jobs:
 
           # The formula installs from the full darwin archive, not the CLI-only one:
           # `wenlan background on` looks for wenlan-server next to the `wenlan`
-          # binary, so a CLI-only install failed at the documented first step
-          # (first-run gauntlet finding F7). wenlan-mcp stays in its own formula.
+          # binary. Keep the daemon and its helper together in libexec, while
+          # exposing the daemon through bin without a formula name collision.
           cat > tap/Formula/wenlan.rb << 'FORMULA'
           class Wenlan < Formula
             desc "Wenlan CLI and daemon: docs, skills and rules your AI tools keep current"
@@ -2452,12 +2452,15 @@ jobs:
             end
 
             def install
-              bin.install "wenlan", "wenlan-server"
+              bin.install "wenlan"
+              libexec.install "wenlan-server", "wenlan-mcp"
+              bin.install_symlink libexec/"wenlan-server"
             end
 
             test do
               assert_match "wenlan", shell_output("#{bin}/wenlan --help")
               assert_match "wenlan-server", shell_output("#{bin}/wenlan-server --help")
+              assert_match "wenlan-mcp", shell_output("#{libexec}/wenlan-mcp --help")
             end
           end
           FORMULA

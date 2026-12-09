@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Native-only relay configuration. No legacy ID import and no implicit consent.
 use super::{valid_id, valid_space, DeviceCredential, RELAY_ORIGIN};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,10 @@ pub struct Profile {
     backend_token: String,
     enabled: bool,
     device: Option<DeviceCredential>,
+    /// Present only between reverse-device preparation and its first confirmed
+    /// active relay connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_enrollment_until: Option<u64>,
     /// An app was allowed to write, so the web-write process runs beside the
     /// search-only one. Missing in a profile saved before the choice existed;
     /// not written while false, so an older build can still read the file.
@@ -95,6 +99,9 @@ impl Profile {
     pub fn device(&self) -> Option<&DeviceCredential> {
         self.device.as_ref()
     }
+    pub(crate) fn pending_enrollment_until(&self) -> Option<u64> {
+        self.pending_enrollment_until
+    }
     /// Whether the local web-write process should run for this profile.
     pub fn write_enabled(&self) -> bool {
         self.write_enabled
@@ -106,12 +113,18 @@ impl Profile {
                 && valid_id(&device.management_token, 32)
                 && device.expires_at > 0
         });
+        let valid_pending_enrollment = self.pending_enrollment_until.is_none_or(|pending_until| {
+            self.device
+                .as_ref()
+                .is_some_and(|device| pending_until > 0 && pending_until <= device.expires_at)
+        });
         if self.version == 1
             && self.relay_origin == RELAY_ORIGIN
             && valid_id(&self.revision, 32)
             && valid_space(&self.space)
             && valid_id(&self.backend_token, 32)
             && valid_device
+            && valid_pending_enrollment
         {
             Ok(())
         } else {
@@ -126,14 +139,35 @@ pub struct Store {
 }
 
 impl Store {
-    #[cfg(test)]
-    pub(super) fn in_directory(directory: PathBuf) -> Self {
+    pub fn in_directory(directory: PathBuf) -> Self {
         Self { directory }
     }
     pub fn current() -> Self {
         Self {
-            directory: crate::identity_paths::mcp_config_dir().join("relay-v1"),
+            directory: Self::current_directory()
+                .unwrap_or_else(|_| PathBuf::from("\0remote-profile-root-unavailable")),
         }
+    }
+
+    /// Resolve the one local profile directory used by both the app and daemon.
+    pub fn current_directory() -> Result<PathBuf, StoreError> {
+        if let Some(directory) = std::env::var_os("WENLAN_REMOTE_LINK_DIR")
+            .or_else(|| std::env::var_os("WENLAN_REMOTE_STORE_DIR"))
+        {
+            let directory = PathBuf::from(directory);
+            return if directory.is_absolute() {
+                Ok(directory)
+            } else {
+                Err(StoreError::Invalid)
+            };
+        }
+        #[cfg(debug_assertions)]
+        if let Some(state) = std::env::var_os("WENLAN_DEV_STATE_DIR") {
+            return Ok(PathBuf::from(state).join("mcp-config").join("relay-v1"));
+        }
+        dirs::home_dir()
+            .map(|path| path.join(".config").join("wenlan-mcp").join("relay-v1"))
+            .ok_or(StoreError::Storage)
     }
 
     /// Missing data is not consent. Callers must not create a profile based only
@@ -172,6 +206,7 @@ impl Store {
                 backend_token: secret()?,
                 enabled: false,
                 device: None,
+                pending_enrollment_until: None,
                 write_enabled: false,
             };
             write_profile(path, &profile)?;
@@ -198,7 +233,30 @@ impl Store {
         expected: &str,
         device: DeviceCredential,
     ) -> Result<Profile, StoreError> {
+        self.attach_device_with_pending_until(expected, device, None)
+    }
+
+    pub(crate) fn attach_pending_device(
+        &self,
+        expected: &str,
+        device: DeviceCredential,
+        pending_until: u64,
+    ) -> Result<Profile, StoreError> {
+        self.attach_device_with_pending_until(expected, device, Some(pending_until))
+    }
+
+    fn attach_device_with_pending_until(
+        &self,
+        expected: &str,
+        device: DeviceCredential,
+        pending_until: Option<u64>,
+    ) -> Result<Profile, StoreError> {
         device.validate().map_err(|_| StoreError::Invalid)?;
+        if pending_until.is_some_and(|pending_until| {
+            pending_until <= super::now_ms() || pending_until > device.expires_at
+        }) {
+            return Err(StoreError::Invalid);
+        }
         self.change(expected, |profile| {
             if !profile.enabled {
                 return Err(StoreError::Stale);
@@ -213,8 +271,49 @@ impl Store {
             // A new or rotated key ends every grant the relay holds for this
             // computer, so no write approval survives it.
             profile.device = Some(device);
+            profile.pending_enrollment_until = pending_until;
             profile.write_enabled = false;
             Ok(())
+        })
+    }
+
+    /// Remove an enrollment only after the relay confirms it expired before
+    /// activation. Revision, device and deadline guard concurrent changes.
+    pub(crate) fn clear_expired_pending_device(
+        &self,
+        expected: &str,
+        device_id: &str,
+        pending_until: Option<u64>,
+    ) -> Result<Profile, StoreError> {
+        self.change(expected, |profile| {
+            if profile.pending_enrollment_until != pending_until
+                || profile.device.as_ref().map(|device| device.id.as_str()) != Some(device_id)
+            {
+                return Err(StoreError::Stale);
+            }
+            profile.device = None;
+            profile.pending_enrollment_until = None;
+            Ok(())
+        })
+    }
+
+    /// Clear the marker after relay status proves this device is active. This
+    /// internal bookkeeping does not change the profile's concurrency revision.
+    pub(crate) fn mark_device_active(
+        &self,
+        expected: &str,
+        device_id: &str,
+    ) -> Result<Profile, StoreError> {
+        self.with_lock(|path| {
+            let mut profile = read_profile(path)?.ok_or(StoreError::NotConfigured)?;
+            if profile.revision != expected
+                || profile.device.as_ref().map(|device| device.id.as_str()) != Some(device_id)
+            {
+                return Err(StoreError::Stale);
+            }
+            profile.pending_enrollment_until = None;
+            write_profile(path, &profile)?;
+            Ok(profile)
         })
     }
 
@@ -262,6 +361,7 @@ impl Store {
                 return Err(StoreError::Stale);
             }
             profile.device = None;
+            profile.pending_enrollment_until = None;
             profile.backend_token = secret()?;
             profile.write_enabled = false;
             Ok(())

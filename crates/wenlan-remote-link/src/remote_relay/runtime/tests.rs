@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::remote_relay::{now_ms, DeviceCredential};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

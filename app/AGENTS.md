@@ -14,7 +14,7 @@ HTTP calls, and eval fixtures used by the app crate.
 | Change daemon route usage | `src/api.rs` | keep typed request/response wrappers here |
 | Startup, tray, window behavior | `src/lib.rs` | high fan-out; verify app lifecycle |
 | Run-at-login or plist repair | `src/lifecycle.rs` | macOS persistence and legacy Origin paths |
-| Remote MCP behavior | `src/remote_access.rs`, `src/remote_relay/` | local `wenlan-mcp`, native reverse transport, relay registration |
+| Remote Link pairing/settings | `src/search.rs`, `src/remote_access.rs` | the app owns pairing and saved consent; the daemon owns transport and status |
 | Sources integration | `src/sources/` | source traits, sync, uploads, wire types |
 | Eval fixture edits | `eval/fixtures/` | data-only TOML scenarios |
 
@@ -43,6 +43,8 @@ HTTP calls, and eval fixtures used by the app crate.
 
 ## ANTI-PATTERNS
 
+- Do not start or stop Remote Link processes from the app; use the typed daemon
+  routes through `WenlanClient` and reload after app-owned profile changes.
 - Do not interpret CI's touched sidecar placeholders as real daemon validation.
 - Do not make `remote_access.rs` failures silent without a recovery path or log.
 - Do not change launchd/plist behavior without checking stale Origin and Wenlan
