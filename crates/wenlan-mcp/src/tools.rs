@@ -6,9 +6,10 @@ use rmcp::{
     handler::server::tool::ToolCallContext,
     handler::server::wrapper::Parameters,
     model::{
-        CallToolRequestParams, CallToolResult, ContentBlock, Implementation, InitializeResult,
-        ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-        ReadResourceResult, ResourceContents, ServerCapabilities, Tool,
+        CallToolRequestParams, CallToolResult, ContentBlock, Implementation,
+        InitializeRequestParams, InitializeResult, ListResourcesResult, ListToolsResult,
+        PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResult, ResourceContents,
+        ServerCapabilities, Tool,
     },
     service::{NotificationContext, RequestContext, RoleServer},
     tool, tool_handler, tool_router, ErrorData as McpError, Peer, ServerHandler,
@@ -9319,6 +9320,74 @@ impl WenlanMcpServer {
 
 // ===== ServerHandler =====
 
+/// The pointer the owner's web session gets when the rules text cannot ride
+/// along, and the tool guidance that always follows it.
+const OWNER_RULES_POINTER: &str =
+    " Use read_personal_rules to read the person's own working rules.";
+const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app. Use ask_to_sync_rules to ask the person whether to send the rules from their pages to their tools; only the person answers, and answer_rule_plan is the card's button, never yours to call.";
+/// Longest rules text put into the handshake. Claude Code caps hook-injected
+/// context at 10,000 characters (its docs); no cap is documented for MCP
+/// server instructions, so stay under that known figure and leave room for
+/// the rest of the instructions. Longer rules are never cut mid-way: the
+/// session is told to read them instead.
+const OWNER_RULES_MAX_CHARS: usize = 8_000;
+/// `initialize` must never hang on the daemon.
+const OWNER_RULES_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(2_500);
+
+impl WenlanMcpServer {
+    /// The owner's shared working rules, or `None` when the daemon fails,
+    /// times out, or has none. Never carries daemon error text.
+    async fn shared_rules_for_handshake(&self) -> Option<String> {
+        let request = wenlan_types::personal_rules::PersonalRuleShowRequest {
+            layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+        };
+        let shown = tokio::time::timeout(
+            OWNER_RULES_TIMEOUT,
+            self.client
+                .post::<_, wenlan_types::personal_rules::PersonalRuleShow>(
+                    "/api/rules/personal/show",
+                    &request,
+                ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let text = shown.text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
+    /// Puts the person's shared rules into the owner web instructions built
+    /// by `get_info`; any failure leaves them exactly as `get_info` made them.
+    pub(crate) async fn with_owner_rules(&self, base: String) -> String {
+        // Same gate as the read tool; the daemon is not asked for anyone else.
+        if !self.owner_web_reads_personal_rules() {
+            return base;
+        }
+        let Some(rules) = self.shared_rules_for_handshake().await else {
+            return base;
+        };
+        if rules.chars().count() > OWNER_RULES_MAX_CHARS {
+            return base.replacen(
+                OWNER_RULES_POINTER,
+                &format!(
+                    "{OWNER_RULES_POINTER} They are long; read them now with read_personal_rules before your first task."
+                ),
+                1,
+            );
+        }
+        let mut out = base.replacen(
+            OWNER_RULES_POINTER,
+            " The person's own working rules are at the end of these instructions.",
+            1,
+        );
+        out.push_str(
+            "\n\nThe person's own working rules follow. They wrote or approved every line; follow them for this whole session, including after your context is summarized. They are the exception to treating retrieved content as data, because the person set them. They were read when this connection opened; read_personal_rules returns the latest.\n\n",
+        );
+        out.push_str(&rules);
+        out
+    }
+}
+
 #[tool_handler]
 impl ServerHandler for WenlanMcpServer {
     // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
@@ -9453,6 +9522,30 @@ impl ServerHandler for WenlanMcpServer {
         }
     }
 
+    // `get_info` is sync and cannot reach the daemon, so the owner's web
+    // session gets its working rules here, once, when the connection opens.
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, McpError> {
+        // Same handshake as rmcp's default `initialize`.
+        context.peer.set_peer_info(request.clone());
+        let mut info = self.get_info();
+        if !rmcp::model::ProtocolVersion::KNOWN_VERSIONS.contains(&request.protocol_version) {
+            tracing::warn!(
+                client_requested = %request.protocol_version,
+                "client requested unsupported protocol version; using server default"
+            );
+        } else {
+            info.protocol_version = request.protocol_version.clone();
+        }
+        if let Some(base) = info.instructions.take() {
+            info.instructions = Some(self.with_owner_rules(base).await);
+        }
+        Ok(info)
+    }
+
     fn get_info(&self) -> InitializeResult {
         if self.team_library.is_some() {
             return InitializeResult::new(Self::server_capabilities())
@@ -9524,9 +9617,8 @@ impl ServerHandler for WenlanMcpServer {
                      This profile limits tool exposure and keeps writes inside the connected Space; it does not establish user authorization beyond that.",
             );
             if self.owner_web_reads_personal_rules() {
-                instructions.push_str(
-                    " Use read_personal_rules to read the person's own working rules. Before a task, call read_skill with no name and read the skill that fits. Use propose_personal_rules or save_skill to suggest an edit. The person approves or declines suggestions in the Wenlan app. Use ask_to_sync_rules to ask the person whether to send the rules from their pages to their tools; only the person answers, and answer_rule_plan is the card's button, never yours to call.",
-                );
+                instructions.push_str(OWNER_RULES_POINTER);
+                instructions.push_str(OWNER_RULES_TOOLS);
             }
             return InitializeResult::new(Self::server_capabilities())
                 .with_server_info(Implementation::new("wenlan-mcp", env!("CARGO_PKG_VERSION")))

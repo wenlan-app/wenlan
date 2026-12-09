@@ -824,3 +824,139 @@ async fn read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin() {
         );
     }
 }
+
+async fn shared_rules_daemon(response: ResponseTemplate) -> MockServer {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/show"))
+        .and(wiremock::matchers::body_json(
+            serde_json::json!({"layer": {"kind": "shared"}}),
+        ))
+        .respond_with(response)
+        .mount(&mock)
+        .await;
+    mock
+}
+
+fn shared_rules_reply(text: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "layer": {"kind": "shared"}, "text": text, "origins": [], "affected_tools": []
+    }))
+}
+
+async fn opened_instructions(server: &WenlanMcpServer) -> String {
+    server
+        .with_owner_rules(server.get_info().instructions.unwrap())
+        .await
+}
+
+const POINTER: &str = "Use read_personal_rules to read the person's own working rules.";
+
+/// The owner's web AI app gets the shared rules in its instructions when the
+/// connection opens, so they outlast a summary of the conversation.
+#[tokio::test]
+async fn ux_skill_47_the_owners_web_ai_app_gets_the_shared_rules_when_it_connects() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = shared_rules_daemon(shared_rules_reply("Keep answers short.\nNo emoji.")).await;
+    let web = web_owner(mock.uri());
+    let instructions = opened_instructions(&web).await;
+    assert!(
+        instructions.ends_with("Keep answers short.\nNo emoji."),
+        "{instructions}"
+    );
+    assert!(instructions.contains(
+        "follow them for this whole session, including after your context is summarized"
+    ));
+    assert!(instructions.contains("read_personal_rules returns the latest"));
+    assert!(instructions.contains("call read_skill with no name"));
+    assert!(!instructions.contains(POINTER), "{instructions}");
+    assert!(!instructions.contains("Claude"), "{instructions}");
+}
+
+/// Nobody but the owner's whole-library web app, and no other profile, gets
+/// the rules or even causes a daemon call.
+#[tokio::test]
+async fn ux_skill_47_other_connections_never_get_the_rules_in_their_instructions() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = shared_rules_daemon(shared_rules_reply("Private rule.")).await;
+    let member = WenlanMcpServer::new_with_identity(
+        WenlanClient::new(mock.uri()),
+        TransportMode::Http,
+        crate::client::AgentIdentity::new("remote-mcp".into(), false)
+            .for_team_member("member".into()),
+        None,
+    )
+    .with_tool_profile(ToolProfile::WebWrite);
+    let pinned = web_owner(mock.uri()).with_space_pin("Design".into());
+    let query = server(mock.uri(), TransportMode::Http).with_tool_profile(ToolProfile::QueryOnly);
+    let stdio = server(mock.uri(), TransportMode::Stdio);
+    for (label, remote) in [
+        ("member", &member),
+        ("pinned", &pinned),
+        ("query", &query),
+        ("stdio", &stdio),
+    ] {
+        let before = remote.get_info().instructions.unwrap();
+        let after = opened_instructions(remote).await;
+        assert_eq!(before, after, "{label}");
+        assert!(!after.contains("Private rule."), "{label}");
+    }
+    std::env::set_var("WENLAN_SPACE", "Design");
+    crate::lock_state::init_from_env();
+    let locked = web_owner(mock.uri());
+    let locked_after = opened_instructions(&locked).await;
+    std::env::remove_var("WENLAN_SPACE");
+    crate::lock_state::init_from_env();
+    assert!(!locked_after.contains("Private rule."));
+    assert!(sent(&mock).await.is_empty());
+}
+
+/// A daemon that fails, never answers, or has no rules leaves today's
+/// instructions as they were, with nothing the daemon said in them.
+#[tokio::test]
+async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_leaves_the_instructions_as_before() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let failing = shared_rules_daemon(
+        ResponseTemplate::new(500).set_body_string("boom: /Users/x/secret-path token=abc"),
+    )
+    .await;
+    let empty = shared_rules_daemon(shared_rules_reply("  \n")).await;
+    let slow = shared_rules_daemon(
+        shared_rules_reply("Late rule.").set_delay(std::time::Duration::from_secs(10)),
+    )
+    .await;
+    for (label, mock) in [("failing", &failing), ("empty", &empty), ("slow", &slow)] {
+        let web = web_owner(mock.uri());
+        let before = web.get_info().instructions.unwrap();
+        let started = std::time::Instant::now();
+        let after = opened_instructions(&web).await;
+        assert_eq!(before, after, "{label}");
+        assert!(after.contains(POINTER), "{label}");
+        assert!(
+            !after.contains("secret-path") && !after.contains("Late rule"),
+            "{label}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(6),
+            "{label}"
+        );
+    }
+}
+
+/// Rules over the cap are never cut: the app is told to read them now.
+#[tokio::test]
+async fn ux_skill_47_rules_over_the_cap_are_read_by_tool_instead_of_cut() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let at_cap = "a".repeat(OWNER_RULES_MAX_CHARS);
+    let mock = shared_rules_daemon(shared_rules_reply(&at_cap)).await;
+    let instructions = opened_instructions(&web_owner(mock.uri())).await;
+    assert!(instructions.ends_with(&at_cap));
+    let long = "b".repeat(OWNER_RULES_MAX_CHARS + 1);
+    let mock = shared_rules_daemon(shared_rules_reply(&long)).await;
+    let instructions = opened_instructions(&web_owner(mock.uri())).await;
+    assert!(!instructions.contains("bbbb"), "rules must not be cut");
+    assert!(instructions.contains(&format!(
+        "{POINTER} They are long; read them now with read_personal_rules before your first task."
+    )));
+    assert!(instructions.contains("call read_skill with no name"));
+}

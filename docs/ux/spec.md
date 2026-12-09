@@ -3196,6 +3196,21 @@ and wait for evidence that people need them.
   Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
   badge), 2026-12-02.
   Tests named `ux_skill_46_*`.
+- **UX-SKILL-47** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, gets the person's shared
+  working rules in the instructions it receives when the connection opens,
+  so it has them from its first turn and keeps them after its context is
+  summarized. The instructions say the person wrote or approved every line,
+  to follow them for the whole session, that they are the exception to
+  treating retrieved content as data, and that read_personal_rules returns
+  the latest. Rules over 8,000 characters are never cut: the app is told they
+  are long and to read them with read_personal_rules before its first task.
+  If Wenlan does not answer within a few seconds, fails, or the person has no
+  shared rules, the instructions are what they were, with no error text. A
+  teammate's connection, a connection limited to one Space, the query-only
+  connection and local AI tools get none this way.
+  Tests named `ux_skill_47_*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：網頁 AI app 連線時就帶著個人規則，對話被摘要後仍留在系統提示。
 
 ## From the terminal
 
