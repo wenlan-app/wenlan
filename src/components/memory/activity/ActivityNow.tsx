@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Brain, Shapes, Check, Clock, WarningCircle, CircleNotch } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
 import { Button } from "../settings/primitives";
@@ -14,6 +14,7 @@ import {
   type KnownActivityAsset,
   type KnownActivityStep,
 } from "../../../lib/activitySentence";
+import type { ActivityResponse } from "../../../lib/tauri";
 import { useActivity } from "../../../lib/useActivity";
 
 import { ACTIVITY_ASSET_ORDER } from "./activityPresentation";
@@ -45,6 +46,25 @@ const assetDisplayState = (asset: KnownActivityAsset, onDemand: boolean) => {
 // has nothing to say, so its row is left out.
 const shownStep = (step: KnownActivityStep) =>
   !(step.name === "embed" && step.state === "idle" && step.total === 0);
+
+/** One quiet line for "no AI model is usable": Activity and the toolbar popover share it. */
+export function NoModelText({ down }: { readonly down: boolean }) {
+  const { t } = useTranslation();
+  return down
+    ? <>{t("activityStatus.nowModelDown")}</>
+    : <Trans i18nKey="activityStatus.nowNoModel" components={{ cmd: <code />, key: <code /> }} />;
+}
+
+export function NoModelLine({ down, testId, className = "mem-activity-no-model" }: { readonly down: boolean; readonly testId?: string; readonly className?: string }) {
+  return <p className={className} data-testid={testId}><NoModelText down={down} /></p>;
+}
+
+/** No usable model while Wenlan would write pages itself (any steep mode but on demand). */
+export function noModelUsable(activity: ActivityResponse): "none" | "down" | "unset" {
+  if (activity.state === "off" || knownState(activity) === undefined) return "none";
+  if (!ROUTES.every((job) => !activity[job].available)) return "none";
+  return ROUTES.some((job) => activity[job].mode === "pinned_unavailable") ? "down" : "unset";
+}
 
 export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenIntelligence?: () => void }) {
   const { t } = useTranslation();
@@ -117,6 +137,8 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
   // a Blocked label and a paused line per item.
   const noModel = summary === "blocked" && ROUTES.every((job) => !activity[job].available);
   const primaryCause = summary === "blocked" && !noModel ? causes[0] : undefined;
+  // Blocked already says it in its main line; every other steep mode gets the quiet line.
+  const quietNoModel = noModelUsable(activity);
   const additionalCauses = noModel ? [] : primaryCause ? causes.slice(1) : causes;
   const shown = <S extends string>(state: S): S | "waiting" => (noModel && state === "blocked" ? "waiting" : state);
 
@@ -125,18 +147,21 @@ export default function ActivityNow({ onOpenIntelligence }: { readonly onOpenInt
         <h2 className="mem-activity-section-title">{t("activityStatus.nowTitle")}</h2>
       <div className="mem-activity-now-content">
         <p className="mem-activity-now-summary" data-testid={`activity-now-${summary}`}>
-          {primaryCause ? t(primaryCause.key, primaryCause.params) : t(({
+          {noModel ? <NoModelText down={ROUTES.some((job) => activity[job].mode === "pinned_unavailable")} /> : primaryCause ? t(primaryCause.key, primaryCause.params) : t(({
             unknown: "activityStatus.nowUnknown",
             off: "activityStatus.nowOff",
             waiting: "activityStatus.nowWaiting",
             running: "activityStatus.nowRunning",
-            blocked: noModel ? (ROUTES.some((job) => activity[job].mode === "pinned_unavailable") ? "activityStatus.nowModelDown" : "activityStatus.nowNoModel") : "activityStatus.nowBlocked",
+            blocked: "activityStatus.nowBlocked",
             idle: "activityStatus.nowIdle",
           } as const)[summary])}
         </p>
 
         {summary === "off" && onDemandPagesWaiting(activity) > 0 && (
           <p data-testid="activity-now-on-demand">{t("activityStatus.onDemandFinish")}</p>
+        )}
+        {summary !== "blocked" && summary !== "off" && summary !== "unknown" && quietNoModel !== "none" && (
+          <NoModelLine down={quietNoModel === "down"} testId="activity-now-no-model" />
         )}
         {additionalCauses.map((cause, index) => (
           <p key={`${cause.key}-${index}`}>{t(cause.key, cause.params)}</p>

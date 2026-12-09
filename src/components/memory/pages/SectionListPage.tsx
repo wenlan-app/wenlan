@@ -106,14 +106,18 @@ export function SectionListPage({
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
   // The way back to archived pages, at the foot of Docs, only when there is one.
-  const archiveEntry = !!onBrowseArchived && section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const docsRoot = section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
+  const archiveEntry = !!onBrowseArchived && docsRoot;
   const archived = useQuery({
     queryKey: ARCHIVED_PAGES_QUERY_KEY,
     queryFn: listAllArchivedPagesExplicitBrowse,
     ...EXPLICIT_BROWSE_QUERY_POLICY,
-    enabled: archiveEntry,
+    // Also read when there is no way to browse them (Home on): "No pages yet"
+    // must not claim an empty library while archived pages exist.
+    enabled: docsRoot,
   });
-  const hasArchived = archiveEntry && (archived.data ?? []).some(isKnowledgePage);
+  const hasArchivedPages = (archived.data ?? []).some(isKnowledgePage);
+  const hasArchived = archiveEntry && hasArchivedPages;
   // Busy, still busy or failed: say so (with Try again), never read as empty.
   const rulesRead = useRulesSetupRead(section !== "docs" && !member);
   // Until the first status read answers, whether there is a setup (and its
@@ -515,10 +519,10 @@ export function SectionListPage({
           )}
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
-          {empty && section === "docs" && folder === null && onAddSource && !hasArchived && (
+          {empty && section === "docs" && folder === null && onAddSource && archived.isSuccess && !hasArchivedPages && (
             <p className="section-list-state section-list-first-step">
               {t("sections.firstStep")}
-              <button type="button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>
+              <button type="button" className="section-list-new-button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>
             </p>
           )}
           {folderUnavailable && section === "docs" && <p className="section-list-state" role="status">{t("pages.folders.unavailable")}</p>}

@@ -42,8 +42,10 @@ describe("folder tree",()=>{
   vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [], truncated: false });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><WikiWorkspace inventoryMode="folders" onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace></QueryClientProvider>);
-  expect(await screen.findByText("No pages yet")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "New page or folder" }));
+  // The empty tree stays quiet: the main pane says "No pages yet" once.
+  const newMenu = await screen.findByRole("button", { name: "New page or folder" });
+  expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
+  fireEvent.click(newMenu);
   await waitFor(() => expect(screen.getByRole("menuitem", { name: "New folder" })).toHaveAttribute("aria-disabled", "false"));
   expect(screen.queryByRole("button", { name: "New folder" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "New folder in Folders" })).not.toBeInTheDocument();

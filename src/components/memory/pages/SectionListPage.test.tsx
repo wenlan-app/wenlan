@@ -153,6 +153,25 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.queryByRole("button", { name: "Add files or chats" })).toBeNull();
   });
 
+  it("shows no first step when the only pages are archived and Docs has no way to browse them (Home on)", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [], truncated: false });
+    vi.mocked(listAllArchivedPagesExplicitBrowse).mockResolvedValueOnce([page("Old", { status: "archived" })]);
+    setup({ onAddSource: vi.fn() });
+    await screen.findByText("No pages yet");
+    await waitFor(() => expect(listAllArchivedPagesExplicitBrowse).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("button", { name: "Add files or chats" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Archived pages" })).toBeNull();
+  });
+
+  it("the first-step action is a button like New", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [], truncated: false });
+    setup({ onAddSource: vi.fn() });
+    expect(await screen.findByRole("button", { name: "Add files or chats" })).toHaveClass("section-list-new-button");
+  });
+
   it("never says every tool is up to date while shared rules wait for a sync", async () => {
     const counts = { rules: 2, skills: 0, commands: 0, subagents: 0, mcp: 0 };
     vi.mocked(invoke).mockImplementation(async (command) => {
