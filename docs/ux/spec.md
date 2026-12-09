@@ -1866,10 +1866,11 @@ and wait for evidence that people need them.
   ID`); the tool says it was sent as the person's AI tool and only the owner
   can accept it. An offer made on rules that changed since is refused, this
   computer reads the team's rules once more, and the answer carries the text
-  now: the tool says to redraft on it, the terminal ends with `wenlan team
-  rules received`. Every other refusal ends with its next command or step,
-  and on the computer that hosts the team the answer is to use `wenlan team
-  rules propose`. `wenlan team rules received` lists the person's own offers:
+  now: the tool says to redraft on it, the person's terminal ends with
+  `wenlan team rules received`, and an AI tool's terminal gets the text now.
+  Every other refusal ends with its next command or step, and an offer to
+  the team this computer hosts is answered to use `wenlan team rules
+  propose`. `wenlan team rules received` lists the person's own offers:
   waiting, accepted, not now, or out of date – offer again. On the team
   server a member's own key may send only these offers and take one back; an
   AI tool's own key may not, and every other team-library change still needs

@@ -537,10 +537,11 @@ async fn rules(
 
 /// A member offers new text for one of the team's Rules pages they may
 /// read (read access is enough). It waits for the owner's decision. A
-/// browser session offers as the person. A member key would offer as the
-/// person, or as their AI tool when the request says so, but
-/// `require_member` refuses every library write by a key today, and the
-/// route table refuses tool keys.
+/// browser session offers as the person. A member key (a teammate's own
+/// computer) offers as the person, or as their AI tool when the request
+/// says so: this route and the withdraw route are the only library writes
+/// `require_member` lets a member key make. The route table refuses tool
+/// keys.
 async fn offer_rules(
     State(state): State<TeamState>,
     Extension(member): Extension<Member>,

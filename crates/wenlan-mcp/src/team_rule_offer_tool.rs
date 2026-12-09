@@ -31,12 +31,14 @@ pub struct OfferTeamRuleChangeParams {
     pub team: Option<String>,
 }
 
-/// What the tool returns: the daemon's answer and, in words, what happened
-/// and what to do next.
+/// What the tool returns: the team's name, what happened and, in words,
+/// what to do next. The team server's address stays on this computer.
 #[derive(Debug, serde::Serialize)]
 struct OfferReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    team: Option<String>,
     #[serde(flatten)]
-    answer: TeamRulesOfferAnswer,
+    outcome: TeamRulesOfferOutcome,
     message: String,
 }
 
@@ -106,23 +108,33 @@ impl WenlanMcpServer {
             Ok(answer) => {
                 let refused = matches!(answer.outcome, TeamRulesOfferOutcome::Refused { .. });
                 let message = message(&answer);
-                let mut result = query_success(OfferReply { answer, message })?;
+                let mut result = query_success(OfferReply {
+                    team: answer.team,
+                    outcome: answer.outcome,
+                    message,
+                })?;
                 if refused {
                     result.is_error = Some(true);
                 }
                 Ok(result)
             }
-            // The daemon's fixed sentence: which team, or where to change
-            // the rules instead. Only fixed sentences come through.
+            // The daemon's fixed sentence: which team, where to change the
+            // rules instead, or why the team server did not take it. Only
+            // fixed sentences come through.
             Err(WenlanError::Api {
                 reason: Some(reason),
                 ..
-            }) => Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(format!(
-                    "Not sent. {}",
-                    reason.replace("with --team", "with `team`")
-                )),
-            ])),
+            }) => {
+                let reason = reason.replace("with --team", "with `team`");
+                let said = if reason.contains("nothing was sent") {
+                    reason
+                } else {
+                    format!("Not sent. {reason}")
+                };
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(said),
+                ]))
+            }
             Err(error) => Ok(CallToolResult::error(vec![
                 rmcp::model::ContentBlock::text(format!(
                     "Not sent ({error}); nothing changed on the team. The person can see why with: wenlan team rules offer --space NAME FILE"

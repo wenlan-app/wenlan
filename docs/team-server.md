@@ -321,7 +321,8 @@ it goes as their AI tool. When the page changed since, the computer reads
 the team's Rules once more and the refusal carries the text now, to redraft
 on. `wenlan team rules received` lists the member's own offers and where
 each stands. On the computer that hosts the team, change its Rules with
-`wenlan team rules propose` instead.
+`wenlan team rules propose` instead; that computer can still offer changes
+to another team it is a member of.
 The member takes back an offer still waiting with
 `POST /team/v1/library/rules/offers/{id}/withdraw`, and sees where each of
 their offers stands (waiting, accepted, not now, or out of date) in

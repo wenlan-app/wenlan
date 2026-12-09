@@ -1046,8 +1046,9 @@ pub struct TeamRulesEverywhereAnswer {
     pub tool_sync_off: bool,
 }
 
-/// The fixed refusals of choosing a team on this computer (`--team`), and
-/// of an offer on the team's own host. They name no team, address or text,
+/// The fixed refusals of choosing a team on this computer (`--team`), of
+/// an offer on the team's own host, and of an offer the team server did not
+/// take. They name no team, address or text,
 /// so an AI tool may be told them as they are.
 pub mod team_choice {
     pub const ON_NO_TEAM: &str =
@@ -1059,6 +1060,13 @@ pub mod team_choice {
         "More than one team has that name. Name it by its address instead.";
     /// An offer on the computer that hosts the team: its Rules change there.
     pub const OFFER_ON_THE_HOST: &str = "This computer hosts the team, so its rules change here: wenlan team rules propose --space NAME FILE";
+    /// An offer the team server refused because this computer's member key
+    /// was removed or replaced.
+    pub const MEMBER_KEY_REVOKED: &str = "The team server no longer accepts this computer's member key, so nothing was sent. Ask the team's owner for a new invite, then join again with: wenlan team join <INVITE LINK>";
+    /// An offer that did not reach the team server, or got no usable answer.
+    pub const TEAM_SERVER_UNREACHABLE: &str = "The team server could not be reached or did not answer, so nothing was sent. Try again later; see when it was last reached with: wenlan team rules received";
+    /// An offer to a team server from before members could send offers.
+    pub const TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take rule change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
 
     /// Whether `reason` is exactly one of the refusals above.
     pub fn is_fixed(reason: &str) -> bool {
@@ -1068,6 +1076,9 @@ pub mod team_choice {
             NO_SUCH_TEAM,
             NAME_CLASH,
             OFFER_ON_THE_HOST,
+            MEMBER_KEY_REVOKED,
+            TEAM_SERVER_UNREACHABLE,
+            TEAM_SERVER_TOO_OLD,
         ]
         .contains(&reason)
     }

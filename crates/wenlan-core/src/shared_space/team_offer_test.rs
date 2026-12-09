@@ -264,12 +264,86 @@ async fn a_withdraw_finds_its_team_and_a_removed_key_is_refused() {
     let refused = offer_team_rules(&m.settings, None, "everyone", NOW, false)
         .await
         .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        WenlanError::Validation(team_choice::MEMBER_KEY_REVOKED.into()).to_string()
+    );
+}
+
+/// A team server from before members' offers, and one that cannot be
+/// reached, are each told in one fixed sentence with the next step; the
+/// server's address is not in it.
+#[tokio::test]
+async fn a_server_too_old_or_out_of_reach_is_told_in_fixed_words() {
+    for status in [403, 404] {
+        let server = fake_server(Arc::new(move |request: &str, _: &str| match request {
+            "POST /team/v1/library/rules/offers" => (status, String::new()),
+            _ => (500, String::new()),
+        }))
+        .await;
+        let m = member(&server.url);
+        let refused = offer_team_rules(&m.settings, None, "everyone", NOW, false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&refused, WenlanError::Validation(reason) if reason == team_choice::TEAM_SERVER_TOO_OLD),
+            "{status}: {refused}"
+        );
+    }
+    let gone = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let m = member(&gone);
+    let refused = offer_team_rules(&m.settings, None, "everyone", NOW, false)
+        .await
+        .unwrap_err();
     assert!(
-        refused
-            .to_string()
-            .contains("no longer accepts this member key"),
+        matches!(&refused, WenlanError::Validation(reason) if reason == team_choice::TEAM_SERVER_UNREACHABLE),
         "{refused}"
     );
+    assert!(!refused.to_string().contains(&gone), "{refused}");
+}
+
+/// A computer that hosts one team and is a member of another offers to the
+/// other; naming the team it hosts is pointed to propose.
+#[tokio::test]
+async fn a_host_on_another_team_offers_there_but_not_to_its_own() {
+    let server = fake_server(Arc::new(|request: &str, _: &str| match request {
+        "POST /team/v1/library/rules/offers" => {
+            (200, r#"{"id":"offer-1","space":"everyone"}"#.into())
+        }
+        "GET /team/v1/library/rules" => (
+            200,
+            serde_json::to_string(&rules(OLD, 'a', Vec::new())).unwrap(),
+        ),
+        _ => (404, String::new()),
+    }))
+    .await;
+    let m = member(&server.url);
+    std::fs::write(
+        rulesync_team::team_path(&m.settings),
+        serde_json::json!({"format": 1, "id": "home-team", "name": "Home", "members": []})
+            .to_string(),
+    )
+    .unwrap();
+    for team in [None, Some("Acme"), Some(server.url.as_str())] {
+        let answer = offer_team_rules(&m.settings, team, "everyone", NOW, false)
+            .await
+            .unwrap();
+        assert!(
+            matches!(answer.outcome, TeamRulesOfferOutcome::Sent { .. }),
+            "{team:?}: {answer:?}"
+        );
+    }
+    let sent = server.seen.lock().unwrap().len();
+    for team in ["Home", "home"] {
+        let refused = offer_team_rules(&m.settings, Some(team), "everyone", NOW, false)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains(OFFER_ON_THE_HOST), "{refused}");
+    }
+    assert_eq!(server.seen.lock().unwrap().len(), sent, "nothing more sent");
 }
 
 /// The computer that hosts the team says where its rules change; nothing

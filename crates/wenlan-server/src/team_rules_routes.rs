@@ -160,17 +160,16 @@ pub(super) async fn offer(
     Json(request): Json<TeamRulesOfferRequest>,
 ) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
     let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
-    let settings = offer_settings().await?;
-    shared_space::offer_team_rules(
+    let settings = shared_space::settings_path();
+    let answer = shared_space::offer_team_rules(
         &settings,
         request.team.as_deref(),
         &request.space,
         &request.markdown,
         by_ai_tool,
     )
-    .await
-    .map(Json)
-    .map_err(ServerError::from)
+    .await;
+    offer_answer(settings, answer).await
 }
 
 /// POST /api/team/rules/offer/{id}/withdraw — on a teammate's computer:
@@ -182,29 +181,38 @@ pub(super) async fn withdraw_offer(
 ) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
     let by_ai_tool = crate::rulesync_routes::require_local_person(&headers).is_err();
     let team = request.and_then(|Json(request)| request.team);
-    let settings = offer_settings().await?;
-    shared_space::withdraw_team_offer(&settings, team.as_deref(), &id, by_ai_tool)
-        .await
-        .map(Json)
-        .map_err(ServerError::from)
+    let settings = shared_space::settings_path();
+    let answer =
+        shared_space::withdraw_team_offer(&settings, team.as_deref(), &id, by_ai_tool).await;
+    offer_answer(settings, answer).await
 }
 
-/// The sharing settings for an offer, unless this computer hosts the team
-/// (then its Rules change here, by `propose`).
-async fn offer_settings() -> Result<std::path::PathBuf, ServerError> {
-    let settings = shared_space::settings_path();
-    let hosts = tokio::task::spawn_blocking({
-        let settings = settings.clone();
-        move || hosts_here(&settings)
-    })
-    .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?;
-    if hosts {
+/// An offer's answer. The core refuses an offer to the team this computer
+/// hosts; a host that is also on another team offers there. A host on no
+/// other team is told its Rules change here (by `propose`), even when its
+/// team list names no team yet.
+async fn offer_answer(
+    settings: std::path::PathBuf,
+    answer: Result<TeamRulesOfferAnswer, WenlanError>,
+) -> Result<Json<TeamRulesOfferAnswer>, ServerError> {
+    let error = match answer {
+        Ok(answer) => return Ok(Json(answer)),
+        Err(error) => error,
+    };
+    let on_no_team = matches!(
+        &error,
+        WenlanError::Validation(reason) if reason == wenlan_types::team::team_choice::ON_NO_TEAM
+    );
+    if on_no_team
+        && tokio::task::spawn_blocking(move || hosts_here(&settings))
+            .await
+            .map_err(|error| ServerError::Internal(error.to_string()))?
+    {
         return Err(ServerError::ValidationError(
             shared_space::OFFER_ON_THE_HOST.into(),
         ));
     }
-    Ok(settings)
+    Err(ServerError::from(error))
 }
 
 /// Whether this computer is a team's server: it then has no membership of

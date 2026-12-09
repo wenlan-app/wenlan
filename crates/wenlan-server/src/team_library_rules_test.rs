@@ -2698,6 +2698,40 @@ async fn ux_rule_share_5_a_teammates_daemon_offers_as_the_person_or_their_ai_too
     )
     .await;
     assert_eq!(answer["outcome"], "sent", "{answer}");
+
+    // Amy's computer also hosts a team of its own, "Home": it still offers
+    // to Acme, and only an offer to Home is pointed to propose.
+    let team_file = settings.with_file_name(wenlan_core::team::TEAM_FILE);
+    wenlan_core::team::ensure_owner(&team_file, "Amy").unwrap();
+    wenlan_core::team::rename_team(&team_file, "Home").unwrap();
+    for team in [None, Some("Acme")] {
+        let mut body =
+            serde_json::json!({ "space": "everyone", "markdown": "- From a host too.\n" });
+        if let Some(team) = team {
+            body["team"] = team.into();
+        }
+        let (status, answer) =
+            local_post(&app, LocalCaller::AiTool, "/api/team/rules/offer", body).await;
+        assert_eq!(status, StatusCode::OK, "{team:?}: {answer}");
+        assert_eq!(answer["outcome"], "sent", "{team:?}: {answer}");
+        assert_eq!(answer["team"], "Acme");
+    }
+    let (status, answer) = local_post(
+        &app,
+        LocalCaller::Person,
+        "/api/team/rules/offer",
+        serde_json::json!({ "team": "Home", "space": "everyone", "markdown": OFFERED }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["error"],
+        wenlan_core::shared_space::OFFER_ON_THE_HOST,
+        "{answer}"
+    );
+    let waiting = rules::proposals_at(h.settings()).unwrap();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].proposal.markdown, "- From a host too.\n");
 }
 
 /// The member key's one library write: the offer paths, by POST, and no

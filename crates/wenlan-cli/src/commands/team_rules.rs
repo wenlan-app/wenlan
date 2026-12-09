@@ -584,20 +584,25 @@ fn finish_offer(
         if format == ResolvedFormat::Json && !quiet {
             print_json(answer)?;
         }
-        bail!("{}", describe_offer(answer, again));
+        bail!(
+            "{}",
+            describe_offer(answer, again, format == ResolvedFormat::Json)
+        );
     }
     if !quiet {
         match format {
             ResolvedFormat::Json => print_json(answer)?,
-            ResolvedFormat::Table => print!("{}", describe_offer(answer, again)),
+            ResolvedFormat::Table => print!("{}", describe_offer(answer, again, false)),
         }
     }
     Ok(())
 }
 
 /// What an offer (or taking one back) did, in plain words, ending with
-/// the next step.
-fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>) -> String {
+/// the next step. `wenlan team rules received` is the person's own, so an
+/// AI tool's next step never needs it: an out-of-date refusal hands it the
+/// text now (in `current_markdown` with `json`, else after the words).
+fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>, json: bool) -> String {
     let owner = match &answer.team {
         Some(team) => format!("{}'s owner", one_line(team)),
         None => "The team's owner".to_string(),
@@ -611,6 +616,23 @@ fn describe_offer(answer: &TeamRulesOfferAnswer, again: Option<&str>) -> String 
         ),
         TeamRulesOfferOutcome::Withdrawn { .. } => {
             "Taken back. The team's rules stay as they were.\n".to_string()
+        }
+        TeamRulesOfferOutcome::Refused {
+            code,
+            current_markdown,
+            ..
+        } if answer.by_ai_tool
+            && matches!(code, TeamRulesOfferCode::NotFound | TeamRulesOfferCode::Stale) =>
+        {
+            match (code, current_markdown) {
+                (TeamRulesOfferCode::NotFound, _) if withdrawing => {
+                    "No offer with that ID is waiting, so nothing changed. Use the ID printed when the offer was sent.".to_string()
+                }
+                (TeamRulesOfferCode::NotFound, _) => "The team has no rules page of that name for this person, so nothing was sent. Use everyone or a project named in the team rules in your rules file, then offer it again with: wenlan team rules offer --space NAME FILE".to_string(),
+                (_, Some(_)) if json => "The team's rules changed since this computer received them, so nothing was sent. Redraft your change on current_markdown, the text now, then offer it again.".to_string(),
+                (_, Some(text)) => format!("The team's rules changed since this computer received them, so nothing was sent. Redraft your change on the text now, below, then offer it again.\n\n{}", printable(text)),
+                (_, None) => "The team's rules changed since this computer received them, and the text now could not be read, so nothing was sent. Ask the person to check it with: wenlan team rules received".to_string(),
+            }
         }
         TeamRulesOfferOutcome::Refused { code, .. } => match code {
             TeamRulesOfferCode::NotFound if withdrawing => {
@@ -1438,6 +1460,7 @@ mod share_command_tests {
         let sent = describe_offer(
             &offer_answer(serde_json::json!({"outcome": "sent", "id": "abc", "space": "everyone"})),
             Some(&again),
+            false,
         );
         assert!(
             sent.starts_with("Sent. Acme's owner decides; once accepted it reaches your tools with the team's rules.\n"),
@@ -1466,6 +1489,7 @@ mod share_command_tests {
                     serde_json::json!({"outcome": "refused", "code": code, "error": "x"}),
                 ),
                 Some(&again),
+                false,
             );
             assert!(said.contains("nothing was sent"), "{code}: {said}");
             assert!(said.ends_with(ends_with), "{code}: {said}");
@@ -1475,6 +1499,7 @@ mod share_command_tests {
                 serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"}),
             ),
             None,
+            false,
         );
         assert!(
             gone.ends_with("See your offers with: wenlan team rules received"),
@@ -1485,6 +1510,7 @@ mod share_command_tests {
                 serde_json::json!({"outcome": "withdrawn", "id": "abc", "space": "everyone"}),
             ),
             None,
+            false,
         );
         assert_eq!(taken, "Taken back. The team's rules stay as they were.\n");
     }
@@ -1514,6 +1540,68 @@ mod share_command_tests {
             "Take back one that waits with: wenlan team rules offer --withdraw ID",
         ] {
             assert!(said.contains(expected), "{expected:?} in\n{said}");
+        }
+    }
+    /// UX-RULE-SHARE-5: an AI tool's refusal never points it to the
+    /// person-only `received`: an out-of-date one hands it the text now.
+    #[test]
+    fn ux_rule_share_5_an_ai_tools_refusal_needs_no_person_only_command() {
+        let again = offer_command("everyone", None, "new.md");
+        let ai = |outcome: serde_json::Value| {
+            let mut answer = offer_answer(outcome);
+            answer.by_ai_tool = true;
+            answer
+        };
+        let stale = ai(
+            serde_json::json!({"outcome": "refused", "code": "stale", "error": "x",
+            "current_markdown": "- The owner's change.\n"}),
+        );
+        let said = describe_offer(&stale, Some(&again), false);
+        assert!(said.ends_with("- The owner's change.\n"), "{said}");
+        let said = describe_offer(&stale, Some(&again), true);
+        assert!(said.contains("current_markdown"), "{said}");
+        for (answer, again) in [
+            (stale.clone(), Some(again.as_str())),
+            (
+                ai(serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"})),
+                Some(again.as_str()),
+            ),
+            (
+                ai(serde_json::json!({"outcome": "refused", "code": "not_found", "error": "x"})),
+                None,
+            ),
+        ] {
+            for json in [false, true] {
+                let said = describe_offer(&answer, again, json);
+                assert!(!said.contains("rules received"), "{said}");
+                assert!(said.contains("nothing"), "{said}");
+            }
+        }
+        // The person's own words stay as they were.
+        let mut person = stale;
+        person.by_ai_tool = false;
+        assert!(describe_offer(&person, Some(&again), false)
+            .ends_with("Read the current text with: wenlan team rules received"));
+    }
+
+    /// "Take back one that waits" is said only when one waits.
+    #[test]
+    fn ux_rule_share_5_take_back_only_when_an_offer_waits() {
+        let offer = |state: &str| -> TeamRulesOwnOffer {
+            serde_json::from_value(serde_json::json!(
+                {"id": "o1", "space": "everyone", "offered_at": "t1", "state": state}
+            ))
+            .unwrap()
+        };
+        let said = describe_own_offers(&[offer("accepted"), offer("not_now")]);
+        assert!(said.contains("o1  Everywhere  accepted"), "{said}");
+        assert!(!said.contains("Take back"), "{said}");
+        for waiting in ["open", "stale"] {
+            let said = describe_own_offers(&[offer("accepted"), offer(waiting)]);
+            assert!(
+                said.contains("Take back one that waits"),
+                "{waiting}: {said}"
+            );
         }
     }
 }

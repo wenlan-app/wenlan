@@ -75,6 +75,14 @@ async fn ux_rule_share_5_offer_goes_as_the_ai_tool_and_the_owner_decides() {
     let said = reply["message"].as_str().unwrap();
     assert!(said.starts_with("Sent as the person's AI tool."), "{said}");
     assert!(said.contains("only Acme's owner can accept it"), "{said}");
+    assert_eq!(reply["team"], "Acme");
+    // The team server's address stays on this computer.
+    assert!(reply.get("url").is_none(), "{reply}");
+    assert!(
+        !text_of(&result).contains("team.test"),
+        "{}",
+        text_of(&result)
+    );
 }
 
 /// UX-RULE-SHARE-5: an out-of-date offer comes back with the current text
@@ -133,4 +141,32 @@ async fn offer_relays_the_daemons_next_step_and_stays_local() {
         .unwrap_err();
     assert!(refused.message.contains("local stdio"), "{refused:?}");
     assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+}
+
+/// The team server's refusals the daemon cannot fix reach the AI tool as
+/// one fixed sentence with the next step, never as an HTTP code.
+#[tokio::test]
+async fn offer_relays_why_the_team_server_did_not_take_it() {
+    use wenlan_types::team::team_choice;
+    for reason in [
+        team_choice::MEMBER_KEY_REVOKED,
+        team_choice::TEAM_SERVER_UNREACHABLE,
+        team_choice::TEAM_SERVER_TOO_OLD,
+    ] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/team/rules/offer"))
+            .respond_with(
+                ResponseTemplate::new(422).set_body_json(serde_json::json!({ "error": reason })),
+            )
+            .mount(&mock)
+            .await;
+        let result = server(mock.uri(), TransportMode::Stdio)
+            .offer_team_rule_change_impl(params(None))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(text_of(&result), reason);
+        assert!(!reason.contains("HTTP"));
+    }
 }

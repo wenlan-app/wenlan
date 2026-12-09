@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use wenlan_types::team::{
-    TeamRulesOffer, TeamRulesOfferAnswer, TeamRulesOfferCode, TeamRulesOfferOutcome,
+    team_choice, TeamRulesOffer, TeamRulesOfferAnswer, TeamRulesOfferCode, TeamRulesOfferOutcome,
 };
 
 use super::read_settings;
@@ -34,7 +34,9 @@ struct Chosen {
 /// The team `team` names (by name or address), among the teams this
 /// computer is on as a member; with no name, the only one. With `offer_id`
 /// and no name, the team whose received list holds that offer is chosen
-/// first. The team this computer hosts is not one of them.
+/// first. The team this computer hosts is not one of them: naming it, or
+/// naming none on a host that is on no other team, is refused with
+/// [`OFFER_ON_THE_HOST`]. A host that is also on another team offers there.
 fn choose(
     settings_path: &Path,
     team: Option<&str>,
@@ -42,6 +44,11 @@ fn choose(
 ) -> Result<Chosen, WenlanError> {
     let store = read_settings(settings_path)?;
     let hosted = hosted_team_id(settings_path);
+    let hosted_name = hosted
+        .is_some()
+        .then(|| crate::team::read_team(&rulesync_team::team_path(settings_path)).ok())
+        .flatten()
+        .and_then(|file| file.name);
     let mut teams = Vec::new();
     let mut hosted_url = None;
     for url in store.memberships.keys() {
@@ -77,14 +84,16 @@ fn choose(
     let (url, name) = match choose_team(&teams, named) {
         Err(WenlanError::NotFound(_))
             if named.is_some_and(|wanted| {
-                hosted_url.as_deref().is_some_and(|url| {
-                    url.trim_end_matches('/') == wanted.trim_end_matches('/')
-                        || store
-                            .teams
-                            .get(url)
-                            .and_then(|info| info.name.as_deref())
-                            .is_some_and(|name| name.trim().eq_ignore_ascii_case(wanted))
-                })
+                let same_name = |name: &str| name.trim().eq_ignore_ascii_case(wanted);
+                hosted_name.as_deref().is_some_and(same_name)
+                    || hosted_url.as_deref().is_some_and(|url| {
+                        url.trim_end_matches('/') == wanted.trim_end_matches('/')
+                            || store
+                                .teams
+                                .get(url)
+                                .and_then(|info| info.name.as_deref())
+                                .is_some_and(same_name)
+                    })
             }) =>
         {
             return Err(on_the_host())
@@ -121,11 +130,22 @@ fn page_name<'a>(received: impl Iterator<Item = &'a str> + Clone, space: &str) -
     }
 }
 
+/// A send the team server did not take, as one fixed sentence with the
+/// next step: the server's own words name its address, so they stay in the
+/// log.
 fn failed(error: SyncError) -> WenlanError {
-    match error {
-        SyncError::Revoked(reason) | SyncError::Refused(reason) => WenlanError::Validation(reason),
-        error => WenlanError::Validation(format!("{error}. Try again later.")),
-    }
+    log::warn!("[shared_space] team rules offer not sent: {error}");
+    WenlanError::Validation(
+        match error {
+            SyncError::Revoked(_) => team_choice::MEMBER_KEY_REVOKED,
+            // Only a server from before members' offers refuses the paths.
+            SyncError::Refused(_) => team_choice::TEAM_SERVER_TOO_OLD,
+            SyncError::Unavailable(_) | SyncError::OutdatedHost(_) => {
+                team_choice::TEAM_SERVER_UNREACHABLE
+            }
+        }
+        .into(),
+    )
 }
 
 /// Offers `markdown` as the whole new text of `space`'s Rules page
