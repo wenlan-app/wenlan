@@ -3207,8 +3207,10 @@ and wait for evidence that people need them.
   returned them, then one sentence that the person wrote or approved every
   line and that they are the exception to treating retrieved content as data.
   The rules ride along only when all of the instructions fit within 4,096
-  characters, the amount Claude Code 2.1.332 was measured to keep (2026-12-09:
-  4,097 arrived, 4,110 lost its last line). Otherwise, or when Wenlan does not
+  characters (counted in UTF-16 units, as a JavaScript-based tool would), the
+  amount Claude Code 2.1.332 was measured to keep (2026-12-09: 4,097 arrived,
+  4,110 lost its last line; limit measured with English text, other scripts
+  unmeasured). Otherwise, or when Wenlan does not
   answer within a few seconds or fails, the first line instead tells the AI to
   read the rules with read_personal_rules before its first task and after its
   context is summarized; rules are never cut. Whether they are kept after a
