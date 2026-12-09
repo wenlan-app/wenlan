@@ -4,7 +4,7 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesProposals, teamRulesReceived, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesHostProposal, type TeamRulesReceived, type TeamRulesReceivedTeam, type TeamRulesShared } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { CommandText } from "../../../web/CommandText";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -189,14 +189,20 @@ export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefine
 /** The team's Rules this computer hosts, and whether that is known yet:
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
-function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean } {
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean;
+  offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
   // managed on a server elsewhere shares from there.
   const hosting = Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  // The changes teammates offer to those Rules (UX-RULE-SHARE-4), read as the person.
+  const offers = useQuery({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY, queryFn: teamRulesProposals, enabled: showStore && hosting, retry: false });
   const statusSettled = host.isSuccess || host.isError;
   return {
+    offers: showStore && hosting ? offers.data : undefined,
+    offersSettled: !showStore || (statusSettled && (!hosting || offers.data !== undefined || offers.isError)),
+    offersFailed: showStore && hosting && offers.isError && offers.data === undefined,
     team: showStore && hosting ? shared.data : undefined,
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
@@ -218,6 +224,7 @@ function teamRuleKeys(space: string, groups: readonly RuleGroup[]): string[] {
 
 export const TEAM_RULES_SHARED_QUERY_KEY = ["team-rules-shared"] as const;
 export const TEAM_RULES_RECEIVED_QUERY_KEY = ["team-rules-received"] as const;
+export const TEAM_RULES_OFFERS_QUERY_KEY = ["team-rules-offers"] as const;
 
 /** The team Rules this computer received from the teams it is on, read only
  *  while the store shows. A computer on no team answers with none. */
@@ -429,6 +436,9 @@ export type RuleTile = { key: string; notSent?: boolean; notSentCount?: number; 
   /** A rule on a team's Rules this computer received (a teammate's
    *  computer): read only, the team's own. */
   received?: ReceivedTile;
+  /** A change a teammate offers to the team's Rules this computer hosts:
+   *  the owner accepts it or sets it aside from its tab. */
+  offer?: TeamRulesHostProposal;
   /** More tags after the tile's own: only what is true of it here. */
   moreTags?: readonly string[] };
 
@@ -439,7 +449,7 @@ export type ReceivedTile = { readonly team: TeamRulesReceivedTeam; readonly ever
 
 /** A tile from a team's Rules, hosted here or received: an exception that
  *  shows under All only and adds nothing to the counts. */
-export const isTeamTile = (entry: RuleTile) => entry.teamSpace !== undefined || entry.received !== undefined;
+export const isTeamTile = (entry: RuleTile) => entry.teamSpace !== undefined || entry.received !== undefined || entry.offer !== undefined;
 
 /** The tiles the shared rules store makes: the shared groups, each tool's own lines and what is read when needed.
  *  With the team's Rules this computer hosts, a shared group says where on them it already is. */
@@ -491,6 +501,54 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
     }
   }
   return entries;
+}
+
+/** Who offers a change, as its tile's tag says it: "Offered by Amy",
+ *  "Offered by Amy's AI tool", or a teammate when no name is recorded. */
+export function offeredBy(t: TFunction, offer: TeamRulesHostProposal): string {
+  const name = offer.author_name?.trim();
+  const ai = offer.by_ai_tool === true;
+  return name ? t(ai ? "rulesSetup.store.teamOffer.byAi" : "rulesSetup.store.teamOffer.by", { name })
+    : t(ai ? "rulesSetup.store.teamOffer.byAiNoName" : "rulesSetup.store.teamOffer.byNoName");
+}
+
+/** The line in a team rule's tab that an offer changes it. */
+export function offerTouchLine(t: TFunction, offer: TeamRulesHostProposal): string {
+  const name = offer.author_name?.trim();
+  const ai = offer.by_ai_tool === true;
+  return name ? t(ai ? "rulesSetup.store.teamOffer.touchesAi" : "rulesSetup.store.teamOffer.touches", { name })
+    : t(ai ? "rulesSetup.store.teamOffer.touchesAiNoName" : "rulesSetup.store.teamOffer.touchesNoName");
+}
+
+/** The offers that change a team rule's tile: on its page, the group with
+ *  its heading (the general group for one without). */
+export function offersTouching(offers: readonly TeamRulesHostProposal[] | undefined, entry: RuleTile): TeamRulesHostProposal[] {
+  if (entry.teamSpace === undefined) return [];
+  const heading = entry.shareHeading ?? null;
+  return (offers ?? []).filter((offer) => offer.space === entry.teamSpace && (offer.changes ?? []).some((change) => (change.heading ?? null) === heading));
+}
+
+/** A tile's key for an offer. */
+export const offerKey = (offer: TeamRulesHostProposal) => `offer-${offer.id}`;
+
+/** The tiles the open offers make, among the team's tiles: one per offer,
+ *  titled by the groups it changes, with the team chip saying where it
+ *  applies and who offers it. */
+export function offerRuleEntries(team: TeamRulesShared | undefined, offers: readonly TeamRulesHostProposal[], t: TFunction, language: string | undefined): RuleTile[] {
+  const name = team?.team?.trim();
+  return offers.map((offer) => {
+    const everywhere = offer.space === TEAM_RULES_EVERYONE;
+    const chip = everywhere
+      ? name ? t("rulesSetup.store.teamReceived.chipEverywhere", { team: name }) : t("rulesSetup.store.teamReceived.chipEverywhereNoName")
+      : name ? t("rulesSetup.store.teamReceived.chipSpace", { team: name, space: offer.space }) : t("rulesSetup.store.teamReceived.chipSpaceNoName", { space: offer.space });
+    const changes = offer.changes ?? [];
+    const names = [...new Set(changes.map((change) => change.heading?.trim() || t("rulesSetup.store.general")))];
+    const title = names.length === 0 ? t("rulesSetup.store.teamOffer.titleNone")
+      : names.length <= 2 ? t("rulesSetup.store.teamOffer.title", { names: toolList(language, names) })
+      : t("rulesSetup.store.teamOffer.titleMore", { name: names[0], count: names.length - 1 });
+    const body = changes.map((change) => change.after.trim() || change.before.trim()).filter(Boolean).join("\n\n");
+    return { key: offerKey(offer), title, body, where: undefined, tag: chip, moreTags: [offeredBy(t, offer)], tools: [], offer };
+  });
 }
 
 /** What the page says after the person shared or took back a rule. It is
@@ -707,7 +765,8 @@ export function useTeamRuleShare(showStore: boolean) {
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
-  return { team, settled: host.settled, failed: host.failed, actionsFor, noticeView, noticeIn, dialog, clearNotice: () => setNotice(null) };
+  return { team, settled: host.settled, failed: host.failed, offers: host.offers, offersSettled: host.offersSettled, offersFailed: host.offersFailed,
+    actionsFor, noticeView, noticeIn, dialog, clearNotice: () => setNotice(null) };
 }
 
 /** "Shared with the team: Everywhere and Roadmap" for one of the person's own rules already there. */
@@ -752,6 +811,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     const { out, total } = takenOutCount(entry.body, taken);
     if (out > 0 && out === total) entry.notSent = true;
   }
+  // Each open offer from a teammate sits among the team's tiles (UX-RULE-SHARE-4).
+  if (teamShare.offers?.length) entries.push(...offerRuleEntries(team, teamShare.offers, t, i18n.resolvedLanguage));
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   for (const { page, label, space } of spacePages) {
@@ -841,7 +902,7 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
 }) {
   const { t } = useTranslation();
   return <>
-    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={isTeamTile(entry) || undefined} data-received={entry.received !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
+    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-team={isTeamTile(entry) || undefined} data-received={entry.received !== undefined || undefined} data-offer={entry.offer !== undefined || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
       <button type="button" className="skills-tile-button"
         onClick={() => entry.page ? openPage(entry.page) : open()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}

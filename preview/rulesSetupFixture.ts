@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
-  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesReceived, ToolRulesDelivery,
+  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture, teammateReceivedRules } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, ownerOffers, teammateReceivedRules } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -11,6 +11,7 @@ export const rulesSetupStates = [
   { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
   { id: "ownerskills", label: "Real-shape setup · Skills page" },
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
+  { id: "owneroffers", label: "Team owner · teammates offer changes" },
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "teammateunreachable", label: "Teammate · a team server not reached" },
@@ -159,9 +160,29 @@ export function createRulesSetupFixture() {
   const owner = createOwnerRulesFixture();
   const ownerWait = createOwnerRulesFixture({ skillWait: true });
   let received: TeamRulesReceived | undefined;
+  let offers: TeamRulesHostProposal[] | undefined;
+  let hosted: TeamRulesShared | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
+    if (state === "owneroffers") {
+      // The team owner's computer: an answer changes only this page's copy.
+      if (command === "team_status") return HOSTED_TEAM_STATUS;
+      if (command === "team_rules_shared") return hosted ??= hostedTeamRules();
+      if (command === "team_rules_proposals") return offers ??= ownerOffers();
+      if (command === "team_rules_decide") {
+        const current = offers ??= ownerOffers();
+        const offer = current.find((item) => item.id === args?.id);
+        if (!offer) throw new Error(`HTTP POST /api/team/rules/proposals/x/decision returned 404: ${JSON.stringify({ error: "That change is no longer waiting." })}`);
+        offers = current.filter((item) => item !== offer);
+        if (args?.accept) {
+          const team: TeamRulesShared = hosted ??= hostedTeamRules();
+          hosted = { ...team, scopes: team.scopes.map((scope) => scope.space === offer.space ? { ...scope, markdown: offer.markdown, head: `head-${offer.id}` } : scope) };
+        }
+        return { space: offer.space, accepted: !!args?.accept };
+      }
+      return owner(command, args, true);
+    }
     if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable") {
       // A teammate's computer: the switch changes only this page's copy.
       const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable" });

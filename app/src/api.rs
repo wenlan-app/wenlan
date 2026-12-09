@@ -1188,6 +1188,28 @@ impl WenlanClient {
             .await
     }
 
+    pub async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+        self.post_json_as_person("/api/team/rules/proposals", &())
+            .await
+    }
+
+    pub async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/rules/proposals/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
     pub async fn team_rules_share(
         &self,
         action: &str,

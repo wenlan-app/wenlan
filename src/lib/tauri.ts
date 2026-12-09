@@ -2090,6 +2090,34 @@ export async function teamRulesShare(space: string, heading: string, head: strin
 /** Takes a shared group back off the team's Rules; `head` as for sharing. */
 export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
 
+/** One group of rules a change to a team Rules page changes
+ *  (`wenlan_types::team::TeamRuleGroupChange`): before and after, `""` for a
+ *  group it adds or takes away. */
+export interface TeamRuleGroupChange { heading?: string | null; before: string; after: string }
+/** A change waiting on one of the Rules pages this team host keeps
+ *  (`wenlan_types::team::TeamRulesHostProposal`): a teammate's offer, or one
+ *  made on this computer. */
+export interface TeamRulesHostProposal {
+  id: string;
+  /** `everyone` for the team-wide page, else the team Space's name. */
+  space: string;
+  author: string;
+  /** The member's recorded name; absent when no person is recorded. */
+  author_name?: string | null;
+  /** The member's AI tool sent it (the member says so). */
+  by_ai_tool?: boolean;
+  /** The page's Rules changed after it was offered: it can only be set aside. */
+  stale?: boolean;
+  changes?: TeamRuleGroupChange[];
+  markdown: string;
+  base: string;
+  proposed_at: string;
+}
+/** The changes waiting on this team host's Rules pages. Person only. */
+export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { return teamRulesCall("team_rules_proposals"); }
+/** Accepts (`accept`) or sets aside one waiting change, as the person. */
+export async function teamRulesDecide(id: string, accept: boolean): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_decide", { id, accept }); }
+
 /** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */
 export type TeamRulesPlace =
   | { kind: "everywhere" }

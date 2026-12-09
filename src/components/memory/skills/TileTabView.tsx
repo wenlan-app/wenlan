@@ -15,7 +15,8 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { targetDisplayName } from "./RulesToolsHeader";
 import { REMOVED_NOTE_KEY, type RemovedNote } from "./SkillsNeedYou";
@@ -231,7 +232,9 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
  *  from here (UX-RULE-SHARE-1): the actions sit with the tab's other actions,
  *  and the page's notice shows under them, in the tab it came from only, as
  *  it does atop the Rules list. */
-export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
+export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void;
+  /** Opens another Rules tile as its tab: a team rule's tab opens the offer that changes it. */
+  readonly onOpenTile?: (key: string, title: string) => void }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(true);
   const shown = useRulesStoreShown();
@@ -247,29 +250,40 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   const teamTile = tileKey.startsWith("team-");
   // A team rule this computer received (a teammate's computer): read only.
   const receivedTile = tileKey.startsWith("received-");
+  // A change a teammate offers to the team's Rules this computer hosts (UX-RULE-SHARE-4).
+  const offerTile = tileKey.startsWith("offer-");
+  // What the owner's answer did: said in the tab, also once the offer has left the list.
+  const [decided, setDecided] = useState<string | null>(null);
   const receivedRead = useReceivedTeamRules(showStore);
   const received = receivedRead.received;
-  const entry = receivedTile
+  const entry = offerTile
+    ? share.offers ? offerRuleEntries(share.team, share.offers, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined
+    : receivedTile
     ? received ? receivedRuleEntries(received, t).find((item) => item.key === tileKey) : undefined
     : teamTile
     ? share.team ? teamRuleEntries(share.team, overview.data, t).find((item) => item.key === tileKey) : undefined
     : overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage, undefined, share.team).find((item) => item.key === tileKey) : undefined;
   // A query that is off (a team's side, the example wiki) with nothing cached
   // never loads: that is "not here", not "loading".
-  const gone = receivedTile
+  const offer = useOfferDecision(entry?.offer, setDecided);
+  const gone = offerTile
+    ? !shown || (storeKnown && (!showStore || (share.offersSettled && !share.offersFailed && !entry)))
+    : receivedTile
     ? !shown || (storeKnown && (!showStore || (receivedRead.settled && !receivedRead.failed && !entry)))
     : teamTile
     ? !shown || (storeKnown && (!showStore || (share.settled && !share.failed && !entry)))
     : (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
-  const failed = receivedTile ? receivedRead.failed || setupFailed : teamTile ? share.failed || setupFailed : overview.isError;
+  const failed = offerTile ? share.offersFailed || setupFailed : receivedTile ? receivedRead.failed || setupFailed : teamTile ? share.failed || setupFailed : overview.isError;
   const heading = entry ? rulePreview(entry.title) : title;
   const liveTitle = entry ? rulePreview(entry.title) : undefined;
   useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps
   // Team tiles are not the person's own rules: Recent does not list them.
-  useEffect(() => { if (entry && !teamTile && !receivedTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (entry && !teamTile && !receivedTile && !offerTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A rule taken off the team's Rules from here is gone at once: the notice
   // says what happened, with its Undo, above the way back.
   const notice = share.noticeIn(tileKey);
+  // An answered offer leaves the list: the tab says what the answer did, with the way back.
+  if (gone && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
     <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} /></>;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
@@ -287,9 +301,25 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
       <TileMarkdown text={entry.body} />
     </TileFrame>;
   }
+  if (entry.offer && offer) {
+    return <TileFrame title={heading} notes={offer.notes}
+      chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{entry.moreTags?.map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
+      actions={<>{offer.actions}{decided && <div className="rules-share-notice"><p role="status">{decided}</p></div>}</>}>
+      {offer.body}
+    </TileFrame>;
+  }
   const actions = share.actionsFor(entry);
+  // Each open offer that changes this team rule: one line that opens its tab.
+  const touching = offersTouching(share.offers, entry);
+  const offerLines = touching.length > 0 ? <>{touching.map((item) => {
+    const line = offerTouchLine(t, item);
+    const target = offerRuleEntries(share.team, [item], t, i18n.resolvedLanguage)[0];
+    return onOpenTile
+      ? <p key={item.id} className="rules-received-line"><button type="button" className="rules-need-link rules-offer-open" onClick={() => onOpenTile(offerKey(item), rulePreview(target.title))}>{line}</button></p>
+      : <p key={item.id} className="rules-received-line">{line}</p>;
+  })}</> : undefined;
   return <>
-    <TileFrame title={heading} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+    <TileFrame title={heading} notes={offerLines} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
       actions={actions.length > 0 || notice ? <>
         {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
         {notice}

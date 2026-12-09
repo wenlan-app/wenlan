@@ -23,7 +23,8 @@ import { RuleTabView } from "./TileTabView";
 import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
-import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_TEAM_STATUS, hostedTeamRules, OWNER_PLAN, OWNER_SKILLS, ownerOffers, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
+import type { TeamRulesHostProposal } from "../../../lib/tauri";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
 function tileRuleSum(store: HTMLElement): number {
@@ -1883,5 +1884,141 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     const alert = await within(tab).findByRole("alert");
     expect(sent[sent.length - 1]).toEqual({ team: "https://acme-two.example.test", on: false });
     expect(alert.querySelector("code")).toHaveTextContent(/^wenlan team rules everywhere off --team https:\/\/acme-two\.example\.test$/);
+  });
+});
+
+describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a tile with Accept and Not now", () => {
+  /** The owner's computer hosting Acme, with these open offers; a decision
+   *  takes the offer off the list unless `answer` answers it first. */
+  const owning = (start: TeamRulesHostProposal[] = ownerOffers(), answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined): Fixture => {
+    const owner = createOwnerRulesFixture();
+    let offers = start;
+    return (command, args, clear) => {
+      const answered = answer(command, args);
+      if (answered !== undefined) return answered;
+      if (command === "team_status") return HOSTED_TEAM_STATUS;
+      if (command === "team_rules_shared") return hostedTeamRules();
+      if (command === "team_rules_proposals") return offers;
+      if (command === "team_rules_decide") {
+        offers = offers.filter((offer) => offer.id !== args?.id);
+        return { space: "everyone", accepted: !!args?.accept, note: null };
+      }
+      return owner(command, args, clear);
+    };
+  };
+  function RulesWithTabs() {
+    const [open, setOpen] = useState<{ key: string; title: string } | null>(null);
+    const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+    return open
+      ? <><button type="button" onClick={() => setOpen(null)}>Back</button>
+        <RuleTabView key={open.key} tileKey={open.key} title={open.title} onBackToList={() => setOpen(null)} onOpenTile={(key, title) => setOpen({ key, title })} /></>
+      : <SectionListPage section="rules" {...handlers} onOpenRule={(key, title) => setOpen({ key, title })} />;
+  }
+  const mountTabs = (fixture: Fixture) => {
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
+    render(<QueryClientProvider client={client}><RulesWithTabs /></QueryClientProvider>);
+  };
+  const offerTiles = async (section: HTMLElement) => {
+    await waitFor(() => expect(section.querySelectorAll("[data-offer]").length).toBeGreaterThan(0));
+    return [...section.querySelectorAll<HTMLElement>("[data-offer]")];
+  };
+  const tagsOf = (element: HTMLElement) => [...element.querySelectorAll(".skills-tile-tag")].map((tag) => tag.textContent);
+  const openTile = async (section: HTMLElement, name: RegExp) => {
+    await userEvent.click(await within(section).findByRole("button", { name }));
+    return (await screen.findByRole("heading", { level: 1 })).closest<HTMLElement>(".tile-tab")!;
+  };
+
+  it("UX-RULE-SHARE-4: each open offer is one tile among the team tiles, under All only, with where it applies and who offers it", async () => {
+    const { onOpenRule } = mount(false, owning());
+    const section = await rulesTileSection();
+    const tiles = await offerTiles(section);
+    expect(tiles.map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Change to Reviews", "Change to Release notes", "Change to Writing"]);
+    expect(tiles.map(tagsOf)).toEqual([
+      ["Team: Acme · Everywhere", "Offered by Amy"],
+      ["Team: Acme · Roadmap only", "Offered by Amy’s AI tool"],
+      ["Team: Acme · Everywhere", "Offered by Amy"],
+    ]);
+    // Among the team tiles: after the hosted team's own rules, marked as team tiles.
+    const all = [...section.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")];
+    expect(all.indexOf(tiles[0])).toBeGreaterThan(all.findIndex((tile) => tile.textContent?.includes("Roadmap releases")));
+    expect(tiles.every((tile) => tile.hasAttribute("data-team"))).toBe(true);
+    await userEvent.click(within(tiles[0]).getByRole("button"));
+    expect(onOpenRule).toHaveBeenCalledExactlyOnceWith("offer-offer-amy-reviews", "Change to Reviews");
+    await userEvent.click(within(section).getByRole("button", { name: /^Shared · \d+$/ }));
+    expect(section.querySelector("[data-offer]")).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-4: an offer with no name recorded says a teammate, or a teammate's AI tool", async () => {
+    const [person, ai] = ownerOffers();
+    mount(false, owning([{ ...person, author_name: null }, { ...ai, author_name: null }]));
+    const tiles = await offerTiles(await rulesTileSection());
+    expect(tiles.map(tagsOf)).toEqual([["Team: Acme · Everywhere", "Offered by a teammate"], ["Team: Acme · Roadmap only", "Offered by a teammate’s AI tool"]]);
+  });
+
+  it("UX-RULE-SHARE-4: the offer's tab shows each changed group now and after, and Accept sends the decision as the person", async () => {
+    mountTabs(owning());
+    const tab = await openTile(await rulesTileSection(), /^Change to Reviews/);
+    expect(within(tab).getByRole("heading", { level: 1, name: "Change to Reviews" })).toBeInTheDocument();
+    expect(tagsOf(tab)).toEqual(["Team: Acme · Everywhere", "Offered by Amy"]);
+    const change = tab.querySelector<HTMLElement>(".rules-offer-change")!;
+    expect(within(change).getByRole("heading", { level: 2, name: "Reviews" })).toBeInTheDocument();
+    const [now, after] = [...change.querySelectorAll<HTMLElement>(".rules-offer-side")];
+    expect(now).toHaveTextContent(/^Now ?Ask for a second review on schema changes\.$/);
+    expect(after).toHaveTextContent(/^After ?Ask for a second review on schema changes\. ?Keep pull requests small\.$/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-reviews", accept: true }));
+    // Read again, the offer is gone; the tab says what the answer did, with the way back.
+    expect(await screen.findByText("Accepted. Teammates get it at their next sync.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    const tiles = await offerTiles(await rulesTileSection());
+    expect(tiles.map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Change to Release notes", "Change to Writing"]);
+  });
+
+  it("UX-RULE-SHARE-4: Not now sets the offer aside, and a new group shows only what it adds", async () => {
+    mountTabs(owning());
+    const tab = await openTile(await rulesTileSection(), /^Change to Release notes/);
+    const sides = [...tab.querySelectorAll<HTMLElement>(".rules-offer-side")];
+    expect(sides).toHaveLength(1);
+    expect(sides[0]).toHaveTextContent(/^New ?Write one line per change, in plain words\.$/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_decide", { id: "offer-amy-ai-roadmap", accept: false }));
+    expect(await screen.findByText("Set aside. The team’s rules stay as they were.")).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-4: a stale offer shows only Not now, with the reason", async () => {
+    mountTabs(owning());
+    const tab = await openTile(await rulesTileSection(), /^Change to Writing/);
+    expect(within(tab).queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(within(tab).getAllByRole("button").map((button) => button.textContent)).toEqual(["Not now"]);
+    expect(tab).toHaveTextContent("The team’s rules changed after this was offered. Choose Not now and ask Amy to offer again.");
+  });
+
+  it("UX-RULE-SHARE-4: a team rule an offer changes says so in its tab, and the line opens the offer", async () => {
+    mountTabs(owning());
+    const section = await rulesTileSection();
+    await offerTiles(section);
+    const tab = await openTile(section, /^Reviews.*Team: Acme/);
+    const line = await within(tab).findByRole("button", { name: "Amy offers a change to this rule" });
+    // Only the offer that changes this group: not the one on Writing.
+    expect(within(tab).getAllByRole("button", { name: /offers a change/ })).toHaveLength(1);
+    await userEvent.click(line);
+    expect(await screen.findByRole("heading", { level: 1, name: "Change to Reviews" })).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-4: a refused answer shows the daemon's message and the terminal command", async () => {
+    mountTabs(owning(ownerOffers(), (command) => {
+      if (command === "team_rules_decide") throw new Error(`HTTP POST /api/team/rules/proposals/offer-amy-reviews/decision returned 409: ${JSON.stringify({ error: "this change was offered on an older version of the Rules page" })}`);
+      return undefined;
+    }));
+    const tab = await openTile(await rulesTileSection(), /^Change to Reviews/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    const alert = await within(tab).findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t answer this: this change was offered on an older version of the Rules page");
+    expect(alert.querySelector("code")).toHaveTextContent(/^wenlan team rules proposals decide offer-amy-reviews --accept$/);
+    await userEvent.click(within(tab).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(within(tab).getByRole("alert").querySelector("code")).toHaveTextContent(/--not-now$/));
   });
 });

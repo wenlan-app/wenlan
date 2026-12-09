@@ -2070,7 +2070,7 @@ export default function Main({
             >
               {view.kind === "skill-tile"
                 ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
-                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />}
+                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel
