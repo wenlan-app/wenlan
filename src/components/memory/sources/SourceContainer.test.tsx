@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
+import { getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, removeSource, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
 import SourceLibrary, { type SourceLibraryState } from "./SourceLibrary";
 import { useState } from "react";
 
@@ -15,6 +15,7 @@ vi.mock("../../../lib/tauri", () => ({
   listUnreadableFiles: vi.fn(),
   readSourceDir: vi.fn(),
   readSourceText: vi.fn(),
+  removeSource: vi.fn(),
   syncRegisteredSource: vi.fn(),
   setSourceFollowChanges: vi.fn(),
   sourceFollowsChanges: (s: { status: unknown }) => s.status !== "Paused",
@@ -131,6 +132,22 @@ describe("Sources containers", () => {
     fireEvent.click(screen.getByRole("button", { name: /Try again|retryFolder/ }));
     expect(await screen.findByText("Recovered")).toBeInTheDocument();
     expect(readSourceDir).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a single file added as a source as a file, with Remove and no folder error", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "folder", path: "/docs/Plan.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
+    vi.mocked(removeSource).mockResolvedValue(undefined);
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /Plan/ }));
+
+    expect(await screen.findByText("Body.")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(screen.getByText("File")).toBeInTheDocument();
+    expect(screen.queryByText("Keep in sync")).not.toBeInTheDocument();
+    expect(readSourceText).toHaveBeenCalledWith("/docs/Plan.md");
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
   });
 
   it("reads the complete local Markdown file through the shared document layout", async () => {

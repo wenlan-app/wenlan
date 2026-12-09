@@ -12,6 +12,7 @@ import {
   openFile,
   readSourceDir,
   readSourceText,
+  removeSource,
   setSourceFollowChanges,
   sourceFollowsChanges,
   syncRegisteredSource,
@@ -22,6 +23,7 @@ import {
 } from "../../../lib/tauri";
 import type { AssetLens } from "../../../lib/assetLens";
 import { DetailInfoContent } from "../DetailLayout";
+import { confirmAction } from "../../../lib/confirmAction";
 import { CollectionFrame } from "../CollectionLayout";
 import { InfoToggle } from "../page/InfoToggle";
 import { Toggle } from "../settings/primitives";
@@ -78,7 +80,7 @@ function formattedDate(ts: number | null, language: string, missing: string) {
   return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts * 1000));
 }
 
-function SourceContainerInfo({ source, refreshing, onRefresh, heading, children }: { source: RegisteredSource; refreshing: boolean; onRefresh: () => void; heading?: string; children?: ReactNode }) {
+function SourceContainerInfo({ source, refreshing, onRefresh, onRemoved, isFile = false, heading, children }: { source: RegisteredSource; refreshing: boolean; onRefresh: () => void; onRemoved: () => void; isFile?: boolean; heading?: string; children?: ReactNode }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const following = sourceFollowsChanges(source);
@@ -90,11 +92,23 @@ function SourceContainerInfo({ source, refreshing, onRefresh, heading, children 
       toast(t("sourceContainer.followFailed"));
     },
   });
+  const remove = async () => {
+    const name = source.display_name || basename(source.path);
+    if (!await confirmAction(t("sourceAccess.removeConfirm", { name }), { confirm: t("sourceAccess.removePage"), cancel: t("common.cancel") })) return;
+    try {
+      await removeSource(source.id);
+      await queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
+      onRemoved();
+    } catch (error) {
+      console.warn("[sources] remove failed", error);
+      toast(t("sourceAccess.removeFailed"));
+    }
+  };
   return <>
     <section>
       <h3 className="note-info-section-heading">{heading ?? t("sourceAccess.details")}</h3>
       <dl className="source-info-metadata">
-        <div><dt>{t("sourceContainer.sourceType")}</dt><dd>{source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : t("sourceLibrary.folder")}</dd></div>
+        <div><dt>{t("sourceContainer.sourceType")}</dt><dd>{source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : isFile ? t("sourceContainer.fileType") : t("sourceLibrary.folder")}</dd></div>
         <div><dt>{t("sourceContainer.originalPath")}</dt><dd className="source-container-path">{source.path}</dd></div>
         <div><dt>{t("sourceAccess.status")}</dt><dd>{statusLabel(source, t)}</dd></div>
         <div><dt>{t("sourceContainer.lastChecked")}</dt><dd>{formattedDate(source.last_sync, i18n.language, t("sourceContainer.notChecked"))}</dd></div>
@@ -104,18 +118,21 @@ function SourceContainerInfo({ source, refreshing, onRefresh, heading, children 
       </dl>
     </section>
     {source.source_type === "obsidian" && <VaultPagesFolder source={source} />}
-    <div className="source-follow-row">
-      <span>{t("sourceContainer.followChanges")}</span>
-      <Toggle enabled={following} onToggle={() => followMutation.mutate(!following)}
-        valueUnknown={followMutation.isPending} unknownState="saving"
-        aria-label={t("sourceContainer.followChanges")} />
-    </div>
-    <p>{t(following ? "sourceContainer.folderChecks" : "sourceContainer.importedOnce")}</p>
+    {!isFile && <>
+      <div className="source-follow-row">
+        <span>{t("sourceContainer.followChanges")}</span>
+        <Toggle enabled={following} onToggle={() => followMutation.mutate(!following)}
+          valueUnknown={followMutation.isPending} unknownState="saving"
+          aria-label={t("sourceContainer.followChanges")} />
+      </div>
+      <p>{t(following ? "sourceContainer.folderChecks" : "sourceContainer.importedOnce")}</p>
+    </>}
     <p>{t(source.source_type === "obsidian" ? "sourceContainer.vaultWrites" : "sourceContainer.oneWay")}</p>
     {children}
     <button className="collection-control source-container-refresh" type="button" disabled={refreshing} onClick={onRefresh}>
       <ArrowClockwise size={16} aria-hidden="true" />{refreshing ? t("sourceContainer.refreshing") : t("sourceContainer.refresh")}
     </button>
+    <button className="collection-control source-container-remove" type="button" onClick={() => void remove()}>{t("sourceAccess.removePage")}</button>
   </>;
 }
 
@@ -218,16 +235,20 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   const rootParts = normalized(source?.path ?? "").split("/").filter(Boolean);
   const crumbs = pathParts.slice(rootParts.length);
   const rootName = basename(source?.path ?? "");
-  const selectedPath = selectedFile ? childPath(location.path, selectedFile.name) : "";
-  const selectedIndexed = selectedFile ? indexedByPath.get(`${location.sourceId}::${selectedPath}`) : undefined;
-  const localFile: IndexedFileInfo | null = selectedFile ? (selectedIndexed ? { ...selectedIndexed, title: selectedFile.name } : {
+  // A single file added as a source has no folder to list: open the file itself.
+  const isFileSource = !!source && dirQuery.isError && /\.[A-Za-z0-9]{1,8}$/.test(basename(source.path));
+  const fileSourceEntry: SourceDirEntry | null = isFileSource && source ? { name: basename(source.path), isDirectory: false } : null;
+  const openFileEntry = selectedFile ?? fileSourceEntry;
+  const selectedPath = openFileEntry ? (isFileSource && source ? normalized(source.path) : childPath(location.path, openFileEntry.name)) : "";
+  const selectedIndexed = openFileEntry ? indexedByPath.get(`${location.sourceId}::${selectedPath}`) : undefined;
+  const localFile: IndexedFileInfo | null = openFileEntry ? (selectedIndexed ? { ...selectedIndexed, title: openFileEntry.name } : {
     source: "file", source_agent: source?.source_type ?? "folder", source_id: selectedPath,
-    title: selectedFile.name, chunk_count: 0, last_modified: 0,
+    title: openFileEntry.name, chunk_count: 0, last_modified: 0,
   }) : null;
   const textQuery = useQuery({
     queryKey: ["fileText", selectedPath],
     queryFn: () => readSourceText(selectedPath),
-    enabled: !!selectedFile,
+    enabled: !!openFileEntry,
     retry: false,
   });
 
@@ -247,9 +268,9 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   if (!source && sourcesQuery.isError) return <section className="source-container-workspace"><div role="alert">{t("sourceLibrary.folderError")} <button type="button" onClick={() => void sourcesQuery.refetch()}>{t("sourceLibrary.retryFolders")}</button></div></section>;
   if (!source) return <section className="source-container-workspace"><div role="alert">{t("sourceLibrary.folderError")} <button type="button" onClick={() => onNavigate(null)}>{t("sourceContainer.root")}</button></div></section>;
 
-  if (selectedFile && localFile) return <div className="source-container-workspace source-container-reader">
-    <SourceDocumentLayout file={localFile} onDeleted={() => setSelectedFile(null)} breadcrumbs={<SourceCollectionBreadcrumbs>
-      <button className="source-container-back" type="button" onClick={() => setSelectedFile(null)}><ArrowLeft size={14} aria-hidden="true" />{t("sourceContainer.backToFolder")}</button>
+  if (openFileEntry && localFile) return <div className="source-container-workspace source-container-reader">
+    <SourceDocumentLayout file={localFile} onDeleted={() => isFileSource ? onNavigate(null) : setSelectedFile(null)} breadcrumbs={<SourceCollectionBreadcrumbs>
+      <button className="source-container-back" type="button" onClick={() => isFileSource ? onNavigate(null) : setSelectedFile(null)}><ArrowLeft size={14} aria-hidden="true" />{t(isFileSource ? "sourceContainer.root" : "sourceContainer.backToFolder")}</button>
     </SourceCollectionBreadcrumbs>} content={<div className="source-container-file-content">
       {isNote && <NoteProposalNotice source={source} path={selectedPath} />}
       {textQuery.isPending && <p role="status">{t("sourceAccess.previewLoading")}</p>}
@@ -264,7 +285,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
         {selectedIndexed && <div><dt>{t("sourceAccess.indexedAs")}</dt><dd>{t(selectedIndexed.chunk_count === 1 ? "sourceAccess.onePassage" : "sourceAccess.passages", { count: selectedIndexed.chunk_count })}</dd></div>}
         <div><dt>{t("sourceAccess.localFile")}</dt><dd className="source-container-path">{selectedPath}</dd></div>
       </dl>
-    </section>{isNote && <NoteAiChangesSection source={source} path={selectedPath} kind="note" />}<SourceContainerInfo source={source} heading={t("sourceContainer.connection")} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()} /></>} />
+    </section>{isNote && <NoteAiChangesSection source={source} path={selectedPath} kind="note" />}<SourceContainerInfo source={source} isFile={isFileSource} onRemoved={() => onNavigate(null)} heading={t("sourceContainer.connection")} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()} /></>} />
   </div>;
 
   return <section className={`source-container-workspace document-context-host${infoState.open ? " document-context-open" : ""}`}>
@@ -297,7 +318,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     <PageInfoDrawer docked inspector focusOnOpen={false} returnFocusRef={infoToggleRef}
       open={infoState.open} onClose={() => infoState.setOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
       <DetailInfoContent className="source-container-info">
-        <SourceContainerInfo source={source} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()}>
+        <SourceContainerInfo source={source} onRemoved={() => onNavigate(null)} refreshing={refreshMutation.isPending} onRefresh={() => refreshMutation.mutate()}>
           {source.source_type === "obsidian" && !inPagesFolder(location.path, pagesFolder) && <>
             <VaultSuggestions source={source} onOpen={openSuggestion} />
             <NoteAiChangesSection source={source} path={location.path} kind={atRoot ? "vault" : "folder"} />
