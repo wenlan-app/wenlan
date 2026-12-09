@@ -179,6 +179,8 @@ https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
 
+https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
+
 Already run Claude Code on a notes folder? Keep it. Wenlan adds citation checks and per-page control.
 
 <a id="code-repository-wiki"></a>
