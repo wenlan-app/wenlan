@@ -1446,6 +1446,8 @@ export interface AppliedChangeLine {
   at: number;
   /** Held back until a tool's file is reviewed. */
   waiting?: boolean;
+  /** The rules the change touched, in the person's words. */
+  texts?: string[];
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */

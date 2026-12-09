@@ -787,6 +787,21 @@ describe("UX-SKILL-25: one tap answers on the Rules and Skills pages", () => {
     await waitFor(() => expect(within(list).queryByText(/New rules from your pages, in/)).toBeNull());
   });
 
+  it("UX-SKILL-52: a rule tile whose rules Wenlan took out of the tools says so, and stays listed and counted", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(false, (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "rules_setup_review_list") return answer;
+      return { ...(answer as object), applied: [{ id: "c1", kind: "taken_out", count: 1, at: 1, texts: [1, 2, 3, 4, 5, 6].map((n) => (n === 2 ? "working together: RULE 2" : `Working together: rule ${n}.`)) }] };
+    });
+    const store = await screen.findByRole("region", { name: /rules/i }).catch(() => document.body);
+    const tile = (await within(store).findByText("Working together", { selector: ".skills-tile-title" })).closest("li")!;
+    await waitFor(() => expect(within(tile).getByText("Not sent to your tools")).toBeInTheDocument());
+    expect(tile).toHaveTextContent("6 rules");
+    // Only a tile all of whose rules were taken out is marked.
+    expect(screen.getAllByTestId("rule-not-sent")).toHaveLength(1);
+  });
+
   it("UX-SKILL-1: Accept all says which Space it is on while it runs", async () => {
     const owner = createOwnerRulesFixture();
     let release: () => void = () => {};

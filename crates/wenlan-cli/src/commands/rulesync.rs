@@ -1224,8 +1224,10 @@ async fn run_inner(
             let review = client.rules_setup_review().await?;
             let Some(id) = id else {
                 let size = review_list_size(agent_name.is_some() || session.session.is_some());
+                // New rules from pages wait as one item, as in the web app.
+                let spaces = client.space_rules_suggestions().await.unwrap_or_default();
                 return show(format, quiet, &review, |review| {
-                    review_list_for_a_person(review, size)
+                    with_spaces_item(review_list_for_a_person(review, size), review, &spaces)
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
@@ -1531,12 +1533,12 @@ fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> Strin
         // Every line stayed: nothing was taken out, so it says nothing was.
         AppliedChangeKind::Added if undone.count == 0 => String::new(),
         AppliedChangeKind::Added => format!(
-            "Took {} out of your tools. Wenlan will not add {} again.\n",
+            "Took {} out of your tools. Wenlan won't add {} again.\n",
             plural(undone.count, "rule"),
             if undone.count == 1 { "it" } else { "them" }
         ),
         AppliedChangeKind::TakenOut => format!(
-            "Put {} back in your tools. Wenlan will not take {} out again.\n",
+            "Put {} back in your tools. Wenlan won't take {} out again.\n",
             plural(undone.count, "rule"),
             if undone.count == 1 { "it" } else { "them" }
         ),
@@ -2971,6 +2973,45 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The Spaces whose new rules wait, as one review item with the answers; they
+/// count as one item, like the Spaces row in the web app.
+fn with_spaces_item(
+    list: String,
+    review: &RulesReviewList,
+    spaces: &[wenlan_types::skills::SpaceRulesSuggestion],
+) -> String {
+    if spaces.is_empty() {
+        return list;
+    }
+    let names = spaces
+        .iter()
+        .map(|space| {
+            format!(
+                "{}: {}",
+                one_line(&space.space_name),
+                plural(space.lines.len(), "new rule")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let item = format!(
+        "\n{SPACES_ID}  New rules from your pages, in {}\n  {names}\n  Your answer counts for every Space.\n  `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` | `{TO_REVIEW_COMMAND} {SPACES_ID} no`\n",
+        plural(spaces.len(), "Space")
+    );
+    if review.items.is_empty() {
+        let rest = list.strip_prefix("Nothing to review.\n").unwrap_or(&list);
+        format!("To review\n{item}{rest}")
+    } else {
+        // Before the sections that follow the items ("Updated by itself"...).
+        let at = list
+            .find("\nUpdated by itself")
+            .or_else(|| list.find("\nSent to your other tools"))
+            .or_else(|| list.find("\nDone by Wenlan"))
+            .unwrap_or(list.len());
+        format!("{}{item}{}", &list[..at], &list[at..])
+    }
+}
+
 fn review_for_a_person(review: &RulesReviewList) -> String {
     review_list_for_a_person(review, None)
 }
@@ -3333,6 +3374,27 @@ fn skill_update_changes(plan: &wenlan_types::rulesync::SkillUpdatePlan) -> Strin
     out
 }
 
+/// Why a tool needs review, in the web app's words (`rulesSetup.messages` in
+/// `src/i18n/resources.ts`; a test keeps the two in step).
+fn tool_reason_text(code: RulesSetupCode) -> Option<&'static str> {
+    use RulesSetupCode as C;
+    Some(match code {
+        C::KeyShareChanged => "A key Wenlan shared between your tools was removed or changed since.",
+        C::WriteInterrupted => "A write to this tool’s files was interrupted. A sync finishes it.",
+        C::DeliveryFailed => "Wenlan couldn’t finish writing to this tool’s files. A sync tries again.",
+        C::ToolEditWaiting => "An edit you made in this tool waits for your answer.",
+        C::SettingsChanged => "This tool’s settings file changed since Wenlan wrote it.",
+        C::SkillWaiting => "A skill’s change for this tool waits for your answer.",
+        C::RuleFileUnreadable => "This rules file can’t be read, so Wenlan doesn’t change it. Make it a regular file you can open, then sync again.",
+        C::RuleFileCredential => "This rules file holds text that looks like a key, so Wenlan doesn’t change it. Take the key out, then sync again.",
+        C::RuleFileLinked => "This file now points to another file elsewhere on your computer, so Wenlan doesn’t change it. To have Wenlan update it again, put a regular file back in its place.",
+        C::RuleEncoding => "Wenlan can’t read this rule, so it stays as is.",
+        C::ReadFailed => "A file couldn’t be read safely.",
+        C::ReviewNeeded => "Changes need your approval.",
+        _ => return None,
+    })
+}
+
 fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDelivery]) -> String {
     if !status.enabled {
         return format!("{}\n", rulesync_personal::SYNC_OFF);
@@ -3408,6 +3470,12 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
             plural(counts.mcp, "MCP server")
         )
         .unwrap();
+        // The reason the web app shows for this tool, in the same words.
+        if row.state == RulesToolState::NeedsReview {
+            if let Some(reason) = row.reason_code.and_then(tool_reason_text) {
+                writeln!(out, "  {reason}").unwrap();
+            }
+        }
     }
     // A tool with its own row above is not listed twice.
     for tool in on_request
@@ -3652,6 +3720,58 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_52_status_names_why_a_tool_needs_review_in_the_web_apps_words() {
+        let web = include_str!("../../../../src/i18n/resources.ts");
+        for (code, key) in [
+            (RulesSetupCode::KeyShareChanged, "key_share_changed"),
+            (RulesSetupCode::WriteInterrupted, "write_interrupted"),
+            (RulesSetupCode::DeliveryFailed, "delivery_failed"),
+            (RulesSetupCode::ToolEditWaiting, "tool_edit_waiting"),
+            (RulesSetupCode::SettingsChanged, "settings_changed"),
+            (RulesSetupCode::SkillWaiting, "skill_waiting"),
+            (RulesSetupCode::RuleFileUnreadable, "rule_file_unreadable"),
+            (RulesSetupCode::RuleFileCredential, "rule_file_credential"),
+            (RulesSetupCode::RuleFileLinked, "rule_file_linked"),
+            (RulesSetupCode::RuleEncoding, "rule_encoding"),
+            (RulesSetupCode::ReadFailed, "read_failed"),
+            (RulesSetupCode::ReviewNeeded, "review_needed"),
+        ] {
+            let text = tool_reason_text(code).expect(key);
+            assert!(
+                web.contains(&format!("      {key}: \"{text}\",")),
+                "{key} differs from the web app"
+            );
+        }
+    }
+
+    fn space_suggestion(name: &str, lines: usize) -> wenlan_types::skills::SpaceRulesSuggestion {
+        let line = serde_json::json!({"id": "l", "kind": "rule", "text": "t", "source_page_id": "p",
+            "source_page_title": "P", "source_revision": 1, "source_revision_at": 1, "source_quote": "q"});
+        serde_json::from_value(serde_json::json!({
+            "space_id": name, "space_name": name, "lines": vec![line; lines]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn ux_skill_52_review_lists_waiting_space_rules_as_one_item() {
+        let empty = RulesReviewList::default();
+        let spaces = vec![
+            space_suggestion("Reading", 2),
+            space_suggestion("Design", 1),
+        ];
+        let text = with_spaces_item(review_for_a_person(&empty), &empty, &spaces);
+        assert_eq!(
+            text,
+            "To review\n\nspaces  New rules from your pages, in 2 Spaces\n  Reading: 2 new rules, Design: 1 new rule\n  Your answer counts for every Space.\n  `wenlan rules review spaces accept-all` | `wenlan rules review spaces no`\n"
+        );
+        assert_eq!(
+            with_spaces_item(review_for_a_person(&empty), &empty, &[]),
+            "Nothing to review.\n"
+        );
+    }
+
+    #[test]
     fn ux_skill_51_undo_says_what_happened_in_the_web_apps_words() {
         use wenlan_types::rulesync::AppliedChangeUndone;
         let undone = |kind, count, kept| AppliedChangeUndone {
@@ -3662,11 +3782,11 @@ mod tests {
         };
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 2, 0)),
-            "Took 2 rules out of your tools. Wenlan will not add them again.\n"
+            "Took 2 rules out of your tools. Wenlan won't add them again.\n"
         );
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::TakenOut, 1, 0)),
-            "Put 1 rule back in your tools. Wenlan will not take it out again.\n"
+            "Put 1 rule back in your tools. Wenlan won't take it out again.\n"
         );
         // Every line stayed: nothing is said to be taken out.
         assert_eq!(
@@ -3675,7 +3795,7 @@ mod tests {
         );
         assert_eq!(
             undone_message(&undone(AppliedChangeKind::Added, 1, 2)),
-            "Took 1 rule out of your tools. Wenlan will not add it again.\n2 rules stayed because they are yours now.\n"
+            "Took 1 rule out of your tools. Wenlan won't add it again.\n2 rules stayed because they are yours now.\n"
         );
     }
 
@@ -4794,6 +4914,15 @@ mod tests {
             "{own}"
         );
         assert!(!own.contains("2 rules"), "{own}");
+        // A tool that needs review says why, as the web app does.
+        status.tools[1].state = RulesToolState::NeedsReview;
+        status.tools[1].reason_code = Some(RulesSetupCode::ToolEditWaiting);
+        let why = status_for_a_person(&status, &[]);
+        assert!(
+            why.contains("needs review — 2 rules")
+                && why.contains("\n  An edit you made in this tool waits for your answer.\n"),
+            "{why}"
+        );
     }
 
     #[test]

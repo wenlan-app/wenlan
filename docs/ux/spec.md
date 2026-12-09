@@ -3536,7 +3536,15 @@ and wait for evidence that people need them.
   Wenlan made, with the next step ("The person can undo this in Wenlan or with
   `wenlan rules review`"), without an Undo for the AI tool. A shared AI skill
   proposal no longer marks every tool as needing review; each tool that does
-  needs review says why, by a reason of its own.
+  needs review says why, by a reason of its own. After an Undo the web app and
+  the terminal say it in the past tense and the same words ("Put 7 rules back in
+  your tools. Wenlan won't take them out again."). `wenlan rules status` prints
+  that reason under a tool that needs review, as the web app does. A rule tile
+  whose rules Wenlan took out of the tools and nobody put back says "Not sent to
+  your tools"; it stays listed and counted. The Spaces ask says "Your answer
+  counts for every Space." (an Accept answers for the whole library, and the
+  other Spaces' cards go at once); `wenlan rules review` lists the waiting
+  Spaces as one item with the same line and `accept-all` or `no`.
   Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
   `person_written_or_confirmed_line_is_never_removed_or_reworded`,
   `repeat_covered_by_persons_line_adds_nothing`,
@@ -3547,8 +3555,11 @@ and wait for evidence that people need them.
   `a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_why`,
   `ux_skill_51_review_answers_undo_and_accept_all_parse`,
   `ux_skill_51_result_lines_name_the_count_and_the_undo`,
-  `ux_skill_51_read_personal_rules_lists_changes_wenlan_made`, and
-  `RulesAppliedLine.test.tsx`.
+  `ux_skill_51_read_personal_rules_lists_changes_wenlan_made`,
+  `ux_skill_52_status_names_why_a_tool_needs_review_in_the_web_apps_words`,
+  `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
+  `RulesAppliedLine.test.tsx`, and `RulesPageOwnerShape.test.tsx` (not sent mark,
+  Spaces refresh).
   原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
 - **UX-SKILL-52** `planned` Once per library, Wenlan moves the rules of the
   person's pages into shared rules by the evidence bar of UX-SKILL-51, with no

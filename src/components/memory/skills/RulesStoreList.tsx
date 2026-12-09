@@ -4,7 +4,7 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type AppliedChangeLine, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesShared } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -296,7 +296,32 @@ export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): s
 }
 
 
-export type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
+/** A rule as the daemon compares it: case, spacing and punctuation aside. */
+export function normalizedRule(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** The rules Wenlan took out of the tools and has not put back, by their
+ *  normalized words. */
+export function takenOutRules(applied: readonly AppliedChangeLine[] | undefined): ReadonlySet<string> {
+  const set = new Set<string>();
+  for (const change of applied ?? []) {
+    if (change.kind !== "taken_out" || change.waiting) continue;
+    for (const text of change.texts ?? []) set.add(normalizedRule(text));
+  }
+  return set;
+}
+
+/** A tile every rule of which Wenlan took out of the tools: it stays listed
+ *  and counted, but no tool gets it. */
+function notSent(body: string, taken: ReadonlySet<string>): boolean {
+  if (!taken.size) return false;
+  const rules = body.split("\n").filter((line) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line))
+    .map((line) => normalizedRule(line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")));
+  return rules.length > 0 && rules.every((rule) => taken.has(rule));
+}
+
+export type RuleTile = { key: string; notSent?: boolean; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string;
   /** A group of the person's own rules that may be shared with the team. */
   shareHeading?: string;
   /** Where on the team's Rules this person's group already is. */
@@ -565,7 +590,7 @@ export function sharedWithTeamText(t: TFunction, language: string | undefined, e
   return t("rulesSetup.store.teamShare.sharedIn", { places: toolList(language, places) });
 }
 
-export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), onOpen, openPage, openMenu }: {
+export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), applied, onOpen, openPage, openMenu }: {
   /** Open a rules tile that is not a page as a tab. */
   readonly onOpen: (key: string, title: string) => void;
   readonly showStore: boolean;
@@ -574,6 +599,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
   readonly waitingReviewKeys?: ReadonlyMap<string, string>;
   readonly waitingSpaceIds?: ReadonlyMap<string, string>;
+  /** What Wenlan took out of the tools by itself (the applied changes). */
+  readonly applied?: readonly AppliedChangeLine[];
   readonly openPage: (page: Page) => void;
   readonly openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
@@ -591,6 +618,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const data = showStore && health !== "failed" ? overview.data : undefined;
   const entries: RuleTile[] = data ? storeRuleEntries(data, t, i18n.resolvedLanguage, waitingReviewKeys, team) : [];
   if (team) entries.push(...teamRuleEntries(team, data, t));
+  const taken = takenOutRules(applied);
+  for (const entry of entries) if ((entry.key.startsWith("shared-") || entry.key.startsWith("tool-")) && notSent(entry.body, taken)) entry.notSent = true;
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
   for (const { page, label, space } of spacePages) {
@@ -680,7 +709,7 @@ function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} />{entry.notSent && <span className="skills-tile-tag" data-testid="rule-not-sent">{t("rulesSetup.store.notSent")}</span>}</span>
       </button>
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
