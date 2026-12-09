@@ -252,8 +252,8 @@ it.each([
 });
 
 it.each([
-  ["en", "The Codex rules file was deleted", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
-  ["zh-Hant", "Codex 的規則檔被刪除了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
+  ["en", "The Codex rules file is missing", "Put it back", "Keep it removed", "Keep it removed if you meant to delete it; your other tools are not changed."],
+  ["zh-Hant", "Codex 的規則檔不見了", "放回去", "保持刪除", "如果是你有意刪除的，選「保持刪除」。其他工具不受影響。"],
 ])("UX-SKILL-30: a removed rules file card offers Put it back and Keep it removed in %s", async (locale, title, back, keep, message) => {
   await i18n.changeLanguage(locale);
   const removed = ".codex/AGENTS.md";
@@ -1898,7 +1898,7 @@ describe("Rules page review fixes from the real-setup walk", () => {
     await waitFor(() => expect([...list.querySelectorAll(".rules-need-title")].map((title) => title.textContent))
       .toEqual(["Move 2 rules from pages to every tool"]));
     const row = await needRow("Move 2 rules from pages to every tool");
-    expect(row).toHaveTextContent("Puts back Codex’s deleted rules file");
+    expect(row).toHaveTextContent("Puts back Codex’s missing rules file");
     expect(within(list).queryByRole("button", { name: "Put it back" })).toBeNull();
     expect(screen.getByText("1 needs you")).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Move them" }));

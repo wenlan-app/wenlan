@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The filter chips above the Skills and Rules tiles. The first row says where
-// things apply: "All · N", "Shared · N", "Only some tools · N" and one chip per Space. A last
+// things apply: "All · N", "Shared · N", "Only some tools · N" and one chip per Space, and "Pages · N" for rules pages in no Space. A last
 // chip, "Tools", opens a second row with one chip per tool, with its logo and
 // count. One chip per row is active; the page keeps which, and nothing
 // remembers it.
@@ -19,8 +19,8 @@ export interface ToolChip {
 }
 
 /** What the first row filters by: everything, what is shared (every Space, every tool),
- *  what is only in some tools, or one Space. */
-export type WhereFilter = { readonly kind: "all" } | { readonly kind: "everywhere" } | { readonly kind: "some" } | { readonly kind: "space"; readonly name: string };
+ *  what is only in some tools, one Space, or a rules page in no Space. */
+export type WhereFilter = { readonly kind: "all" } | { readonly kind: "everywhere" } | { readonly kind: "some" } | { readonly kind: "pages" } | { readonly kind: "space"; readonly name: string };
 export const ALL_PLACES: WhereFilter = { kind: "all" };
 
 /** Whether a tile shows under the chosen place. `where` is the tile's chip:
@@ -30,6 +30,7 @@ export function inPlace(filter: WhereFilter, where: string | null | undefined, s
   if (filter.kind === "all") return true;
   if (filter.kind === "everywhere") return where === null;
   if (filter.kind === "some") return some;
+  if (filter.kind === "pages") return where === undefined && !some;
   return where === filter.name;
 }
 
@@ -38,13 +39,15 @@ export function reachOf(where: string | null | undefined, some: boolean): "share
   return where === null ? "shared" : typeof where === "string" ? "space" : some ? "some" : undefined;
 }
 
-export function ToolFilterChips({ all, everywhere, some, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
+export function ToolFilterChips({ all, everywhere, some, pages = 0, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
   /** How many "All" shows. */
   readonly all: number;
   /** How many are shared: every Space, every tool. */
   readonly everywhere: number;
   /** How many are only in some tools. */
   readonly some: number;
+  /** How many are rules pages in no Space: in All and in no other chip until this one. */
+  readonly pages?: number;
   /** Each Space that has something, with how many. */
   readonly spaces: readonly { readonly name: string; readonly count: number }[];
   readonly place: WhereFilter;
@@ -71,6 +74,8 @@ export function ToolFilterChips({ all, everywhere, some, spaces, place, onPlace,
           {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.everywhere"), count: everywhere })}</button>}
         {some > 0 && <button type="button" aria-pressed={place.kind === "some"} onClick={() => onPlace({ kind: "some" })}>
           {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.some"), count: some })}</button>}
+        {pages > 0 && <button type="button" aria-pressed={place.kind === "pages"} onClick={() => onPlace({ kind: "pages" })}>
+          {t("rulesSetup.skillList.toolChip", { name: t("rulesSetup.where.pages"), count: pages })}</button>}
         {spaces.map((space) => <button key={space.name} type="button" aria-pressed={place.kind === "space" && place.name === space.name} onClick={() => onPlace({ kind: "space", name: space.name })}>
           {t("rulesSetup.skillList.toolChip", { name: space.name, count: space.count })}</button>)}
         {tools.length > 0 && <button type="button" className="skills-list-tools-toggle" aria-expanded={showTools}
