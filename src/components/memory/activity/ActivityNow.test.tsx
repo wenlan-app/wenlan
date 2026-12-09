@@ -48,7 +48,7 @@ describe("ActivityNow", () => {
     const line = await screen.findByTestId("activity-now-blocked");
     expect(line).toHaveTextContent(/waits until an AI model is set up/i);
     expect(line).toHaveTextContent(/Settings → Intelligence/);
-    expect(line).toHaveTextContent("wenlan model install");
+    expect(line).toHaveTextContent("wenlan models install");
     expect(screen.queryByText(/no model is set up|no writing model/i)).toBeNull();
     expect(screen.queryByText("Blocked")).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
