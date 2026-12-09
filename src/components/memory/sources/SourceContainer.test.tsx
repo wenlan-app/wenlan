@@ -202,6 +202,17 @@ describe("Sources containers", () => {
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
   });
 
+  it("keeps a folder with indexed files as a folder when its read fails, without reading it as text", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "dir-3", source_type: "directory", path: "/docs/Research" }]);
+    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "dir-3::/docs/Research/Outline.txt", title: "Outline", chunk_count: 1, last_modified: 10 }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("temporarily unavailable"));
+    vi.mocked(readSourceText).mockResolvedValue("not a folder?");
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /Research/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
+    expect(readSourceText).not.toHaveBeenCalled();
+  });
+
   it("in the web build, never reads the path as text and shows the folder error", async () => {
     vi.mocked(isWebBuild).mockReturnValue(true);
     vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);

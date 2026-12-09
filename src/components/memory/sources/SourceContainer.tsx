@@ -243,7 +243,10 @@ export default function SourceContainer({ location, search, filter, lens, onSear
   // Until the indexed list settles, a folder read that failed may only mean "this is a file".
   const filesSettled = !filesQuery.isPending;
   // Not indexed yet (just added): in the app, a folder read that fails but reads as text is a file.
-  const probeFile = !!source && !indexedAsFile && dirQuery.isError && filesSettled && !isWebBuild();
+  // Files indexed under this path mean it is a folder that failed to read, not a file.
+  const folderPrefix = source ? `${indexedFileKey(source.id, source.path)}/` : "";
+  const hasIndexedChildren = !!source && [...indexedByPath.keys()].some((key) => key.startsWith(folderPrefix));
+  const probeFile = !!source && !indexedAsFile && !hasIndexedChildren && dirQuery.isError && filesSettled && !isWebBuild();
   const probeQuery = useQuery({
     queryKey: ["fileText", normalized(source?.path ?? "")],
     queryFn: () => readSourceText(normalized(source!.path)),
