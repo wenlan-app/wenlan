@@ -166,6 +166,8 @@ async fn offer_relays_why_the_team_server_did_not_take_it() {
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(true));
+        let text = format!("{:?}", result.content);
+        assert!(!text.contains("rules received"), "{text}");
         assert_eq!(text_of(&result), reason);
         assert!(!reason.contains("HTTP"));
     }

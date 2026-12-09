@@ -1062,9 +1062,9 @@ pub mod team_choice {
     pub const OFFER_ON_THE_HOST: &str = "This computer hosts the team, so its rules change here: wenlan team rules propose --space NAME FILE";
     /// An offer the team server refused because this computer's member key
     /// was removed or replaced.
-    pub const MEMBER_KEY_REVOKED: &str = "The team server no longer accepts this computer's member key, so nothing was sent. Ask the team's owner for a new invite, then join again with: wenlan team join <INVITE LINK>";
+    pub const MEMBER_KEY_REVOKED: &str = "The team server no longer accepts this computer's member key, so nothing was sent. The person asks the team's owner for a new invite, then joins again with: wenlan team join <INVITE LINK>";
     /// An offer that did not reach the team server, or got no usable answer.
-    pub const TEAM_SERVER_UNREACHABLE: &str = "The team server could not be reached or did not answer, so nothing was sent. Try again later; see when it was last reached with: wenlan team rules received";
+    pub const TEAM_SERVER_UNREACHABLE: &str = "The team server could not be reached or did not answer, so nothing was sent. Try again later.";
     /// An offer to a team server from before members could send offers.
     pub const TEAM_SERVER_TOO_OLD: &str = "The team server is too old to take rule change offers, so nothing was sent. The team's owner updates Wenlan on the computer that hosts the team; then offer the change again.";
 
