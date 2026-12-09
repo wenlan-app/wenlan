@@ -581,14 +581,22 @@ export function useTeamRuleShare(showStore: boolean) {
     } } : undefined });
   };
   const share = async (from: string, heading: string, text: string, space: string, read: TeamRulesShared) => {
+    let decision;
     try {
-      await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
+      decision = await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
     } catch (error) {
       refusedAfter(error);
       throw error;
     }
     setSharing(null);
-    afterShare(from, heading, text, space, await reread());
+    const after = await reread();
+    // Sharing again put the owner's text in place of the team's copy:
+    // taking it back would not restore the copy before, so no Undo.
+    if (decision?.replaced) {
+      post({ from, text: t("rulesSetup.store.teamShare.updated", { name: heading, place: teamPlace(t, space) }), refused: false });
+      return;
+    }
+    afterShare(from, heading, text, space, after);
   };
   /** Takes a group off the team's Rules: "Stop sharing" for one of the
    *  owner's own rules, "Remove from team" for one that is not (put there

@@ -2018,7 +2018,9 @@ export const TEAM_RULES_EVERYONE = "everyone";
 /** `GET /api/team/rules/shared`: the approved text of each Rules page this
  *  team host keeps, the team-wide page first. Never a change still waiting. */
 export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean }[] }
-export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null }
+/** `replaced`: a share put the person's text in place of the team's rule of
+ *  that name ("Updated"), so taking it back is not its Undo. */
+export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }
 
 /** A share or take-back the daemon refused. `code` names the case (for
  *  example `already_shared` or `decide_first`) so the screen can say it in

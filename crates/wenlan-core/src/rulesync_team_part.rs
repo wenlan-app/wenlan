@@ -43,21 +43,21 @@ pub fn team_section(name: &str, date: &str, body: &str) -> String {
     )
 }
 
-/// `body` with every Markdown heading two levels lower (at most six), so
-/// that each sits under its team's own `##` heading and none can start a
-/// section of its own.
+/// `body` with every Markdown heading lowered so that the shallowest sits
+/// one level under its team's own `##` heading (at `###`, at most six), and
+/// none can start a section of its own.
 fn lower_headings(body: &str) -> String {
+    let level = |line: &str| {
+        let hashes = line.len() - line.trim_start_matches('#').len();
+        ((1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t', '\r']))
+            .then_some(hashes)
+    };
+    let shallowest = body.split('\n').filter_map(level).min().unwrap_or(1);
+    let by = 3usize.saturating_sub(shallowest).max(1);
     body.split('\n')
-        .map(|line| {
-            let hashes = line.len() - line.trim_start_matches('#').len();
-            let heading =
-                (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t', '\r']);
-            if heading {
-                let lowered = (hashes + 2).min(6);
-                format!("{}{}", "#".repeat(lowered), &line[hashes..])
-            } else {
-                line.to_owned()
-            }
+        .map(|line| match level(line) {
+            Some(hashes) => format!("{}{}", "#".repeat((hashes + by).min(6)), &line[hashes..]),
+            None => line.to_owned(),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -478,6 +478,15 @@ mod tests {
             .lines()
             .filter(|line| line.starts_with(TEAM_PART_HEADING));
         assert_eq!(headings.count(), 1, "{section}");
+        // A shared rule's `##` heading lands one level under the section's
+        // own heading, not two.
+        let section = team_section("T", "2026-12-09", "## Reviews\n\n- r\n\n### Detail\n- d\n");
+        assert!(
+            section.ends_with("\n\n### Reviews\n\n- r\n\n#### Detail\n- d\n"),
+            "{section}"
+        );
+        // Text with no heading is left as it is.
+        assert!(team_section("T", "2026-12-09", "- r\n").ends_with("\n\n- r\n"));
     }
 
     #[test]

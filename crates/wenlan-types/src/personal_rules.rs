@@ -879,6 +879,11 @@ pub enum AiToolAnswerSource {
 pub struct PersonalRuleVersion {
     pub summary: PersonalRuleVersionSummary,
     pub rules: Vec<PersonalRuleShow>,
+    /// On a team's host, what an applied change did to the team's copies of
+    /// the person's shared rules: one plain sentence per team page touched
+    /// or left as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team: Vec<String>,
 }
 
 /// Fixed reasons the daemon gives when a personal-rule change has to wait.

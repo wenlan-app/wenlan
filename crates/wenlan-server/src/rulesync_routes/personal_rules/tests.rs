@@ -6357,6 +6357,7 @@ fn the_same_proposal_again_returns_the_held_plan() {
             layers: Vec::new(),
         },
         rules: Vec::new(),
+        team: Vec::new(),
     };
     let restored = propose_with_origin(
         &fixture,

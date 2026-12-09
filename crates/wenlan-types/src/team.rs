@@ -497,6 +497,10 @@ pub struct TeamRulesHostDecision {
     /// the files were not (all) updated, with the reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// A share whose heading was already on the team's page there put the
+    /// person's text in place of it ("Updated" rather than "Shared").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
 }
 
 /// Body of `POST /api/team/join` on a member's computer.

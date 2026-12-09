@@ -976,8 +976,8 @@ async fn team_rules_share_onto_an_empty_team_page() {
     assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
 }
 
-/// The same heading already on the page is refused, and the page's files
-/// stay byte for byte.
+/// The same rule with the same text already on the page is refused, and
+/// the page's files stay byte for byte.
 #[tokio::test]
 async fn team_rules_share_refuses_a_heading_already_there() {
     let h = host().await;
@@ -988,7 +988,7 @@ async fn team_rules_share_refuses_a_heading_already_there() {
     assert_eq!(code, "already_shared");
     assert_eq!(
         message,
-        "The team's Rules everywhere already have a rule called \"Writing\". Give your rule another heading, or share it in another place."
+        "The team's Rules everywhere already have \"Writing\" as your rules have it, so nothing changed."
     );
     // A request made from a read before that share is refused as changed.
     let (status, code, message) = coded(
@@ -1005,6 +1005,157 @@ async fn team_rules_share_refuses_a_heading_already_there() {
         "{message}"
     );
     assert_eq!(files_under(&h.rules_dir()), before);
+}
+
+impl Host {
+    /// Shares as the screens do, from the owner's rules `personal`.
+    fn share_from(
+        &self,
+        personal: &str,
+        space: &str,
+        heading: &str,
+    ) -> Result<TeamRulesHostDecision, ServerError> {
+        let request = wenlan_types::team::TeamRulesShareRequest {
+            space: space.into(),
+            heading: heading.into(),
+            head: self.head(space),
+            text: Some(seen_text(personal, heading)),
+        };
+        rules::share_at(self.settings(), personal, &request)
+    }
+}
+
+/// The owner's rules after they changed "Writing" in Wenlan.
+const EDITED: &str =
+    "# My rules\n\n## Writing\n- Keep it shorter still.\n\n## Review\n- Read the diff three times.\n";
+
+/// The owner shares a rule they changed again: the team's copy takes the
+/// new text where it was, the rules around it stay, and the answer says
+/// it was updated.
+#[tokio::test]
+async fn team_rules_share_again_updates_the_team_copy() {
+    let h = host().await;
+    for heading in ["Review", "Writing"] {
+        h.share(rulesync_team::SPACE, heading).unwrap();
+    }
+    h.share_from(
+        "## Last\n- Ship on Fridays never.\n",
+        rulesync_team::SPACE,
+        "Last",
+    )
+    .unwrap();
+    let decision = h
+        .share_from(EDITED, rulesync_team::SPACE, "Writing")
+        .unwrap();
+    assert!(decision.accepted && decision.replaced, "{decision:?}");
+    assert_eq!(
+        h.approved(rulesync_team::SPACE).unwrap(),
+        "## Review\n\n- Read the diff twice.\n\n## Writing\n\n- Keep it shorter still.\n\n## Last\n\n- Ship on Fridays never.\n"
+    );
+    assert!(rules::proposals_at(h.settings()).unwrap().is_empty());
+    // A first share is not an update.
+    assert!(
+        !h.share(rulesync_team::SPACE, "寫作：語氣 & \"quotes\" (v2)")
+            .unwrap()
+            .replaced
+    );
+}
+
+/// An owner's change to their own shared rule, accepted in Wenlan, reaches
+/// every team copy that still reads as their earlier text; a copy the team
+/// changed through a proposal is left, and says to share again.
+#[tokio::test]
+async fn owner_edits_follow_to_the_team_copy_unless_the_team_changed_it() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    h.share("Roadmap", "Writing").unwrap();
+    h.share("Roadmap", "Review").unwrap();
+    let said = rulesync_team::follow_owner_edit(h.settings(), PERSONAL, EDITED);
+    let sentences: Vec<&str> = said.iter().map(|follow| follow.sentence.as_str()).collect();
+    assert_eq!(
+        sentences,
+        [
+            "Updated \"Writing\" for the team.",
+            "Updated \"Writing\" for the team in \"Roadmap\".",
+            "Updated \"Review\" for the team in \"Roadmap\".",
+        ]
+    );
+    assert_eq!(
+        h.approved(rulesync_team::SPACE).unwrap(),
+        "## Writing\n\n- Keep it shorter still.\n"
+    );
+    assert_eq!(
+        h.approved("Roadmap").unwrap(),
+        "## Writing\n\n- Keep it shorter still.\n\n## Review\n\n- Read the diff three times.\n"
+    );
+    // Nothing changed: nothing to follow.
+    assert!(rulesync_team::follow_owner_edit(h.settings(), EDITED, EDITED).is_empty());
+
+    // The team changes its copy through a proposal; the owner's next edit
+    // leaves it as the team has it.
+    let team_text = "## Writing\n\n- Keep it short, and in plain words.\n";
+    let change = h.propose(rulesync_team::SPACE, team_text);
+    rules::decide_at(h.settings(), &change, true).unwrap();
+    let before = files_under(&h.rules_dir().join(rulesync_team::SPACE));
+    let later = EDITED.replace("shorter still", "under a page");
+    let said = rulesync_team::follow_owner_edit(h.settings(), EDITED, &later);
+    let everywhere: Vec<_> = said
+        .iter()
+        .filter(|follow| follow.space == rulesync_team::SPACE)
+        .collect();
+    assert_eq!(everywhere.len(), 1, "{said:?}");
+    assert!(!everywhere[0].updated);
+    assert_eq!(
+        everywhere[0].sentence,
+        "The team's \"Writing\" everywhere was changed by the team, so your change did not replace it. Share it again to replace it."
+    );
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), team_text);
+    assert_eq!(
+        files_under(&h.rules_dir().join(rulesync_team::SPACE)),
+        before
+    );
+    // Sharing again is the way to replace it.
+    assert!(
+        h.share_from(&later, rulesync_team::SPACE, "Writing")
+            .unwrap()
+            .replaced
+    );
+}
+
+/// A rule kept only in one tool's own lines is refused with that tool's
+/// name and the step that makes it every tool's rule.
+#[tokio::test]
+async fn team_rules_share_names_the_tool_a_rule_is_only_in() {
+    let h = host().await;
+    let tools = [(
+        "Claude Code",
+        "## Reviews\n- Ask for a second review.\n".to_string(),
+    )];
+    let request = share_request(rulesync_team::SPACE, "Reviews", None);
+    let (status, code, message) =
+        coded(rules::share_own_at(h.settings(), PERSONAL, &tools, &request).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "only_in_a_tool")
+    );
+    assert_eq!(
+        message,
+        "\"Reviews\" is only in Claude Code, so it is not shared. Run `wenlan rules share` to use it in all your tools, then share it with the team."
+    );
+    // A rule every tool uses is shared as before, whatever a tool keeps.
+    let request = share_request(rulesync_team::SPACE, "Review", None);
+    let tools = [("Claude Code", "## Review\n- Mine.\n".to_string())];
+    assert!(rules::share_own_at(h.settings(), PERSONAL, &tools, &request).is_ok());
+    // Not in any of the person's rules: the plain reason.
+    let request = share_request(
+        rulesync_team::SPACE,
+        "Missing",
+        h.head(rulesync_team::SPACE),
+    );
+    let (_, code, _) =
+        coded(rules::share_own_at(h.settings(), PERSONAL, &[], &request).unwrap_err());
+    assert_eq!(code, "not_in_your_rules");
 }
 
 /// A Space's page and the team-wide page are apart: the same group can be

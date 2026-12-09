@@ -37,7 +37,7 @@ export function staleShareRefusal(error: unknown): boolean {
  * once with no review step, so this one question is the person's yes. A
  * place that already has this rule (same heading, same text) is offered
  * disabled as "Already shared"; one whose rule of that name says something
- * else is left to the daemon, which refuses it.
+ * else stays open: sharing there puts the person's text in its place.
  */
 export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), onShare, onClose }: {
   readonly heading: string;

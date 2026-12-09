@@ -1491,10 +1491,11 @@ async fn apply_waiting(
         None => None,
     };
     let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
-    tokio::task::spawn_blocking(move || {
+    let (mut version, before, after) = tokio::task::spawn_blocking(move || {
         let setup = rendering_setup()?;
         let session = RenderSession::new(&setup.binary);
-        apply_and_settle_answered(
+        let before = shared_now(&setup);
+        let version = apply_and_settle_answered(
             &setup,
             &plan_id,
             expected.as_ref(),
@@ -1502,11 +1503,59 @@ async fn apply_waiting(
             merge,
             answer,
             &|tool, text| setup.render_member_rule(&session, tool, text),
-        )
+        )?;
+        anyhow::Ok((version, before, shared_now(&setup)))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)
+    .map_err(server_error)?;
+    // The team step syncs tool files, which takes the skills lock itself.
+    drop(_pages_lock);
+    if let (Some(before), Some(after)) = (before, after) {
+        version.team = follow_to_team(state, before, after).await;
+    }
+    Ok(version)
+}
+
+/// The person's shared rules as they are now; `None` when they cannot be
+/// read at once (another rules step holds the lock), so nothing follows.
+fn shared_now(setup: &Setup) -> Option<String> {
+    let _lock = setup.lock_quick().ok()?;
+    setup.load_if_present().ok().map(|manifest| {
+        manifest
+            .map(|manifest| manifest.master.shared)
+            .unwrap_or_default()
+    })
+}
+
+/// On a team's host: the person's accepted change to their own shared
+/// rules reaches the team's copies that still read as their earlier text
+/// (UX-RULE-SHARE-1), and a team project's copy reaches this computer's
+/// checkouts at once. One sentence per team page touched or left.
+async fn follow_to_team(state: &SharedState, before: String, after: String) -> Vec<String> {
+    if before == after {
+        return Vec::new();
+    }
+    let followed = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::follow_owner_edit(
+            &wenlan_core::shared_space::settings_path(),
+            &before,
+            &after,
+        )
+    })
+    .await
+    .unwrap_or_default();
+    let projects = followed
+        .iter()
+        .any(|follow| follow.updated && follow.space != wenlan_core::rulesync_team::SPACE);
+    if projects {
+        let db = state.read().await.db.clone();
+        let root = crate::repo_wiki_routes::page_root_of(state).await;
+        if let Some(db) = db {
+            crate::skill_grow::sync_rules_files_reporting(&db, root.as_deref()).await;
+        }
+    }
+    followed.into_iter().map(|follow| follow.sentence).collect()
 }
 
 /// Apply the person's plan, then record the answer for a web app's
@@ -2635,7 +2684,11 @@ fn snapshot_version(
             &PersonalRuleLayer::ReadWhenNeeded { name: name.clone() },
         )?);
     }
-    Ok(PersonalRuleVersion { summary, rules })
+    Ok(PersonalRuleVersion {
+        summary,
+        rules,
+        team: Vec::new(),
+    })
 }
 
 fn snapshot_baseline(manifest: &Manifest, home: &Path, id: String) -> Result<PersonalRuleVersion> {

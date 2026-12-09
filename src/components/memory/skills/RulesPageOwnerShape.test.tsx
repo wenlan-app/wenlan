@@ -1242,9 +1242,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(section).queryByRole("button", { name: /^Shared practice/ })).toBeNull();
   });
 
-  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and the refusal says so plainly", async () => {
+  it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and sharing again updates it with no Undo", async () => {
     const answer = (command: string) => command === "team_rules_share"
-      ? refusal("already_shared", "The team's Rules everywhere already have a rule called \"Delegation\".") : undefined;
+      ? { space: "everyone", accepted: true, replaced: true } : undefined;
     mountTabs(hosting([{ space: "everyone", markdown: "## Delegation\n\n- Cite every source.\n" }], answer));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: TEAM_DELEGATION });
@@ -1256,8 +1256,10 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toBeEnabled();
     expect(within(dialog).queryByText("Already shared")).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "The team’s rules everywhere already have a rule called “Delegation”. Give your rule another heading, or share it in another place.");
+    expect(await screen.findByText("Updated “Delegation” for the team everywhere.")).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Taking it back would not bring the team's earlier text back.
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   });
 
   it("UX-RULE-SHARE-2: a page changed since it was read, and sync turned off, are said in the person's language", async () => {
