@@ -538,6 +538,14 @@ echo mine >"$root/elsewhere/mywork/target/release/f"
 ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90" 2>/dev/null || { mkdir -p "$(dev "$root")/pr"; ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90"; }
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup never removes through a linked PR folder" '[ -f "$root/elsewhere/mywork/target/release/f" ]'
+# A backups folder that is a link to elsewhere is never pruned through.
+rm -rf "$(dev "$root")/pr/90"
+mv "$b" "$root/ext-backups"
+ln -s "$root/ext-backups" "$b"
+for i in 1 2 3; do mkdir -p "$root/ext-backups/20991231-10000$i-1"; done
+run "$root" cleanup >/dev/null 2>&1 || true
+check "pruning never removes through a linked backups folder" \
+  '[ "$(ls "$root/ext-backups" | grep -c "^2099")" = 10 ] && grep -q "a link on the way leads out" "$(dev "$root")/dev-channel.log"'
 
 # 18. Low disk: no build of main or of a PR starts, the log says why, and one
 # notification is shown until space is back. Could-not-measure counts as low.

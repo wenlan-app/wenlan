@@ -83,7 +83,7 @@ KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
 MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
 PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
 MIN_FREE_GB="${WENLAN_DEV_MIN_FREE_GB:-40}"
-[[ $MIN_FREE_GB =~ ^[0-9]+$ ]] || MIN_FREE_GB=40
+[[ $MIN_FREE_GB =~ ^(0|[1-9][0-9]*)$ ]] || MIN_FREE_GB=40
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
 PORT=7878
 LABEL=com.wenlan.server
@@ -385,7 +385,7 @@ prune_backups() {
   [[ $keep_n =~ ^[0-9]+$ && $keep_n -ge 1 ]] || keep_n=1
   [[ -d $BACKUPS ]] || return 0
   if [[ -z $keep ]]; then
-    old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p)
+    old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p) || old=""
     [[ -z $old ]] || keep="$BACKUPS/$old"
   fi
   for old in $(ls -1 "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } \
