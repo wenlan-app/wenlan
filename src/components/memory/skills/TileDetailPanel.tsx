@@ -39,7 +39,13 @@ export function TileDetailPanel({ id, name, chips, description, origin, actions,
   // The panel opens, or shows another tile: reading starts at its name.
   useEffect(() => { heading.current?.focus(); }, [name]);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) close.current(); };
+    // Escape while typing (the search box, the additions box) or inside a menu or dialog is theirs, not the panel's.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
+      close.current();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);

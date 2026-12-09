@@ -140,7 +140,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-main { flex: 1 1 0; min-width: 0; }
 /* Beside an open panel the tiles stay a grid of two, not one long column. */
 .skills-list-split:has(> .tile-panel) .skills-list-tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); }
-.tile-panel { flex: 0 0 min(400px, 44%); box-sizing: border-box; position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; min-width: 0; height: calc(100vh - 96px); overflow-y: auto; padding: 20px; border: 0; border-radius: var(--mem-r-10); background: var(--mem-hover); color: var(--mem-text); font-family: var(--mem-font-body); }
+.tile-panel { flex: 0 0 min(400px, 44%); box-sizing: border-box; position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; min-width: 0; height: calc(100dvh - 96px); min-height: 240px; overflow-y: auto; padding: 20px; border: 0; border-radius: var(--mem-r-10); background: var(--mem-hover); color: var(--mem-text); font-family: var(--mem-font-body); }
 /* The open tile is marked by its edge too, so it reads in dark as well. */
 .skills-list-split:has(> .tile-panel) .skills-list-tile[data-open] { border-color: var(--mem-accent-indigo); }
 .tile-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

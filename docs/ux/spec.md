@@ -2202,7 +2202,7 @@ and wait for evidence that people need them.
   content, and Escape, its × button or a second press of the tile closes it,
   with the focus back on the tile. In a narrow window the panel is a sheet over
   the list. A Space or page
-  tile opens its page. The panel's source: "I want not just a dropdown when click in..." (2026-12-09). The header stays as before; the sidebar retains its
+  tile opens its page. (the panel: "I want not just a dropdown when click in...", 2026-12-09) The header stays as before; the sidebar retains its
   rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
@@ -3130,7 +3130,7 @@ and wait for evidence that people need them.
   source. Another tile swaps the panel's content; Escape, the panel's × button
   or a second press of the tile closes it, with the focus back on the tile; a
   search or filter that hides the open tile closes it. In a narrow window the
-  panel is a sheet over the list. "I want not just a dropdown when click in..." (2026-12-09). At 400px no line is cut or scrolls sideways, also
+  panel is a sheet over the list (the panel: "I want not just a dropdown when click in...", 2026-12-09). Escape pressed while typing in the panel's own text box does not close the panel. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
