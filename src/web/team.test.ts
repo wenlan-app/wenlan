@@ -181,6 +181,27 @@ describe("team-member mode", () => {
     expect(access.canEdit(null)).toBe(false);
     expect(access.writable).toEqual(["Field Notes"]);
   });
+
+  it("UX-TEAM-MEMBER-7: includes team-library grants in member access", () => {
+    const a = teamAccessFor({ member_id: "a", name: "A", spaces: [], library_spaces: [], library_access: "read" });
+    const b = teamAccessFor({ member_id: "b", name: "B", spaces: [], library_spaces: [{ space: "Product", access: "read" }] });
+    const w = teamAccessFor({ member_id: "w", name: "W", spaces: [{ space: "Product", access: "write" }] });
+    const libraryWriter = teamAccessFor({ member_id: "l", name: "L", spaces: [], library_spaces: [{ space: "Product", access: "write" }], library_access: "write" });
+    expect(a.canWriteAnywhere).toBe(false);
+    expect(b.canWriteAnywhere).toBe(false);
+    expect(a.teamLibrary).toBe(true);
+    expect(b.teamLibrary).toBe(true);
+    expect(w.teamLibrary).toBe(false);
+    expect(w.canWriteAnywhere).toBe(true);
+    expect(libraryWriter.canWriteAnywhere).toBe(true);
+    expect(libraryWriter.canEdit("Product")).toBe(true);
+  });
+
+  it("UX-TEAM-MEMBER-7: a key-only library grant cannot write without a browser session", () => {
+    const access = teamAccessFor({ member_id: "k", name: "K", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }], signed_in_with: "key" });
+    expect(access.canWriteAnywhere).toBe(false);
+    expect(access.canEdit("Product")).toBe(false);
+  });
 });
 
 describe("who this browser is", () => {

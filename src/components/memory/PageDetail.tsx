@@ -774,7 +774,7 @@ export default function PageDetail({
   const { data: pageRevisions, isFetching: revisionsLoading, isError: revisionsError, refetch: refetchRevisions } = useQuery({
     queryKey: ["page-revisions", pageId],
     queryFn: () => getPageRevisions(pageId),
-    enabled: !!pageId,
+    enabled: !!pageId && !teamAccess.teamLibrary,
     staleTime: 30_000,
     retry: false,
   });
@@ -3628,7 +3628,7 @@ export default function PageDetail({
           <h3 className="note-info-section-heading">{t("detailInfo.details")}</h3>
           <p className="document-kind-label">{t("knowledgeContext.noteKind")}</p>
             <div className="note-info-dateline">
-              <span className="page-detail-dateline-item">
+              {Number.isFinite(Date.parse((page.creation_kind === "source" || page.creation_kind === "imported" || page.creation_kind === "authored" || page.user_edited) ? page.last_modified : page.last_compiled)) && <span className="page-detail-dateline-item">
                 {/* "Last distilled" only for a page Wenlan distills from its
                     sources. A page someone wrote (authored, which includes every
                     page created with no sources) or edited by hand was not
@@ -3641,7 +3641,7 @@ export default function PageDetail({
                   : t("pageDetail.dateline.lastDistilled", {
                       time: relativeTimeFromISO(page.last_compiled, t),
                     })}
-              </span>
+              </span>}
               {basisRefs.length > 0 || codeBasisRefs.length > 0
                 ? <span className="page-detail-dateline-item">
                   {basisCountLabel(t, sourceCount, basisRefs.length, codeBasisRefs.length)}
@@ -3701,12 +3701,12 @@ export default function PageDetail({
             }}
           />}
           <div className="note-info-sections">
-            <KnowledgeContext standaloneGraph diagramOnly key={pageId} kind="page" id={pageId} title={page.title}
+            {!teamAccess.teamLibrary && <KnowledgeContext standaloneGraph diagramOnly key={pageId} kind="page" id={pageId} title={page.title}
               onOpenGraph={onOpenGraph ? () => onOpenGraph(pageId) : undefined}
               onNavigateMemory={(id) => { setInfoOpen(false); onMemoryClick(id); }}
               onNavigatePage={onPageClick}
               onNavigateEntity={onEntityClick ? (id) => { setInfoOpen(false); onEntityClick(id); } : undefined}
-            />
+            />}
             {hasRail && (
               <div className="flex flex-col gap-4">
                 {pageEntities.length > 0 && (

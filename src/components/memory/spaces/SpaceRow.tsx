@@ -9,6 +9,7 @@ import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type SpaceRowProps = {
   readonly space: Space;
+  readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
   readonly pageCount: number;
@@ -55,7 +56,7 @@ export function SpaceRow(props: SpaceRowProps) {
 
   return (
     <div className={`spaces-row${props.dragActive === true ? " spaces-row-dragging" : ""}`} data-testid={`space-row-${props.space.id}`} aria-busy={props.pending}>
-      <button
+      {!props.readOnly && <button
         type="button"
         className="mem-icon-action spaces-drag-handle"
         aria-label={props.labels.dragSpace(props.space.name)}
@@ -73,7 +74,7 @@ export function SpaceRow(props: SpaceRowProps) {
           <circle cx="2" cy="7" r="1" /><circle cx="6" cy="7" r="1" />
           <circle cx="2" cy="12" r="1" /><circle cx="6" cy="12" r="1" />
         </svg>
-      </button>
+      </button>}
       <div className="spaces-row-content" data-space-column="name">
         <button
           className="spaces-row-main"
@@ -96,7 +97,7 @@ export function SpaceRow(props: SpaceRowProps) {
           </span>
         </button>
       </div>
-      <div className="spaces-menu-anchor" data-space-column="menu">
+      {!props.readOnly && <div className="spaces-menu-anchor" data-space-column="menu">
         <SpaceActionsMenu
           space={props.space}
           labels={props.labels}
@@ -105,7 +106,7 @@ export function SpaceRow(props: SpaceRowProps) {
           onRename={() => setRenaming(true)}
           onDelete={props.onDelete}
         />
-      </div>
+      </div>}
     </div>
   );
 }

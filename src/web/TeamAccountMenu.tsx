@@ -24,6 +24,7 @@ import {
   type TeamMe,
 } from "./team";
 import "./teamWeb.css";
+import { teamAccessFor } from "./teamAccess";
 
 const KNOWN = ["google", "github"];
 
@@ -152,7 +153,7 @@ export function TeamAccountMenu({ compact = false, className, labelClassName, gl
         title={compact ? me.name : undefined}
       >
         <span aria-hidden="true" className={`${glyphClassName ?? ""} team-account-face`}>{initialOf(me.name)}</span>
-        {!compact && <span className={`${labelClassName ?? ""} team-account-name`}>{me.name}</span>}
+        {!compact && <span className={`${labelClassName ?? ""} team-account-name`}>{me.name}{!teamAccessFor(me).canWriteAnywhere && <span className="block text-xs text-[var(--text-secondary)]"><span>{team}</span> · <span>{t("teamWeb.viewOnly")}</span></span>}</span>}
       </button>
       {open && createPortal(
         <div

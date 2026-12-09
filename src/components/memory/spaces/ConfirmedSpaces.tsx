@@ -12,6 +12,7 @@ import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type ConfirmedSpacesProps = {
   readonly spaces: readonly Space[];
+  readonly readOnly?: boolean;
   readonly allSpaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
   readonly filter: string;
@@ -50,9 +51,10 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
       ) : props.lens === "cards" ? (
         <div className={`asset-cards${cardDrag.dragging ? " is-reordering" : ""}`} data-testid="spaces-cards">
           {props.spaces.map((space) => (
-            <div key={space.id} {...cardDrag.cardProps(space)} onClickCapture={cardDrag.onClickCapture}>
+            <div key={space.id} {...(props.readOnly ? {} : cardDrag.cardProps(space))} onClickCapture={props.readOnly ? undefined : cardDrag.onClickCapture}>
               <SpaceCard
                 space={space}
+                readOnly={props.readOnly}
                 spaces={props.allSpaces}
                 labels={props.labels}
                 pageCount={props.pageCounts.get(space.name) ?? 0}
@@ -71,9 +73,10 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
             const canMoveUp = props.pendingIds.length === 0 && findReorderTarget(props.spaces, space.id, "up") !== null;
             const canMoveDown = props.pendingIds.length === 0 && findReorderTarget(props.spaces, space.id, "down") !== null;
             return (
-              <div key={space.id} {...drag.rowProps(space)} onClickCapture={drag.onClickCapture}>
+              <div key={space.id} {...(props.readOnly ? {} : drag.rowProps(space))} onClickCapture={props.readOnly ? undefined : drag.onClickCapture}>
                 <SpaceRow
                   space={space}
+                  readOnly={props.readOnly}
                   spaces={props.allSpaces}
                   labels={props.labels}
                   pageCount={props.pageCounts.get(space.name) ?? 0}

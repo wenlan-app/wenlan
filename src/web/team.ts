@@ -111,6 +111,8 @@ export interface TeamMe {
   member_id: string;
   name: string;
   spaces: TeamMeSpace[];
+  library_spaces?: TeamMeSpace[];
+  library_access?: "read" | "write" | null;
   team?: { name?: string | null } | null;
   /** The people this member shares a Space with, to name who changed a
    *  page: id and name only. Left out by an older server. */
@@ -261,7 +263,11 @@ export async function linkProvider(provider: string): Promise<boolean> {
 
 /** The member's access in each Space, by Space name. */
 export function accessBySpace(me: TeamMe | null): Map<string, string> {
-  return new Map((me?.spaces ?? []).map((entry) => [entry.space, entry.access]));
+  const result = new Map<string, string>();
+  for (const entry of [...(me?.spaces ?? []), ...(me?.library_spaces ?? [])]) {
+    if (result.get(entry.space) !== "write") result.set(entry.space, entry.access);
+  }
+  return result;
 }
 
 /** One of the member's AI tools: its name and when it was added. */

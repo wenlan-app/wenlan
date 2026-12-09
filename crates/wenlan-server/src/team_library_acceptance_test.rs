@@ -708,6 +708,78 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         .await
         .unwrap();
     sync_hosted_test_folder(&f, &db).await;
+    // Capture the original hosted gate before the library reader migrates it.
+    let host = f.state.library.take().unwrap();
+    let (status, legacy_spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let legacy_spaces: Value = serde_json::from_str(&legacy_spaces).unwrap();
+    f.state.library = Some(host);
+    let (owner, _) = team::owner_key(&f.state.team_path, "Owner").unwrap();
+    let owner_session = f.state.sessions.create_fresh(&owner.id).unwrap();
+    let (status, _) = browser(
+        &f,
+        &owner_session,
+        Method::POST,
+        &format!("{LIBRARY}/spaces"),
+        json!({"name":"Roadmap"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    for legacy in legacy_spaces.as_array().unwrap() {
+        assert!(
+            spaces
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|space| space["name"] == legacy["name"]),
+            "lost hosted space {legacy}: {spaces}"
+        );
+    }
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "{spaces}"
+    );
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "{spaces}"
+    );
+    let (status, whole_spaces) = read(&f, &f.reader.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let whole_spaces: Value = serde_json::from_str(&whole_spaces).unwrap();
+    assert!(
+        whole_spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "{whole_spaces}"
+    );
+    let (_, guest) = team::invite_with_key(
+        &f.state.team_path,
+        "Guest",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    )
+    .unwrap();
+    let (status, spaces) = read(&f, &guest, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert_eq!(spaces.as_array().unwrap().len(), 1, "{spaces}");
+    assert_eq!(spaces[0]["name"], "Roadmap");
     let file = format!("{LIBRARY}/pages/{}", public.id);
     assert_eq!(read(&f, &f.writer.1, &file).await.0, StatusCode::OK);
     assert_eq!(

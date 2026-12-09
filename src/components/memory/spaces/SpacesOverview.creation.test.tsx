@@ -46,6 +46,27 @@ describe("SpacesOverview creation and query states", () => {
     expect(screen.queryByText(labels.noSuggestions)).not.toBeInTheDocument();
   });
 
+  it("hides Space creation and its empty-state instruction for read-only team members", async () => {
+    const view = renderOverview({ createIntent: true }, undefined, {
+      teamAccess: { member: true, canEdit: () => false, writable: [], canWriteAnywhere: false, teamLibrary: false },
+    });
+    await screen.findByText("Spaces group your pages by project, repo or topic.");
+    expect(screen.queryByRole("button", { name: labels.newSpace })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(labels.nameLabel)).not.toBeInTheDocument();
+    expect(screen.queryByText(labels.noConfirmed)).not.toBeInTheDocument();
+    expect(api.createSpace).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("keeps creation available to a team writer", async () => {
+    renderOverview({}, undefined, {
+      teamAccess: { member: true, canEdit: () => true, writable: ["Work"], canWriteAnywhere: true, teamLibrary: false },
+    });
+    await screen.findByText(labels.noConfirmed);
+    fireEvent.click(screen.getByRole("button", { name: labels.newSpace }));
+    expect(screen.getByLabelText(labels.nameLabel)).toBeInTheDocument();
+  });
+
   it("autofocuses create, submits trimmed fields on Enter, and cancels on Escape", async () => {
     // Given an empty overview
     renderOverview();

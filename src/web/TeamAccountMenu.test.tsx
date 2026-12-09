@@ -70,6 +70,19 @@ describe("the account menu at the bottom of the web sidebar", () => {
     expect(row).toHaveAccessibleName("Account menu, Dana");
   });
 
+  it("UX-TEAM-MEMBER-7: names the team and marks a reader view only, but not a writer", async () => {
+    server({ me: { ...COOKIE_ME, team: { name: "Acme" }, library_access: "read", library_spaces: [] } });
+    const reader = mount();
+    expect(await within(reader.container).findByText("View only")).toBeInTheDocument();
+    expect(within(reader.container).getByText("Acme")).toBeInTheDocument();
+    reader.unmount();
+    resetTeamMeForTests();
+    server({ me: { ...COOKIE_ME, team: { name: "Acme" }, spaces: [{ space: "Product", access: "write" }] } });
+    const writer = mount();
+    await within(writer.container).findByText("Dana");
+    expect(within(writer.container).queryByText("View only")).toBeNull();
+  });
+
   it("with a browser session: name, the provider and email, Sign out, and a quiet everywhere line", async () => {
     const fetch = server({ me: COOKIE_ME });
     mount();

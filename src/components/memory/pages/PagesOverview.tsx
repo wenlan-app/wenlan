@@ -1,3 +1,4 @@
+import { useTeamAccess } from "../../../web/teamAccess";
 import { takeLocalWriter } from "../../onboarding/writerChoice";
 import { useEffect, useState } from "react";
 import { PageIcon } from "../assets/PageIcon";
@@ -94,6 +95,7 @@ export function PagesOverview({
   // started, the night and vault questions are the person's own and stay on
   // Private.
   const scope = useScope();
+  const teamAccess = useTeamAccess();
   const team = scope.team;
   // A team member's browser: every Space here is one the team shares with
   // them, so who changed what in them is shown the way a team's home shows it.
@@ -230,7 +232,7 @@ export function PagesOverview({
           <PageIcon className="wiki-reading-start-icon" size={32} />
           <h1>{t("pages.overview.readingStartTitle")}</h1>
           {/* A member who writes in no Space of the team has no "+" to point at; the owner writes in all of them. */}
-          <p>{t(team && !team.hosted && scope.teamWritable.length === 0 ? "pages.overview.readingStartReadOnlyDescription" : "pages.overview.readingStartDescription")}</p>
+          <p>{t(((team && !team.hosted && scope.teamWritable.length === 0) || (teamAccess.member && !teamAccess.canWriteAnywhere)) ? "pages.overview.readingStartReadOnlyDescription" : "pages.overview.readingStartDescription")}</p>
         </div>
       )}
       {daemonPhase === "failed" && (
@@ -264,7 +266,7 @@ export function PagesOverview({
         {lookShown ? null : newPages}
         {/* A joined team's pages live on its server, not in this library. */}
         <JoinedTeamPages variant="home" onOpenPage={onOpenTeamPage} />
-        {team ? <TeamChanges group={team} /> : memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} /> : null}
+        {team ? <TeamChanges group={team} /> : !teamAccess.teamLibrary && memberSpaces.length > 0 ? <SpaceRecentChanges space={memberSpaces} /> : null}
         {/* With no AI tool connected there is nothing to be working on yet:
             the pages lead, and one line says what connecting adds. Only
             while "what you're working on" is on: it is what the line names. */}

@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
+import { getKnowledgeGraph } from "../../lib/tauri";
 import { TeamAccessProvider, teamAccessFor, type TeamAccess } from "../../web/teamAccess";
 
 const tauriMocks = vi.hoisted(() => ({
@@ -117,6 +118,19 @@ describe("PageDetail info panel for a team member", () => {
     await user.click(document.querySelector(".note-revision-open") as HTMLElement);
     await waitFor(() => expect(screen.getAllByRole("dialog").length).toBeGreaterThan(1));
   }
+
+  it("omits unavailable team-library connections, history and invalid dates", async () => {
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, last_modified: "", last_compiled: "invalid" });
+    tauriMocks.getPageRevisions.mockRejectedValue(new Error("unavailable"));
+    const access = { ...member("read"), teamLibrary: true, canWriteAnywhere: false };
+    const { user } = renderPage(access);
+    await openInfo(user);
+    expect(document.body.textContent).not.toContain("NaN");
+    expect(graph()).toBeNull();
+    expect(getKnowledgeGraph).not.toHaveBeenCalled();
+    expect(tauriMocks.getPageRevisions).not.toHaveBeenCalled();
+    expect(screen.queryByText(i18n.t("pageInfo.revisionsError"))).toBeNull();
+  });
 
   it("the owner keeps the lock, the graph and the Pages section", async () => {
     const { user } = renderPage();

@@ -704,7 +704,7 @@ pub(super) async fn handle(
     }
 
     if let Some(host) = &state.library {
-        if !matches!(call.output, View::Health | View::Spaces) {
+        if !matches!(call.output, View::Health) {
             return library_app(host, &state, &member, call, &ids, &given, object.as_ref()).await;
         }
     }
@@ -1023,7 +1023,7 @@ async fn library_app(
 ) -> MemberResponse {
     if !matches!(
         call.output,
-        View::Page | View::Sources | View::Inventory | View::Search
+        View::Page | View::Sources | View::Inventory | View::Search | View::Spaces
     ) {
         return MemberResponse::problem(
             StatusCode::CONFLICT,
@@ -1037,6 +1037,12 @@ async fn library_app(
     // The legacy app browses its hosted Spaces. Team-only and ungrouped
     // records are available through the new team API and MCP.
     let spaces = reader.info().spaces;
+    if matches!(call.output, View::Spaces) {
+        let spaces: Vec<_> = spaces.iter().enumerate().map(|(sort_order, space)| {
+            serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
+        }).collect();
+        return View::Spaces.project(Value::Array(spaces));
+    }
     let entry = |item: wenlan_types::team_library::TeamItem| -> Option<view::MemberPageEntry> {
         let space = spaces
             .iter()
