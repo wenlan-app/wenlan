@@ -2844,20 +2844,27 @@ async fn team_me(
         // Computers sync only hosted Spaces, so team-only library groups
         // are listed apart: a member granted one is not told nothing is
         // open to them.
-        let library_spaces = match library.map(|library| library.reader(&member_id, None)) {
-            None => Vec::new(),
-            Some(Ok(reader)) => reader.team_only_spaces(),
-            Some(Err(error)) => {
-                tracing::warn!(%error, "[team] the team library cannot be read for /me");
-                Vec::new()
-            }
-        };
-        Ok::<_, wenlan_core::error::WenlanError>((hosted, file, library_spaces))
+        let (library_spaces, library_write_grant) =
+            match library.map(|library| library.reader(&member_id, None)) {
+                None => (Vec::new(), Some(false)),
+                Some(Ok(reader)) => (reader.team_only_spaces(), Some(reader.has_write_grant())),
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "[team] the team library cannot be read for /me");
+                    (Vec::new(), None)
+                }
+            };
+        Ok::<_, wenlan_core::error::WenlanError>((
+            hosted,
+            file,
+            library_spaces,
+            library_write_grant,
+        ))
     })
     .await;
     match read {
-        Ok(Ok((hosted, file, library_spaces))) => {
+        Ok(Ok((hosted, file, library_spaces, library_write_grant))) => {
             let mut me = wenlan_types::team::TeamMe {
+                app_read_only: Some(state.library.is_some()),
                 signed_in_with: Some(match credential {
                     team::Credential::BrowserSession => {
                         wenlan_types::team::TeamSignedInWith::Browser
@@ -2872,6 +2879,14 @@ async fn team_me(
                 me.library_spaces = library_spaces;
                 me.library_access = member.library_access();
             }
+            me.has_write_grant = library_write_grant.map(|library_write| {
+                library_write
+                    || member.library_access() == Some(TeamAccess::Write)
+                    || me
+                        .spaces
+                        .iter()
+                        .any(|space| space.access == TeamAccess::Write)
+            });
             crate::member_view::team::me(me, team::people_sharing_with(&file, &member, &hosted))
         }
         _ => crate::member_view::MemberResponse::text(

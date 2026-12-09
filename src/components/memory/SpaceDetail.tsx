@@ -32,6 +32,7 @@ import "./space-detail/space-detail.css";
 import "./pages/pageActions.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
+import { useTeamAccess } from "../../web/teamAccess";
 
 export type SpaceDetailProps = {
   readonly copy?: SpaceDetailCopy;
@@ -75,6 +76,7 @@ export default function SpaceDetail({
   spaceName,
 }: SpaceDetailProps) {
   const web = isWebBuild();
+  const teamAccess = useTeamAccess();
   const canShare = useCanShare();
   const queryClient = useQueryClient();
   const shares = useShares();
@@ -195,7 +197,7 @@ export default function SpaceDetail({
       <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />
       <SpaceBrief spaceName={space.name} />
       {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} onOpenSkill={onOpenSkill ?? (() => onOpenSection("skills"))} />}
-      {((!web && share) || isTeamMemberMode()) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
+      {((!web && share) || (isTeamMemberMode() && !teamAccess.teamLibrary)) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
       <SpaceProjectContent
         key={`${space.id}:${space.name}`}
         copy={copy}

@@ -708,6 +708,84 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         .await
         .unwrap();
     sync_hosted_test_folder(&f, &db).await;
+    // Capture the original hosted gate before the library reader migrates it.
+    let host = f.state.library.take().unwrap();
+    let (status, legacy_spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let legacy_spaces: Value = serde_json::from_str(&legacy_spaces).unwrap();
+    f.state.library = Some(host);
+    let (owner, _) = team::owner_key(&f.state.team_path, "Owner").unwrap();
+    let owner_session = f.state.sessions.create_fresh(&owner.id).unwrap();
+    let (status, roadmap) = browser(
+        &f,
+        &owner_session,
+        Method::POST,
+        &format!("{LIBRARY}/spaces"),
+        json!({"name":"Roadmap"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    publish(
+        &f,
+        &owner_session,
+        page("Roadmap page", roadmap["id"].as_str()),
+    )
+    .await;
+    let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    for legacy in legacy_spaces.as_array().unwrap() {
+        assert!(
+            spaces
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|space| space["name"] == legacy["name"]),
+            "lost hosted space {legacy}: {spaces}"
+        );
+    }
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "{spaces}"
+    );
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "{spaces}"
+    );
+    let (status, whole_spaces) = read(&f, &f.reader.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let whole_spaces: Value = serde_json::from_str(&whole_spaces).unwrap();
+    assert!(
+        whole_spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "{whole_spaces}"
+    );
+    let (_, guest) = team::invite_with_key(
+        &f.state.team_path,
+        "Guest",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    )
+    .unwrap();
+    let (status, spaces) = read(&f, &guest, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert_eq!(spaces.as_array().unwrap().len(), 1, "{spaces}");
+    assert_eq!(spaces[0]["name"], "Roadmap");
     let file = format!("{LIBRARY}/pages/{}", public.id);
     assert_eq!(read(&f, &f.writer.1, &file).await.0, StatusCode::OK);
     assert_eq!(
@@ -820,6 +898,88 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         .0,
         StatusCode::NOT_FOUND
     );
+    let (_, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert!(
+        !spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "withdrawn last page: {spaces}"
+    );
+    let published = publish(
+        &f,
+        &cookie,
+        page("Separately published Design page", Some("design")),
+    )
+    .await;
+    let published_id = published["item_id"].as_str().unwrap();
+    shared_space::update_share(
+        &f.state.settings_path,
+        &Scope::Space("Design".into()),
+        |share| share.hosted = false,
+    )
+    .unwrap();
+    let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert_eq!(
+        read(
+            &f,
+            &f.writer.1,
+            &format!("/team/v1/app/api/pages/{published_id}")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "published page survives stopped hosting: {spaces}"
+    );
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "team-only group: {spaces}"
+    );
+    // Ungrouped pages do not appear in this app and must not count toward offsets.
+    // Publish pairs until an ungrouped id sorts before a grouped id.
+    let mut ungrouped_before_grouped = false;
+    for _ in 0..100 {
+        let ungrouped = publish(&f, &cookie, page("Whole team page", None)).await;
+        let grouped = publish(&f, &cookie, page("More Roadmap", roadmap["id"].as_str())).await;
+        if ungrouped["item_id"].as_str().unwrap() < grouped["item_id"].as_str().unwrap() {
+            ungrouped_before_grouped = true;
+            break;
+        }
+    }
+    assert!(
+        ungrouped_before_grouped,
+        "could not arrange the pagination fixture"
+    );
+    let (_, before) = read(&f, &f.reader.1, "/team/v1/app/api/pages?limit=200").await;
+    let before: Value = serde_json::from_str(&before).unwrap();
+    for (offset, page) in before["pages"].as_array().unwrap().iter().enumerate() {
+        let (_, result) = read(
+            &f,
+            &f.reader.1,
+            &format!("/team/v1/app/api/pages?limit=1&offset={offset}"),
+        )
+        .await;
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result["pages"][0]["id"], page["id"],
+            "pagination must skip ungrouped pages before applying limit and offset: {result}"
+        );
+    }
 }
 
 #[tokio::test]

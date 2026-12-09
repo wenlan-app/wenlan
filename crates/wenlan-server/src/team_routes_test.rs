@@ -3141,7 +3141,34 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
     // only hosted Spaces, so it must not be in `spaces`, but it must be
     // listed: before, /me said nothing was open to Bo at all.
     let mut f = fixture();
+    // The same hosted-only write grant means different app capabilities
+    // depending on which gate this server runs.
+    let (status, body) = call(
+        &f.state,
+        Method::GET,
+        "/team/v1/me",
+        Some(&f.writer.1),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let legacy: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(legacy["app_read_only"], false);
     f.set_hosted_mode(HostedMode::Migrated);
+    let (status, body) = call(
+        &f.state,
+        Method::GET,
+        "/team/v1/me",
+        Some(&f.writer.1),
+        vec![],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let migrated: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(migrated["app_read_only"], true);
+    assert_eq!(migrated["spaces"][0]["access"], "write");
+    assert!(migrated.get("library_access").is_none());
+    assert!(migrated.get("library_spaces").is_none());
     let (owner, _) = team::owner_key(&f.state.team_path, "Owner").unwrap();
     let library = wenlan_core::team_library::Library::new(f.state.team_path.clone(), false);
     let roadmap = library.create_group(&owner.id, "Roadmap", false).unwrap();
@@ -3156,6 +3183,11 @@ async fn me_lists_team_only_library_spaces_apart_from_synced_ones() {
 
     let (status, body) = call(&f.state, Method::GET, "/team/v1/me", Some(&bo), vec![]).await;
     assert_eq!(status, StatusCode::OK);
+    let wire: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        wire["has_write_grant"], true,
+        "unlinked Bo retains the write grant"
+    );
     let me: wenlan_types::team::TeamMe = serde_json::from_slice(&body).unwrap();
     assert!(me.spaces.is_empty(), "{me:?}");
     // Bo joined with the link only: the grant says Write, but writing

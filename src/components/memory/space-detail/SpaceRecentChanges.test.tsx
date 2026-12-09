@@ -47,6 +47,16 @@ beforeEach(async () => {
 });
 
 describe("recent changes on a shared Space", () => {
+  it("fails quiet without retries for a migrated hosted-only member", async () => {
+    vi.mocked(listRecentChanges).mockRejectedValue(new Error("409"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
+    const access = teamAccessFor({ member_id: "m", name: "M", spaces: [{ space: "Product", access: "read" }] });
+    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceRecentChanges space="Product" /></QueryClientProvider></TeamAccessProvider>);
+    await waitFor(() => expect(client.getQueryState(["recent-changes", "Product"])?.status).toBe("error"));
+    expect(listRecentChanges).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelector("section")).toBeNull();
+  });
+
   it("names who changed which page and how many sentences, newest first", async () => {
     renderChanges();
     expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();

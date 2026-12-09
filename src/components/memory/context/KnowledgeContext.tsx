@@ -8,6 +8,7 @@ import { TopicIcon } from "../entities/TopicIcon";
 import { getKnowledgeGraph, type GraphRef } from "../../../lib/tauri";
 import { knowledgeContextLinks, type ContextLink, type ContextGroup } from "./knowledgeContextModel";
 import "./knowledge-context.css";
+import { useTeamAccess } from "../../../web/teamAccess";
 
 type Props = { standaloneGraph?: boolean; diagramOnly?: boolean; kind: "page" | "memory"; id: string; title: string;
   onOpenGraph?: () => void;
@@ -22,7 +23,8 @@ function KindIcon({kind}: {kind: GraphRef["kind"]}) {
 
 export default function KnowledgeContext({kind,id,title,onOpenGraph,onNavigatePage,onNavigateMemory,onNavigateEntity,standaloneGraph=false,diagramOnly=false}: Props) {
   const {t} = useTranslation();
-  const graph = useQuery({queryKey:["knowledge-graph"],queryFn:getKnowledgeGraph,staleTime:0,refetchInterval:120_000,retry:false});
+  const teamAccess = useTeamAccess();
+  const graph = useQuery({queryKey:["knowledge-graph"],queryFn:getKnowledgeGraph,staleTime:0,refetchInterval: query => teamAccess.member && query.state.status === "error" ? false : 120_000,retry:false});
   const links = useMemo(() => graph.data ? knowledgeContextLinks(graph.data,{kind,id}) : [],[graph.data,kind,id]);
   const [expanded, setExpanded] = useState(false);
   const open = (node: GraphRef) => {
@@ -34,6 +36,7 @@ export default function KnowledgeContext({kind,id,title,onOpenGraph,onNavigatePa
   const label = (node: ContextLink) => node.title || t("knowledgeContext.untitled");
   const neighbours = [...new Map(links.map(node => [`${node.kind}:${node.id}`,node])).values()].slice(0,6);
   if (graph.isPending) return <p className="knowledge-context-state" role="status">{t("knowledgeContext.loadingLinks")}</p>;
+  if (graph.isError && teamAccess.member) return null;
   if (graph.isError) return <div className="knowledge-context-state" role="alert"><p>{t("knowledgeContext.linksError")}</p><button onClick={() => void graph.refetch()} type="button">{t("pageDetail.retry")}</button></div>;
   const graphAction = onOpenGraph && <button type="button" className="knowledge-context-open-graph" onClick={onOpenGraph}><ArrowSquareOut size={16} aria-hidden="true"/>{t("knowledgeContext.openInGraph")}</button>;
   if (!links.length) return <div className="knowledge-context knowledge-context-section">{kind === "memory" && <h3>{t("knowledgeContext.localGraph")}</h3>}<p className="knowledge-context-state">{t("knowledgeContext.noLinks")}</p>{graphAction}</div>;

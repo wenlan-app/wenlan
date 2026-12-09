@@ -10,6 +10,7 @@ import {
   listRegisteredSources,
   listWorkingOn,
   listSpaces,
+  listRecentChanges,
   listThings,
   listSetAsideMaterial,
   type Space,
@@ -20,6 +21,7 @@ import {
 import { PagesOverview } from "./PagesOverview";
 import { teamJoinedLibrary } from "../../../lib/tauri";
 import { ScopeProvider, type ScopeState } from "../team/scope";
+import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 import { setStartIntent, takeStartIntent } from "../../onboarding/startIntent";
 import { setDaemonStartupPhase } from "../../../lib/daemonStartup";
 import { DISTILL_REVIEW_SESSION_QUERY_KEY } from "./pageReviewSignals";
@@ -36,6 +38,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getTruthStatus: vi.fn().mockResolvedValue(null),
   listWorkingOn: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
+  listRecentChanges: vi.fn().mockResolvedValue([]),
   listThings: vi.fn().mockResolvedValue([]),
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
   setUiLanguage: vi.fn().mockResolvedValue(undefined),
@@ -74,6 +77,7 @@ function renderOverview({
   onReplayNight = vi.fn(),
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   scope = undefined as ScopeState | undefined,
+  memberAccess = undefined as ReturnType<typeof teamAccessFor> | undefined,
 } = {}) {
   const home = (
       <PagesOverview
@@ -91,7 +95,7 @@ function renderOverview({
   );
   const overview = (
     <QueryClientProvider client={queryClient}>
-      {scope ? <ScopeProvider value={scope}>{home}</ScopeProvider> : home}
+      {memberAccess ? <TeamAccessProvider value={memberAccess}>{home}</TeamAccessProvider> : scope ? <ScopeProvider value={scope}>{home}</ScopeProvider> : home}
     </QueryClientProvider>
   );
   return {
@@ -153,6 +157,50 @@ describe("PagesOverview reading workspace", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(distillReview).not.toHaveBeenCalled();
     expect(listRefinements).not.toHaveBeenCalled();
+  });
+
+  it("shows read-only guidance for a team browser reader", async () => {
+    const memberAccess = { ...teamAccessFor({ member_id: "m", name: "A", spaces: [] }), canWriteAnywhere: false, teamLibrary: true };
+    renderOverview({ memberAccess });
+    expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+    expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
+  });
+
+  it("shows read-only guidance when a library writer has no create control", async () => {
+    const memberAccess = teamAccessFor({ member_id: "w", name: "W", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }] });
+    renderOverview({ memberAccess });
+    expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+  });
+
+  it.each(["read", "write"] as const)("does not ask for recent changes for a library Space member with %s access", async access => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    vi.mocked(listRecentChanges).mockClear();
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page({ space: "Product" })]);
+    const memberAccess = { ...teamAccessFor({ member_id: "b", name: "B", spaces: [{ space: "Product", access }] }), teamLibrary: true };
+    try {
+      const { queryClient } = renderOverview({ memberAccess });
+      await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.status).toBe("success"));
+      await act(async () => {});
+      expect(listRecentChanges).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("still asks for recent changes for a hosted team Space", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    vi.mocked(listRecentChanges).mockClear();
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page({ space: "Product" })]);
+    try {
+      renderOverview({ memberAccess: teamAccessFor({ member_id: "b", name: "B", spaces: [{ space: "Product", access: "write" }] }) });
+      await waitFor(() => expect(listRecentChanges).toHaveBeenCalledWith(5, "Product"));
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+    }
   });
 
   it("says in place why pages cannot load when the service never answers", async () => {

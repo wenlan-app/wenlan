@@ -1062,6 +1062,18 @@ impl Reader {
         }
     }
 
+    /// Whether a readable library group carries a write grant before the
+    /// browser-session requirement is applied.
+    pub fn has_write_grant(&self) -> bool {
+        let Ok(member) = self.data.member(&self.actor) else {
+            return false;
+        };
+        self.data.manifest.groups.values().any(|group| {
+            self.can_read(Some(&group.id))
+                && self.data.access(member, Some(&group.id)) == Some(TeamAccess::Write)
+        })
+    }
+
     /// The team-only Spaces this member can use, with the access they can
     /// actually use: groups made in the library, not hosted Spaces it
     /// migrated (those reach members' computers as before). By name order.
@@ -1169,6 +1181,17 @@ impl Reader {
             .map(|record| record.item.clone())
             .collect();
         TeamPages { pages }
+    }
+
+    /// Every page this member can read, in stored order, without copying:
+    /// one pass for a caller that filters or pages by itself.
+    pub fn page_heads<'a>(&'a self, space: Option<&'a str>) -> impl Iterator<Item = &'a TeamItem> {
+        self.data
+            .heads()
+            .filter(move |record| {
+                record.item.kind == TeamItemKind::Page && self.can_read_item(&record.item, space)
+            })
+            .map(|record| &record.item)
     }
 
     pub fn recall(&self, space: Option<&str>, topic: &str, limit: usize) -> TeamRecall {

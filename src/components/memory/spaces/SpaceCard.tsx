@@ -10,6 +10,7 @@ import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type SpaceCardProps = {
   readonly space: Space;
+  readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
   readonly pageCount: number;
@@ -67,7 +68,7 @@ export function SpaceCard(props: SpaceCardProps) {
           <SpaceMark active={props.space.starred} />
         </span>
         {props.space.starred ? <span className="spaces-star" aria-hidden="true">★</span> : null}
-        <div className="spaces-menu-anchor">
+        {!props.readOnly && <div className="spaces-menu-anchor">
           <SpaceActionsMenu
             space={props.space}
             labels={props.labels}
@@ -76,7 +77,7 @@ export function SpaceCard(props: SpaceCardProps) {
             onRename={() => setRenaming(true)}
             onDelete={props.onDelete}
           />
-        </div>
+        </div>}
       </div>
     </AssetCard>
   );

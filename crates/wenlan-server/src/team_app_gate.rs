@@ -704,7 +704,7 @@ pub(super) async fn handle(
     }
 
     if let Some(host) = &state.library {
-        if !matches!(call.output, View::Health | View::Spaces) {
+        if !matches!(call.output, View::Health) {
             return library_app(host, &state, &member, call, &ids, &given, object.as_ref()).await;
         }
     }
@@ -1023,7 +1023,7 @@ async fn library_app(
 ) -> MemberResponse {
     if !matches!(
         call.output,
-        View::Page | View::Sources | View::Inventory | View::Search
+        View::Page | View::Sources | View::Inventory | View::Search | View::Spaces
     ) {
         return MemberResponse::problem(
             StatusCode::CONFLICT,
@@ -1037,6 +1037,21 @@ async fn library_app(
     // The legacy app browses its hosted Spaces. Team-only and ungrouped
     // records are available through the new team API and MCP.
     let spaces = reader.info().spaces;
+    if matches!(call.output, View::Spaces) {
+        let with_pages: std::collections::HashSet<&str> = reader
+            .page_heads(None)
+            .filter_map(|page| page.space_id.as_deref())
+            .collect();
+        let spaces: Vec<_> = spaces
+            .iter()
+            .filter(|space| with_pages.contains(space.id.as_str()))
+            .enumerate()
+            .map(|(sort_order, space)| {
+                serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
+            })
+            .collect();
+        return View::Spaces.project(Value::Array(spaces));
+    }
     let entry = |item: wenlan_types::team_library::TeamItem| -> Option<view::MemberPageEntry> {
         let space = spaces
             .iter()
@@ -1124,12 +1139,15 @@ async fn library_app(
     let offset = from_query("offset")
         .and_then(|text| text.parse().ok())
         .unwrap_or(0);
-    let pages = if status == "active" {
+    // One pass over the readable pages: pages outside a listed Space are
+    // left out before the offset is counted.
+    let pages: Vec<_> = if status == "active" {
         reader
-            .pages(scope.as_deref(), limit, offset)
-            .pages
-            .into_iter()
+            .page_heads(scope.as_deref())
+            .cloned()
             .filter_map(entry)
+            .skip(offset)
+            .take(limit)
             .collect()
     } else {
         Vec::new()

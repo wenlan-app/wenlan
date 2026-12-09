@@ -494,11 +494,12 @@ async function listAllRemotePages(
 ): Promise<Record<string, unknown>[]> {
   const pages: Record<string, unknown>[] = [];
   const seenIds = new Set<string>();
+  const batchSize = isTeamMemberMode() ? 200 : PAGE_BATCH_SIZE;
   let offset = 0;
 
   while (true) {
     const wire = await get(
-      `/api/pages${qs({ status, domain, limit: PAGE_BATCH_SIZE, offset })}`,
+      `/api/pages${qs({ status, domain, limit: batchSize, offset })}`,
       headers,
     );
     const batch = (Array.isArray(wire?.pages) ? wire.pages : wire) as unknown;
@@ -513,7 +514,7 @@ async function listAllRemotePages(
       pages.push(page as Record<string, unknown>);
       added += 1;
     }
-    if (batch.length < PAGE_BATCH_SIZE || added === 0) return pages;
+    if (batch.length < batchSize || added === 0) return pages;
     offset += batch.length;
   }
 }

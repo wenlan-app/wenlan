@@ -51,6 +51,22 @@ describe("team-member mode", () => {
     expect(isTeamMemberMode()).toBe(false);
   });
 
+  it("reads every member page when the gate caps batches at 200", async () => {
+    at("/app");
+    const pages = Array.from({ length: 201 }, (_, index) => ({ id: `page_${index}`, space: index === 200 ? "Design" : "Roadmap" }));
+    const fetch = vi.fn(async (url: string) => {
+      const query = new URL(url, "http://localhost").searchParams;
+      const offset = Number(query.get("offset") ?? 0);
+      const limit = Math.min(Number(query.get("limit") ?? 50), 200);
+      return new Response(JSON.stringify({ pages: pages.slice(offset, offset + limit) }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await liveInvoke("list_pages_explicit_browse", { status: "active", limit: 500, offset: 0 });
+    expect(result).toHaveLength(201);
+    expect(result).toContainEqual({ id: "page_200", space: "Design" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("allows exactly the gate's rows", () => {
     expect(teamCallAllowed("GET", "/api/spaces")).toBe(true);
     expect(teamCallAllowed("GET", "/api/pages?space=Field%20Notes")).toBe(true);
@@ -180,6 +196,48 @@ describe("team-member mode", () => {
     expect(access.canEdit("Kitchen")).toBe(false);
     expect(access.canEdit(null)).toBe(false);
     expect(access.writable).toEqual(["Field Notes"]);
+  });
+
+  it("UX-TEAM-MEMBER-7: includes team-library grants in member access", () => {
+    const a = teamAccessFor({ member_id: "a", name: "A", spaces: [], library_spaces: [], library_access: "read" });
+    const b = teamAccessFor({ member_id: "b", name: "B", spaces: [], library_spaces: [{ space: "Product", access: "read" }] });
+    const w = teamAccessFor({ member_id: "w", name: "W", spaces: [{ space: "Product", access: "write" }] });
+    const libraryWriter = teamAccessFor({ member_id: "l", name: "L", spaces: [], library_spaces: [{ space: "Product", access: "write" }], library_access: "write" });
+    expect(a.canWriteAnywhere).toBe(false);
+    expect(b.canWriteAnywhere).toBe(false);
+    expect(a.teamLibrary).toBe(true);
+    expect(b.teamLibrary).toBe(true);
+    expect(w.teamLibrary).toBe(false);
+    expect(w.canWriteAnywhere).toBe(true);
+    expect(libraryWriter.canWriteAnywhere).toBe(true);
+    expect(libraryWriter.canEdit("Product")).toBe(false);
+    expect(libraryWriter.writable).toEqual([]);
+  });
+
+  it("uses the raw grant for an unlinked team-only writer label", () => {
+    const shape = { member_id: "b", name: "Bo", signed_in_with: "key" as const, spaces: [], library_spaces: [{ space: "Roadmap", access: "read" as const }], app_read_only: true, has_write_grant: true };
+    const access = teamAccessFor(shape);
+    expect(access.canWriteAnywhere).toBe(true);
+    expect(access.canEdit("Roadmap")).toBe(false);
+    expect(access.writable).toEqual([]);
+    expect(teamAccessFor({ ...shape, has_write_grant: false }).canWriteAnywhere).toBe(false);
+  });
+
+  it("uses the app capability for a migrated hosted-only writer", () => {
+    const shape = { member_id: "w", name: "W", spaces: [{ space: "Product", access: "write" as const }] };
+    const migrated = teamAccessFor({ ...shape, app_read_only: true });
+    const hosted = teamAccessFor({ ...shape, app_read_only: false });
+    expect(migrated.canWriteAnywhere).toBe(true);
+    expect(migrated.teamLibrary).toBe(true);
+    expect(migrated.canEdit("Product")).toBe(false);
+    expect(migrated.writable).toEqual([]);
+    expect(hosted.canEdit("Product")).toBe(true);
+  });
+
+  it("UX-TEAM-MEMBER-7: a key-only library write grant has no app edit access", () => {
+    const access = teamAccessFor({ member_id: "k", name: "K", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }], signed_in_with: "key" });
+    expect(access.canWriteAnywhere).toBe(true);
+    expect(access.canEdit("Product")).toBe(false);
   });
 });
 

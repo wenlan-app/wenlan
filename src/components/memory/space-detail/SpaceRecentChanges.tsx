@@ -54,6 +54,7 @@ type SpaceChange = PageChange & { readonly space: string };
 
 export function SpaceRecentChanges({ space, shares }: Props) {
   const { t, i18n } = useTranslation();
+  const teamAccess = useTeamAccess();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const [open, setOpen] = useState<SpaceChange | null>(null);
   const spaces = typeof space === "string" ? [space] : space;
@@ -63,11 +64,12 @@ export function SpaceRecentChanges({ space, shares }: Props) {
       queryKey: ["recent-changes", name],
       queryFn: () => listRecentChanges(SHOWN, name),
       staleTime: 15_000,
-      refetchInterval: 30_000,
+      retry: teamAccess.member ? false : undefined,
+      refetchInterval: (query: { state: { status: string } }) => teamAccess.member && query.state.status === "error" ? false : 30_000,
     })),
   });
   const rows: SpaceChange[] = results
-    .flatMap((result, index) => (result.data ?? []).map((change) => ({ ...change, space: spaces[index] })))
+    .flatMap((result, index) => (teamAccess.member && result.isError ? [] : result.data ?? []).map((change) => ({ ...change, space: spaces[index] })))
     .sort((a, b) => b.changed_at_ms - a.changed_at_ms)
     .slice(0, SHOWN);
   if (rows.length === 0) return null;

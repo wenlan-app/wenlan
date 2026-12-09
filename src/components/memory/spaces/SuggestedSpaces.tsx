@@ -4,6 +4,7 @@ import type { SpacesOverviewLabels } from "./spacesTypes";
 
 type SuggestedSpacesProps = {
   readonly spaces: readonly Space[];
+  readonly readOnly?: boolean;
   readonly labels: SpacesOverviewLabels;
   readonly pendingIds: readonly string[];
   readonly onSelect: (spaceName: string) => void;
@@ -49,7 +50,7 @@ export function SuggestedSpaces(props: SuggestedSpacesProps) {
                 <span className="spaces-row-name">{space.name}</span>
                 {space.description === null ? null : <span className="spaces-row-description">{space.description}</span>}
               </button>
-              <div className="spaces-row-decisions">
+              {!props.readOnly && <div className="spaces-row-decisions">
                 <button
                   type="button"
                   disabled={pending}
@@ -66,7 +67,7 @@ export function SuggestedSpaces(props: SuggestedSpacesProps) {
                 >
                   {props.labels.discard}
                 </button>
-              </div>
+              </div>}
             </div>
           );
         })}
