@@ -525,6 +525,19 @@ check "a backup with read-only folders is removed fully" '[ ! -e "$b/20200101-00
 check "the newest backups are kept" '[ -d "$b/20200101-000010-1" ] && ls "$b" | grep -q "^$(date +%Y)"'
 check "a link among the backups is removed, never followed" '[ ! -e "$b/19990101-000000-1" ] && [ "$(cat "$root/outside/file")" = keep ]'
 check "the real library is untouched by pruning" '[ "$(db "$root")" = "real db" ]'
+# Names a clock gone wrong made, and files that are not backups, do not push
+# out the backup just taken.
+for i in 1 2 3 4 5 6 7 8; do mkdir -p "$b/20991231-00000$i-1"; done
+echo note >"$b/README"
+echo cccccccc33 >"$root/state/main_sha"
+run "$root" update >/dev/null 2>&1 || true
+check "the backup just taken is kept" '[ "$(ls "$b" | grep -c "^$(date +%Y)")" = 1 ] && [ -f "$b/README" ]'
+# A PR folder that is a link to elsewhere is never emptied through.
+mkdir -p "$root/elsewhere/mywork/target/release"
+echo mine >"$root/elsewhere/mywork/target/release/f"
+ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90" 2>/dev/null || { mkdir -p "$(dev "$root")/pr"; ln -s "$root/elsewhere/mywork" "$(dev "$root")/pr/90"; }
+run "$root" cleanup >/dev/null 2>&1 || true
+check "cleanup never removes through a linked PR folder" '[ -f "$root/elsewhere/mywork/target/release/f" ]'
 
 # 18. Low disk: no build of main or of a PR starts, the log says why, and one
 # notification is shown until space is back. Could-not-measure counts as low.
@@ -541,7 +554,7 @@ log="$(dev "$root")/dev-channel.log"
 check "low disk skips the build of main" '[ ! -e "$(dev "$root")/builds/bbbbbbbb" ] && [ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 check "low disk skips the preview builds" '[ ! -e "$(dev "$root")/pr/81/bin" ] && [ ! -f "$(dev "$root")/pr/81/failed-sha" ]'
 check "low disk is a warning in the log" 'grep -q "warning: only 10 GB free, under the 40 GB a build needs; skipping the build of main bbbbbbbb" "$log" && grep -q "skipping the preview build of PR #81" "$log"'
-check "low disk notifies once" '[ "$(grep -c "Low disk" "$root/state/osascript.log")" = 1 ]'
+check "low disk notifies once" '[ "$(grep -c "Dev builds are paused" "$root/state/osascript.log")" = 1 ]'
 rm "$root/state/free_kb"
 touch "$root/state/df-broken"
 run "$root" update >/dev/null 2>&1 || true
@@ -550,7 +563,15 @@ rm "$root/state/df-broken"
 run "$root" update >/dev/null 2>&1 || true
 check "builds resume once space is back" '[ "$(served "$root")" = "$VERSION+gbbbbbbbb" ] && [ -x "$(dev "$root")/pr/81/bin/wenlan-server" ] && [ ! -f "$(dev "$root")/low-disk" ]'
 rc=0; echo 10485760 >"$root/state/free_kb"; run "$root" try 82 >/dev/null 2>&1 || rc=$?
-check "a hand-run try refuses on low disk" '[ "$rc" -ne 0 ] && [ ! -e "$(dev "$root")/pr/82/bin" ]'
+check "a hand-run try refuses on low disk" \
+  '[ "$rc" -ne 0 ] && [ ! -e "$(dev "$root")/pr/82/bin" ] && grep -q "not enough free disk to build PR #82" "$log"'
+# A stopped preview later in the list is started again while a newer PR
+# waits for space.
+printf '[%s,%s]\n' "$(pr_json 84 abcdabcd77 wenlan-app/wenlan feat/n false)" \
+  "$(pr_json 81 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7981
+run "$root" previews >/dev/null 2>&1 || true
+check "on low disk a stopped preview still starts again" '[ -s "$root/state/7981" ] && [ ! -e "$(dev "$root")/pr/84/bin" ]'
 
 # 19. Leftover PR build folders are removed by the next round, and by
 # `cleanup`, without touching a running preview or a hand-made folder.

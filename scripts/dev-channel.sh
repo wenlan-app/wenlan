@@ -83,6 +83,7 @@ KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
 MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
 PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
 MIN_FREE_GB="${WENLAN_DEV_MIN_FREE_GB:-40}"
+[[ $MIN_FREE_GB =~ ^[0-9]+$ ]] || MIN_FREE_GB=40
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
 PORT=7878
 LABEL=com.wenlan.server
@@ -110,18 +111,31 @@ notify() {
 }
 die() { say "error: $*"; notify "$*"; exit 1; }
 
-# Removes $1, which must lie inside the dev root. Copies of the library can
-# hold read-only folders (a session's artifacts) that plain `rm -rf` cannot
-# empty, so those are made writable first. A link is removed, never followed.
+# Removes $1, which must lie inside the dev root, also when every link on
+# the way is followed. Copies of the library can hold read-only folders (a
+# session's artifacts) that plain `rm -rf` cannot empty, so those are made
+# writable first. A link is removed, never followed.
 remove_tree() {
-  local dir=${1%/}
+  local dir=${1%/} parent root
   case "$dir" in
     */../* | */..) say "refusing to remove $dir: not a plain path"; return 1 ;;
     "$DEV_ROOT"/?*) ;;
     *) say "refusing to remove $dir: not inside $DEV_ROOT"; return 1 ;;
   esac
+  [[ -e $dir || -L $dir ]] || return 0
+  # A folder on the way may be a link to somewhere else (pr/<n> made by
+  # hand); compare where the parent really is.
+  parent=$(cd "${dir%/*}" 2>/dev/null && pwd -P) || parent=""
+  root=$(cd "$DEV_ROOT" 2>/dev/null && pwd -P) || root=""
+  case "$parent/" in
+    "$root"/*) [[ -n $root ]] || parent="" ;;
+    *) parent="" ;;
+  esac
+  if [[ -z $parent ]]; then
+    say "refusing to remove $dir: a link on the way leads out of $DEV_ROOT"
+    return 1
+  fi
   if [[ -L $dir ]]; then rm -f "$dir"; return; fi
-  [[ -e $dir ]] || return 0
   # One chmod per folder, before find reads it, so a folder it could not
   # list is opened first.
   find "$dir" -type d ! -perm -u+rwx -exec chmod u+rwx {} \; 2>/dev/null || true
@@ -146,7 +160,7 @@ disk_ok() {
   say "warning: $msg"
   if [[ ! -f $DEV_ROOT/low-disk ]]; then
     touch "$DEV_ROOT/low-disk"
-    notify "Low disk: builds are paused. $msg"
+    notify "Dev builds are paused: $msg"
   fi
   [[ $kb =~ ^[0-9]+$ ]] && return 1
   return 2
@@ -362,12 +376,20 @@ backup_data() {
 }
 
 # Keeps the newest $KEEP_BACKUPS backups (names sort by time) and $1, the one
-# just taken; removes the rest. macOS `head` has no negative counts.
+# just taken, or else the one written last (a clock that was wrong can name
+# old backups as newer); removes the rest. Only names this script gives a
+# backup count; anything else in the folder is left alone. macOS `head` has
+# no negative counts.
 prune_backups() {
   local keep=${1:-} old removed=0 keep_n=$KEEP_BACKUPS
   [[ $keep_n =~ ^[0-9]+$ && $keep_n -ge 1 ]] || keep_n=1
   [[ -d $BACKUPS ]] || return 0
-  for old in $(ls -1 "$BACKUPS" | sort -r | tail -n "+$((keep_n + 1))"); do
+  if [[ -z $keep ]]; then
+    old=$(ls -1t "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } | sed -n 1p)
+    [[ -z $old ]] || keep="$BACKUPS/$old"
+  fi
+  for old in $(ls -1 "$BACKUPS" | { grep -E '^[0-9]{8}-[0-9]{6}-[0-9]+$' || true; } \
+    | sort -r | tail -n "+$((keep_n + 1))"); do
     [[ (-d $BACKUPS/$old || -L $BACKUPS/$old) && $BACKUPS/$old != "$keep" ]] || continue
     if remove_tree "$BACKUPS/$old"; then
       removed=$((removed + 1))
@@ -1005,7 +1027,7 @@ tidy() {
   prune_backups
   for dir in "$DEV_ROOT"/pr/*/; do
     n=$(basename "$dir")
-    [[ $n =~ ^[0-9]+$ ]] || continue
+    [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue
     pr_src_is_ours "$n" || continue
     for t in target target.seed; do
       [[ -e $dir$t || -L $dir$t ]] || continue
@@ -1097,8 +1119,9 @@ cmd_previews() {
       continue
     fi
     [[ $built -eq 0 ]] || continue
-    # Not counted as a failure: the PR is built once space is back.
-    disk_ok "the preview build of PR #$n" || break
+    # Not counted as a failure: the PR is built once space is back. Later
+    # PRs still get their stopped previews started again.
+    if ! disk_ok "the preview build of PR #$n"; then built=1; continue; fi
     built=1
     set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
