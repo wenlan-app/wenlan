@@ -337,7 +337,7 @@ function SkillPanel({ id, skill, source, waiting, onUsed, onClose }: {
       actions={canShare || use.isError || installed ? actions : undefined} onClose={onClose}>
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
-      {read.data && <PanelMarkdown text={skillBodyText(read.data.text)} />}
+      {read.data && <PanelMarkdown text={skillBodyText(read.data.text)} name={skill.name} />}
       {more > 0 && <p className="find-skills-muted">{t("rulesSetup.skillList.moreFiles", { count: more })}</p>}
     </TileDetailPanel>
   );

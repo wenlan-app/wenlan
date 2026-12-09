@@ -11,7 +11,9 @@ import "./rulesSetup.css";
 
 /** Text from the person's tools, read as Markdown. Raw HTML is never run,
  *  links are plain words and an image shows only its description. */
-export function PanelMarkdown({ text }: { readonly text: string }) {
+export function PanelMarkdown({ text, name }: { readonly text: string; /** The panel's title: a first heading that only repeats it is left out. */ readonly name?: string }) {
+  const first = /^#{1,2}[ \t]+(.+?)[ \t]*#*[ \t]*(?:\n|$)/u.exec(text);
+  if (name && first && first[1].trim().toLowerCase() === name.trim().toLowerCase()) text = text.slice(first[0].length).replace(/^\n+/u, "");
   return <div className="rules-store-body tile-panel-body" dir="auto"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span>,
     img: ({ alt }) => <span>{alt}</span>,
