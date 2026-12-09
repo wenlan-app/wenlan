@@ -4043,12 +4043,17 @@ pub async fn team_rules_share(
     state: tauri::State<'_, State>,
     space: String,
     heading: String,
+    head: Option<String>,
 ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
     daemon_client(&state)
         .await
         .team_rules_share(
             "share",
-            &wenlan_types::team::TeamRulesShareRequest { space, heading },
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+            },
         )
         .await
 }
@@ -4058,12 +4063,17 @@ pub async fn team_rules_unshare(
     state: tauri::State<'_, State>,
     space: String,
     heading: String,
+    head: Option<String>,
 ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
     daemon_client(&state)
         .await
         .team_rules_share(
             "unshare",
-            &wenlan_types::team::TeamRulesShareRequest { space, heading },
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+            },
         )
         .await
 }

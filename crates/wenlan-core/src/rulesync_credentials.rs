@@ -19,6 +19,9 @@ static EXPLICIT_CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         r#"|(?i:\b(?:proxy[-_])?authorization["']?[ \t]*[:=][ \t]*["']?(?:basic|bearer)[ \t]+[A-Za-z0-9][A-Za-z0-9_.~+/-]*)"#,
         r#"|(?i:\b[a-z][a-z0-9+.-]*://[^:/@?#\s"'\x60]+:[^/@?#\s"'\x60]+@)"#,
         r#"|(?i:[?&](?:token|api[_-]?key|secret|password)=(?:[a-z0-9]|%[a-f0-9]{2})[^\s"'#&\x60]*)"#,
+        // Webhook URLs whose secret is the path itself.
+        r"|(?i:\bhooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Z0-9]{16,})",
+        r"|(?i:\bdiscord(?:app)?\.com/api/webhooks/[0-9]+/[A-Z0-9_-]{20,})",
     ))
     .expect("explicit credential pattern")
 });
@@ -296,6 +299,18 @@ mod tests {
             reject_secret_lines(text).unwrap_err().to_string(),
             "possible credential on line 2"
         );
+    }
+
+    /// A webhook URL whose secret is its path, written in ordinary prose.
+    #[test]
+    fn rulesync_credential_scan_marks_a_webhook_url_with_its_secret_in_the_path() {
+        let text = concat!(
+            "Post deploy notes to https://hooks.slack.com/services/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t when done.\n",
+            "Alerts go to https://discord.com/api/webhooks/123456789012345678/fixture-only-not-a-real-webhook-token\n",
+            "Post to the team's https://hooks.slack.com/services/... webhook.\n",
+            "Read https://discord.com/developers/docs/resources/webhook first.\n",
+        );
+        assert_eq!(credential_line_numbers(text), [1, 2]);
     }
 
     #[test]

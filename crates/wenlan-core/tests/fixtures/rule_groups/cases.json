@@ -187,5 +187,32 @@
     "rules": 1
    }
   ]
+ },
+ {
+  "name": "a comment start inside a fence is code",
+  "text": "## Writing\n- Keep it short.\n```html\n<!-- an example\n```\n\n## Billing\n- Send invoices monthly.\n",
+  "groups": [
+   {
+    "heading": "Writing",
+    "body": "- Keep it short.\n```html\n<!-- an example\n```",
+    "rules": 1
+   },
+   {
+    "heading": "Billing",
+    "body": "- Send invoices monthly.",
+    "rules": 1
+   }
+  ]
+ },
+ {
+  "name": "a whole comment inside a fence stays as code",
+  "text": "## Html\n```\n<!-- kept --> text\n```\n",
+  "groups": [
+   {
+    "heading": "Html",
+    "body": "```\n<!-- kept --> text\n```",
+    "rules": 0
+   }
+  ]
  }
 ]

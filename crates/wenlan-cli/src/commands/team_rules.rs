@@ -222,10 +222,13 @@ async fn change_share(
     share: bool,
 ) -> Result<()> {
     let shared = client.team_rules_shared().await?;
+    // The yes below is about the page as read now; the daemon refuses it
+    // once the page moved on.
+    let head = seen_head(&shared, space);
     let place = where_on_team(space);
     let question = if share {
         format!(
-            "Share \"{}\" from your rules with the team {place}? Teammates get it without reviewing.",
+            "Share \"{}\" from your rules with the team {place}? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
             one_line(rule)
         )
     } else {
@@ -239,7 +242,7 @@ async fn change_share(
         println!("Nothing changed.");
         return Ok(());
     }
-    let decision = client.team_rules_share(rule, space, share).await?;
+    let decision = client.team_rules_share(rule, space, head, share).await?;
     match format {
         ResolvedFormat::Json => print_json(&decision)?,
         ResolvedFormat::Table => {
@@ -257,6 +260,16 @@ async fn change_share(
         }
     }
     Ok(())
+}
+
+/// The approved version of `space`'s page in the read the person answers
+/// about; `None` when the page has none, or is not listed.
+fn seen_head(shared: &wenlan_types::team::TeamRulesShared, space: &str) -> Option<String> {
+    shared
+        .scopes
+        .iter()
+        .find(|scope| scope.space == space)
+        .and_then(|scope| scope.head.clone())
 }
 
 /// `everywhere`, or `in "Space"`, as the daemon's sentences say it.
@@ -375,6 +388,19 @@ mod share_command_tests {
         let cli = Cli::try_parse_from(["rules", "shared"]).unwrap();
         assert!(!cli.command.names_a_space());
         assert!(cli.command.require_person(true).is_err());
+    }
+
+    #[test]
+    fn the_yes_names_the_page_version_it_read() {
+        let shared: wenlan_types::team::TeamRulesShared =
+            serde_json::from_value(serde_json::json!({"team": "Fixture team", "scopes": [
+                {"space": "everyone", "markdown": "", "head": null},
+                {"space": "Roadmap", "markdown": "## Writing\n", "head": "abc123"}
+            ]}))
+            .unwrap();
+        assert_eq!(seen_head(&shared, "Roadmap").as_deref(), Some("abc123"));
+        assert_eq!(seen_head(&shared, "everyone"), None);
+        assert_eq!(seen_head(&shared, "Nowhere"), None);
     }
 
     #[test]

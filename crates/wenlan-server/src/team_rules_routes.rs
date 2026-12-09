@@ -136,7 +136,11 @@ pub(super) fn shared_at(settings: &FilePath) -> Result<TeamRulesShared, ServerEr
         scopes: rules
             .scopes
             .into_iter()
-            .map(|(space, markdown)| TeamRulesSharedScope { space, markdown })
+            .map(|scope| TeamRulesSharedScope {
+                space: scope.space,
+                markdown: scope.markdown,
+                head: scope.head,
+            })
             .collect(),
     })
 }
@@ -146,16 +150,27 @@ pub(super) fn share_at(
     personal: &str,
     request: &TeamRulesShareRequest,
 ) -> Result<TeamRulesHostDecision, ServerError> {
-    rulesync_team::share_rule_group(settings, &request.space, &request.heading, personal)
-        .map_err(|error| share_error(settings, &request.space, error))
+    rulesync_team::share_rule_group(
+        settings,
+        &request.space,
+        &request.heading,
+        personal,
+        request.head.as_deref(),
+    )
+    .map_err(|error| share_error(settings, &request.space, error))
 }
 
 pub(super) fn unshare_at(
     settings: &FilePath,
     request: &TeamRulesShareRequest,
 ) -> Result<TeamRulesHostDecision, ServerError> {
-    rulesync_team::unshare_rule_group(settings, &request.space, &request.heading)
-        .map_err(|error| share_error(settings, &request.space, error))
+    rulesync_team::unshare_rule_group(
+        settings,
+        &request.space,
+        &request.heading,
+        request.head.as_deref(),
+    )
+    .map_err(|error| share_error(settings, &request.space, error))
 }
 
 fn share_error(settings: &FilePath, space: &str, error: rulesync_team::ShareError) -> ServerError {

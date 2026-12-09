@@ -1989,7 +1989,7 @@ export const TEAM_RULES_EVERYONE = "everyone";
 
 /** `GET /api/team/rules/shared`: the approved text of each Rules page this
  *  team host keeps, the team-wide page first. Never a change still waiting. */
-export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string }[] }
+export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null }[] }
 export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null }
 
 /** A share or take-back the daemon refused. `code` names the case (for
@@ -2029,10 +2029,12 @@ async function teamRulesCall<T>(command: string, args?: Record<string, unknown>)
 
 export async function teamRulesShared(): Promise<TeamRulesShared> { return teamRulesCall("team_rules_shared"); }
 /** Shares one `##` group of the person's own rules onto the team's Rules:
- *  proposed and accepted at once, on their one yes. */
-export async function teamRulesShare(space: string, heading: string): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_share", { space, heading }); }
-/** Takes a shared group back off the team's Rules. */
-export async function teamRulesUnshare(space: string, heading: string): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading }); }
+ *  proposed and accepted at once, on their one yes. `head` is the page's
+ *  version from the read the person decided on; the daemon refuses
+ *  (`changed`) once the page moved on. */
+export async function teamRulesShare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_share", { space, heading, head }); }
+/** Takes a shared group back off the team's Rules; `head` as for sharing. */
+export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
 
 export async function teamStatus(): Promise<TeamStatus> {
   return invoke("team_status");

@@ -1998,6 +1998,7 @@ impl WenlanClient {
         &self,
         heading: &str,
         space: &str,
+        head: Option<String>,
         share: bool,
     ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
         let url = self.team_rules_url(&[if share { "share" } else { "unshare" }])?;
@@ -2006,6 +2007,7 @@ impl WenlanClient {
             &wenlan_types::team::TeamRulesShareRequest {
                 heading: heading.into(),
                 space: space.into(),
+                head,
             },
             None,
             true,

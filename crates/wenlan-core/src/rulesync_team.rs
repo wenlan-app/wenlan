@@ -1594,12 +1594,20 @@ pub struct RuleGroup {
 
 /// A group as read, with the bytes of the original text it spans: from its
 /// heading line to the next heading line, or the end.
+#[derive(Debug)]
 struct ScannedGroup {
     heading: Option<String>,
     lines: Vec<String>,
     rules: usize,
     start: usize,
     end: usize,
+}
+
+/// A text read into groups, and whether it ends inside a comment that was
+/// never closed (which hides everything after it).
+struct Scanned {
+    groups: Vec<ScannedGroup>,
+    open_comment: bool,
 }
 
 impl ScannedGroup {
@@ -1617,33 +1625,91 @@ fn js_space(c: char) -> bool {
     c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
 }
 
-/// The text with line ends made `\n` and comments (`<!-- … -->`, or one left
-/// open to the end) taken out, and for each of its bytes, plus its end,
-/// where that byte came from in `raw`.
-fn visible_text(raw: &str) -> (String, Vec<usize>) {
-    let mut text = String::with_capacity(raw.len());
-    let mut from = Vec::with_capacity(raw.len() + 1);
+/// Each line of `raw` (ended by `\r\n`, `\r` or `\n`) with the byte it
+/// starts at.
+fn raw_lines(raw: &str) -> Vec<(usize, &str)> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let bytes = raw.as_bytes();
     let mut at = 0;
-    while at < raw.len() {
-        let rest = &raw[at..];
-        if let Some(inside) = rest.strip_prefix("<!--") {
-            at = inside.find("-->").map_or(raw.len(), |end| at + 4 + end + 3);
-            continue;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\n' => {
+                lines.push((start, &raw[start..at]));
+                at += 1;
+                start = at;
+            }
+            b'\r' => {
+                lines.push((start, &raw[start..at]));
+                at += if bytes.get(at + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                start = at;
+            }
+            _ => at += 1,
         }
-        if rest.starts_with("\r\n") {
-            text.push('\n');
-            from.push(at);
-            at += 2;
-            continue;
-        }
-        let Some(c) = rest.chars().next() else { break };
-        let before = text.len();
-        text.push(if c == '\r' { '\n' } else { c });
-        from.extend(std::iter::repeat_n(at, text.len() - before));
-        at += c.len_utf8();
     }
-    from.push(raw.len());
-    (text, from)
+    lines.push((start, &raw[start..]));
+    lines
+}
+
+/// `line` with its comments (`<!-- … -->`) taken out; `open` says whether a
+/// comment is open at its start, and is left saying so at its end.
+fn without_comments(line: &str, open: &mut bool) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        if *open {
+            let Some(end) = rest.find("-->") else {
+                return out;
+            };
+            rest = &rest[end + 3..];
+            *open = false;
+        }
+        let Some(start) = rest.find("<!--") else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..start]);
+        rest = &rest[start + 4..];
+        *open = true;
+    }
+}
+
+/// The lines a reader sees, each with the byte of `raw` it starts at. As in
+/// Markdown, a code block wins: its lines are kept whole, a `<!--` in them
+/// included. Outside one, comments are taken out, and the text on either
+/// side of a comment across lines reads as one line.
+fn visible_lines(raw: &str) -> (Vec<(usize, String)>, bool) {
+    let mut lines = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut comment = false;
+    let mut joining: Option<(usize, String)> = None;
+    for (start, line) in raw_lines(raw) {
+        if fence.is_some() {
+            if fence_marker(line).is_some_and(|(found, count)| {
+                fence.is_some_and(|(mark, length)| found == mark && count >= length)
+            }) {
+                fence = None;
+            }
+            lines.push((start, line.to_string()));
+            continue;
+        }
+        let (from, mut text) = joining.take().unwrap_or((start, String::new()));
+        text.push_str(&without_comments(line, &mut comment));
+        if comment {
+            joining = Some((from, text));
+            continue;
+        }
+        fence = fence_marker(&text);
+        lines.push((from, text));
+    }
+    if let Some(line) = joining {
+        lines.push(line);
+    }
+    (lines, comment)
 }
 
 /// The run of three or more backticks or tildes that opens or closes a fence.
@@ -1687,7 +1753,11 @@ fn is_rule(line: &str) -> bool {
 
 /// Every group in `raw`, empty ones included, with the bytes each spans.
 fn scan_groups(raw: &str) -> Vec<ScannedGroup> {
-    let (text, from) = visible_text(raw);
+    scan(raw).groups
+}
+
+fn scan(raw: &str) -> Scanned {
+    let (lines, open_comment) = visible_lines(raw);
     let mut groups = vec![ScannedGroup {
         heading: None,
         lines: Vec::new(),
@@ -1696,10 +1766,8 @@ fn scan_groups(raw: &str) -> Vec<ScannedGroup> {
         end: raw.len(),
     }];
     let mut fence: Option<(char, usize)> = None;
-    let mut line_start = 0;
-    for line in text.split('\n') {
-        let raw_start = from[line_start];
-        line_start += line.len() + 1;
+    for (raw_start, line) in &lines {
+        let (raw_start, line) = (*raw_start, line.as_str());
         let current = groups.last_mut().expect("the first group");
         let marker = fence_marker(line);
         if let Some((mark, length)) = fence {
@@ -1733,7 +1801,41 @@ fn scan_groups(raw: &str) -> Vec<ScannedGroup> {
         }
         current.lines.push(line.to_string());
     }
-    groups
+    Scanned {
+        groups,
+        open_comment,
+    }
+}
+
+/// The byte where each `#` or `##` heading starts as Markdown reads `text`
+/// (CommonMark, no extensions), apart from the scan above: a group may be
+/// cut out or added only where both agree.
+fn markdown_headings(text: &str) -> (Vec<usize>, Vec<usize>) {
+    use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
+    let (mut titles, mut groups) = (Vec::new(), Vec::new());
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        if let Event::Start(Tag::Heading { level, .. }) = event {
+            match level {
+                HeadingLevel::H1 => titles.push(range.start),
+                HeadingLevel::H2 => groups.push(range.start),
+                _ => {}
+            }
+        }
+    }
+    (titles, groups)
+}
+
+/// Whether the groups of `text` start exactly where Markdown's `##`
+/// headings do, with no comment left open.
+fn splits_like_markdown(text: &str) -> bool {
+    let scanned = scan(text);
+    let starts: Vec<usize> = scanned
+        .groups
+        .iter()
+        .filter(|group| group.heading.is_some())
+        .map(|group| group.start)
+        .collect();
+    !scanned.open_comment && markdown_headings(text).1 == starts
 }
 
 /// The groups a Rules tile shows for `text`, in order.
@@ -1764,9 +1866,15 @@ pub enum ShareRefusal {
     RepeatedThere,
     /// A change to the team's page there waits for a decision.
     DecideFirst,
-    /// The team's page there ends inside a fence or a comment, so a group
-    /// added or taken away would change the groups around it.
+    /// The team's page there cannot be split into groups the way Markdown
+    /// reads it (a fence or a comment left open, or a heading written
+    /// another way), so a group added or taken away could change others.
     Unclean,
+    /// The team's page there changed since the person read it.
+    Changed,
+    /// A version of the team's page there cannot be read yet (a cloud
+    /// placeholder, or a file still arriving), so the newest is not known.
+    Unreadable,
 }
 
 impl ShareRefusal {
@@ -1782,6 +1890,8 @@ impl ShareRefusal {
             Self::RepeatedThere => "repeated_there",
             Self::DecideFirst => "decide_first",
             Self::Unclean => "unclean",
+            Self::Changed => "changed",
+            Self::Unreadable => "unreadable",
         }
     }
 
@@ -1817,7 +1927,10 @@ impl ShareRefusal {
             ),
             Self::EmptyInYourRules => format!("{name} has no rules under it in your rules."),
             Self::LooksLikeKey => "That rule holds a line that looks like a password or key, so it is not shared.".to_string(),
-            Self::AlreadyShared => format!("{name} is already shared with the team {place}."),
+            // The heading is taken there, by this rule or another one.
+            Self::AlreadyShared => {
+                format!("The team's Rules {place} already have a rule called {name}.")
+            }
             Self::NotShared => format!("{name} is not shared with the team {place}."),
             Self::RepeatedThere => format!(
                 "{name} appears more than once in the team's Rules {place}, so Wenlan cannot tell which to take back."
@@ -1826,7 +1939,13 @@ impl ShareRefusal {
                 "A change to the team's Rules {place} is waiting. Decide the waiting change first."
             ),
             Self::Unclean => format!(
-                "The team's Rules {place} end inside a code block or a comment, so {name} cannot be added or taken back on its own."
+                "Wenlan cannot tell for sure where each rule starts in the team's Rules {place}, so {name} cannot be added or taken back on its own. Check them for a code block or comment that is not closed."
+            ),
+            Self::Changed => format!(
+                "The team's Rules {place} changed since you opened them, so nothing was changed. Look at them again, then try once more."
+            ),
+            Self::Unreadable => format!(
+                "Part of the team's Rules {place} is not on this computer yet (it may still be downloading), so nothing was changed. Try again once it has arrived."
             ),
         }
     }
@@ -1859,9 +1978,18 @@ fn refused(refusal: ShareRefusal, heading: &str, space: &str) -> ShareError {
 /// The team's Rules the host keeps, as the share picker reads them.
 pub struct HostSharedRules {
     pub team: String,
-    /// The team-wide page first, then each team Space with a Rules page,
-    /// with its approved text ("" for a page with no rules yet).
-    pub scopes: Vec<(String, String)>,
+    /// The team-wide page first, then each team Space with a Rules page.
+    pub scopes: Vec<HostSharedScope>,
+}
+
+/// One Rules page the host keeps, as the person reads it before sharing.
+pub struct HostSharedScope {
+    pub space: String,
+    /// The approved text ("" for a page with no rules yet).
+    pub markdown: String,
+    /// The approved version read (`None` while the page has none); a share
+    /// or take-back names it, and is refused once the page moved on.
+    pub head: Option<String>,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -1880,15 +2008,19 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let text = match hosted {
-            Some(hosted) => hosted
-                .head()?
-                .map(|head| head.page.body)
-                .unwrap_or_default(),
-            None => String::new(),
+        let head = match hosted {
+            Some(hosted) => hosted.head()?,
+            None => None,
         };
-        let entry = (space, text);
-        if entry.0 == SPACE {
+        let entry = HostSharedScope {
+            space,
+            markdown: head
+                .as_ref()
+                .map(|head| head.page.body.clone())
+                .unwrap_or_default(),
+            head: head.map(|head| head.sha),
+        };
+        if entry.space == SPACE {
             scopes.insert(0, entry);
         } else {
             scopes.push(entry);
@@ -1906,16 +2038,18 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
 /// team-wide page (`everyone`) or a team Space's page. The text shared is
 /// what the person's tile shows: the heading and its rules, comments left
 /// out. The host's person says yes once: the change is proposed and
-/// accepted together.
+/// accepted together. `seen` is the page's approved version the person
+/// read ([`HostSharedScope::head`]); a page that moved on since is refused.
 pub fn share_rule_group(
     settings_path: &Path,
     space: &str,
     heading: &str,
     personal: &str,
+    seen: Option<&str>,
 ) -> Result<TeamRulesHostDecision, ShareError> {
     let (text, group) =
         shared_text(personal, heading).map_err(|refusal| refused(refusal, heading, space))?;
-    change_group(settings_path, space, heading, Some((&text, group)))
+    change_group(settings_path, space, heading, seen, Some((&text, group)))
 }
 
 /// The text shared for the group under `heading` in the person's rules
@@ -1943,13 +2077,40 @@ fn shared_text(personal: &str, heading: &str) -> Result<(String, RuleGroup), Sha
 
 /// Call only after authenticating the person on the team host's loopback
 /// daemon. Takes the group under `heading` off the team's page for
-/// `space`, leaving the groups around it as they were.
+/// `space`, leaving the groups around it as they were. `seen` as for
+/// [`share_rule_group`].
 pub fn unshare_rule_group(
     settings_path: &Path,
     space: &str,
     heading: &str,
+    seen: Option<&str>,
 ) -> Result<TeamRulesHostDecision, ShareError> {
-    change_group(settings_path, space, heading, None)
+    change_group(settings_path, space, heading, seen, None)
+}
+
+/// The approved head of `hosted`, refused while a version of its page
+/// cannot be read: it could be newer than the head read here.
+fn readable_head(
+    hosted: &HostedRules,
+    heading: &str,
+    space: &str,
+) -> Result<Option<version::PageVersion>, ShareError> {
+    let history = hosted.history();
+    if history.skipped > 0 {
+        return Err(refused(ShareRefusal::Unreadable, heading, space));
+    }
+    Ok(approved_head(&history, &hosted.page_id)?.cloned())
+}
+
+/// Whether the page's approved `head` is still the version the person read.
+/// A page they read with no version may since have its empty first one.
+fn still_seen(head: Option<&version::PageVersion>, seen: Option<&str>) -> bool {
+    match (head, seen) {
+        (Some(head), Some(seen)) => head.sha == seen,
+        (None, None) => true,
+        (Some(head), None) => head.meta.parent.is_none() && head.page.body.is_empty(),
+        (None, Some(_)) => false,
+    }
 }
 
 /// Whether the team's page `body` refuses the heading: a share needs it
@@ -1976,18 +2137,31 @@ fn changed_page(
     heading: &str,
     share: Option<(&str, RuleGroup)>,
 ) -> Result<String, ShareRefusal> {
+    // Groups are counted and cut only where Markdown splits the page the
+    // same way.
+    if !splits_like_markdown(body) {
+        return Err(ShareRefusal::Unclean);
+    }
     if let Some(refusal) = heading_refusal(body, heading, share.is_some()) {
         return Err(refusal);
     }
+    let (titles, starts) = markdown_headings(body);
     let mut expected = rule_groups(body);
-    let next = match share {
+    // Markdown's headings the new page must have: those of `body`, with the
+    // shared group's added or the taken-back group's gone and the ones
+    // after it moved up by the bytes taken out.
+    let (next, expected_titles, expected_starts) = match share {
         Some((text, group)) => {
             expected.push(group);
-            if body.trim().is_empty() {
+            let next = if body.trim().is_empty() {
                 format!("{text}\n")
             } else {
                 format!("{}\n\n{text}\n", body.trim_end())
-            }
+            };
+            let added = next.len() - text.len() - 1;
+            let mut starts = starts;
+            starts.push(added);
+            (next, titles, starts)
         }
         None => {
             expected.retain(|shown| shown.heading.as_deref() != Some(heading));
@@ -1996,8 +2170,13 @@ fn changed_page(
                 .iter()
                 .find(|group| group.heading.as_deref() == Some(heading))
                 .ok_or(ShareRefusal::NotShared)?;
-            let (prefix, suffix) = (&body[..group.start], &body[group.end..]);
-            if suffix.is_empty() {
+            let (start, end) = (group.start, group.end);
+            // A title inside the group would go with it.
+            if titles.iter().any(|at| (start..end).contains(at)) {
+                return Err(ShareRefusal::Unclean);
+            }
+            let (prefix, suffix) = (&body[..start], &body[end..]);
+            let next = if suffix.is_empty() {
                 let kept = prefix.trim_end();
                 if kept.is_empty() {
                     String::new()
@@ -2006,12 +2185,26 @@ fn changed_page(
                 }
             } else {
                 format!("{prefix}{suffix}")
-            }
+            };
+            let moved = |at: &usize| match *at {
+                at if at < start => Some(at),
+                at if at >= end => Some(at - (end - start)),
+                _ => None,
+            };
+            (
+                next,
+                titles.iter().filter_map(moved).collect(),
+                starts.iter().filter_map(moved).collect(),
+            )
         }
     };
-    // Only the one group changes; anything else (an open fence or comment
-    // at the end of the page) is refused rather than written.
-    if rule_groups(&next) != expected {
+    // Only the one group changes, as the tiles and as Markdown read the
+    // page; anything else (an open fence or comment at the end of the page)
+    // is refused rather than written.
+    if rule_groups(&next) != expected
+        || !splits_like_markdown(&next)
+        || markdown_headings(&next) != (expected_titles, expected_starts)
+    {
         return Err(ShareRefusal::Unclean);
     }
     Ok(next)
@@ -2021,6 +2214,7 @@ fn change_group(
     settings_path: &Path,
     space: &str,
     heading: &str,
+    seen: Option<&str>,
     share: Option<(&str, RuleGroup)>,
 ) -> Result<TeamRulesHostDecision, ShareError> {
     let path = team_path(settings_path);
@@ -2034,6 +2228,18 @@ fn change_group(
         {
             return Err(ReviewError::NotConfigured.into());
         }
+        // Before anything is made: the page is still what the person read.
+        let head = match scope_rules_in(&file, settings_path, space)? {
+            Some(page) => readable_head(&page, heading, space)?,
+            None => None,
+        };
+        if !still_seen(head.as_ref(), seen) {
+            return Err(refused(ShareRefusal::Changed, heading, space));
+        }
+        // Nothing is shared where no page exists, and nothing is made.
+        if share.is_none() && head.is_none() {
+            return Err(refused(ShareRefusal::NotShared, heading, space));
+        }
     }
     if share.is_some() {
         // A page with no version yet gets its empty first one; a refusal
@@ -2042,22 +2248,13 @@ fn change_group(
         ensure_hosted_master(settings_path, space)?;
     }
     let _authority = authority_lock(&path)?;
-    if share.is_none() {
-        // Nothing is shared where no page exists, and nothing is made.
-        let file = team::read_team(&path)?;
-        let page = scope_rules_in(&file, settings_path, space)?;
-        if page
-            .map(|page| page.head())
-            .transpose()?
-            .flatten()
-            .is_none()
-        {
-            return Err(refused(ShareRefusal::NotShared, heading, space));
-        }
-    }
     let (hosted, owner) = review_authority(&path, settings_path, space, None)?;
     let _lock = hosted.lock()?;
-    let head = hosted.head()?.ok_or(ReviewError::NotConfigured)?;
+    let head = readable_head(&hosted, heading, space)?;
+    if !still_seen(head.as_ref(), seen) {
+        return Err(refused(ShareRefusal::Changed, heading, space));
+    }
+    let head = head.ok_or(ReviewError::NotConfigured)?;
     let body = &head.page.body;
     let sharing = share.is_some();
     if let Some(refusal) = heading_refusal(body, heading, sharing) {
@@ -2079,19 +2276,30 @@ fn change_group(
         &now(),
     )?;
     decide_locked(&hosted, &owner.id, &proposal, true)?;
-    let file = team::read_team(&path)?;
-    let mut others = Vec::new();
-    for name in host_scope_names(&file, settings_path)? {
-        if name != space && name != SPACE {
-            if let Some(other) = scope_rules_in(&file, settings_path, &name)? {
-                others.push(other);
+    // The change is approved: from here a failure only leaves out the note.
+    let others = || -> Result<Vec<HostedRules>, WenlanError> {
+        let file = team::read_team(&path)?;
+        let mut others = Vec::new();
+        for name in host_scope_names(&file, settings_path)? {
+            if name != space && name != SPACE {
+                if let Some(other) = scope_rules_in(&file, settings_path, &name)? {
+                    others.push(other);
+                }
             }
         }
-    }
+        Ok(others)
+    };
+    let note = match others() {
+        Ok(others) => accepted_note(settings_path, space, &hosted, &others),
+        Err(error) => {
+            log::warn!("[rulesync-team] could not tell where the shared Rules go: {error}");
+            None
+        }
+    };
     Ok(TeamRulesHostDecision {
         space: space.to_string(),
         accepted: true,
-        note: accepted_note(settings_path, space, &hosted, &others),
+        note,
     })
 }
 
@@ -2206,6 +2414,12 @@ mod share_group_tests {
             shared_text(personal, "Deploy").unwrap_err(),
             ShareRefusal::LooksLikeKey
         );
+        // A webhook whose secret is in the URL path, in ordinary prose.
+        let webhook = "## Deploy\n- Post a note to https://hooks.slack.com/services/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t after each deploy.\n";
+        assert_eq!(
+            shared_text(webhook, "Deploy").unwrap_err(),
+            ShareRefusal::LooksLikeKey
+        );
         // The refusal does not repeat the key back.
         let message = ShareRefusal::LooksLikeKey.sentence("Deploy", SPACE);
         assert!(!message.contains("sk-"), "{message}");
@@ -2270,11 +2484,55 @@ mod share_group_tests {
         );
     }
 
+    /// A `<!--` inside a code block is code, as Markdown reads it: taking
+    /// back the group that holds it leaves the next group.
+    #[test]
+    fn unshare_keeps_the_group_after_a_comment_start_in_a_code_block() {
+        let page = "## Writing\n- Keep it short.\n```html\n<!-- an example\n```\n\n## Billing\n- Send invoices monthly.\n";
+        assert_eq!(
+            unshare(page, "Writing").unwrap(),
+            "## Billing\n- Send invoices monthly.\n"
+        );
+        assert_eq!(
+            unshare(page, "Billing").unwrap(),
+            "## Writing\n- Keep it short.\n```html\n<!-- an example\n```\n"
+        );
+    }
+
+    /// Where the tiles and Markdown could split a page differently, the
+    /// page is refused rather than guessed at.
+    #[test]
+    fn a_page_markdown_splits_otherwise_is_refused() {
+        // A comment left open hides a later heading.
+        assert_eq!(
+            unshare("## A\n- a\n<!-- open\n## B\n- b\n", "A"),
+            Err(ShareRefusal::Unclean)
+        );
+        // A heading Markdown sees inside the group (underlined, indented).
+        assert_eq!(
+            unshare("## A\n- a\n\nSome text\n---\n- b\n\n## C\n- c\n", "A"),
+            Err(ShareRefusal::Unclean)
+        );
+        assert_eq!(
+            unshare("## A\n- a\n\n   ## B\n- b\n", "A"),
+            Err(ShareRefusal::Unclean)
+        );
+        // A comment inside a list line hides a heading Markdown still sees.
+        assert_eq!(
+            share(
+                "## A\n- a <!-- x\n## Writing\n- b\n-->\n",
+                PERSONAL,
+                "Writing"
+            ),
+            Err(ShareRefusal::Unclean)
+        );
+    }
+
     #[test]
     fn refusals_say_where() {
         assert_eq!(
             ShareRefusal::AlreadyShared.sentence("Writing", SPACE),
-            "\"Writing\" is already shared with the team everywhere."
+            "The team's Rules everywhere already have a rule called \"Writing\"."
         );
         assert_eq!(
             ShareRefusal::NotShared.sentence("Writing", "Roadmap"),

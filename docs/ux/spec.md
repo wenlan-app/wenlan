@@ -1575,8 +1575,8 @@ and wait for evidence that people need them.
   shares one `##` group of their own rules with the team from its tile on the
   Rules page ("Share with team"), and takes it back from the team's tile
   ("Stop sharing"). The dialog asks where: Everywhere (the team-wide Rules
-  page) or One project (one team Space). Teammates get it without reviewing:
-  the owner's one yes proposes and accepts the change under the same locks
+  page) or One project (one team Space). It goes into the team's Rules right
+  away, with no review step: the owner's one yes proposes and accepts the change under the same locks
   and delivers it as an accepted proposal is delivered. What is shared is
   exactly the group the tile shows. The team's own rules appear as tiles with
   a team chip (the team's name, or team and Space). A computer that does not
@@ -1584,8 +1584,8 @@ and wait for evidence that people need them.
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
   ask once at a terminal. Nothing goes to teammates' computers by itself, and
   no AI tool can share or take back (the routes are person-only).
-  Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx`,
-  `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
+  Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
+  `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
   same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
   `share_a_cjk_heading_after_the_rules_already_there`,
   `unshare_leaves_the_neighbours_as_they_were`,
@@ -1602,13 +1602,16 @@ and wait for evidence that people need them.
   a plain reason and changes nothing: the rule is not in your rules, appears
   more than once in your rules, looks like a password or key, is already
   shared there, is not shared there, appears more than once there, the team's
-  rules there end inside a code block, a change there is waiting ("decide the
+  rules there end inside a code block, the team's rules there changed since
+  the person opened them, part of them is not on this computer yet, sync to
+  the tools is off, a change there is waiting ("decide the
   waiting change first"), the project is not a team Space or has no Rules page
   yet, the Rules are kept on the team host, or only the person can do it. The
   screen says each in the app's language, inside the dialog or by the tile;
   an unknown case shows the daemon's own sentence. A personal tile whose
   heading is already shared says where, and the dialog offers that place as
-  "Already shared"; with no team project, One project is off and says why.
+  "Already shared" (only where the same heading has the same text); with no
+  team project, One project is off and says why.
   Taking back a rule from a place with no Rules page yet says it is not
   shared there and makes no page.
   Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
@@ -1621,6 +1624,10 @@ and wait for evidence that people need them.
   `team_rules_share_refuses_the_persons_own_rule`,
   `team_rules_share_waits_for_a_pending_change`,
   `team_rules_unshare_without_a_page_makes_none`,
+  `team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read`,
+  `team_rules_share_waits_for_a_version_not_read_yet`,
+  `unshare_keeps_the_group_after_a_comment_start_in_a_code_block`,
+  `a_page_markdown_splits_otherwise_is_refused`,
   `team_rules_share_names_only_team_spaces`, and
   `team_rules_share_routes_refuse_a_computer_that_is_not_the_host`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at

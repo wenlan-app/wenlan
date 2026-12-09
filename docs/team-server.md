@@ -246,8 +246,9 @@ it to the server. Older links without `/join` still work.
 On the computer that hosts the team, the owner can share one `##` group of
 their own rules with the team from its tile on the Rules page: everywhere
 (the team-wide Rules page) or in one team Space. The owner's one yes is the
-review, so teammates get it without reviewing; the owner's own rule stays
-where it is. "Stop sharing" on the team's tile takes it back. A share is
+review: the rule goes into the team's Rules right away, with no review step,
+and the owner's own rule stays as it is. The share names the version of the
+team's Rules page the owner read, and is refused if that page changed since. "Stop sharing" on the team's tile takes it back. A share is
 refused, and nothing changes, while another change to that Rules page waits
 for a decision. From a terminal: `wenlan team rules shared` prints the team's
 approved Rules (never a waiting change), `wenlan team rules share --rule

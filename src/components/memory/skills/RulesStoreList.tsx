@@ -24,16 +24,59 @@ import "./rulesSetup.css";
 
 export interface RuleGroup { readonly heading: string | null; readonly body: string; readonly rules: number }
 
+const fenceMarker = (line: string) => /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+
+/** The lines a reader sees, as `rulesync_team::visible_lines` reads them. As
+ *  in Markdown a code block wins: its lines stay whole, a `<!--` in them
+ *  included. Outside one, comments are taken out, and the text on either
+ *  side of a comment across lines reads as one line. */
+function visibleLines(text: string): string[] {
+  const out: string[] = [];
+  let fence: string | undefined;
+  let open = false;
+  let joining: string | null = null;
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (fence) {
+      const marker = fenceMarker(line);
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      out.push(line);
+      continue;
+    }
+    let kept: string = joining ?? "";
+    joining = null;
+    let rest = line;
+    for (;;) {
+      if (open) {
+        const end = rest.indexOf("-->");
+        if (end < 0) { rest = ""; break; }
+        rest = rest.slice(end + 3);
+        open = false;
+      }
+      const start = rest.indexOf("<!--");
+      if (start < 0) break;
+      kept += rest.slice(0, start);
+      rest = rest.slice(start + 4);
+      open = true;
+    }
+    kept += rest;
+    if (open) { joining = kept; continue; }
+    fence = fenceMarker(kept);
+    out.push(kept);
+  }
+  if (joining !== null) out.push(joining);
+  return out;
+}
+
 /** Splits rule text at its `##` headings. Generated comments and the file's
  *  own `#` title are not rules, so they are left out. */
 export function ruleGroups(text: string): RuleGroup[] {
-  const lines = text.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, "").split("\n");
+  const lines = visibleLines(text);
   const groups: { heading: string | null; lines: string[]; rules: number }[] = [{ heading: null, lines: [], rules: 0 }];
   let fence: string | null = null;
   for (const line of lines) {
     const current = groups[groups.length - 1];
     // Inside a fenced code block every line is text: no headings, no rules.
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    const marker = fenceMarker(line);
     if (fence) {
       if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
       current.lines.push(line);
@@ -80,18 +123,40 @@ function sharedRuleKeys(groups: readonly RuleGroup[]): string[] {
   });
 }
 
-/** Where each heading already is on the team's Rules, by heading. */
-export function teamSharedPlaces(shared: TeamRulesShared | undefined): ReadonlyMap<string, ReadonlySet<string>> {
-  const places = new Map<string, Set<string>>();
+/** A rule's text as two pages are compared: line ends and spaces at the
+ *  ends of lines aside. */
+function ruleText(body: string): string {
+  return body.split("\n").map((line) => line.trimEnd()).join("\n").trim();
+}
+
+/** Where on the team's Rules this rule already is: a group with the same
+ *  heading and the same text. A group with the heading but other text is
+ *  another rule, so it is not counted. */
+export function teamSharedPlaces(shared: TeamRulesShared | undefined, group: RuleGroup): ReadonlySet<string> {
+  const places = new Set<string>();
+  if (!group.heading) return places;
+  const text = ruleText(group.body);
   for (const scope of shared?.scopes ?? []) {
-    for (const group of ruleGroups(scope.markdown)) {
-      if (!group.heading) continue;
-      const set = places.get(group.heading) ?? new Set<string>();
-      set.add(scope.space);
-      places.set(group.heading, set);
-    }
+    if (ruleGroups(scope.markdown).some((there) => there.heading === group.heading && ruleText(there.body) === text)) places.add(scope.space);
   }
   return places;
+}
+
+/** The team's Rules this computer hosts, read only while the store shows:
+ *  a joined team's view, or a page without the store, shows none, even
+ *  from an earlier read. */
+export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefined {
+  const host = useTeamStatus({ enabled: showStore });
+  // Only the computer that hosts the team keeps its Rules pages; a team
+  // managed on a server elsewhere shares from there.
+  const hosting = Boolean(host.data?.team) && !host.data?.remote;
+  const shared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
+  return showStore && hosting ? shared.data : undefined;
+}
+
+/** True when the team's Rules shown hold at least one rule tile. */
+export function teamHasRules(shared: TeamRulesShared | undefined): boolean {
+  return (shared?.scopes ?? []).some((scope) => ruleGroups(scope.markdown).length > 0);
 }
 
 /** A team rule tile is known by its page and heading, like a shared one. */
@@ -186,7 +251,9 @@ type RuleTile = { key: string; title: string; body: string; tag: string; tools: 
   /** Where on the team's Rules this person's group already is. */
   sharedIn?: ReadonlySet<string>;
   /** A group on the team's Rules this computer hosts: the page it is on. */
-  teamSpace?: string };
+  teamSpace?: string;
+  /** The version of that page the tile was read from. */
+  teamHead?: string | null };
 
 /** What a tile says after the person shared or took back a rule from it. */
 type TileNotice = { key: string; text: string; refused: boolean };
@@ -202,34 +269,29 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
   const client = useQueryClient();
-  const host = useTeamStatus({ enabled: showStore });
-  // Only the computer that hosts the team keeps its Rules pages; a team
-  // managed on a server elsewhere shares from there.
-  const hosting = Boolean(host.data?.team) && !host.data?.remote;
-  const teamShared = useQuery({ queryKey: TEAM_RULES_SHARED_QUERY_KEY, queryFn: teamRulesShared, enabled: showStore && hosting, retry: false });
-  const team = hosting ? teamShared.data : undefined;
-  const sharedPlaces = teamSharedPlaces(team);
-  const teamSpaces = (team?.scopes ?? []).map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE);
-  const [sharing, setSharing] = useState<{ key: string; heading: string } | null>(null);
+  const team = useHostTeamRules(showStore);
+  // The dialog keeps the read it opened on: what it offers, and the page
+  // versions the share names, so a page changed since is refused.
+  const [sharing, setSharing] = useState<{ key: string; heading: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
   const [notice, setNotice] = useState<TileNotice | null>(null);
   // The daemon's delivery note is English text for a terminal; the page says only what changed.
   const changed = async (key: string, done: string) => {
     await client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });
     setNotice({ key, text: done, refused: false });
   };
-  const share = async (key: string, heading: string, space: string) => {
-    await teamRulesShare(space, heading);
+  const share = async (key: string, heading: string, space: string, read: TeamRulesShared) => {
+    await teamRulesShare(space, heading, read.scopes.find((scope) => scope.space === space)?.head ?? null);
     setSharing(null);
     await changed(key, t("rulesSetup.store.teamShare.done", { name: heading, place: teamPlace(t, space) }));
   };
-  const stopSharing = async (key: string, heading: string, space: string) => {
+  const stopSharing = async (key: string, heading: string, space: string, head: string | null) => {
     setNotice(null);
     const place = teamPlace(t, space);
     const yes = await confirmAction(t("rulesSetup.store.teamShare.stopConfirm", { name: heading, place }),
       { confirm: t("rulesSetup.store.teamShare.stop"), cancel: t("common.cancel"), tone: "neutral" });
     if (!yes) return;
     try {
-      await teamRulesUnshare(space, heading);
+      await teamRulesUnshare(space, heading, head);
       await changed(key, t("rulesSetup.store.teamShare.stopped", { name: heading, place }));
     } catch (error) {
       setNotice({ key, text: teamShareRefusal(t, error, heading, space), refused: true });
@@ -271,7 +333,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     const shared = ruleGroups(data.shared);
     const sharedKeys = sharedRuleKeys(shared);
     for (const [index, group] of shared.entries()) {
-      const sharedIn = group.heading ? sharedPlaces.get(group.heading) : undefined;
+      const places = teamSharedPlaces(team, group);
+      const sharedIn = places.size > 0 ? places : undefined;
       entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         tag: sharedIn ? `${t("rulesSetup.store.tileEvery")} · ${t("rulesSetup.store.teamShare.sharedShort")}` : t("rulesSetup.store.tileEvery"),
         tools: null, rules: group.rules, shareHeading: team && group.heading ? group.heading : undefined, sharedIn });
@@ -295,7 +358,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     for (const [index, group] of groups.entries()) {
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         tag: scope.space === TEAM_RULES_EVERYONE ? name : t("rulesSetup.store.teamShare.chipSpace", { team: name, space: scope.space }),
-        tools: [], rules: group.rules, teamSpace: scope.space, shareHeading: group.heading ?? undefined });
+        tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined });
     }
   }
   for (const { page, label } of spacePages) {
@@ -332,15 +395,16 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
               setOpen(expanded ? null : entry.key);
             }} openPage={openPage} openMenu={openMenu} notice={notice?.key === entry.key ? notice : null}
             action={entry.shareHeading === undefined ? undefined : entry.teamSpace !== undefined
-              ? { label: t("rulesSetup.store.teamShare.stop"), run: () => void stopSharing(entry.key, entry.shareHeading!, entry.teamSpace!) }
-              : { label: t("rulesSetup.store.teamShare.action"), run: () => { setNotice(null); setSharing({ key: entry.key, heading: entry.shareHeading! }); } }} />;
+              ? { label: t("rulesSetup.store.teamShare.stop"), run: () => void stopSharing(entry.key, entry.shareHeading!, entry.teamSpace!, entry.teamHead ?? null) }
+              : { label: t("rulesSetup.store.teamShare.action"), run: () => { if (!team) return; setNotice(null); setSharing({ key: entry.key, heading: entry.shareHeading!, sharedIn: entry.sharedIn ?? new Set(), team }); } }} />;
         })}
       </ul>
       {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.store.searchNone", { query: query.trim() })}</p>}
     </section>}
-    {sharing && team && <ShareRuleDialog heading={sharing.heading} team={team.team} spaces={teamSpaces}
-      sharedIn={sharedPlaces.get(sharing.heading) ?? new Set()} onClose={() => setSharing(null)}
-      onShare={(space) => share(sharing.key, sharing.heading, space)} />}
+    {sharing && team && <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
+      spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
+      sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
+      onShare={(space) => share(sharing.key, sharing.heading, space, sharing.team)} />}
   </>;
 }
 

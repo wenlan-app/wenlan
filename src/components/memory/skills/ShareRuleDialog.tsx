@@ -27,9 +27,11 @@ export function teamShareRefusal(t: TFunction, error: unknown, name: string, spa
 
 /**
  * Asks where on the team's Rules one of the person's own rule groups goes:
- * the team-wide page or one team project. Teammates get it without reviewing,
- * so this one question is the person's yes. A place that already has the
- * heading is offered disabled as "Already shared".
+ * the team-wide page or one team project. It goes into the team's Rules at
+ * once with no review step, so this one question is the person's yes. A
+ * place that already has this rule (same heading, same text) is offered
+ * disabled as "Already shared"; one whose rule of that name says something
+ * else is left to the daemon, which refuses it.
  */
 export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onClose }: {
   readonly heading: string;
@@ -37,7 +39,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
   readonly team: string;
   /** The team projects (team Spaces) that keep Rules, team-wide page left out. */
   readonly spaces: readonly string[];
-  /** Where this heading is already on the team's Rules. */
+  /** Where this rule (heading and text) is already on the team's Rules. */
   readonly sharedIn: ReadonlySet<string>;
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;

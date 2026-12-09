@@ -799,10 +799,17 @@ pub struct TeamRulesShared {
 pub struct TeamRulesSharedScope {
     pub space: String,
     pub markdown: String,
+    /// The approved version read; `null` while the page has none.
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TeamRulesShareRequest {
     pub space: String,
     pub heading: String,
+    /// The page's `head` from the read the person decided on; the change is
+    /// refused (`changed`) once the page moved on. `null` for a page that
+    /// had no version.
+    #[serde(default)]
+    pub head: Option<String>,
 }
