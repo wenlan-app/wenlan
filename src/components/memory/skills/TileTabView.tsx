@@ -11,7 +11,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { receivedRuleEntries, receivedSyncOff, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
@@ -19,8 +19,8 @@ import { WhereChip } from "./WhereChip";
 import "./findSkills.css";
 import "./rulesSetup.css";
 
-function TileFrame({ title, chips, description, origin, actions, children }: {
-  readonly title: string; readonly chips?: ReactNode; readonly description?: string; readonly origin?: string;
+function TileFrame({ title, chips, description, origin, notes, actions, children }: {
+  readonly title: string; readonly chips?: ReactNode; readonly description?: string; readonly origin?: string; readonly notes?: ReactNode;
   readonly actions?: ReactNode; readonly children: ReactNode;
 }) {
   return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
@@ -28,6 +28,7 @@ function TileFrame({ title, chips, description, origin, actions, children }: {
     {chips && <div className="skills-tile-tags tile-tab-chips">{chips}</div>}
     {description && <p className="skills-detail-what">{description}</p>}
     {origin && <p className="skills-detail-from">{origin}</p>}
+    {notes}
     {actions && <div className="tile-tab-actions">{actions}</div>}
     {children}
   </DetailReadingFrame></div>;
@@ -115,7 +116,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   const receivedRead = useReceivedTeamRules(showStore);
   const received = receivedRead.received;
   const entry = receivedTile
-    ? received ? receivedRuleEntries(received, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined
+    ? received ? receivedRuleEntries(received, t).find((item) => item.key === tileKey) : undefined
     : teamTile
     ? share.team ? teamRuleEntries(share.team, overview.data, t).find((item) => item.key === tileKey) : undefined
     : overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage, undefined, share.team).find((item) => item.key === tileKey) : undefined;
@@ -143,10 +144,12 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   if (entry.received) {
     // The team's own rule: no edit, share or delete here. An Everywhere
     // rule's tab holds the one switch for that team's Everywhere rules.
-    const { team, everywhere } = entry.received;
-    return <TileFrame title={heading} origin={receivedSyncOff(received) ? t("rulesSetup.store.teamReceived.syncOff") : undefined}
-      chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{entry.moreTags?.map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
-      actions={everywhere ? <ReceivedEverywhereSwitch team={team} /> : undefined}>
+    // "Last updated" shows here, in the tab, not on the tile.
+    const { team, everywhere, updatedAt } = entry.received;
+    const updated = receivedUpdated(t, i18n.resolvedLanguage, updatedAt);
+    return <TileFrame title={heading} notes={received && <ReceivedStateLines received={received} teams={new Set([team.url])} />}
+      chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{[...entry.moreTags ?? [], ...updated ? [updated] : []].map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
+      actions={everywhere ? <ReceivedEverywhereSwitch team={team} received={received} /> : undefined}>
       <TileMarkdown text={entry.body} />
     </TileFrame>;
   }

@@ -399,13 +399,16 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
 
 /** A teammate's computer (UX-RULE-SHARE-3): two teams' rules it received.
  *  Acme's Everywhere rules are on, Fixture team's are switched off here, and
- *  Acme's Roadmap project has no copy of its repository on this computer. */
-export function teammateReceivedRules(toolSyncOff = false, now = Date.now()): TeamRulesReceived {
+ *  Acme's Roadmap project has no copy of its repository on this computer.
+ *  `unreachable`: Acme's server did not answer; its rules are two days old. */
+export function teammateReceivedRules({ toolSyncOff = false, unreachable = false, now = Date.now() }: {
+  toolSyncOff?: boolean; unreachable?: boolean; now?: number;
+} = {}): TeamRulesReceived {
   const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
   return {
     tool_sync_off: toolSyncOff || undefined,
     teams: [
-      { team: "Acme", url: "https://acme.example.test", fetched_at: daysAgo(0), reachable: true, scopes: [
+      { team: "Acme", url: "https://acme.example.test", fetched_at: daysAgo(unreachable ? 2 : 0), reachable: !unreachable, scopes: [
         { place: { kind: "everywhere" }, approved_at: daysAgo(3), markdown: "## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n" },
         { place: { kind: "project", space: "Roadmap", repository: "not_here" }, approved_at: daysAgo(1), markdown: "## Roadmap releases\n\n- Tag a release only from main.\n" },
       ] },

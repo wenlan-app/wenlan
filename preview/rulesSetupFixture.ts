@@ -13,6 +13,7 @@ export const rulesSetupStates = [
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
+  { id: "teammateunreachable", label: "Teammate · a team server not reached" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -161,11 +162,12 @@ export function createRulesSetupFixture() {
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
-    if (state === "teammate" || state === "teammatesyncoff") {
+    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable") {
       // A teammate's computer: the switch changes only this page's copy.
-      if (command === "team_rules_received") return received ??= teammateReceivedRules(state === "teammatesyncoff");
+      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable" });
+      if (command === "team_rules_received") return received ??= first();
       if (command === "team_rules_everywhere") {
-        const current: TeamRulesReceived = received ??= teammateReceivedRules(state === "teammatesyncoff");
+        const current: TeamRulesReceived = received ??= first();
         received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
         return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined };
       }

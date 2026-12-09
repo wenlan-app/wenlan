@@ -6,25 +6,31 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { daemonErrorMessage, syncRulesSetup, teamRulesEverywhere, type TeamRulesReceivedTeam } from "../../../lib/tauri";
+import { daemonErrorMessage, syncRulesSetup, teamRulesEverywhere, type TeamRulesReceived, type TeamRulesReceivedTeam } from "../../../lib/tauri";
 import { CommandText } from "../../../web/CommandText";
-import { TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
+import { receivedNameClashes, TEAM_RULES_RECEIVED_QUERY_KEY } from "./RulesStoreList";
 import { refreshRulesSetup } from "./useRulesSetup";
 
 type After = { kind: "changed"; on: boolean; syncOff: boolean } | { kind: "refused"; message: string; on: boolean };
 
-/** The terminal command that does the same, naming the team. */
-function everywhereCommand(team: TeamRulesReceivedTeam, on: boolean): string {
-  const name = team.team?.trim() || team.url;
-  return `wenlan team rules everywhere ${on ? "on" : "off"} --team "${name}"`;
+/** The terminal command that syncs now (`wenlan_types::rulesync::SYNC_COMMAND`). */
+const SYNC_COMMAND = "wenlan rules status --sync";
+
+/** The terminal command that does the same, naming the team: by its name,
+ *  or by its address when it has none or another team has the same name
+ *  (the CLI refuses a name two teams share). */
+function everywhereCommand(team: TeamRulesReceivedTeam, received: TeamRulesReceived | undefined, on: boolean): string {
+  const name = team.team?.trim();
+  const which = name && !receivedNameClashes(received, team) ? `"${name.replace(/"/g, '\\"')}"` : team.url;
+  return `wenlan team rules everywhere ${on ? "on" : "off"} --team ${which}`;
 }
 
-export function ReceivedEverywhereSwitch({ team }: { readonly team: TeamRulesReceivedTeam }) {
+export function ReceivedEverywhereSwitch({ team, received }: { readonly team: TeamRulesReceivedTeam; readonly received: TeamRulesReceived | undefined }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [after, setAfter] = useState<After | null>(null);
-  const [synced, setSynced] = useState<"done" | "failed" | null>(null);
+  const [synced, setSynced] = useState<"done" | "blocked" | "failed" | null>(null);
   const name = team.team?.trim() || t("rulesSetup.store.teamReceived.theTeam");
   const on = !team.everywhere_off;
   const change = async (next: boolean) => {
@@ -44,8 +50,9 @@ export function ReceivedEverywhereSwitch({ team }: { readonly team: TeamRulesRec
   const syncNow = async () => {
     setBusy(true);
     try {
-      await syncRulesSetup();
-      setSynced("done");
+      // As the page's own Sync now: files still held back are said, not "checked".
+      const report = await syncRulesSetup();
+      setSynced(report.blocked.length ? "blocked" : "done");
     } catch {
       setSynced("failed");
     } finally {
@@ -60,15 +67,20 @@ export function ReceivedEverywhereSwitch({ team }: { readonly team: TeamRulesRec
     </label>
     <p className="rules-received-hint">{t("rulesSetup.store.teamReceived.useHint", { team: name })}</p>
     {after?.kind === "changed" && <div className="rules-share-notice">
-      <p role="status">{after.syncOff ? t("rulesSetup.store.teamReceived.syncOff")
+      {/* Only the change: the tab's own line already says tool sync is off. */}
+      <p role="status">{after.syncOff ? t(after.on ? "rulesSetup.store.teamReceived.onSyncOff" : "rulesSetup.store.teamReceived.offSyncOff")
         : synced === "done" ? t("rulesSetup.syncDone")
+        : synced === "blocked" ? t("rulesSetup.setupRemaining")
         : t(after.on ? "rulesSetup.store.teamReceived.onNext" : "rulesSetup.store.teamReceived.offNext", { team: name })}</p>
-      {!after.syncOff && synced !== "done" && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void syncNow()}>{t("rulesSetup.sync")}</button>}
-      {synced === "failed" && <p className="find-skills-note" role="alert">{t("rulesSetup.changeFailed")}</p>}
+      {!after.syncOff && synced !== "done" && synced !== "blocked" && <button type="button" className="find-skills-link-button" disabled={busy} onClick={() => void syncNow()}>{t("rulesSetup.sync")}</button>}
+      {synced === "failed" && <div className="find-skills-note" role="alert">
+        <p>{t("rulesSetup.changeFailed")}</p>
+        <CommandText i18nKey="rulesSetup.store.teamReceived.refusedCommand" command={SYNC_COMMAND} />
+      </div>}
     </div>}
     {after?.kind === "refused" && <div className="find-skills-note" role="alert">
       <p>{t("rulesSetup.store.teamReceived.refused", { message: after.message })}</p>
-      <CommandText i18nKey="rulesSetup.store.teamReceived.refusedCommand" command={everywhereCommand(team, after.on)} />
+      <CommandText i18nKey="rulesSetup.store.teamReceived.refusedCommand" command={everywhereCommand(team, received, after.on)} />
     </div>}
   </div>;
 }

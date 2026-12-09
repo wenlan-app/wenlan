@@ -1607,6 +1607,22 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     return title.closest<HTMLElement>(".tile-tab")!;
   };
   const tagsOf = (tile: HTMLElement) => [...tile.querySelectorAll(".skills-tile-tag")].map((tag) => tag.textContent);
+  const SYNC_OFF = "Tool sync is off, so team rules you received don’t reach your AI tools yet. To turn it on, run wenlan rules on in a terminal.";
+  /** The plain lines over received rules (sync off, a server not reached). */
+  const linesIn = (root: HTMLElement) => [...root.querySelectorAll(".rules-received-line")].map((line) => line.textContent);
+  /** Two teams that are both named "Acme", each with an Everywhere "Reviews". */
+  const twoAcmes = (): Received => {
+    const received = teammateReceivedRules();
+    return { ...received, teams: [received.teams[0], { team: "Acme", url: "https://acme-two.example.test", fetched_at: received.teams[0].fetched_at, reachable: true, everywhere_off: true,
+      scopes: [{ place: { kind: "everywhere" }, approved_at: received.teams[0].fetched_at, markdown: "## Reviews\n\n- Review from the second Acme.\n" }] }] };
+  };
+  /** A switch answer that keeps the fixture's copy in step. */
+  const switching = (get: () => Received, set: (next: Received) => void, syncOff = false) => (command: string, args?: Record<string, unknown>) => {
+    if (command !== "team_rules_everywhere") return undefined;
+    const current = get();
+    set({ ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) });
+    return { team: current.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: args?.on, tool_sync_off: syncOff || undefined };
+  };
 
   it("UX-RULE-SHARE-3: received tiles carry the team chip, where they apply, and only the tags that are true", async () => {
     mount(false, teammate(teammateReceivedRules()));
@@ -1614,13 +1630,19 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     const reviews = await within(section).findByRole("button", { name: /^Reviews/ });
     expect(reviews.closest("li")).toHaveAttribute("data-received");
     expect(reviews.querySelector(".skills-tile-where, .skills-tile-marks")).toBeNull();
-    expect(tagsOf(reviews)).toEqual(["Team: Acme · Everywhere", "Last updated 3d ago"]);
+    // At most two tags on a tile: "Last updated" is said in the tab only.
+    expect(tagsOf(reviews)).toEqual(["Team: Acme · Everywhere"]);
     const roadmap = within(section).getByRole("button", { name: /^Roadmap releases/ });
-    expect(tagsOf(roadmap)).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here", "Last updated 1d ago"]);
+    expect(tagsOf(roadmap)).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here"]);
     const writing = within(section).getByRole("button", { name: /^Writing/ });
-    expect(tagsOf(writing)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer", "Last updated 5d ago"]);
-    // With tool sync on there is no sync-off line.
-    expect(screen.queryByText(/Tool sync is off/)).toBeNull();
+    expect(tagsOf(writing)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
+    // They come after the person's own tiles and pages, not among them.
+    const tiles = [...section.querySelectorAll(".skills-list-tile")];
+    const firstReceived = tiles.findIndex((tile) => tile.hasAttribute("data-received"));
+    expect(firstReceived).toBeGreaterThan(0);
+    expect(tiles.slice(firstReceived).every((tile) => tile.hasAttribute("data-received"))).toBe(true);
+    // With tool sync on and every server reached there is no line over them.
+    expect(linesIn(section)).toEqual([]);
     // Like the owner's team tiles: under All only, and nothing added to the counts.
     await userEvent.click(within(section).getByRole("button", { name: /^Shared · \d+$/ }));
     expect(section.querySelector("[data-received]")).toBeNull();
@@ -1638,28 +1660,55 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(counts(section)).toEqual(alone);
   });
 
-  it("UX-RULE-SHARE-3: with tool sync off one plain line says the received rules don't reach the AI tools yet, and nothing turns sync on", async () => {
-    mountTabs(teammate(teammateReceivedRules(true)));
+  it("UX-RULE-SHARE-3: with tool sync off one plain line says the received rules don't reach the AI tools yet with the command as text, and nothing turns sync on", async () => {
+    let received = teammateReceivedRules({ toolSyncOff: true });
+    mountTabs(teammate(() => received, switching(() => received, (next) => { received = next; }, true)));
     const section = await rulesTileSection();
     await within(section).findByRole("button", { name: /^Reviews/ });
-    expect(within(section).getAllByText("Tool sync is off, so these don’t reach your AI tools yet.")).toHaveLength(1);
-    const tab = await openTile(section, /^Reviews/);
-    expect(within(tab).getByText("Tool sync is off, so these don’t reach your AI tools yet.")).toBeInTheDocument();
+    expect(linesIn(section)).toEqual([SYNC_OFF]);
+    expect(section.querySelector(".rules-received-line code")).toHaveTextContent("wenlan rules on");
+    expect(within(section).queryByRole("button", { name: /turn.*on|sync/i })).toBeNull();
+    const tab = await openTile(section, /^Writing/);
+    expect(linesIn(tab)).toEqual([SYNC_OFF]);
     expect(mock.mock.calls.some(([command]) => command === "rules_setup_sync" || command === "team_rules_everywhere")).toBe(false);
+    // Switching only confirms the change: the sync-off sentence stays said once.
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    expect(await within(tab).findByText("Turned on. Nothing reaches your AI tools while tool sync is off.")).toHaveAttribute("role", "status");
+    expect(linesIn(tab)).toEqual([SYNC_OFF]);
+    expect(tab.textContent!.split("Tool sync is off").length - 1).toBe(1);
+    expect(within(tab).queryByRole("button", { name: "Sync now" })).toBeNull();
+    expect(mock.mock.calls.some(([command]) => command === "rules_setup_sync")).toBe(false);
   });
 
-  it("UX-RULE-SHARE-3: a time that cannot be read shows no Last updated, never NaN", async () => {
+  it("UX-RULE-SHARE-3: a team server not reached says so once over its tiles and in its tabs, with how old the rules are", async () => {
+    mountTabs(teammate(teammateReceivedRules({ unreachable: true })));
+    const section = await rulesTileSection();
+    await within(section).findByRole("button", { name: /^Reviews/ });
+    expect(linesIn(section)).toEqual(["Couldn’t reach Acme’s server. Showing the rules received 2d ago."]);
+    const tab = await openTile(section, /^Roadmap releases/);
+    expect(linesIn(tab)).toEqual(["Couldn’t reach Acme’s server. Showing the rules received 2d ago."]);
+    document.body.innerHTML = "";
+    mountTabs(teammate(teammateReceivedRules({ unreachable: true })));
+    // The other team's tab says nothing of Acme's server.
+    const writing = await openTile(await rulesTileSection(), /^Writing/);
+    expect(linesIn(writing)).toEqual([]);
+  });
+
+  it("UX-RULE-SHARE-3: a time that cannot be read shows no Last updated in the tab, never NaN", async () => {
     const received = teammateReceivedRules();
     received.teams[0].scopes[0].approved_at = "not a date";
     received.teams[0].fetched_at = null;
     received.teams[1].scopes[0].approved_at = undefined;
     received.teams[1].fetched_at = "";
-    mount(false, teammate(received));
-    const section = await rulesTileSection();
-    const reviews = await within(section).findByRole("button", { name: /^Reviews/ });
-    expect(tagsOf(reviews)).toEqual(["Team: Acme · Everywhere"]);
-    expect(tagsOf(within(section).getByRole("button", { name: /^Writing/ }))).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
-    expect(section.textContent).not.toMatch(/NaN|Invalid Date/);
+    mountTabs(teammate(received));
+    const tab = await openTile(await rulesTileSection(), /^Reviews/);
+    expect(tagsOf(tab)).toEqual(["Team: Acme · Everywhere"]);
+    expect(tab.textContent).not.toMatch(/NaN|Invalid Date/);
+    document.body.innerHTML = "";
+    mountTabs(teammate(received));
+    const writing = await openTile(await rulesTileSection(), /^Writing/);
+    expect(tagsOf(writing)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
+    expect(writing.textContent).not.toMatch(/NaN|Invalid Date/);
   });
 
   it("UX-RULE-SHARE-3: a received rule's tab is read only, and an Everywhere one holds the team's switch, sent as the person", async () => {
@@ -1674,7 +1723,7 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     // A project rule: no switch (it covers Everywhere rules), and nothing to edit, share or remove.
     expect(within(project).queryByRole("checkbox")).toBeNull();
     expect(within(project).queryAllByRole("button")).toHaveLength(0);
-    expect(within(project).getByText("Team: Acme · Roadmap only")).toBeInTheDocument();
+    expect(tagsOf(project)).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here", "Last updated 1d ago"]);
     document.body.innerHTML = "";
     mountTabs(teammate(() => received, (command, args) => {
       if (command !== "team_rules_everywhere") return undefined;
@@ -1685,7 +1734,8 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(within(tab).queryByRole("button", { name: /Share|Stop sharing|Remove|Edit|Delete/ })).toBeNull();
     const use = within(tab).getByRole("checkbox", { name: "Use these on this computer" });
     expect(use).not.toBeChecked();
-    expect(within(tab).getByText("This turns every Everywhere rule from Fixture team on or off here.")).toBeInTheDocument();
+    expect(tagsOf(tab)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer", "Last updated 5d ago"]);
+    expect(within(tab).getByText("This turns all of Fixture team’s rules for every project on or off on this computer.")).toBeInTheDocument();
     await userEvent.click(use);
     await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_everywhere", { team: "https://fixture.example.test", on: true }));
     expect(await within(tab).findByText("Turned on. Your AI tools here get Fixture team’s Everywhere rules at the next sync.")).toHaveAttribute("role", "status");
@@ -1710,5 +1760,56 @@ describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received s
     expect(alert).toHaveTextContent("Couldn’t change this: only the person using the daemon on this computer can switch a team's Everywhere rules");
     expect(alert.querySelector("code")).toHaveTextContent('wenlan team rules everywhere off --team "Acme"');
     expect(within(tab).getByRole("checkbox", { name: "Use these on this computer" })).toBeChecked();
+  });
+
+  it("UX-RULE-SHARE-3: Sync now after the switch says when files still need attention, and a failed sync gives the terminal command", async () => {
+    let received = teammateReceivedRules();
+    let sync: () => unknown = () => ({ blocked: ["~/.cursor/rules/wenlan.mdc"] });
+    const answer = switching(() => received, (next) => { received = next; });
+    mountTabs(teammate(() => received, (command, args) => command === "rules_setup_sync" ? sync() : answer(command, args)));
+    const tab = await openTile(await rulesTileSection(), /^Reviews/);
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    await userEvent.click(await within(tab).findByRole("button", { name: "Sync now" }));
+    expect(await within(tab).findByText("Some files still need attention.")).toHaveAttribute("role", "status");
+    expect(within(tab).queryByText("Tools checked for changes.")).toBeNull();
+    document.body.innerHTML = "";
+    sync = () => { throw new Error("HTTP POST /api/rules/setup/sync returned 500"); };
+    mountTabs(teammate(() => received, (command, args) => command === "rules_setup_sync" ? sync() : answer(command, args)));
+    const again = await openTile(await rulesTileSection(), /^Reviews/);
+    await userEvent.click(within(again).getByRole("checkbox", { name: "Use these on this computer" }));
+    await userEvent.click(await within(again).findByRole("button", { name: "Sync now" }));
+    const alert = await within(again).findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t finish the change.");
+    expect(alert.querySelector("code")).toHaveTextContent("wenlan rules status --sync");
+  });
+
+  it("UX-RULE-SHARE-3: two teams with the same name keep their own tiles, and each tab's switch and command name its team by address", async () => {
+    let received = twoAcmes();
+    const sent: unknown[] = [];
+    const answer = switching(() => received, (next) => { received = next; });
+    mountTabs(teammate(() => received, (command, args) => {
+      if (command !== "team_rules_everywhere") return undefined;
+      sent.push(args);
+      if (args?.on === false) throw new Error(`HTTP PUT /api/team/rules/everywhere returned 422: ${JSON.stringify({ error: "the settings file could not be written" })}`);
+      return answer(command, args);
+    }));
+    const section = await rulesTileSection();
+    await within(section).findAllByRole("button", { name: /^Reviews/ });
+    const reviews = within(section).getAllByRole("button", { name: /^Reviews/ });
+    expect(reviews).toHaveLength(2);
+    expect(reviews.map((tile) => tile.closest("li")!.getAttribute("data-rule-key"))).toEqual([
+      expect.stringContaining("https://acme.example.test"), expect.stringContaining("https://acme-two.example.test")]);
+    // The second Acme's tab: its switch sends its own address.
+    await userEvent.click(reviews[1]);
+    const tab = (await screen.findByRole("heading", { level: 1 })).closest<HTMLElement>(".tile-tab")!;
+    expect(within(tab).getByText("- Review from the second Acme.".slice(2))).toBeInTheDocument();
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    await waitFor(() => expect(sent).toEqual([{ team: "https://acme-two.example.test", on: true }]));
+    // A refusal names the team by its address, since a name two teams share is refused.
+    await waitFor(() => expect(within(tab).getByRole("checkbox", { name: "Use these on this computer" })).toBeChecked());
+    await userEvent.click(within(tab).getByRole("checkbox", { name: "Use these on this computer" }));
+    const alert = await within(tab).findByRole("alert");
+    expect(sent[sent.length - 1]).toEqual({ team: "https://acme-two.example.test", on: false });
+    expect(alert.querySelector("code")).toHaveTextContent(/^wenlan team rules everywhere off --team https:\/\/acme-two\.example\.test$/);
   });
 });
