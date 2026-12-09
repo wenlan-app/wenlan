@@ -2777,6 +2777,16 @@ async fn preferences_tool_problems_and_lessons_are_kept_with_their_source_and_no
         &db,
         &due,
         &found,
+        &[r#"{"again":[{"kept":"W2","from":"C0","line":"L0"}]}"#],
+        &keep,
+        &no_teams(),
+    )
+    .await;
+    assert_eq!(again().await, 0);
+    night_with(
+        &db,
+        &due,
+        &found,
         &[r#"{"again":[{"kept":"W2","from":"C1","line":"L2"}]}"#],
         &keep,
         &no_teams(),

@@ -33662,6 +33662,12 @@ impl MemoryDB {
         pages_already_marked: bool,
     ) -> Result<(), WenlanError> {
         if source == "memory" {
+            conn.execute(
+                "DELETE FROM preference_seen_again WHERE memory_id = ?1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("delete preference repeats: {e}")))?;
             research_write::revision_removed(conn, source_id).await?;
             Self::return_pages_to_replaced_memory(conn, source_id).await?;
         }

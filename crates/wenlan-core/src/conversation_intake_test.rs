@@ -1099,6 +1099,19 @@ fn dream_records_named_preference_repeats_only_from_person() {
         .again
         .is_empty());
 
+    for answer in [
+        r#"{"points":[{"text":"The project ships weekly.","from":"C0"}],"again":null}"#,
+        r#"{"points":[{"text":"The project ships weekly.","from":"C0"}],"again":[{"kept":"W0","from":"C0","line":null},{"kept":2,"from":"C0","line":"L0"},false,{"kept":"W0","from":"C0","line":"L0"}]}"#,
+    ] {
+        let dream =
+            parse_dream(answer, &[false], 0, &[WorkingKind::Preference], &[0], 0, 0).unwrap();
+        assert_eq!(dream.points.len(), 1);
+        assert_eq!(
+            dream.again.len(),
+            usize::from(!answer.contains("\"again\":null"))
+        );
+    }
+
     // More repeats than a night may name: the rest are left out, so the
     // answer cannot grow with every kept preference.
     let many = MAX_DREAM_AGAIN + 3;

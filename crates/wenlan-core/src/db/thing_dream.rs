@@ -193,7 +193,6 @@ impl MemoryDB {
                  tool TEXT NOT NULL,
                  external_id TEXT NOT NULL,
                  seen_at INTEGER NOT NULL,
-                 line TEXT,
                  PRIMARY KEY (memory_id, session_id)
              )",
             (),
@@ -208,7 +207,7 @@ impl MemoryDB {
     }
 
     /// Record that the person said preference `memory_id` again in
-    /// `conversation`, with the line they typed. One row per preference and
+    /// `conversation`. One row per preference and
     /// conversation, however often it is said there. Nothing is written,
     /// and `false` returned, when the memory is not a preference or this is
     /// the conversation it first came from.
@@ -217,25 +216,24 @@ impl MemoryDB {
         memory_id: &str,
         conversation: &DueConversation,
         seen_at: i64,
-        line: Option<&str>,
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         let written = conn
             .execute(
                 "INSERT OR IGNORE INTO preference_seen_again
-                        (memory_id, session_id, tool, external_id, seen_at, line)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                        (memory_id, session_id, tool, external_id, seen_at)
+                 SELECT ?1, ?2, ?3, ?4, ?5
                   WHERE EXISTS (SELECT 1 FROM memories
                                  WHERE source = 'memory' AND source_id = ?1
                                    AND memory_type = 'preference'
+                                   AND COALESCE(supersede_mode, '') != 'evicted'
                                    AND (session_id IS NULL OR session_id != ?2))",
                 libsql::params![
                     memory_id,
                     conversation.session_id.as_str(),
                     conversation.tool.as_str(),
                     conversation.external_id.as_str(),
-                    seen_at,
-                    line
+                    seen_at
                 ],
             )
             .await

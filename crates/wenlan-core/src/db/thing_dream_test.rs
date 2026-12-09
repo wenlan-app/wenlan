@@ -1711,19 +1711,19 @@ async fn preference_seen_again_counts_distinct_other_conversations_only() {
     let second = conversation(&notes);
     assert_ne!(first.session_id, second.session_id);
     assert!(!db
-        .record_seen_again("pref_repeat", &first, now, Some("short please"))
+        .record_seen_again("pref_repeat", &first, now)
         .await
         .unwrap());
     assert!(!db
-        .record_seen_again("lesson_repeat", &second, now, None)
+        .record_seen_again("lesson_repeat", &second, now)
         .await
         .unwrap());
     assert!(db
-        .record_seen_again("pref_repeat", &second, now, Some("short please"))
+        .record_seen_again("pref_repeat", &second, now)
         .await
         .unwrap());
     assert!(!db
-        .record_seen_again("pref_repeat", &second, now, None)
+        .record_seen_again("pref_repeat", &second, now)
         .await
         .unwrap());
     let count = |scope: ReadScope| {
@@ -1746,4 +1746,13 @@ async fn preference_seen_again_counts_distinct_other_conversations_only() {
         .unwrap();
     assert_eq!(count(ReadScope::Space("wenlan".into())).await, 1);
     assert_eq!(count(ReadScope::Space("elsewhere".into())).await, 0);
+    db.forget_memory("pref_repeat", "person", "forgot preference")
+        .await
+        .unwrap();
+    assert_eq!(count(ReadScope::Global).await, 0);
+    assert!(!db
+        .record_seen_again("pref_repeat", &second, now)
+        .await
+        .unwrap());
+    assert_eq!(count(ReadScope::Global).await, 0);
 }

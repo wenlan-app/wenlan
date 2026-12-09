@@ -997,9 +997,7 @@ pub async fn dream_with(
                 Kept::Already(existing) => {
                     if let (intake::WorkingKind::Preference, Some(existing)) = (item.kind, existing)
                     {
-                        let recorded = db
-                            .record_seen_again(&existing, from, seen_at, line.as_deref())
-                            .await;
+                        let recorded = db.record_seen_again(&existing, from, seen_at).await;
                         if let Err(error) = recorded {
                             tracing::warn!(
                                 "[things] preference repeat was not recorded; its conversation is read again next night: {error}"
@@ -1037,9 +1035,8 @@ pub async fn dream_with(
         // repeats can be counted. Nothing is written or delivered for it.
         for repeat in dream.again {
             let (from, _) = &conversations[repeat.from];
-            let line = &lines[repeat.line].1;
             if let Err(error) = db
-                .record_seen_again(&working_prior[repeat.kept].id, from, seen_at, Some(line))
+                .record_seen_again(&working_prior[repeat.kept].id, from, seen_at)
                 .await
             {
                 tracing::warn!(

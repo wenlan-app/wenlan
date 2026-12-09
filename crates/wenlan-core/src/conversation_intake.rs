@@ -1803,22 +1803,13 @@ pub fn parse_dream(
         replaces: Option<String>,
     }
     #[derive(Deserialize)]
-    struct Again {
-        #[serde(default)]
-        kept: String,
-        #[serde(default)]
-        from: String,
-        #[serde(default)]
-        line: String,
-    }
-    #[derive(Deserialize)]
     struct Answer {
         #[serde(default)]
         points: Vec<Point>,
         #[serde(default)]
         working: Vec<Working>,
         #[serde(default)]
-        again: Vec<Again>,
+        again: Option<Vec<serde_json::Value>>,
     }
     let answer: Answer = serde_json::from_str(json_object(text)?).ok()?;
     let index = answer_index;
@@ -1910,11 +1901,12 @@ pub fn parse_dream(
     let mut seen_again = HashSet::new();
     let again = answer
         .again
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|item| {
-            let kept = index(&item.kept, 'W', working.len())?;
-            let from = index(&item.from, 'C', conversations)?;
-            let line = index(&item.line, 'L', line_owners.len())?;
+            let kept = index(item.get("kept")?.as_str()?, 'W', working.len())?;
+            let from = index(item.get("from")?.as_str()?, 'C', conversations)?;
+            let line = index(item.get("line")?.as_str()?, 'L', line_owners.len())?;
             if working[kept] != WorkingKind::Preference
                 || on_behalf[from]
                 || line_owners[line] != from
