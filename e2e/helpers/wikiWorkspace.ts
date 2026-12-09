@@ -93,11 +93,18 @@ export async function findWikiNote(page: Page, title: string): Promise<Locator |
   return null;
 }
 
-/** Open a page from its section's list. */
-export async function openWikiNote(page: Page, title: string) {
+/**
+ * Open a page from its section's list. One click only previews: the next one replaces
+ * that tab. Journeys that need several open tabs keep each page (double-click on its
+ * tab), as this does by default; pass `{ preview: true }` to leave it as one click does.
+ */
+export async function openWikiNote(page: Page, title: string, options: { preview?: boolean } = {}) {
   const note = await findWikiNote(page, title);
   if (!note) throw new Error(`No page titled "${title}" is listed under Docs, Rules or Skills`);
   await note.click();
+  if (options.preview) return;
+  const tab = page.getByRole("tab", { name: title, exact: true });
+  if (await tab.first().waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) await tab.first().dblclick();
 }
 
 /** Open the page titled `title` from the Docs folder at `folder` (null: the top of Docs). */

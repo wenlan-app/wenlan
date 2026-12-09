@@ -118,7 +118,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
         return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
-            title={title || undefined} onDoubleClick={() => onKeep?.(tab)}
+            title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}
             onClick={event => {
               if (event.currentTarget.dataset.noteDragSwallowClick === "true") {
                 delete event.currentTarget.dataset.noteDragSwallowClick;
@@ -146,7 +146,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
               event.preventDefault();
               openContextMenu(tab, event.currentTarget, event.clientX, event.clientY);
             }}><span>{title}</span></button>
-          <button type="button" className="note-tab-close" aria-label={t("pages.tabs.close", { title })}
+          <button type="button" className="note-tab-close" aria-label={t("pages.tabs.close", { title: title || t("pages.editor.loading") })}
             onClick={() => { closing.current = { key: tab.key, index }; onClose(tab); }}><X size={14} aria-hidden="true" /></button>
         </div>;
       })}

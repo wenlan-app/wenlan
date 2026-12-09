@@ -25,6 +25,11 @@ function renderTabs(overrides: Partial<React.ComponentProps<typeof NoteTabs>> = 
 }
 
 describe("NoteTabs", () => {
+  it("names a page tab that has no title yet, instead of leaving it unnamed", () => {
+    renderTabs({ tabs: [{ key: "note:one", view: { kind: "page", pageId: "one" }, title: "" }] });
+    expect(screen.getByRole("tab", { name: "Loading page…" })).toBeInTheDocument();
+  });
+
   it("renders no home button unless the strip is given a home action", () => {
     renderTabs();
 

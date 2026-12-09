@@ -95,14 +95,28 @@ type FolderContextMenuState = {
 };
 
 type TreePlace = { expanded: Set<string> | null; scrollTop: number };
-const treePlaces = new WeakMap<object, TreePlace>();
-function treePlaceFor(owner: object): TreePlace {
-  let place = treePlaces.get(owner);
-  if (!place) { place = { expanded: null, scrollTop: 0 }; treePlaces.set(owner, place); }
+// One saved place per file tree, keyed by tree + scope, so Spaces, the example wiki and the
+// floating picker (which is not a file tree) never share or overwrite each other's place.
+const treePlaces = new Map<string, TreePlace>();
+function treePlaceFor(key: string): TreePlace {
+  let place = treePlaces.get(key);
+  if (!place) { place = { expanded: null, scrollTop: 0 }; treePlaces.set(key, place); }
   return place;
 }
 
-export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps) {
+/** For tests: forget every saved tree place. */
+export function clearTreePlaces() { treePlaces.clear(); }
+
+export function PageInventoryPanel(props: PageInventoryPanelProps) {
+  const team = useScope().team;
+  const exampleWiki = useExampleWikiActive();
+  const own = useRef<TreePlace>({ expanded: null, scrollTop: 0 });
+  const treeKey = props.fileTree ? `tree:${props.inventoryScope ?? "all"}:${exampleWiki ? "example" : team?.key ?? "private"}` : null;
+  // A different tree or scope is a new panel with its own place.
+  return <PageInventoryPanelBody key={treeKey ?? "list"} {...props} place={treeKey ? treePlaceFor(treeKey) : own.current} />;
+}
+
+function PageInventoryPanelBody({ place, currentPageId = null, currentFolderPath, fileTree = false, inventoryScope = "all", browsing = false, filter: controlledFilter, onFilterChange, onBrowse, onCreatePage, onOpenDraft, onOpenPage, onDeletePage, onArchiveOpenPage, onNoteCountChange }: PageInventoryPanelProps & { readonly place: TreePlace }) {
   const { i18n, t } = useTranslation();
   // The example wiki is read-only: no page, draft or folder is created or deleted in it.
   const exampleWiki = useExampleWikiActive();
@@ -117,7 +131,6 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   const [treeQuery, setTreeQuery] = useState("");
   // Which folders are open and how far the tree is scrolled outlive the panel,
   // so Back (or any trip elsewhere) finds the tree as it was left.
-  const place = treePlaceFor(queryClient);
   const [expanded, setExpandedState] = useState<Set<string>>(() => place.expanded ?? new Set([""]));
   const setExpanded = (update: (previous: Set<string>) => Set<string>) => setExpandedState(previous => { const next = update(previous); place.expanded = next; return next; });
   const [creating, setCreating] = useState(false);

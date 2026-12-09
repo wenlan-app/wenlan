@@ -353,8 +353,6 @@ export default function Main({
   // workspace's own column when the sidebar has no room for it.
   const [workspaceDirectoryHost, setWorkspaceDirectoryHost] = useState<HTMLDivElement | null>(null);
   const updateNoteTabs = (next: NoteTab[]) => { noteTabsRef.current = next; setNoteTabs(next); };
-  // A page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
-  const previewIntentRef = useRef<{ id: string; title?: string } | null>(null);
   const keepTab = (key: string) => updateNoteTabs(keepNoteTab(noteTabsRef.current, key));
   const findPrimaryNoteTab = (next: TabView) => noteTabsRef.current.find(tab =>
     matchesNote(tab, next)
@@ -411,7 +409,8 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
-  const showView = (next: View, dismissSearchOverlay = true) => {
+  // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
+  const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); return; }
     // A team member writes a new page only in a Space they may write in.
@@ -429,10 +428,9 @@ export default function Main({
     if (isTabView(next)) {
       const existing = findPrimaryNoteTab(next);
       if (existing) next = existing.view;
-      else if (next.kind === "page" && previewIntentRef.current?.id === next.pageId) updateNoteTabs(openPreviewNoteTab(noteTabsRef.current, next, previewIntentRef.current.title));
+      else if (next.kind === "page" && preview) updateNoteTabs(openPreviewNoteTab(noteTabsRef.current, next, preview.title));
       else updateNoteTabs(upsertNoteTab(noteTabsRef.current, next));
     }
-    previewIntentRef.current = null;
     const currentView = viewRef.current;
     if (currentView.kind === "sources" || currentView.kind === "source-document") {
       readingPositions.set(scrollDestinationKey(currentView), mainContentRef.current?.scrollTop ?? 0);
@@ -783,7 +781,7 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
-  const navigateTo = (requested: View, onRefused?: () => void) => {
+  const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }) => {
     let next = onSide(requested);
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
@@ -817,7 +815,7 @@ export default function Main({
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
-        : next));
+        : next), true, preview);
     }, onRefused, !isTabView(next) && next.kind !== "pages" && next.kind !== "home");
   };
 
@@ -850,15 +848,15 @@ export default function Main({
     if (active) afterNavigationGuards(close);
     else close();
   };
-  const openWikiNote = (next: NoteView) => {
+  const openWikiNote = (next: NoteView, preview?: { title?: string }) => {
     if (movingNoteRef.current) return;
     if (findPrimaryNoteTab(next)) {
       if (secondaryOpen && focusedGroup.current === "secondary") {
         setOwnershipNotice({ side: "primary", note: next });
-      } else { focusPrimaryGroup(); navigateTo(next); }
+      } else { focusPrimaryGroup(); navigateTo(next, undefined, preview); }
     }
     else if (secondaryOpen && focusedGroup.current === "secondary") void secondaryGroupRef.current?.open(next);
-    else navigateTo(next);
+    else navigateTo(next, undefined, preview);
   };
   const moveToSecondary = (tab: NoteTab, beforeKey?: string | null) => {
     // A skill or Rules tab is not a page: the second group holds pages only.
@@ -997,8 +995,7 @@ export default function Main({
     }
     updateHistory(past.slice(0, -1), sourceStillExists ? [...viewForwardRef.current, sourceView] : viewForwardRef.current);
     const back = past[past.length - 1];
-    if (back.kind === "page") previewIntentRef.current = { id: back.pageId };
-    showView(back);
+    showView(back, true, back.kind === "page" ? {} : undefined);
   };
   const navigateBack = () => {
     if (movingNoteRef.current) return;
@@ -1014,8 +1011,7 @@ export default function Main({
       if (!forward.length) return;
       updateHistory([...viewHistoryRef.current, sourceView], forward.slice(0, -1));
       const ahead = forward[forward.length - 1];
-      if (ahead.kind === "page") previewIntentRef.current = { id: ahead.pageId };
-      showView(ahead);
+      showView(ahead, true, ahead.kind === "page" ? {} : undefined);
     }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isTabView(next) && next.kind !== "pages" && next.kind !== "home"; })());
   };
 
@@ -1191,10 +1187,10 @@ export default function Main({
       updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));
     }
   };
-  const openWikiPage = (page: Page) => { previewIntentRef.current = { id: page.id, title: page.title }; openWikiNote({
+  const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
-  }); };
+  }, { title: page.title });
   // The menu bar panel hands over here once it has shown this window: a page
   // from its recent list, or the review list for an AI edit waiting on the
   // user. "Open Wenlan" sends Home, which keeps whatever was open.
@@ -1292,6 +1288,11 @@ export default function Main({
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);
+  // A page that never loads names its tab with the existing "no longer exists" wording instead of staying blank.
+  const handlePageLoadFailed = useCallback((pageId: string) => {
+    const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.missing") } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
+  }, [t]);
   const handlePageDeleted = useCallback((pageId: string) => {
     deletedPageIdsRef.current.add(pageId);
     forgetRecentPage(pageId);
@@ -2055,6 +2056,7 @@ export default function Main({
               onMemoryClick={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenGraph={(pageId) => navigateTo({ kind: "graph", focusPageId: pageId })}
               onPageLoaded={handlePageLoaded}
+              onPageLoadFailed={handlePageLoadFailed}
               onPageClick={(id) => navigateTo({ kind: "page", pageId: id })}
               onReplacePage={replacePageInTab}
               onEntityClick={handleEntityClick}

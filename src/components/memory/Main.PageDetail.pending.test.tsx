@@ -450,7 +450,7 @@ describe("Main published PageDetail navigation guards", () => {
 
     await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
     fireEvent.keyDown(window, { key: "Escape" });
-    await user.click(screen.getByRole("button", { name: "Close New page" }));
+    await user.click(screen.getByRole("button", { name: "Close Loading page…" }));
     expect(flushHarness.flush).toHaveBeenCalledOnce();
     await act(async () => settle(true));
 
