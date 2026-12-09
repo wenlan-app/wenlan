@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 ## Why Wenlan
 
-Each AI tool keeps its own memory and rules. Wenlan gives your tools, agents and team what you settled.
+Each AI tool keeps its own memory and rules. Wenlan writes your docs, skills and rules from what you settle as you work, keeps them current, and gives every tool the same copy.
 
 Free and open source, for people who use several AI tools daily, and small teams, all engineers or mixed.
 
@@ -95,7 +95,7 @@ More comparisons, with Obsidian, Notion AI, and memory tools: [wenlan.app/learn]
 
 3. Your AI tool sorts what you settled into docs and rules, each with its source. With the [plugin](docs/setup-with-ai.md), Claude Code starts on it the next time you open it; otherwise, ask your AI tool to write your pages. With a local model or an API key, Wenlan can do it in the background.
 
-   A rule you ask your AI tool to save in a Space counts at once. A personal rule (one for every Space) waits for one yes from you, in the app or `wenlan rules review`. A rule it suggests waits for your OK on the app's Rules page or in `wenlan rules review`. Then Claude Code, Codex and the other tools Wenlan manages get it in their own rules files.
+   A rule you ask your AI tool to save in a Space counts at once. A personal rule (one for every Space), or a rule your AI suggests, waits for one yes from you: in your AI tool when it can ask you, on the app's Rules page, or in `wenlan rules review`. Then Claude Code, Codex and the other tools Wenlan manages get it in their own rules files.
 
 4. Read and edit your pages in your browser: `wenlan open`.
 
@@ -118,7 +118,7 @@ Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, and other MCP
 
 ## What you can bring in
 
-- **Files and folders:** Markdown, text, text-based PDFs, and DOCX. Import once, or keep in sync.
+- **Files and folders:** Markdown, text, text-based PDFs, and DOCX. Import once, or have Wenlan watch the folder.
 - **Obsidian and Logseq:** keep in sync or import once. Notes you wrote start on **Ask me first**.
 - **Web links:** paste a link into a page and it becomes a source.
 - **Gmail, Notion, Google Drive, Slack, GitHub:** your AI tool reads them and saves what matters, with a link.
@@ -169,9 +169,9 @@ Your AI tool turns what you bring in into linked, cited Markdown pages and keeps
 
 - **Pages with sources:** Wenlan refuses a page when most citations don't match. A pass is not proof.
 - **Kept current:** When a source, memory, or cited code changes, pages relying on it are flagged.
-- **You decide what AI may change:** Set a page to **Allowed** or **Ask me first**, and restore any earlier version.
+- **You decide what AI may change:** Lock a page and every AI change waits for your OK. Restore any earlier version.
 - **Two ways to run it:** your AI tool as it works (default), or a background model you pick. [Steep guide](docs/steep.md).
-- **Skills:** Take in the skills you already have, or find new ones. Wenlan suggests edits; you decide.
+- **Skills:** Take in the ones you have. Edit a shared skill in one tool and the others get it, with undo.
 - **In your AI tool:** name Wenlan and ask in plain words. The plugin adds `/wenlan`. [Commands](plugin/skills/README.md).
 - **In the app:** add material, edit pages, see your rules, and review changes without connecting an AI. In the browser, add folders and files from the app or `wenlan sources add`.
 
@@ -256,7 +256,7 @@ Importing a 10,000-note Obsidian vault in 0.20.2 (invented notes, M2 Pro Mac wit
 - A cloud AI tool may send what it retrieves to its provider, and a cloud model receives the material it processes, so local storage does not keep those interactions local.
 - Usage statistics are off by default.
 
-**Web access (experimental):** Turn on **Web access** in Settings to let web AI clients such as Claude, ChatGPT, or Muse search your library or a chosen Space while your computer is online. When you allow an app, choose search only or search and write; a write app can also add, edit and delete, and AI apps can ask you before each change. Queries and results pass through a relay. See the [privacy limits](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector).
+**Web access (experimental):** Turn on **Web access** in Settings to let web AI clients such as Claude, ChatGPT, or Muse search your library or a chosen Space, and read your rules and skills, while your computer is online. When you allow an app, choose search only or search and write; a write app can also add, edit and delete, and AI apps can ask you before each change. Queries and results pass through a relay. See the [privacy limits](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector).
 
 [File locations, backup, and removal](docs/setup-and-data.md#backup-and-removal) · [Network and privacy details](docs/PRIVACY.md#when-wenlan-reaches-the-network).
 
