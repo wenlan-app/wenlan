@@ -23,7 +23,7 @@ import { RuleTabView } from "./TileTabView";
 import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
-import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
+import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS, teammateReceivedRules } from "../../../../preview/rulesOwnerFixture";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
 function tileRuleSum(store: HTMLElement): number {
@@ -1571,5 +1571,144 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
     await screen.findByRole("button", { name: OWN_DELEGATION });
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
+  });
+});
+
+describe("UX-RULE-SHARE-3: on a teammate's computer the team rules it received show as tiles", () => {
+  type Received = ReturnType<typeof teammateReceivedRules>;
+  /** A teammate's computer: the owner-shaped setup of their own rules, on no
+   *  team of its own, with the team rules it received. */
+  const teammate = (received: Received | (() => Received), answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined): Fixture => {
+    const owner = createOwnerRulesFixture();
+    return (command, args, clear) => {
+      const answered = answer(command, args);
+      if (answered !== undefined) return answered;
+      if (command === "team_rules_received") return typeof received === "function" ? received() : received;
+      if (command === "rules_setup_sync") return { blocked: [] };
+      return owner(command, args, clear);
+    };
+  };
+  function RulesWithTabs() {
+    const [open, setOpen] = useState<{ key: string; title: string } | null>(null);
+    const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+    return open
+      ? <RuleTabView tileKey={open.key} title={open.title} onBackToList={() => setOpen(null)} />
+      : <SectionListPage section="rules" {...handlers} onOpenRule={(key, title) => setOpen({ key, title })} />;
+  }
+  const mountTabs = (fixture: Fixture) => {
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
+    render(<QueryClientProvider client={client}><RulesWithTabs /></QueryClientProvider>);
+  };
+  const openTile = async (section: HTMLElement, name: RegExp) => {
+    await userEvent.click(await within(section).findByRole("button", { name }));
+    const title = await screen.findByRole("heading", { level: 1 });
+    return title.closest<HTMLElement>(".tile-tab")!;
+  };
+  const tagsOf = (tile: HTMLElement) => [...tile.querySelectorAll(".skills-tile-tag")].map((tag) => tag.textContent);
+
+  it("UX-RULE-SHARE-3: received tiles carry the team chip, where they apply, and only the tags that are true", async () => {
+    mount(false, teammate(teammateReceivedRules()));
+    const section = await rulesTileSection();
+    const reviews = await within(section).findByRole("button", { name: /^Reviews/ });
+    expect(reviews.closest("li")).toHaveAttribute("data-received");
+    expect(reviews.querySelector(".skills-tile-where, .skills-tile-marks")).toBeNull();
+    expect(tagsOf(reviews)).toEqual(["Team: Acme · Everywhere", "Last updated 3d ago"]);
+    const roadmap = within(section).getByRole("button", { name: /^Roadmap releases/ });
+    expect(tagsOf(roadmap)).toEqual(["Team: Acme · Roadmap only", "No copy of this repository here", "Last updated 1d ago"]);
+    const writing = within(section).getByRole("button", { name: /^Writing/ });
+    expect(tagsOf(writing)).toEqual(["Team: Fixture team · Everywhere", "Off on this computer", "Last updated 5d ago"]);
+    // With tool sync on there is no sync-off line.
+    expect(screen.queryByText(/Tool sync is off/)).toBeNull();
+    // Like the owner's team tiles: under All only, and nothing added to the counts.
+    await userEvent.click(within(section).getByRole("button", { name: /^Shared · \d+$/ }));
+    expect(section.querySelector("[data-received]")).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-3: received tiles add nothing to the counts of the person's own rules", async () => {
+    const counts = (section: HTMLElement) => within(section).getAllByRole("button", { name: / · \d+$/ }).map((chip) => chip.textContent);
+    mount(false, teammate({ teams: [] }));
+    const alone = counts(await rulesTileSection());
+    document.body.innerHTML = "";
+    mock.mockReset();
+    mount(false, teammate(teammateReceivedRules()));
+    const section = await rulesTileSection();
+    await within(section).findByRole("button", { name: /^Reviews/ });
+    expect(counts(section)).toEqual(alone);
+  });
+
+  it("UX-RULE-SHARE-3: with tool sync off one plain line says the received rules don't reach the AI tools yet, and nothing turns sync on", async () => {
+    mountTabs(teammate(teammateReceivedRules(true)));
+    const section = await rulesTileSection();
+    await within(section).findByRole("button", { name: /^Reviews/ });
+    expect(within(section).getAllByText("Tool sync is off, so these don’t reach your AI tools yet.")).toHaveLength(1);
+    const tab = await openTile(section, /^Reviews/);
+    expect(within(tab).getByText("Tool sync is off, so these don’t reach your AI tools yet.")).toBeInTheDocument();
+    expect(mock.mock.calls.some(([command]) => command === "rules_setup_sync" || command === "team_rules_everywhere")).toBe(false);
+  });
+
+  it("UX-RULE-SHARE-3: a time that cannot be read shows no Last updated, never NaN", async () => {
+    const received = teammateReceivedRules();
+    received.teams[0].scopes[0].approved_at = "not a date";
+    received.teams[0].fetched_at = null;
+    received.teams[1].scopes[0].approved_at = undefined;
+    received.teams[1].fetched_at = "";
+    mount(false, teammate(received));
+    const section = await rulesTileSection();
+    const reviews = await within(section).findByRole("button", { name: /^Reviews/ });
+    expect(tagsOf(reviews)).toEqual(["Team: Acme · Everywhere"]);
+    expect(tagsOf(within(section).getByRole("button", { name: /^Writing/ }))).toEqual(["Team: Fixture team · Everywhere", "Off on this computer"]);
+    expect(section.textContent).not.toMatch(/NaN|Invalid Date/);
+  });
+
+  it("UX-RULE-SHARE-3: a received rule's tab is read only, and an Everywhere one holds the team's switch, sent as the person", async () => {
+    let received = teammateReceivedRules();
+    mountTabs(teammate(() => received, (command, args) => {
+      if (command !== "team_rules_everywhere") return undefined;
+      received = { ...received, teams: received.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+      return { team: "Fixture team", url: args?.team, on: args?.on };
+    }));
+    const section = await rulesTileSection();
+    const project = await openTile(section, /^Roadmap releases/);
+    // A project rule: no switch (it covers Everywhere rules), and nothing to edit, share or remove.
+    expect(within(project).queryByRole("checkbox")).toBeNull();
+    expect(within(project).queryAllByRole("button")).toHaveLength(0);
+    expect(within(project).getByText("Team: Acme · Roadmap only")).toBeInTheDocument();
+    document.body.innerHTML = "";
+    mountTabs(teammate(() => received, (command, args) => {
+      if (command !== "team_rules_everywhere") return undefined;
+      received = { ...received, teams: received.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+      return { team: "Fixture team", url: args?.team, on: args?.on };
+    }));
+    const tab = await openTile(await rulesTileSection(), /^Writing/);
+    expect(within(tab).queryByRole("button", { name: /Share|Stop sharing|Remove|Edit|Delete/ })).toBeNull();
+    const use = within(tab).getByRole("checkbox", { name: "Use these on this computer" });
+    expect(use).not.toBeChecked();
+    expect(within(tab).getByText("This turns every Everywhere rule from Fixture team on or off here.")).toBeInTheDocument();
+    await userEvent.click(use);
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_everywhere", { team: "https://fixture.example.test", on: true }));
+    expect(await within(tab).findByText("Turned on. Your AI tools here get Fixture team’s Everywhere rules at the next sync.")).toHaveAttribute("role", "status");
+    await waitFor(() => expect(within(tab).getByRole("checkbox", { name: "Use these on this computer" })).toBeChecked());
+    expect(within(tab).queryByText("Off on this computer")).toBeNull();
+    // Sync now is the page's own sync, from here.
+    await userEvent.click(within(tab).getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "rules_setup_sync")).toBe(true));
+    expect(await within(tab).findByText("Tools checked for changes.")).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-3: a refused switch shows the daemon's reason and the terminal command", async () => {
+    mountTabs(teammate(teammateReceivedRules(), (command) => {
+      if (command === "team_rules_everywhere") throw new Error(`HTTP PUT /api/team/rules/everywhere returned 422: ${JSON.stringify({ error: "only the person using the daemon on this computer can switch a team's Everywhere rules" })}`);
+      return undefined;
+    }));
+    const tab = await openTile(await rulesTileSection(), /^Reviews/);
+    const use = within(tab).getByRole("checkbox", { name: "Use these on this computer" });
+    expect(use).toBeChecked();
+    await userEvent.click(use);
+    const alert = await within(tab).findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t change this: only the person using the daemon on this computer can switch a team's Everywhere rules");
+    expect(alert.querySelector("code")).toHaveTextContent('wenlan team rules everywhere off --team "Acme"');
+    expect(within(tab).getByRole("checkbox", { name: "Use these on this computer" })).toBeChecked();
   });
 });

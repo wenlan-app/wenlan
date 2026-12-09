@@ -11,7 +11,8 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { rulesStoreReadable, storeRuleEntries, teamRuleEntries, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { receivedRuleEntries, receivedSyncOff, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
+import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
 import { WhereChip } from "./WhereChip";
@@ -109,20 +110,28 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   const showStore = shown && rulesStoreReadable(setup);
   const share = useTeamRuleShare(showStore);
   const teamTile = tileKey.startsWith("team-");
-  const entry = teamTile
+  // A team rule this computer received (a teammate's computer): read only.
+  const receivedTile = tileKey.startsWith("received-");
+  const receivedRead = useReceivedTeamRules(showStore);
+  const received = receivedRead.received;
+  const entry = receivedTile
+    ? received ? receivedRuleEntries(received, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined
+    : teamTile
     ? share.team ? teamRuleEntries(share.team, overview.data, t).find((item) => item.key === tileKey) : undefined
     : overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage, undefined, share.team).find((item) => item.key === tileKey) : undefined;
   // A query that is off (a team's side, the example wiki) with nothing cached
   // never loads: that is "not here", not "loading".
-  const gone = teamTile
+  const gone = receivedTile
+    ? !shown || (storeKnown && (!showStore || (receivedRead.settled && !receivedRead.failed && !entry)))
+    : teamTile
     ? !shown || (storeKnown && (!showStore || (share.settled && !share.failed && !entry)))
     : (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
-  const failed = teamTile ? share.failed || setupFailed : overview.isError;
+  const failed = receivedTile ? receivedRead.failed || setupFailed : teamTile ? share.failed || setupFailed : overview.isError;
   const heading = entry ? rulePreview(entry.title) : title;
   const liveTitle = entry ? rulePreview(entry.title) : undefined;
   useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps
   // Team tiles are not the person's own rules: Recent does not list them.
-  useEffect(() => { if (entry && !teamTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (entry && !teamTile && !receivedTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A rule taken off the team's Rules from here is gone at once: the notice
   // says what happened, with its Undo, above the way back.
   const notice = share.noticeIn(tileKey);
@@ -131,6 +140,16 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     {failed ? <p className="find-skills-note" role="alert">{t("rulesSetup.store.loadFailed")}</p> : <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>}
   </DetailReadingFrame></div>;
+  if (entry.received) {
+    // The team's own rule: no edit, share or delete here. An Everywhere
+    // rule's tab holds the one switch for that team's Everywhere rules.
+    const { team, everywhere } = entry.received;
+    return <TileFrame title={heading} origin={receivedSyncOff(received) ? t("rulesSetup.store.teamReceived.syncOff") : undefined}
+      chips={<><span className="skills-tile-tag" data-team>{entry.tag}</span>{entry.moreTags?.map((tag) => <span key={tag} className="skills-tile-tag">{tag}</span>)}</>}
+      actions={everywhere ? <ReceivedEverywhereSwitch team={team} /> : undefined}>
+      <TileMarkdown text={entry.body} />
+    </TileFrame>;
+  }
   const actions = share.actionsFor(entry);
   return <>
     <TileFrame title={heading} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}

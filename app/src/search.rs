@@ -4050,6 +4050,30 @@ pub async fn team_rules_shared(
     daemon_client(&state).await.team_rules_shared().await
 }
 
+/// The team Rules this computer received, on a teammate's computer.
+#[tauri::command]
+pub async fn team_rules_received(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+    daemon_client(&state).await.team_rules_received().await
+}
+
+/// Keeps one team's Everywhere rules in this computer's AI tools, or out.
+#[tauri::command]
+pub async fn team_rules_everywhere(
+    state: tauri::State<'_, State>,
+    team: String,
+    on: bool,
+) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_everywhere(&wenlan_types::team::TeamRulesEverywhereRequest {
+            team: Some(team),
+            on,
+        })
+        .await
+}
+
 #[tauri::command]
 pub async fn team_rules_share(
     state: tauri::State<'_, State>,

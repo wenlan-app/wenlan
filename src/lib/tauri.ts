@@ -2052,6 +2052,41 @@ export async function teamRulesShare(space: string, heading: string, head: strin
 /** Takes a shared group back off the team's Rules; `head` as for sharing. */
 export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
 
+/** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */
+export type TeamRulesPlace =
+  | { kind: "everywhere" }
+  | { kind: "project"; space: string; repository: "not_linked" | "here" | "not_here" };
+
+/** `GET /api/team/rules/received` on a teammate's computer: the team Rules
+ *  it last received from each team it is on. Person only. */
+export interface TeamRulesReceived {
+  teams: TeamRulesReceivedTeam[];
+  /** This computer hosts a team: it receives nothing from its own team. */
+  hosts_team?: boolean;
+  /** Tool sync is off here, so no team rules reach the AI tools. */
+  tool_sync_off?: boolean;
+}
+export interface TeamRulesReceivedTeam {
+  /** The team's name; absent until the server named it. */
+  team?: string | null;
+  /** The team server's address, which names the team to the switch. */
+  url: string;
+  fetched_at?: string | null;
+  reachable: boolean;
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null }[];
+  refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
+  /** The person switched this team's Everywhere rules off on this computer. */
+  everywhere_off?: boolean;
+}
+/** What `PUT /api/team/rules/everywhere` changed. */
+export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean }
+
+export async function teamRulesReceived(): Promise<TeamRulesReceived> { return invoke("team_rules_received"); }
+/** Keeps one team's Everywhere rules in this computer's AI tools (`on`) or
+ *  out of them; person only. `team` is the team's name or address. The next
+ *  sync adds or takes out the team's part. */
+export async function teamRulesEverywhere(team: string, on: boolean): Promise<TeamRulesEverywhereAnswer> { return invoke("team_rules_everywhere", { team, on }); }
+
 export async function teamStatus(): Promise<TeamStatus> {
   return invoke("team_status");
 }

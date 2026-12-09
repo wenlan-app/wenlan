@@ -17,7 +17,7 @@ import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { useTileListState } from "../skills/tileListMemory";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -124,6 +124,7 @@ export function SectionListPage({
   const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
   const teamRules = useHostTeamRules(showStore);
+  const { received: receivedRules } = useReceivedTeamRules(showStore);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
   const waitingSpaces = useSpaceRulesWaiting(section === "rules");
   const waitingReviewKeys = new Map<string, string>();
@@ -141,8 +142,8 @@ export function SectionListPage({
   const waitingSpaceIds = new Map(waitingSpaces.spaces.map((space) => [space.space_name, space.space_id]));
   // A busy refresh keeps the last overview; one that failed otherwise is out of date.
   const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
-  // The team's rules this computer hosts show as tiles too.
-  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules));
+  // The team's rules this computer hosts, or received from its teams, show as tiles too.
+  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules) || receivedHasRules(receivedRules));
   // "No rules yet" waits for the overview, and never sits beside its load error.
   const storeSettledEmpty = !rulesSetupUnknown && (!showStore || (overviewData !== undefined && !storeHasRules));
   const pinnedPages = usePinnedPages();

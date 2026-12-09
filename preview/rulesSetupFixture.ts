@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
-  RulesReviewItem, RulesSetupStatus, RulesSyncReport, ToolRulesDelivery,
+  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesReceived, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, teammateReceivedRules } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -11,6 +11,8 @@ export const rulesSetupStates = [
   { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
   { id: "ownerskills", label: "Real-shape setup · Skills page" },
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
+  { id: "teammate", label: "Teammate · team rules received" },
+  { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -155,9 +157,20 @@ export function createRulesSetupFixture() {
   let adoptionChanged: boolean | undefined;
   const owner = createOwnerRulesFixture();
   const ownerWait = createOwnerRulesFixture({ skillWait: true });
+  let received: TeamRulesReceived | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
+    if (state === "teammate" || state === "teammatesyncoff") {
+      // A teammate's computer: the switch changes only this page's copy.
+      if (command === "team_rules_received") return received ??= teammateReceivedRules(state === "teammatesyncoff");
+      if (command === "team_rules_everywhere") {
+        const current: TeamRulesReceived = received ??= teammateReceivedRules(state === "teammatesyncoff");
+        received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined };
+      }
+      return owner(command, args, true);
+    }
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
       : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));
