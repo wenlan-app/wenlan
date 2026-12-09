@@ -221,6 +221,14 @@ function revisionReasonText(
   }
 }
 
+/** The daemon writes some issue lines for developers ("AddPageEvidence proposed
+ *  for ... at 9900 basis points", "2 verified, 1 unverified, 16 unevaluated;
+ *  ... lifecycle requires review"). A person reads the plain next step instead. */
+const DEVELOPER_ISSUE = /basis points|lifecycle requires review|\d+ unevaluated|\b[A-Z][a-z]+[A-Z]\w+ proposed for\b/;
+function plainIssue(t: TFunction, issue: string): string {
+  return DEVELOPER_ISSUE.test(issue) ? t("sourceRepair.reviewHint") : issue;
+}
+
 function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refinement" }>): string {
   if (item.payload?.action !== "lint_repair_review") return t("sourceRepair.reviewHint");
   switch (item.payload.check_id) {
@@ -230,7 +238,7 @@ function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refin
     case "kg.semantic.entity_relations": return t("sourceRepair.relationHint");
     case "pages.semantic.provenance_adequacy": return t("sourceRepair.provenanceHint");
     case "pages.semantic.faithfulness": return t("sourceRepair.faithfulnessHint");
-    default: return item.payload.issue;
+    default: return plainIssue(t, item.payload.issue);
   }
 }
 
@@ -1409,7 +1417,7 @@ export default function ReviewDialog({
                       void queryClient.invalidateQueries({ queryKey: [key] });
                     }
                   }} technicalDetails={<>
-                  <p>{item.payload.issue}</p>
+                  <p>{plainIssue(t, item.payload.issue)}</p>
                   <ul>{item.payload.choices.map((choice, index) => <li key={index}>{choice}</li>)}</ul>
                   {item.payload.suggested_research_queries.length > 0 && <>
                     <p style={paneLabelStyle}>{t("review.repairResearchQueries")}</p>

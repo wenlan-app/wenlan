@@ -730,9 +730,7 @@ export default function DistillReviewPanel({
               }}
             >
               {t("review.pendingCount", {
-                count: queue.decisionsTruncated
-                  ? `${actionableItems.length}+`
-                  : actionableItems.length,
+                count: queue.decisionsTruncated ? `${allCount}+` : allCount,
               })}
             </span>
           )}
