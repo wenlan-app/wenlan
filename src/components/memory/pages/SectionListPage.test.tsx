@@ -136,10 +136,10 @@ describe("personal rules setup in the section lists", () => {
     const onAddSource = vi.fn();
     setup({ onAddSource });
     expect(await screen.findByText("No pages yet")).toBeInTheDocument();
-    expect(screen.getByText(/Add files or past AI chats/)).toBeInTheDocument();
+    expect(screen.getByText(/written from your files and past AI chats/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add files or chats" }));
     expect(onAddSource).toHaveBeenCalledTimes(1);
-    for (const [lng, line] of [["zh-Hans", "添加文件"], ["zh-Hant", "新增檔案"]] as const) {
+    for (const [lng, line] of [["zh-Hans", "你的文件"], ["zh-Hant", "你的檔案"]] as const) {
       expect(i18n.getFixedT(lng)("sections.firstStep")).toContain(line);
     }
   });

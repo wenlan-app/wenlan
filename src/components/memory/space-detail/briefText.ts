@@ -26,7 +26,7 @@ export function readableBriefText(text: string, firstSentenceOnly = false): stri
     // ("branch up-to-date", "session time-out") stays.
     .replace(/\s*\((?:on\s+)?(?:branch|worktree|session)[:\s]+[^)\s]+\)/gi, "")
     .replace(/\s*\b(?:on\s+)?(?:branch|worktree|session)[:\s]+`[^`]+`/gi, "")
-    .replace(/\s*\b(?:on\s+branch|in\s+worktree)\s+[\w./@-]*[\w@-]/gi, "")
+    .replace(/\s*\b(?:on\s+branch|in\s+worktree)\s+(?=[\w./@-]*[\d/_-])[\w./@-]*[\w@-]/gi, "")
     .replace(/\s*\b(?:branch|worktree)[:\s]+[\w.@-]*\/[\w./@-]*[\w@-]/gi, "")
     // Only absolute paths shorten; URLs and relative paths stay as written.
     .replace(/(^|[\s(])((?:~|[A-Za-z]:)?(?:[\\/][^\s\\/,;:)\]]+){2,}[\\/]?)/g, (all, lead: string, path: string) =>

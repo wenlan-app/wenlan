@@ -16,6 +16,7 @@ describe("readableBriefText", () => {
     "Fix the session time-out bug.",
     "The worktree re-sync works.",
     "Check session #3 notes.",
+    "Work on branch out of date code.",
   ])("leaves normal text alone: %s", (text) => expect(r(text)).toBe(text));
 
   it("removes names that look like ids", () => {
