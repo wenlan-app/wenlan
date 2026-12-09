@@ -67,7 +67,7 @@ describe("the account menu at the bottom of the web sidebar", () => {
     const row = await within(second.container).findByTestId("team-account-row");
     expect(row).toHaveTextContent("D");
     expect(row).toHaveTextContent("Dana");
-    expect(row).toHaveAccessibleName("Account menu, Dana");
+    expect(row).toHaveAccessibleName("Account menu, Dana · this team · View only");
   });
 
   it("UX-TEAM-MEMBER-7: names the team and marks a reader view only, but not a writer", async () => {
@@ -81,6 +81,23 @@ describe("the account menu at the bottom of the web sidebar", () => {
     const writer = mount();
     await within(writer.container).findByText("Dana");
     expect(within(writer.container).queryByText("View only")).toBeNull();
+  });
+
+  it("does not label an unlinked team-only writer view only", async () => {
+    window.localStorage.setItem(TEAM_KEY_STORAGE, "key-1");
+    server({ me: { ...KEY_ME, spaces: [], library_spaces: [{ space: "Roadmap", access: "read" }], app_read_only: true, has_write_grant: true } });
+    const view = mount();
+    await within(view.container).findByText("Ben");
+    expect(within(view.container).queryByText("View only")).toBeNull();
+  });
+
+  it("shows reader access in the compact account menu", async () => {
+    server({ me: { ...COOKIE_ME, library_access: "read" } });
+    render(<TeamAccountMenu compact className="" />);
+    const row = await screen.findByTestId("team-account-row");
+    expect(row).toHaveAccessibleName("Account menu, Dana · this team · View only");
+    await userEvent.click(row);
+    expect(within(screen.getByTestId("team-account-menu")).getByText("this team · View only")).toBeInTheDocument();
   });
 
   it("with a browser session: name, the provider and email, Sign out, and a quiet everywhere line", async () => {

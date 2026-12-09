@@ -1062,6 +1062,18 @@ impl Reader {
         }
     }
 
+    /// Whether a readable library group carries a write grant before the
+    /// browser-session requirement is applied.
+    pub fn has_write_grant(&self) -> bool {
+        let Ok(member) = self.data.member(&self.actor) else {
+            return false;
+        };
+        self.data.manifest.groups.values().any(|group| {
+            self.can_read(Some(&group.id))
+                && self.data.access(member, Some(&group.id)) == Some(TeamAccess::Write)
+        })
+    }
+
     /// The team-only Spaces this member can use, with the access they can
     /// actually use: groups made in the library, not hosted Spaces it
     /// migrated (those reach members' computers as before). By name order.

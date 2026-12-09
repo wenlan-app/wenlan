@@ -113,6 +113,10 @@ export interface TeamMe {
   spaces: TeamMeSpace[];
   library_spaces?: TeamMeSpace[];
   library_access?: "read" | "write" | null;
+  /** Whether the server’s app gate permits only reads; absent on older servers. */
+  app_read_only?: boolean;
+  /** Write grant before browser-session restrictions; absent on older servers. */
+  has_write_grant?: boolean;
   team?: { name?: string | null } | null;
   /** The people this member shares a Space with, to name who changed a
    *  page: id and name only. Left out by an older server. */

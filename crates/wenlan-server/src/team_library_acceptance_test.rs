@@ -892,6 +892,31 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         .0,
         StatusCode::NOT_FOUND
     );
+    shared_space::update_share(
+        &f.state.settings_path,
+        &Scope::Space("Design".into()),
+        |share| share.hosted = false,
+    )
+    .unwrap();
+    let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    assert_eq!(status, StatusCode::OK);
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert!(
+        !spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "stopped hosting: {spaces}"
+    );
+    assert!(
+        spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Roadmap"),
+        "team-only group: {spaces}"
+    );
 }
 
 #[tokio::test]

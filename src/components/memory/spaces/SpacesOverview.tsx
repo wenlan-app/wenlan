@@ -83,7 +83,7 @@ function actionKey(action: SpaceRowAction): string {
 export function SpacesOverview(props: SpacesOverviewProps) {
   const web = isWebBuild();
   const access = useTeamAccess();
-  const readOnlyMember = access.member && !access.canWriteAnywhere;
+  const readOnlyMember = access.member && access.writable.length === 0;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [joining, setJoining] = useState(false);

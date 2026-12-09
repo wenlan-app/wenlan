@@ -122,7 +122,7 @@ describe("PageDetail info panel for a team member", () => {
   it("omits unavailable team-library connections, history and invalid dates", async () => {
     tauriMocks.getPage.mockResolvedValue({ ...PAGE, last_modified: "", last_compiled: "invalid" });
     tauriMocks.getPageRevisions.mockRejectedValue(new Error("unavailable"));
-    const access = { ...member("read"), teamLibrary: true, canWriteAnywhere: false };
+    const access = teamAccessFor({ member_id: "m-amy", name: "Amy", spaces: [{ space: "Field Notes", access: "read" }], app_read_only: true });
     const { user } = renderPage(access);
     await openInfo(user);
     expect(document.body.textContent).not.toContain("NaN");
@@ -130,6 +130,17 @@ describe("PageDetail info panel for a team member", () => {
     expect(getKnowledgeGraph).not.toHaveBeenCalled();
     expect(tauriMocks.getPageRevisions).not.toHaveBeenCalled();
     expect(screen.queryByText(i18n.t("pageInfo.revisionsError"))).toBeNull();
+  });
+
+  it("hides unsupported optional reads for a migrated hosted-only member", async () => {
+    vi.mocked(getKnowledgeGraph).mockRejectedValueOnce(new Error("409"));
+    tauriMocks.getPageRevisions.mockRejectedValue(new Error("409"));
+    const { user } = renderPage(member("read"));
+    await openInfo(user);
+    await waitFor(() => expect(tauriMocks.getPageRevisions).toHaveBeenCalled());
+    await waitFor(() => expect(getKnowledgeGraph).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(i18n.t("pageInfo.revisionsError"))).toBeNull());
+    expect(screen.queryByText(i18n.t("knowledgeContext.linksError"))).toBeNull();
   });
 
   it("the owner keeps the lock, the graph and the Pages section", async () => {

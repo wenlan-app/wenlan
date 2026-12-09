@@ -194,12 +194,33 @@ describe("team-member mode", () => {
     expect(w.teamLibrary).toBe(false);
     expect(w.canWriteAnywhere).toBe(true);
     expect(libraryWriter.canWriteAnywhere).toBe(true);
-    expect(libraryWriter.canEdit("Product")).toBe(true);
+    expect(libraryWriter.canEdit("Product")).toBe(false);
+    expect(libraryWriter.writable).toEqual([]);
   });
 
-  it("UX-TEAM-MEMBER-7: a key-only library grant cannot write without a browser session", () => {
+  it("uses the raw grant for an unlinked team-only writer label", () => {
+    const shape = { member_id: "b", name: "Bo", signed_in_with: "key" as const, spaces: [], library_spaces: [{ space: "Roadmap", access: "read" as const }], app_read_only: true, has_write_grant: true };
+    const access = teamAccessFor(shape);
+    expect(access.canWriteAnywhere).toBe(true);
+    expect(access.canEdit("Roadmap")).toBe(false);
+    expect(access.writable).toEqual([]);
+    expect(teamAccessFor({ ...shape, has_write_grant: false }).canWriteAnywhere).toBe(false);
+  });
+
+  it("uses the app capability for a migrated hosted-only writer", () => {
+    const shape = { member_id: "w", name: "W", spaces: [{ space: "Product", access: "write" as const }] };
+    const migrated = teamAccessFor({ ...shape, app_read_only: true });
+    const hosted = teamAccessFor({ ...shape, app_read_only: false });
+    expect(migrated.canWriteAnywhere).toBe(true);
+    expect(migrated.teamLibrary).toBe(true);
+    expect(migrated.canEdit("Product")).toBe(false);
+    expect(migrated.writable).toEqual([]);
+    expect(hosted.canEdit("Product")).toBe(true);
+  });
+
+  it("UX-TEAM-MEMBER-7: a key-only library write grant has no app edit access", () => {
     const access = teamAccessFor({ member_id: "k", name: "K", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }], signed_in_with: "key" });
-    expect(access.canWriteAnywhere).toBe(false);
+    expect(access.canWriteAnywhere).toBe(true);
     expect(access.canEdit("Product")).toBe(false);
   });
 });

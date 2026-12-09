@@ -1038,7 +1038,15 @@ async fn library_app(
     // records are available through the new team API and MCP.
     let spaces = reader.info().spaces;
     if matches!(call.output, View::Spaces) {
-        let spaces: Vec<_> = spaces.iter().enumerate().map(|(sort_order, space)| {
+        let settings = state.settings_path.clone();
+        let hosted = match tokio::task::spawn_blocking(move || team::hosted_spaces(&settings)).await
+        {
+            Ok(Ok(hosted)) => hosted,
+            _ => return MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE),
+        };
+        let spaces: Vec<_> = spaces.iter().filter(|space| {
+            reader.migrated_space(&space.id).is_none() || hosted.iter().any(|(_, folder)| team::hosted_space_id(folder).as_deref() == Some(space.id.as_str()))
+        }).enumerate().map(|(sort_order, space)| {
             serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
         }).collect();
         return View::Spaces.project(Value::Array(spaces));

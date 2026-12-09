@@ -166,6 +166,12 @@ describe("PagesOverview reading workspace", () => {
     expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
   });
 
+  it("shows read-only guidance when a library writer has no create control", async () => {
+    const memberAccess = teamAccessFor({ member_id: "w", name: "W", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }] });
+    renderOverview({ memberAccess });
+    expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+  });
+
   it.each(["read", "write"] as const)("does not ask for recent changes for a library Space member with %s access", async access => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     window.history.pushState({}, "", "/app");
@@ -451,15 +457,14 @@ describe("PagesOverview reading workspace", () => {
       vi.mocked(listSpaces).mockResolvedValue([]);
     });
 
-    it("does not point a reader to + on a team side where they write in no Space", async () => {
+    it("points to + on a team side when the tab bar offers it", async () => {
       const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
       const scope: ScopeState = {
         teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
         inScope: (name) => name === "Product", teamWritable: [],
       };
       renderOverview({ scope });
-      expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
-      expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
+      expect(await screen.findByText("Use Search to find a page, or select + to start writing.")).toBeInTheDocument();
     });
 
     it("UX-TEAM-MEMBER-6 lists a joined team's pages on its home in place of the open-a-page panel", async () => {

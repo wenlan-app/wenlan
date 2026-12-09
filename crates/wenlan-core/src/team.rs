@@ -328,6 +328,8 @@ impl Member {
                 .collect(),
             library_spaces: Vec::new(),
             library_access: None,
+            app_read_only: None,
+            has_write_grant: None,
             team: self.team.clone(),
             role: self.role,
             signed_in_with: None,

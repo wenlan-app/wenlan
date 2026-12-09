@@ -18,20 +18,17 @@ const OUTSIDE: TeamAccess = { member: false, canEdit: () => true, writable: [], 
 const TeamAccessContext = createContext<TeamAccess>(OUTSIDE);
 
 export function teamAccessFor(me: TeamMe): TeamAccess {
-  // A team-library write requires a person session, even when the member's
-  // underlying grant says write. Hosted Space grants have their own rules.
-  const libraryCanWrite = me.signed_in_with !== "key";
-  const access = accessBySpace(libraryCanWrite ? me : {
-    ...me,
-    library_spaces: me.library_spaces?.map((space) => ({ ...space, access: "read" })),
-  });
+  const grants = accessBySpace(me);
+  const teamLibrary = me.app_read_only ?? (!!me.library_access || (me.library_spaces?.length ?? 0) > 0);
+  // The legacy library app gate serves reads only, regardless of grant.
+  const access = teamLibrary ? new Map<string, "read" | "write">() : grants;
   const writable = [...access].filter(([, value]) => value === "write").map(([space]) => space);
   return {
     member: true,
     canEdit: (space) => !!space && access.get(space) === "write",
     writable,
-    canWriteAnywhere: writable.length > 0 || (libraryCanWrite && me.library_access === "write"),
-    teamLibrary: !!me.library_access || (me.library_spaces?.length ?? 0) > 0,
+    canWriteAnywhere: me.has_write_grant ?? ([...grants.values()].some((value) => value === "write") || me.library_access === "write"),
+    teamLibrary,
   };
 }
 

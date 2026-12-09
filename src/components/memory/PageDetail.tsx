@@ -3743,10 +3743,10 @@ export default function PageDetail({
               selectionImpacts={page.selection_impacts}
               sources={pageSources}
               inbound={inboundLinks}
-              revisions={pageRevisionEntries}
-              history={pageRevisions?.history}
+              revisions={teamAccess.member && revisionsError ? [] : pageRevisionEntries}
+              history={teamAccess.member && revisionsError ? undefined : pageRevisions?.history}
               revisionsLoading={revisionsLoading}
-              revisionsError={revisionsError}
+              revisionsError={revisionsError && !teamAccess.member}
               onRetryRevisions={() => void refetchRevisions()}
               citations={page.citations}
               citationState={processed.state}
