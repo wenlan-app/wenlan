@@ -1002,6 +1002,40 @@ async fn ux_skill_47_rules_ride_only_when_the_whole_instructions_fit() {
     assert!(instructions.chars().count() <= OWNER_INSTRUCTIONS_MAX_CHARS);
 }
 
+/// The decision counts UTF-16 units, not characters: one emoji keeps the
+/// characters at the cap but puts the units one over, so the rules do not ride.
+#[tokio::test]
+async fn ux_skill_47_an_emoji_that_pushes_the_units_over_the_cap_keeps_the_rules_out() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let base = web_owner("http://127.0.0.1:9".into())
+        .get_info()
+        .instructions
+        .unwrap();
+    let room =
+        OWNER_INSTRUCTIONS_MAX_CHARS - owner_instructions_with_rules(&base, "").chars().count();
+    let rules = format!("{}\u{1F600}", "a".repeat(room - 1));
+    assert_eq!(
+        owner_instructions_with_rules(&base, &rules).chars().count(),
+        OWNER_INSTRUCTIONS_MAX_CHARS
+    );
+    let mock = shared_rules_daemon(shared_rules_reply(&rules)).await;
+    let instructions = opened_instructions(&web_owner(mock.uri())).await;
+    assert_eq!(first_line(&instructions), OWNER_RULES_READ_LINE);
+    assert!(!instructions.contains('\u{1F600}'));
+}
+
+/// Rules ride only in an HTTP handshake: a web-write server over stdio keeps
+/// its instructions and asks the daemon nothing.
+#[tokio::test]
+async fn ux_skill_47_rules_do_not_ride_a_stdio_handshake() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = shared_rules_daemon(shared_rules_reply("Private rule.")).await;
+    let stdio = server(mock.uri(), TransportMode::Stdio).with_tool_profile(ToolProfile::WebWrite);
+    let before = stdio.get_info().instructions.unwrap();
+    assert_eq!(opened_instructions(&stdio).await, before);
+    assert!(sent(&mock).await.is_empty());
+}
+
 /// The maintainer's own shared rules were about 2,600 characters on
 /// 2026-12-09. A rules text of 2,700 must still ride along, which keeps the
 /// general text short enough for a normal rule set.

@@ -9181,10 +9181,10 @@ impl WenlanMcpServer {
         }
         if self.agent_identity.team_member().is_some() {
             for tool in &mut tools {
-                let description = match tool.name.as_ref() {
-                    "recall" => "Search this shared Space for relevant pages. Matching pages are returned in supplemental_pages with their page IDs, titles, and text.",
-                    "get_page_sources" => "Read the available source list for a shared page. An empty list means there are no published sources in this Space.",
-                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.",
+                let description: String = match tool.name.as_ref() {
+                    "recall" => format!("Search this shared Space for relevant pages. Matching pages are returned in supplemental_pages with their page IDs, titles, and text. General knowledge unrelated to the library does not require this tool. recall records the query and access activity in the connected library. {TEAM_CITING_RULES}"),
+                    "get_page_sources" => format!("Read the available source list for a shared page. An empty list means there are no published sources in this Space. {TEAM_CITING_RULES}"),
+                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.".to_string(),
                     _ => continue,
                 };
                 tool.description = Some(description.into());
@@ -9364,6 +9364,11 @@ pub(crate) const OWNER_RULES_PROVENANCE: &str = "The person wrote or approved ev
 /// the tests derive from it.
 pub(crate) const OWNER_INSTRUCTIONS_MAX_CHARS: usize = 4_096;
 
+/// The citing and recall-record sentences a team member's `recall` and
+/// `get_page_sources` descriptions need, since their instructions no longer
+/// carry them.
+const TEAM_CITING_RULES: &str = "When citing a result, cite its returned human-readable title; its source_id is an opaque tool identifier that may contain a local path, so do not use the source_id as the citation label and do not invent a URL for it. Preserve and reuse exact IDs verbatim for follow-up calls.";
+
 /// Length of `text` against [`OWNER_INSTRUCTIONS_MAX_CHARS`], in UTF-16 code
 /// units. The measurement used plain English text, where every unit measure
 /// agrees. The tool that cuts is JavaScript-based, so UTF-16 units are the
@@ -9433,10 +9438,12 @@ impl WenlanMcpServer {
     /// Puts the person's shared rules into the owner web instructions built
     /// by `get_info`. With no rules to follow they stay as `get_info` made
     /// them; when the rules cannot be had or do not fit, the first line sends
-    /// the AI to read them.
+    /// the AI to read them. Rules ride only over HTTP; a stdio handshake keeps
+    /// the base text.
     pub(crate) async fn with_owner_rules(&self, base: String) -> String {
-        // Same gate as the read tool; the daemon is not asked for anyone else.
-        if !self.owner_web_reads_personal_rules() {
+        // Same gate as the read tool, plus HTTP; the daemon is not asked for
+        // anyone else.
+        if self.transport != TransportMode::Http || !self.owner_web_reads_personal_rules() {
             return base;
         }
         match self.shared_rules_for_handshake().await {
@@ -11403,6 +11410,40 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// A team member's web-write connection keeps the citing and recall
+    /// sentences, which now live in the descriptions, not the instructions.
+    #[test]
+    fn team_member_web_write_descriptions_keep_the_citing_rules() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        let mut server =
+            make_server_with_profile(TransportMode::Http, "web-ai", None, ToolProfile::WebWrite);
+        server.agent_identity =
+            AgentIdentity::new("remote-mcp".into(), false).for_team_member("member".into());
+        let tools = server.visible_tools();
+        for name in ["recall", "get_page_sources"] {
+            let text = tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .and_then(|tool| tool.description.as_ref())
+                .unwrap_or_else(|| panic!("{name} is listed"))
+                .to_string();
+            assert!(text.contains("human-readable title"), "{name}");
+            assert!(text.contains("do not invent a URL"), "{name}");
+            assert!(
+                text.contains("Preserve and reuse exact IDs verbatim"),
+                "{name}"
+            );
+        }
+        let recall = tools
+            .iter()
+            .find(|tool| tool.name == "recall")
+            .and_then(|tool| tool.description.as_ref())
+            .unwrap()
+            .to_string();
+        assert!(recall.contains("General knowledge unrelated to the library"));
+        assert!(recall.contains("recall records the query and access activity"));
     }
 
     #[test]
