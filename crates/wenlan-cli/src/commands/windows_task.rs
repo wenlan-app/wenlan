@@ -152,9 +152,98 @@ pub(super) fn task_xml(
     )
 }
 
+pub(crate) fn tray_task_xml_with_token(
+    program: &str,
+    root: &str,
+    host: &str,
+    token: &str,
+) -> String {
+    let arguments = ["--data-dir", root, "--host", host]
+        .iter()
+        .map(|arg| quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Description>{}</Description></RegistrationInfo>
+<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>
+<Actions><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>
+</Task>"#,
+        xml(token),
+        xml(program),
+        xml(&arguments)
+    )
+}
+
+pub(crate) fn task_xml_uses_executable(xml: &[u8], executable: &std::path::Path) -> bool {
+    let Ok(xml) = std::str::from_utf8(xml) else {
+        return false;
+    };
+    let Some(start) = xml.find("<Command>") else {
+        return false;
+    };
+    let value = &xml[start + "<Command>".len()..];
+    let Some(end) = value.find("</Command>") else {
+        return false;
+    };
+    let command = value[..end]
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let normalize = |path: &str| {
+        let path = path.trim().trim_matches('"').replace('/', "\\");
+        let path = path.strip_prefix("\\\\?\\").unwrap_or(&path);
+        path.to_ascii_lowercase()
+    };
+    normalize(&command) == normalize(&executable.to_string_lossy())
+}
+
+#[cfg(windows)]
+pub(crate) fn pending_task_matches(actual: &[u8], expected_xml: &str) -> bool {
+    let Ok(actual) = std::str::from_utf8(actual) else {
+        return false;
+    };
+    normalize_task_xml(actual) == normalize_task_xml(expected_xml)
+}
+
+#[cfg(windows)]
+fn normalize_task_xml(xml: &str) -> String {
+    let xml = xml.trim_start_matches('\u{feff}');
+    let xml = if let Some(end) = xml.find("?>") {
+        if xml[..end].trim_start().starts_with("<?xml") {
+            &xml[end + 2..]
+        } else {
+            xml
+        }
+    } else {
+        xml
+    };
+    let chars: Vec<char> = xml.chars().collect();
+    let mut normalized = String::with_capacity(xml.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index].is_whitespace() && normalized.ends_with('>') {
+            let mut next = index;
+            while next < chars.len() && chars[next].is_whitespace() {
+                next += 1;
+            }
+            if next < chars.len() && chars[next] == '<' {
+                index = next;
+                continue;
+            }
+        }
+        normalized.push(chars[index]);
+        index += 1;
+    }
+    normalized
+}
+
 /// Close the writer before Task Scheduler opens the XML. Keep automatic
 /// cleanup through TempPath until registration has finished.
-pub(super) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::TempPath> {
+pub(crate) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::TempPath> {
     let mut definition = tempfile::Builder::new().suffix(".xml").tempfile()?;
     std::io::Write::write_all(&mut definition, xml.as_bytes())?;
     Ok(definition.into_temp_path())
@@ -163,6 +252,19 @@ pub(super) fn write_task_definition(xml: &str) -> std::io::Result<tempfile::Temp
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleanup_matches_only_the_task_executable_path() {
+        let xml = br#"<Task><Actions><Exec><Command>C:\Program Files\Wenlan\wenlan-tray.exe</Command></Exec></Actions></Task>"#;
+        assert!(task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"c:/program files/wenlan/wenlan-tray.exe")
+        ));
+        assert!(!task_xml_uses_executable(
+            xml,
+            std::path::Path::new(r"C:\Users\user\npm\wenlan-tray.exe")
+        ));
+    }
+
     #[cfg(windows)]
     #[test]
     fn task_definition_is_closed_before_an_external_reader_opens_it() {
@@ -219,6 +321,40 @@ mod tests {
         );
         assert!(value.contains("&quot;--bind-addr&quot; &quot;127.0.0.1:17917&quot;"));
         assert!(value.contains("&quot;D:\\Notes &amp; Data\\\\&quot;"));
+        let owned = tray_task_xml_with_token(
+            "wenlan-tray.exe",
+            "C:\\data",
+            "http://127.0.0.1:17917",
+            "pending-token",
+        );
+        assert!(owned.contains("<Description>pending-token</Description>"));
+    }
+    #[test]
+    #[cfg(windows)]
+    fn pending_token_does_not_authorize_a_changed_definition() {
+        let program = r"C:\Program Files\wenlan-tray.exe";
+        let root = r"C:\Data";
+        let host = "http://127.0.0.1:17917";
+        let expected = tray_task_xml_with_token(program, root, host, "pending-token");
+        assert!(pending_task_matches(expected.as_bytes(), &expected));
+        assert!(pending_task_matches(
+            expected.replace(">\n<", ">  \n  <").as_bytes(),
+            &expected
+        ));
+        for modified in [
+            expected.replace("17917", "7878"),
+            expected.replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>"),
+            expected.replace(
+                "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+                "<ExecutionTimeLimit>PT1H</ExecutionTimeLimit>",
+            ),
+            expected.replace(
+                "</Actions>",
+                "<Exec><Command>other.exe</Command><Arguments></Arguments></Exec></Actions>",
+            ),
+        ] {
+            assert!(!pending_task_matches(modified.as_bytes(), &expected));
+        }
     }
     #[test]
     fn argument_quotes_round_trip_trailing_slashes() {

@@ -10,8 +10,8 @@ const path = require("path");
 const { pipeline } = require("stream/promises");
 
 const REPO = "wenlan-app/wenlan";
-// One release archive per supported computer. `exe` is the suffix of the three
-// programs; `all` means every file in the archive is installed beside them (the
+// One release archive per supported computer. `exe` is the executable suffix;
+// `all` means every file in the archive is installed beside the programs (the
 // Windows zip carries the DLLs the daemon loads at start).
 const TARGETS = {
   "darwin-arm64": { asset: "wenlan-darwin-arm64.tar.gz", exe: "", all: false },
@@ -32,7 +32,8 @@ function targetFor(platform, arch) {
   }
   return {
     ...found,
-    binaries: ["wenlan", "wenlan-server", "wenlan-mcp"].map((name) => name + found.exe),
+    binaries: ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"].map((name) => name + found.exe),
+    requiredBinaries: ["wenlan", "wenlan-server", "wenlan-mcp"].map((name) => name + found.exe),
   };
 }
 
@@ -264,9 +265,20 @@ function tarCommand(platform = process.platform, env = process.env) {
 }
 
 function extractBinaries(archivePath, dir, target = DEFAULT_TARGET) {
-  const args = target.all
-    ? ["-xf", archivePath, "-C", dir]
-    : ["-xzf", archivePath, "-C", dir, ...target.binaries];
+  let args;
+  if (target.all) {
+    args = ["-xf", archivePath, "-C", dir];
+  } else {
+    const listing = childProcess.spawnSync(tarCommand(), ["-tzf", archivePath], {
+      encoding: "utf8",
+    });
+    if (listing.error) throw listing.error;
+    if (listing.status !== 0) throw new Error(`tar exited with status ${listing.status}`);
+    const members = new Set(listing.stdout.split(/\r?\n/).map((name) => path.posix.basename(name)));
+    const missing = target.requiredBinaries.filter((name) => !members.has(name));
+    if (missing.length) throw new Error(`archive is missing required binaries: ${missing.join(", ")}`);
+    args = ["-xzf", archivePath, "-C", dir, ...target.binaries.filter((name) => members.has(name))];
+  }
   const result = childProcess.spawnSync(tarCommand(), args, { stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`tar exited with status ${result.status}`);
@@ -323,7 +335,8 @@ function cacheProblemFor(dir, tag, target = DEFAULT_TARGET) {
   if (!stamp) return "no install stamp";
   if (stamp.tag !== tag) return `installed ${stamp.tag}, wanted ${tag}`;
   if (stamp.asset !== target.asset) return `installed asset ${stamp.asset}, wanted ${target.asset}`;
-  for (const name of target.binaries) {
+  const stampedBinaries = target.binaries.filter((name) => stamp.sizes && Object.hasOwn(stamp.sizes, name));
+  for (const name of [...target.requiredBinaries, ...stampedBinaries.filter((name) => !target.requiredBinaries.includes(name))]) {
     const expected = stamp.sizes && stamp.sizes[name];
     let stat;
     try {
@@ -345,7 +358,8 @@ function cacheProblemFor(dir, tag, target = DEFAULT_TARGET) {
 function sizesOf(dir, target = DEFAULT_TARGET) {
   const sizes = {};
   for (const name of target.binaries) {
-    sizes[name] = fs.statSync(path.join(dir, name)).size;
+    const binary = path.join(dir, name);
+    if (fs.existsSync(binary)) sizes[name] = fs.statSync(binary).size;
   }
   return sizes;
 }
@@ -496,8 +510,12 @@ async function installBinaries(overrides = {}) {
     }
     await opts.verify(archivePath, tag, ASSET);
     opts.extract(archivePath, staging, target);
-    for (const name of target.binaries) {
+    const installedBinaries = target.binaries.filter((name) => fs.existsSync(path.join(staging, name)));
+    for (const name of installedBinaries) {
       fs.chmodSync(path.join(staging, name), 0o755);
+    }
+    for (const name of target.requiredBinaries) {
+      if (!installedBinaries.includes(name)) throw new Error(`archive is missing required binary: ${name}`);
     }
     const sizes = sizesOf(staging, target);
     // The three programs go last, after whatever they load at start.
@@ -515,7 +533,7 @@ async function installBinaries(overrides = {}) {
     // No stamp may survive into a half-placed install: if the renames below
     // are interrupted, the next run must see "no install" and start over.
     removeStamp(dir);
-    for (const name of [...extras, ...target.binaries]) {
+    for (const name of [...extras, ...installedBinaries]) {
       place(path.join(staging, name), path.join(dir, name), opts.rename);
     }
     writeStamp(dir, tag, sizes, target);

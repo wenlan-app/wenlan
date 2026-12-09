@@ -17,6 +17,7 @@ name = "wenlan"
 path = "src/main.rs"
 
 [dependencies]
+fs2.workspace = true
 wenlan-core = { workspace = true }
 wenlan-types = { workspace = true }
 clap = { version = "4", features = ["derive"] }

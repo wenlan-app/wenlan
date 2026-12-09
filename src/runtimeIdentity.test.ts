@@ -173,6 +173,7 @@ describe("runtime product identity", () => {
       "binaries/wenlan",
       "binaries/wenlan-server",
       "binaries/wenlan-mcp",
+      "binaries/wenlan-tray",
     ]);
     expect(tauri.build.beforeDevCommand).toContain("prepare:sidecars");
     expect(tauri.build.beforeBuildCommand).toContain("prepare:sidecars:tauri-build");

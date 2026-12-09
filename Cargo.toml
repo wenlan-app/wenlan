@@ -6,6 +6,7 @@ members = [
     "crates/wenlan-core",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
+    "crates/wenlan-tray",
     "crates/wenlan-remote-link",
     "app",
 ]

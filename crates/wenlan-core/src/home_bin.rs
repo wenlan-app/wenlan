@@ -26,9 +26,10 @@ use std::time::Duration;
 /// find a bundle that is not in a fixed install directory.
 pub const RECORDED_MCP_PATH_REL: &str = ".wenlan/bin/wenlan-mcp.path";
 
-const RUNTIME_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
+const RUNTIME_STEMS: [&str; 4] = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"];
+const REQUIRED_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
 
-/// Where a desktop install keeps the three runtime binaries next to the app.
+/// Where a desktop install keeps the four runtime binaries next to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopHost {
     MacOs,
@@ -235,11 +236,11 @@ pub fn default_bundle_candidates(
     }
 }
 
-/// A directory that contains the desktop app and the three runtime binaries,
+/// A directory that contains the desktop app and the required runtime binaries,
 /// and is not `~/.wenlan/bin` itself.
 pub fn dir_is_app_bundle(dir: &Path, host: DesktopHost) -> bool {
     dir.join(app_marker_name(host)).is_file()
-        && RUNTIME_STEMS
+        && REQUIRED_STEMS
             .iter()
             .all(|stem| is_runnable_path(&dir.join(executable_name(stem, host))))
 }
@@ -327,7 +328,7 @@ pub fn inspect_home_bin(
     request: &InspectRequest<'_>,
     version_of: &mut dyn FnMut(&Path) -> Result<Version, String>,
 ) -> BinaryReport {
-    let entries = RUNTIME_STEMS
+    let entries = REQUIRED_STEMS
         .iter()
         .map(|stem| {
             let path = home_bin_dir(request.home).join(executable_name(stem, request.host));
@@ -831,9 +832,13 @@ pub fn sync_home_bin(
         }
     };
     // The lock covers classification, backup-name selection, replacement and
-    // rollback for all three entries, including separate app/CLI processes.
+    // rollback for all four entries, including separate app/CLI processes.
     RUNTIME_STEMS
         .iter()
+        .filter(|stem| {
+            **stem != "wenlan-tray"
+                || is_runnable_path(&request.bundle_dir.join(executable_name(stem, request.host)))
+        })
         .map(|stem| sync_one(request, stem, version_of))
         .collect()
 }
@@ -1025,8 +1030,8 @@ fn commit_replacement(
     }
 }
 
-/// An AppImage copies all three binaries on every update, so each update
-/// would otherwise leave three more full-size backups behind for good. Keep
+/// An AppImage copies all four binaries on every update, so each update
+/// would otherwise leave four more full-size backups behind for good. Keep
 /// only the one this refresh just made (one step of rollback) and remove this
 /// entry's older `<name>.bak.*` files. Only regular files with that exact
 /// prefix go; anything else in the directory is left alone.
@@ -1290,6 +1295,34 @@ mod tests {
             write_runnable(&dir.join(executable_name(stem, host)), body);
         }
         fs::write(dir.join(app_marker_name(host)), b"app").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn optional_tray_does_not_prevent_bundle_discovery_or_refresh() {
+        for has_tray in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let dir = tmp.path().join("bundle");
+            let host = DesktopHost::Linux;
+            bundle(&dir, host, "0.20.7\n");
+            if !has_tray {
+                fs::remove_file(dir.join("wenlan-tray")).unwrap();
+            }
+            assert!(dir_is_app_bundle(&dir, host));
+            let actions = sync_fixture(&home, &dir, LinkMode::Symlink, host);
+            assert_eq!(actions.len(), if has_tray { 4 } else { 3 });
+            assert!(actions
+                .iter()
+                .all(|a| matches!(a, EntryAction::Linked { backup: None, .. })));
+            for stem in ["wenlan", "wenlan-server", "wenlan-mcp"] {
+                assert_eq!(
+                    fs::canonicalize(home_bin_dir(&home).join(stem)).unwrap(),
+                    fs::canonicalize(dir.join(stem)).unwrap()
+                );
+            }
+            assert_eq!(home_bin_dir(&home).join("wenlan-tray").exists(), has_tray);
+        }
     }
 
     #[test]
@@ -1607,7 +1640,7 @@ mod tests {
                 ..
             }
         ));
-        for name in ["wenlan", "wenlan-server", "wenlan-mcp"] {
+        for name in ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"] {
             let meta = fs::symlink_metadata(bin.join(name)).unwrap();
             assert!(meta.file_type().is_file(), "{name} must be a regular file");
             assert_eq!(fs::read_to_string(bin.join(name)).unwrap(), "0.20.7\n");
@@ -1649,7 +1682,7 @@ mod tests {
                 &mut text_version,
             );
         }
-        for name in ["wenlan", "wenlan-server", "wenlan-mcp"] {
+        for name in ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"] {
             let backups: Vec<String> = fs::read_dir(&bin)
                 .unwrap()
                 .flatten()

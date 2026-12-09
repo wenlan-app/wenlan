@@ -33,6 +33,10 @@ fn cli_with_isolated_runtime(runtime: &IsolatedRuntime) -> Command {
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:9")
+        .env(
+            "WENLAN_TEST_TRAY_EXECUTABLE",
+            runtime.fake_bin.path().join("wenlan-tray-fake"),
+        )
         // Per-OS config roots (`connect claude-desktop` reads them): pin both
         // inside the isolated home so a developer's real APPDATA or
         // XDG_CONFIG_HOME can never receive a test write.
@@ -94,6 +98,61 @@ fn background_off_rejects_another_instance_without_sending_shutdown() {
     assert!(!runtime.data.path().join("autostart.off").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn background_off_stops_verified_daemon_before_reporting_icon_cleanup_conflict() {
+    use std::io::{Read, Write};
+
+    let runtime = IsolatedRuntime::new();
+    let root = std::fs::canonicalize(runtime.data.path()).unwrap();
+    let config = runtime.home.path().join(".config/autostart");
+    fs::create_dir_all(&config).unwrap();
+    let name = format!("{}.desktop", icon_registration_name_for_test(&root));
+    let registration = config.join(name);
+    fs::write(&registration, b"[Desktop Entry]\nName=modified\n").unwrap();
+    fs::write(
+        root.join("tray-registration.sha256"),
+        b"receipt-for-original\nold desired\n",
+    )
+    .unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = wenlan_core::config::data_root_identity(&root).unwrap();
+    let server = std::thread::spawn(move || {
+        for (expected, response_body, headers) in [
+            ("GET /api/health ", format!("{{\"status\":\"ok\",\"db_initialized\":true,\"version\":\"test\",\"data_root_identity\":\"{body}\"}}"), "Content-Type: application/json\r\n"),
+            ("POST /api/shutdown ", String::new(), "x-wenlan-process-id: 4294967295\r\n"),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 8192];
+            let size = stream.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..size]).starts_with(expected));
+            write!(stream, "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{response_body}", response_body.len()).unwrap();
+        }
+    });
+
+    cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", format!("http://{address}"))
+        .env("WENLAN_BIND_ADDR", address.to_string())
+        .args(["background", "off"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "icon login registration changed; refusing to modify it",
+        ));
+    server.join().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn icon_registration_name_for_test(root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "wenlan-tray-{:x}",
+        Sha256::digest(root.to_string_lossy().as_bytes())
+    )
+}
+
 struct IsolatedRuntime {
     root: TempDir,
     home: TempDir,
@@ -109,6 +168,8 @@ impl IsolatedRuntime {
         let fake_bin = tempfile::tempdir_in(root.path()).expect("temp fake bin");
         #[cfg(target_os = "macos")]
         write_fake_launchctl(fake_bin.path());
+        #[cfg(unix)]
+        write_fake_tray_launcher(fake_bin.path());
         ensure_sibling_origin_server();
         ensure_sibling_origin_mcp();
         Self {
@@ -135,6 +196,16 @@ impl IsolatedRuntime {
     fn root_exists(&self) -> bool {
         self.root.path().exists()
     }
+}
+
+#[cfg(unix)]
+fn write_fake_tray_launcher(fake_bin: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fake_bin.join("wenlan-tray-fake");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write fake tray launcher");
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).unwrap();
 }
 
 #[cfg(target_os = "macos")]

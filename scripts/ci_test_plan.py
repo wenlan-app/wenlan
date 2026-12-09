@@ -867,6 +867,7 @@ def build_platform_plan(
             "wenlan-server",
             "wenlan-remote-link",
             "wenlan",
+            "wenlan-tray",
         }
         packages = [
             package

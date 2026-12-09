@@ -16,12 +16,16 @@ use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 #[path = "windows_task.rs"]
-mod windows_task;
+pub(super) mod windows_task;
 
 #[path = "service_binding.rs"]
 mod service_binding;
 use service_binding::OwnershipRefusal;
 
+use super::icon::{
+    clear_tray_stop, find_icon_executable, icon_off, register_icon, request_tray_stop, start_icon,
+    tray_host_from_env, unregister_icon, wait_for_icon_exit,
+};
 use crate::client::origin_host_from_env;
 use crate::client::recovery::poll_health;
 
@@ -100,7 +104,31 @@ pub enum BackgroundCommand {
 
 pub async fn run_background(command: BackgroundCommand) -> Result<()> {
     match command {
-        BackgroundCommand::On => install().await,
+        BackgroundCommand::On => {
+            install().await?;
+            wait_for_icon_exit(&wenlan_core::config::data_root())?;
+            clear_tray_stop(&wenlan_core::config::data_root())?;
+            if !icon_off(&wenlan_core::config::data_root()) {
+                let host = tray_host_from_env()?;
+                match find_icon_executable() {
+                    Ok(_) => register_icon(&host)
+                        .context("Wenlan started, but icon login registration failed")?,
+                    Err(error)
+                        if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                    {
+                        eprintln!("Wenlan started; icon helper not found.");
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.context("finding icon helper")),
+                }
+                if let Err(error) = start_icon(&wenlan_core::config::data_root(), &host) {
+                    eprintln!("Wenlan started, but the icon could not start: {error:#}");
+                }
+            }
+            Ok(())
+        }
         BackgroundCommand::Off => stop().await,
     }
 }
@@ -110,7 +138,7 @@ fn label() -> Result<ServiceLabel> {
 }
 
 #[cfg(target_os = "windows")]
-fn run_schtasks(args: &[&str], action: &str) -> Result<std::process::Output> {
+pub(super) fn run_schtasks(args: &[&str], action: &str) -> Result<std::process::Output> {
     let output = std::process::Command::new("schtasks.exe")
         .args(args)
         .output()
@@ -1049,7 +1077,9 @@ fn prove_legacy_daemon_owner() -> Result<u32> {
     };
     let pid =
         service_binding::verify_launchd_running_root(&job, &wenlan_core::config::data_root())?;
-    let port = configured_bind_addr()?.port();
+    let port = reqwest::Url::parse(&local_daemon_base_url()?)?
+        .port_or_known_default()
+        .context("local daemon URL has no port")?;
     let output = std::process::Command::new("lsof")
         .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
         .output()
@@ -1075,11 +1105,7 @@ async fn request_daemon_shutdown_at(
     prove_legacy_owner: &dyn Fn() -> Result<u32>,
 ) -> Result<DaemonShutdownRequest> {
     let shutdown_url = format!("{base_url}/api/shutdown");
-    let shutdown_client = reqwest::Client::builder()
-        .timeout(OWNERSHIP_PROBE_TIMEOUT)
-        .pool_max_idle_per_host(0)
-        .build()
-        .context("build daemon shutdown client")?;
+    let shutdown_client = lifecycle_http_client(OWNERSHIP_PROBE_TIMEOUT)?;
 
     let mut legacy_pid = None;
     let expected_root = if let Some(root) = selected_root {
@@ -1184,6 +1210,16 @@ fn build_shutdown_request(client: &reqwest::Client, shutdown_url: &str) -> reqwe
 }
 
 fn local_daemon_base_url() -> Result<String> {
+    // The tray watches an explicit URL, which can include a non-default
+    // scheme or loopback alias. Keep that URL intact, but validate it at the
+    // lifecycle boundary. WENLAN_HOST remains a client routing override and
+    // must never redirect ordinary stop/restart operations.
+    if let Some(watched_url) = std::env::var_os("WENLAN_TRAY_STOP_URL") {
+        let watched_url = watched_url
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("tray stop URL is not valid UTF-8"))?;
+        return validate_local_daemon_url(&watched_url);
+    }
     let mut address = configured_bind_addr()?;
     if address.ip().is_unspecified() {
         address.set_ip(if address.is_ipv4() {
@@ -1192,10 +1228,57 @@ fn local_daemon_base_url() -> Result<String> {
             std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
         });
     }
-    Ok(format!("http://{address}"))
+    let configured = format!("http://{address}");
+    validate_local_daemon_url(&configured)
 }
 
-fn configured_bind_addr() -> Result<std::net::SocketAddr> {
+fn validate_local_daemon_url(configured: &str) -> Result<String> {
+    let url = reqwest::Url::parse(configured)
+        .with_context(|| format!("invalid local daemon URL {configured}"))?;
+    let loopback = url.host_str().is_some_and(|host| {
+        let address = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        address == "localhost"
+            || address
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    });
+    anyhow::ensure!(
+        loopback,
+        "refusing to stop a daemon outside the local machine at {configured}"
+    );
+    anyhow::ensure!(
+        url.port_or_known_default().is_some(),
+        "local daemon URL must include a port"
+    );
+    anyhow::ensure!(
+        url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "local daemon URL must be an origin without credentials or a path"
+    );
+    anyhow::ensure!(
+        matches!(url.scheme(), "http" | "https"),
+        "unsupported daemon URL scheme"
+    );
+    Ok(configured.to_owned())
+}
+
+fn lifecycle_http_client(timeout: std::time::Duration) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .pool_max_idle_per_host(0)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .context("build daemon lifecycle client")
+}
+
+pub(super) fn configured_bind_addr() -> Result<std::net::SocketAddr> {
     let raw = std::env::var("WENLAN_BIND_ADDR").unwrap_or_else(|_| {
         std::env::var("WENLAN_PORT")
             .map(|port| format!("127.0.0.1:{port}"))
@@ -1307,11 +1390,7 @@ fn is_shutdown_disconnect(error: &reqwest::Error) -> bool {
 async fn verify_local_daemon_shutdown(
     expected_process: Option<DaemonProcessIdentity>,
 ) -> Result<()> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
-        .pool_max_idle_per_host(0)
-        .build()
-        .context("build daemon shutdown verification client")?;
+    let client = lifecycle_http_client(std::time::Duration::from_secs(2))?;
     let health_url = format!("{}/api/health", local_daemon_base_url()?);
     verify_daemon_unreachable(&client, &health_url, expected_process).await
 }
@@ -1332,6 +1411,8 @@ async fn stop() -> Result<()> {
         verify_registered_stopped()?;
     }
     let marker = write_autostart_off_marker()?;
+    request_tray_stop(&wenlan_core::config::data_root())?;
+    unregister_icon()?;
     if registration_present {
         println!(
             "Stopped {}. Background registration kept. Autostart disabled via {}.",
@@ -1391,6 +1472,18 @@ pub async fn restart() -> Result<()> {
     )
     .await?;
     remove_autostart_off_marker()?;
+    let root = wenlan_core::config::data_root();
+    if !icon_off(&root) {
+        let _ = request_tray_stop(&root);
+        wait_for_icon_exit(&root)?;
+        clear_tray_stop(&root)?;
+        let host = tray_host_from_env()?;
+        if let Err(error) = register_icon(&host)
+            .and_then(|()| start_icon(&wenlan_core::config::data_root(), &host).map(|_| ()))
+        {
+            eprintln!("Wenlan restarted, but the icon could not refresh: {error:#}");
+        }
+    }
     println!(
         "Restarted {}; daemon healthy at {}.",
         SERVICE_LABEL, base_url
@@ -1482,6 +1575,61 @@ pub async fn print_status() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_daemon_url_keeps_validated_loopback_origin_exact() {
+        assert_eq!(
+            validate_local_daemon_url("https://localhost:17917").unwrap(),
+            "https://localhost:17917"
+        );
+        assert_eq!(
+            validate_local_daemon_url("http://127.0.0.2:17917").unwrap(),
+            "http://127.0.0.2:17917"
+        );
+        assert_eq!(
+            validate_local_daemon_url("http://[::1]:17917").unwrap(),
+            "http://[::1]:17917"
+        );
+        assert!(validate_local_daemon_url("http://192.0.2.1:17917").is_err());
+        assert!(validate_local_daemon_url("http://localhost:17917/path").is_err());
+        assert_eq!(
+            validate_local_daemon_url("http://localhost").unwrap(),
+            "http://localhost"
+        );
+    }
+
+    #[tokio::test]
+    async fn lifecycle_http_client_does_not_follow_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_address = target.local_addr().unwrap();
+        let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_address = redirect.local_addr().unwrap();
+        let redirect_server = tokio::spawn(async move {
+            let (mut stream, _) = redirect.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await.unwrap();
+            let response = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{target_address}/api/shutdown\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let client = lifecycle_http_client(std::time::Duration::from_secs(2)).unwrap();
+        let response = client
+            .post(format!("http://{redirect_address}/api/shutdown"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::TEMPORARY_REDIRECT);
+        redirect_server.await.unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), target.accept())
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn effective_systemd_registration_requires_an_explicit_matching_root() {

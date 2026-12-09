@@ -2452,7 +2452,7 @@ jobs:
             end
 
             def install
-              bin.install "wenlan"
+              bin.install "wenlan", "wenlan-tray"
               libexec.install "wenlan-server", "wenlan-mcp"
               bin.install_symlink libexec/"wenlan-server"
             end

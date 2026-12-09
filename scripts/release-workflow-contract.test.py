@@ -615,7 +615,7 @@ def contract_violations(
     ]
     for marker in [
         'url "https://github.com/wenlan-app/wenlan/releases/download/vVERSION_PLACEHOLDER/wenlan-darwin-arm64.tar.gz"',
-        'bin.install "wenlan"',
+        'bin.install "wenlan", "wenlan-tray"',
         'libexec.install "wenlan-server", "wenlan-mcp"',
         'bin.install_symlink libexec/"wenlan-server"',
         'assert_match "wenlan-mcp", shell_output("#{libexec}/wenlan-mcp --help")',
@@ -5502,6 +5502,12 @@ def main() -> None:
             '              libexec.install "wenlan-server", "wenlan-mcp"',
             '              # libexec.install "wenlan-server", "wenlan-mcp"',
             "Homebrew wenlan formula omits 'libexec.install",
+            "release",
+        ),
+        (
+            '              bin.install "wenlan", "wenlan-tray"',
+            '              # bin.install "wenlan", "wenlan-tray"\n              bin.install "wenlan"',
+            "Homebrew wenlan formula omits 'bin.install",
             "release",
         ),
         (

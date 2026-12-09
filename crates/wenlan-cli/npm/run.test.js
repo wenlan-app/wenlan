@@ -324,7 +324,7 @@ describe("installBinaries on each supported computer", () => {
 
   test("Windows installs the .exe programs and every DLL shipped beside them", async () => {
     const target = targetFor("win32", "x64");
-    assert.deepEqual(target.binaries, ["wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe"]);
+    assert.deepEqual(target.binaries, ["wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "wenlan-tray.exe"]);
     const h = harness({
       extractBody: (into) => {
         for (const name of [...target.binaries, "onnxruntime.dll", "vcruntime140.dll"]) {
@@ -683,6 +683,27 @@ describe("extractBinaries", () => {
 
       assert.deepEqual(fs.readdirSync(dir).sort(), [...BINARIES].sort());
       assert.equal(fs.readFileSync(path.join(dir, "wenlan"), "utf8"), "bin wenlan");
+    }
+  );
+
+  test(
+    "accepts a legacy archive without the optional tray helper",
+    { skip: tar.error ? "tar is not installed" : false },
+    () => {
+      const required = ["wenlan", "wenlan-server", "wenlan-mcp"];
+      const staging = path.join(root, "legacy-staging");
+      fs.mkdirSync(staging);
+      for (const name of required) fs.writeFileSync(path.join(staging, name), `legacy ${name}`);
+      const archive = path.join(root, "legacy.tar.gz");
+      const made = childProcess.spawnSync("tar", ["-czf", archive, "-C", staging, ...required]);
+      assert.equal(made.status, 0);
+
+      const output = path.join(root, "legacy-output");
+      fs.mkdirSync(output);
+      extractBinaries(archive, output);
+
+      assert.deepEqual(fs.readdirSync(output).sort(), [...required].sort());
+      assert.equal(fs.readFileSync(path.join(output, "wenlan"), "utf8"), "legacy wenlan");
     }
   );
 });

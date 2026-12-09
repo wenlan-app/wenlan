@@ -96,6 +96,11 @@ enum Commands {
         #[command(subcommand)]
         command: commands::service::BackgroundCommand,
     },
+    /// Turn the menu bar or system tray icon on or off.
+    Icon {
+        #[command(subcommand)]
+        command: commands::icon::IconCommand,
+    },
     /// Restart the Wenlan background process. Required after an update.
     Restart,
     /// Diagnose runtime, model, and API key setup.
@@ -284,7 +289,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     ("Team", &["team", "login"]),
     (
         "Running",
-        &["connect", "doctor", "start", "stop", "restart"],
+        &["connect", "doctor", "start", "stop", "restart", "icon"],
     ),
     (
         "More",
@@ -611,6 +616,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             | Commands::Stop
             | Commands::Open
             | Commands::Background { .. }
+            | Commands::Icon { .. }
             | Commands::Restart
             | Commands::Connect(_)
             | Commands::Login(_)
@@ -897,6 +903,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::service::run_background(commands::service::BackgroundCommand::Off).await?
         }
         Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }
         | Commands::Follow(_)
@@ -1054,6 +1061,39 @@ mod catalog_tests {
     use super::Cli;
     use clap::CommandFactory;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn windows_uninstaller_cleanup_arguments_match_the_real_cli() {
+        use clap::Parser;
+
+        let hook = include_str!("../../../app/windows/installer-hooks.nsh");
+        assert!(hook.contains(
+            r#"ExecWait '"$INSTDIR\wenlan.exe" icon cleanup "$INSTDIR\wenlan-tray.exe"' $0"#
+        ));
+
+        let cli = Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .expect("the installer command's quoted executable must parse as cleanup's path");
+        assert!(matches!(
+            cli.command,
+            super::Commands::Icon {
+                command: super::commands::icon::IconCommand::Cleanup { executable }
+            } if executable == std::path::Path::new(r"C:\Program Files\Wenlan\wenlan-tray.exe")
+        ));
+
+        assert!(Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            "--executable",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .is_err());
+    }
 
     #[test]
     fn ux_skill_25_rulesync_action_hints_parse_with_the_real_cli() {

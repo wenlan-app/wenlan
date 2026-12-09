@@ -11,8 +11,8 @@
 #      signature verifies (minisign) against the updater public key over the
 #      exact package bytes. A non-empty .sig made with the wrong key would
 #      otherwise ship, and every installed app would refuse the update;
-#   2. both packages carry the app and all three sidecars (wenlan-server,
-#      wenlan-mcp, wenlan) plus a desktop entry, and each package's app binary
+#   2. both packages carry the app and all four sidecars (wenlan-server,
+#      wenlan-mcp, wenlan, wenlan-tray) plus a desktop entry, and each package's app binary
 #      carries its own Tauri bundle marker (AppImage vs deb). The updater picks
 #      which package to download and how to install it from that marker;
 #   3. the AppImage itself (through its runtime, extract-and-run, so no FUSE is
@@ -35,7 +35,7 @@ bundle_dir="$1"
 [[ -d "$bundle_dir" ]] || { echo "error: no bundle directory at $bundle_dir" >&2; exit 1; }
 
 main_bin="wenlan-app"
-sidecars=(wenlan-server wenlan-mcp wenlan)
+sidecars=(wenlan-server wenlan-mcp wenlan wenlan-tray)
 
 find_one() {
   local dir="$1" pattern="$2" found
