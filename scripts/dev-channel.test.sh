@@ -417,8 +417,8 @@ check "previews skip a fork, a draft and the release PR" \
 check "tried PRs share a key that is not the real one" \
   'cmp -s "$pr/51/home/Library/Application Support/wenlan/person.key" "$pr/52/home/Library/Application Support/wenlan/person.key" && ! grep -q "real key" "$pr/52/home/Library/Application Support/wenlan/person.key"'
 run "$root" previews >/dev/null 2>&1 || true
-check "each PR builds in a folder of its own" \
-  'grep -qx "$pr/51/target" "$root/state/cargo-targets.log" && grep -qx "$pr/52/target" "$root/state/cargo-targets.log"'
+check "every PR builds in the one shared build folder" \
+  '[ "$(sort -u "$root/state/cargo-targets.log" | wc -l | tr -d " ")" = 1 ] && grep -qx "$(dev "$root")/cargo-target" "$root/state/cargo-targets.log"'
 check "a built preview keeps no build folder" \
   '[ ! -e "$pr/51/target" ] && [ ! -e "$pr/52/target" ] && [ -x "$pr/51/bin/wenlan-server" ]'
 check "an unchanged running preview is left alone" '[ "$(wc -l <"$root/state/7951.starts" | tr -d " ")" = 1 ]'
@@ -493,15 +493,15 @@ echo aaaaaaaa11 >"$root/state/main_sha"
 echo abcdabcd77 >"$root/state/pr_sha"
 run "$root" install >/dev/null 2>&1 || true
 printf '[%s]\n' "$(pr_json 71 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
-mkdir -p "$(dev "$root")/src/target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/src/target/release/.fingerprint/serde-1"
+mkdir -p "$(dev "$root")/cargo-target/release/.fingerprint/wenlan-core-1" "$(dev "$root")/cargo-target/release/.fingerprint/serde-1" "$(dev "$root")/cargo-target/release/incremental/x"
 touch "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update starts no preview while previews are off" '[ ! -e "$(dev "$root")/pr/71" ]'
 rm "$(dev "$root")/previews.off"
 run "$root" update >/dev/null 2>&1 || true
 check "update keeps the previews" '[ -s "$root/state/7971" ]'
-check "a PR's build folder starts from main's, without Wenlan's own crates" \
-  'grep -qx serde-1 "$root/state/pr-build-seen" && ! grep -q wenlan-core "$root/state/pr-build-seen"'
+check "a PR build reuses outside crates, not Wenlan's own, and drops incremental data" \
+  'grep -qx serde-1 "$root/state/pr-build-seen" && ! grep -q wenlan-core "$root/state/pr-build-seen" && [ ! -e "$(dev "$root")/cargo-target/release/incremental" ]'
 check "main stays live next to a preview" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 
 # 17. Old backups go even when they hold read-only folders, a link in the
@@ -579,6 +579,9 @@ check "a hand-run try refuses on low disk" \
 printf '[%s,%s]\n' "$(pr_json 84 abcdabcd77 wenlan-app/wenlan feat/n false)" \
   "$(pr_json 81 abcdabcd77 wenlan-app/wenlan feat/a false)" >"$root/state/prs.json"
 PATH="$root/fake-bin:$PATH" serve 7981
+# Free space may drop the oldest automatic preview (section 20); this one is
+# taken as hand-run so the test stays about starting a stopped one.
+rm -f "$(dev "$root")/pr/81/auto"
 run "$root" previews >/dev/null 2>&1 || true
 check "on low disk a stopped preview still starts again" '[ -s "$root/state/7981" ] && [ ! -e "$(dev "$root")/pr/84/bin" ]'
 
@@ -600,6 +603,70 @@ check "a hand-made PR folder keeps its build folder" '[ -d "$(dev "$root")/pr/83
 mkdir -p "$p81/target"
 run "$root" cleanup >/dev/null 2>&1 || true
 check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
+
+# 20. Low disk frees space first (incremental data, Wenlan's own crates, old
+# builds of main, the oldest automatic preview) and builds when that is
+# enough; when it is not, the build is skipped and `status` says why.
+root=$(make_fixture free_space)
+d=$(dev "$root")
+st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/cargo-target/release/incremental/x" "$d/cargo-target/release/.fingerprint/wenlan-core-1" \
+  "$d/cargo-target/release/.fingerprint/serde-1" "$d/cargo-target/release/deps"
+touch "$d/cargo-target/release/deps/libwenlan_core-1.rlib" "$d/cargo-target/release/deps/libserde-1.rlib"
+mkdir -p "$d/builds/old1" "$d/builds/old2"
+printf '[]\n' >"$st/prs.json"
+echo bbbbbbbb22 >"$st/main_sha"
+# df is faked: 10 GB free while the path named in state/df-needs-gone exists.
+cat >"$root/fake-bin/df" <<EOF
+#!/usr/bin/env bash
+need=\$(cat "$st/df-needs-gone" 2>/dev/null || true)
+if [ -n "\$need" ] && [ -e "\$need" ]; then free=10485760; else free=900000000; fi
+echo "Filesystem 1K-blocks Used Available Capacity Mounted"
+echo "/dev/fake 999999999 1 \$free 1% /"
+EOF
+chmod +x "$root/fake-bin/df"
+log="$d/dev-channel.log"
+# Enough once incremental data is gone: nothing else is removed.
+echo "$d/cargo-target/release/incremental" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+check "low disk first removes incremental data, then builds" \
+  '[ ! -e "$d/cargo-target/release/incremental" ] && [ "$(served "$root")" = "$VERSION+gbbbbbbbb" ] && grep -q "freeing space before a build" "$log"'
+check "incremental data was enough: Wenlan crates of the shared folder and old builds stay until needed" \
+  '[ -d "$d/builds/old1" ] && [ -d "$d/builds/old2" ]'
+# Enough only once the old builds are gone.
+echo cccccccc33 >"$st/main_sha"
+echo "$d/builds/old1" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+check "low disk then removes old builds of main, keeping the live one" \
+  '[ ! -e "$d/builds/old1" ] && [ ! -e "$d/builds/old2" ] && [ "$(served "$root")" = "$VERSION+gcccccccc" ]'
+check "outside crates stay in the shared build folder" \
+  '[ -e "$d/cargo-target/release/.fingerprint/serde-1" ] && [ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/cargo-target/release/deps/libwenlan_core-1.rlib" ]'
+# Last resort: the oldest automatic preview goes (it comes back with space).
+mkdir -p "$d/pr/91"; : >"$d/pr/91/auto"; echo abcdabcd77 >"$d/pr/91/live-sha"
+echo dddddddd44 >"$st/main_sha"
+echo "$d/pr/91/live-sha" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+check "low disk finally drops the oldest automatic preview" \
+  '[ ! -e "$d/pr/91" ] && [ "$(served "$root")" = "$VERSION+gdddddddd" ] && grep -q "PR #91 was removed to free disk" "$log"'
+# Still low after everything: skipped, said in status, nothing asked of the person.
+echo eeeeeeee55 >"$st/main_sha"
+echo "$d" >"$st/df-needs-gone"
+run "$root" update >/dev/null 2>&1 || true
+out=$(run "$root" status 2>/dev/null || true)
+check "still low: main is not built" '[ "$(served "$root")" = "$VERSION+gdddddddd" ] && [ ! -e "$d/builds/eeeeeeee" ]'
+check "status says builds are paused and why" \
+  'printf "%s\n" "$out" | grep -q "builds paused: only 10 GB free, under the 40 GB a build needs; skipping the build of main eeeeeeee"'
+
+# 21. Main's old build folder moves into the shared one (or is removed).
+root=$(make_fixture legacy_target)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "main's old build folder moves to the shared one" \
+  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ]'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)"

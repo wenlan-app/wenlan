@@ -67,12 +67,20 @@
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
 #
-# Disk: a preview's build folder is removed once its build is done (the next
-# commit starts again from a copy of main's). No build of main or of a PR
-# starts while less than $MIN_FREE_GB GB is free; the log says so with a
-# warning, and one notification is shown until space is back. Every round
-# also removes backups past the newest $KEEP_BACKUPS and leftover PR build
-# folders (`cleanup` runs that by hand).
+# Disk: main and every preview build into ONE cargo target folder,
+# $DEV_ROOT/cargo-target (or CARGO_TARGET_DIR when set), so N previews do not
+# each hold a full build. Wenlan's own crates are dropped from it before each
+# build (a PR never links another PR's compiled code) and cargo's incremental
+# data after it. No build of main or of a PR starts while less than
+# $MIN_FREE_GB GB is free. Before skipping, the script frees space itself, in
+# this order, stopping as soon as enough is free: incremental data and Wenlan's
+# own crates in the build folder, old builds of main (all but the live and the
+# previous one), then the oldest automatic previews (they come back when space
+# does). If still low the build is skipped, the log says so with a warning, one
+# notification is shown until space is back, and `status` prints the reason.
+# It never asks the person to delete anything. Every round also removes backups
+# past the newest $KEEP_BACKUPS and leftover per-PR build folders (`cleanup`
+# runs that by hand).
 #
 # macOS only. Runs under the system bash 3.2.
 set -euo pipefail
@@ -82,9 +90,16 @@ REPO_URL="${WENLAN_DEV_REPO:-https://github.com/wenlan-app/wenlan.git}"
 KEEP_BACKUPS="${WENLAN_DEV_KEEP_BACKUPS:-7}"
 MAX_PREVIEWS="${WENLAN_DEV_MAX_PREVIEWS:-6}"
 PREVIEW_DAYS="${WENLAN_DEV_PREVIEW_DAYS:-14}"
+# Free space a build needs. Measured, not guessed: a cold build of the four
+# binaries leaves about 20 GB in the target folder (measured on the Linux
+# build container, debug profile; release is no smaller), and one build of
+# main may run while a PR build needs its own link and test copies, so two
+# builds' worth must fit: 2 x 20 = 40. Override with WENLAN_DEV_MIN_FREE_GB.
 MIN_FREE_GB="${WENLAN_DEV_MIN_FREE_GB:-40}"
 [[ $MIN_FREE_GB =~ ^(0|[1-9][0-9]*)$ ]] || MIN_FREE_GB=40
 APP_CLI="${WENLAN_DEV_APP_CLI:-/Applications/Wenlan.app/Contents/MacOS/wenlan}"
+# One build folder for main and every preview (see "Disk" above).
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$DEV_ROOT/cargo-target}"
 PORT=7878
 LABEL=com.wenlan.server
 WATCH_LABEL=com.wenlan.dev-channel
@@ -143,12 +158,64 @@ remove_tree() {
   [[ ! -e $dir && ! -L $dir ]]
 }
 
+# Free space under the dev root in KB; prints nothing when it cannot be measured.
+free_kb() {
+  local kb
+  kb=$(df -Pk "$DEV_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }') || kb=""
+  [[ $kb =~ ^[0-9]+$ ]] && echo "$kb"
+  return 0
+}
+
+# Removes cargo's incremental data from the shared build folder ("incremental")
+# and, with "own", Wenlan's own crates too, which are rebuilt every time anyway.
+# Third-party crates stay: they are the part worth sharing.
+trim_target() {
+  local mode=$1 t=$CARGO_TARGET_DIR p
+  [[ -n $t && -d $t ]] || return 0
+  for p in "$t"/*/ "$t"/*/*/; do
+    [[ -d $p ]] || continue
+    rm -rf "${p}incremental" 2>>"$LOG" || true
+    [[ $mode == own ]] || continue
+    rm -rf "${p}".fingerprint/wenlan* "${p}"build/wenlan* "${p}"deps/*wenlan* 2>>"$LOG" || true
+  done
+}
+
+# Stops and removes the oldest automatic preview, so its build is made again
+# once space is back. Prints nothing; returns 1 when there is none.
+drop_oldest_preview() {
+  local n
+  n=$(ls -1tr "$DEV_ROOT"/pr/*/live-sha 2>/dev/null | while read -r f; do
+    d=$(dirname "$f"); [[ -f $d/auto ]] && { basename "$d"; break; }
+  done) || n=""
+  [[ $n =~ ^[0-9]+$ ]] || return 1
+  preview_remove "$n" "was removed to free disk"
+  [[ ! -d $DEV_ROOT/pr/$n/src ]]
+}
+
+# Frees space step by step until MIN_FREE_GB is free; returns 0 when it is.
+free_space() {
+  local kb
+  enough() { kb=$(free_kb); [[ $kb =~ ^[0-9]+$ ]] && ((kb / 1048576 >= MIN_FREE_GB)); }
+  say "warning: low disk; freeing space before a build"
+  trim_target incremental; enough && return 0
+  trim_target own
+  prune_builds "$(link_name current)" "$(link_name previous)" 0; enough && return 0
+  while drop_oldest_preview; do enough && return 0; done
+  enough
+}
+
 # Whether a build may start: 0 = enough free disk, 1 = too little, 2 = could
 # not measure (treated as too little). $1 names what is skipped otherwise.
-# The log gets a warning every time; one notification until space is back.
+# Too little first frees space (free_space); only if that is not enough is the
+# build skipped, with a warning in the log, the reason in `status`, and one
+# notification until space is back.
 disk_ok() {
   local what=$1 kb msg
-  kb=$(df -Pk "$DEV_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }') || kb=""
+  kb=$(free_kb)
+  if [[ $kb =~ ^[0-9]+$ ]] && ((kb / 1048576 < MIN_FREE_GB)); then
+    free_space || true
+    kb=$(free_kb)
+  fi
   if [[ ! $kb =~ ^[0-9]+$ ]]; then
     msg="could not measure free disk for $DEV_ROOT; skipping $what"
   elif ((kb / 1048576 < MIN_FREE_GB)); then
@@ -159,9 +226,9 @@ disk_ok() {
   fi
   say "warning: $msg"
   if [[ ! -f $DEV_ROOT/low-disk ]]; then
-    touch "$DEV_ROOT/low-disk"
     notify "Dev builds are paused: $msg"
   fi
+  echo "$msg" >"$DEV_ROOT/low-disk"
   [[ $kb =~ ^[0-9]+$ ]] && return 1
   return 2
 }
@@ -489,10 +556,13 @@ cmd_update() {
     say "building main $short"
     git -C "$SRC" checkout --quiet --force "$sha"
     git -C "$SRC" clean -fdq -e target -e node_modules
+    trim_target own
     if ! build_tree "$SRC" "$BUILDS/$short"; then
       touch "$DEV_ROOT/failed-$short"
+      trim_target incremental
       die "main $short did not build; staying on ${live:-stable} (log: $LOG)"
     fi
+    trim_target incremental
   fi
 
   rc=0; stop_service "$HOME_STATE/bin/wenlan" || rc=$?
@@ -587,13 +657,13 @@ cmd_update() {
 # a link would empty the build it points at. Also keep the three newest
 # broken-data folders.
 prune_builds() {
-  local keep1=$1 keep2=$2 kept=0 name dir
+  local keep1=$1 keep2=$2 keep_n=${3:-3} kept=0 name dir
   for name in $(ls -1t "$BUILDS"); do
     dir="$BUILDS/$name"
     [[ -d $dir && ! -L $dir ]] || continue
     case "$name" in "$keep1" | "$keep2") continue ;; esac
     kept=$((kept + 1))
-    if ((kept > 3)); then remove_tree "$dir" || say "could not remove $dir"; fi
+    if ((kept > keep_n)); then remove_tree "$dir" || say "could not remove $dir"; fi
   done
   kept=0
   for name in $(ls -1t "$DEV_ROOT" | grep '^broken-' || true); do
@@ -731,6 +801,7 @@ cmd_status() {
     echo "watcher: off"
   fi
   ls "$DEV_ROOT" 2>/dev/null | sed -n 's/^failed-/not retried until main moves: /p'
+  if [[ -s $DEV_ROOT/low-disk ]]; then echo "builds paused: $(cat "$DEV_ROOT/low-disk")"; fi
   echo "previews:"
   previews_list
   echo "recent updates:"
@@ -820,25 +891,12 @@ try_run() {
   local sha rc
   sha=$(git -C "$base/src" rev-parse HEAD)
   say "building PR #$n (${sha:0:8})"
-  # A build folder per PR: in a shared one cargo reuses crates another PR's
-  # tree compiled, so a PR could fail on, or run, another PR's code.
-  # It starts as a copy of main's (free on APFS), so the outside crates are
-  # not compiled again; Wenlan's own crates always are, whatever the copy held.
-  if [[ ! -d $base/target && -d $SRC/target/release ]]; then
-    # Put in place only once complete: a run cut short here must not leave
-    # a folder that still holds main's builds of Wenlan's crates.
-    rm -rf "$base/target.seed"
-    if clone_dir "$SRC/target" "$base/target.seed"; then
-      rm -rf "$base/target.seed"/release/.fingerprint/wenlan*
-      mv "$base/target.seed" "$base/target"
-    else
-      rm -rf "$base/target.seed"
-    fi
-  fi
-  rc=0; CARGO_TARGET_DIR="$base/target" build_tree "$base/src" "$base/bin" || rc=$?
-  # The build folder is several GB and only speeds up this PR's next commit;
-  # that one starts again from a copy of main's.
-  remove_tree "$base/target" || say "could not remove $base/target"
+  # All builds share one target folder. Wenlan's own crates are dropped first,
+  # so a PR never links, or runs, another PR's compiled code; outside crates
+  # stay, so they are not compiled again.
+  trim_target own
+  rc=0; build_tree "$base/src" "$base/bin" || rc=$?
+  trim_target incremental
   [[ $rc -eq 0 ]] || die "PR #$n did not build (log: $LOG)"
 
   try_stop_quiet "$n"
@@ -1029,6 +1087,16 @@ preview_remove() {
 tidy() {
   local dir n t
   prune_backups
+  # Main's own build folder from before the shared one: moved there when that
+  # does not exist yet (its third-party crates are the part worth keeping),
+  # else removed.
+  if [[ -d $SRC/target && ! -L $SRC/target && $CARGO_TARGET_DIR == "$DEV_ROOT/cargo-target" ]]; then
+    if [[ ! -e $CARGO_TARGET_DIR ]]; then
+      mv "$SRC/target" "$CARGO_TARGET_DIR" && say "moved main's build folder to $CARGO_TARGET_DIR"
+    else
+      remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"
+    fi
+  fi
   for dir in "$DEV_ROOT"/pr/*/; do
     n=$(basename "$dir")
     [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue

@@ -174,3 +174,24 @@ it). Community consensus puts a local hook's ceiling at 30 s–2 min; past that,
 routine `--no-verify` is a hook defect, not developer misconduct. The heavy
 affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 
+
+### Build output and disk (helpers and previews)
+
+Rust build output is the biggest thing that fills a disk (about 20 GB for one
+full build of the four binaries, measured). Every session that builds shares one
+Cargo target folder instead of each worktree holding its own:
+
+- On the maintainer's Mac that folder is `~/.wenlan-dev/cargo-target`.
+  `scripts/dev-channel.sh` builds main and every PR preview into it, drops
+  Wenlan's own crates before each build (a PR never links another PR's code) and
+  Cargo's incremental data after it, and keeps the outside crates, which are the
+  part worth sharing.
+- A helper sets `CARGO_TARGET_DIR` to that shared folder (or the container's
+  shared one) and never builds into a `target/` inside its own worktree. Before it
+  ends it deletes its own test output and preview builds, then its worktree, after
+  the only-copy check in `AGENTS.md`.
+- Below `WENLAN_DEV_MIN_FREE_GB` (default 40: two builds of about 20 GB must fit)
+  the dev channel frees space itself, in order: incremental data and Wenlan's own
+  crates, old builds of main, the oldest automatic preview. If that is not
+  enough it skips the build and `dev-channel.sh status` prints "builds paused"
+  with the reason. Nobody is asked to delete anything.
