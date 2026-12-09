@@ -3227,8 +3227,8 @@ and wait for evidence that people need them.
   an AI tool working in this Space goes by. First the Space's own: a tile for
   its rules page ("Rules for this Space", its first rule and how many it
   holds) and one tile for each skill kept for this Space. Then one tile,
-  "Yours, everywhere", with how many of the person's own rules and skills
-  apply in every Space. The rules tile opens the Space's rules page, a skill
+  "Yours, everywhere", with how many of the person's own rules and shared
+  skills apply in every Space (a skill only some tools have is not counted). The rules tile opens the Space's rules page, a skill
   opens the Skills page with that tile open, and the last tile opens the
   Rules page. These are the same rules and skills the Rules and Skills pages
   show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's

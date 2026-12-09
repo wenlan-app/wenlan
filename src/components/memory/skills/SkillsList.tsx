@@ -108,7 +108,7 @@ export function SkillsList({ held, local = [], shareable = [], canUse = true, to
   // The same answer the tile's chip gives: null for Everywhere, a Space, or undefined for no chip.
   const whereOf = (entry: typeof entries[number]) => entry.kind === "held" ? skillWhere(entry.skill) : undefined;
   // Only in some tools: a held skill in at least one tool but not all, or a local skill that names its tool.
-  const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? toolNames(entry.skill).length > 0 : !!entry.skill.tool;
+  const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : !!entry.skill.tool;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
   const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
