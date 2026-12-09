@@ -24,11 +24,12 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
         ResolvedFormat::Json => match client.health().await {
             Ok(health) => print_json(&health)?,
             Err(err) => {
-                // The whole chain: the hint first, then the endpoint and the
-                // transport cause, so a script reading this field sees both.
+                // Keep the machine-readable error useful without exposing
+                // reqwest's transport internals.
                 let status = serde_json::json!({
                     "status": "unreachable",
-                    "error": format!("{err:#}"),
+                    "host": client.base_url(),
+                    "error": crate::client::recovery::display_error(&err),
                 });
                 print_json(&status)?;
                 // Print the JSON scripts parse, but still exit non-zero like

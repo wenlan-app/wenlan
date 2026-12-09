@@ -170,6 +170,8 @@ DOCS_JOB_FILES = {
     "scripts/update-readme-eval.test.py",
     "scripts/validate-versions.sh",
     "scripts/validate-versions.test.sh",
+    "scripts/check-agents-budget.py",
+    "scripts/check-agents-budget.test.py",
 }
 
 # Markdown that a Rust test owns. `crates/wenlan-cli/README.md` carries the

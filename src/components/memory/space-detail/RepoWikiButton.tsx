@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { repoWikiKey } from "../spaces/RepoMark";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GithubLogo } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
@@ -61,7 +62,7 @@ function repoName(binding: RepoWikiBinding): string {
   return binding.repo_root.split(/[\\/]/).filter(Boolean).pop() ?? binding.repo_root;
 }
 
-const repoWikiKey = (space: string) => ["repo-wiki", space] as const;
+
 const repoWikiSuggestKey = (space: string) => ["repo-wiki-suggest", space] as const;
 
 /**

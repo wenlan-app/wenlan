@@ -206,7 +206,13 @@ impl Tools {
 /// Find the AI tools installed here and connect them as `how` says. A tool the
 /// daemon already knows, or one that has the Wenlan plugin, is left as it is.
 /// A daemon that cannot list them counts as none known.
-pub(super) async fn connect_tools(client: &WenlanClient, how: Connect) -> Result<Tools> {
+pub(super) async fn connect_tools(
+    client: &WenlanClient,
+    how: Connect,
+    quiet: bool,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
+) -> Result<Tools> {
     let known: HashSet<String> = client
         .list_agents()
         .await
@@ -239,13 +245,19 @@ pub(super) async fn connect_tools(client: &WenlanClient, how: Connect) -> Result
             dry_run: false,
             all_tools: false,
         };
-        match super::mcp::run_connect(client, args, true).await {
+        match super::mcp::run_connect(client, args, true, !quiet, agent_name, explicit_session)
+            .await
+        {
             Ok(changed) => {
                 tools.connected.push(tool);
                 tools.new += usize::from(changed);
             }
             Err(error) => {
-                eprintln!("wenlan: {} was not connected: {error:#}", tool.label);
+                eprintln!(
+                    "wenlan: {} was not connected: {}",
+                    tool.label,
+                    crate::client::recovery::display_error(&error)
+                );
                 tools.waiting.push(tool);
             }
         }
@@ -309,7 +321,13 @@ enum Tie {
     NotAgreed { name: String, owner: Option<String> },
 }
 
-pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
+pub async fn run(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
+) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let Ok(top) = repo_wiki::repository_top_level(&cwd) else {
         bail!(
@@ -387,7 +405,7 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
     } else {
         Connect::Report
     };
-    let tools = connect_tools(client, how).await?;
+    let tools = connect_tools(client, how, quiet, agent_name, explicit_session).await?;
 
     if quiet {
         return Ok(());
@@ -578,6 +596,8 @@ pub async fn set_up_to_publish(
     client: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
 ) -> Result<Option<String>> {
     let cwd = std::env::current_dir()?;
     if repo_wiki::repository_top_level(&cwd).is_err() {
@@ -601,7 +621,9 @@ pub async fn set_up_to_publish(
         println!("Nothing was changed. `wenlan init` sets it up when you want to.");
         return Ok(None);
     }
-    run(client, format, quiet).await?;
+    // Asked at a terminal just above; an AI session named in the environment
+    // is still seen by the connect step.
+    run(client, format, quiet, agent_name, explicit_session).await?;
     let registered: HashSet<String> = client
         .list_spaces()
         .await?

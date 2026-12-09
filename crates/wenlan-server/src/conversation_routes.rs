@@ -309,6 +309,7 @@ pub async fn handle_memory_said(
             None,
         ),
     };
+    let seen_again = db.seen_again_count(&source_id, &scope).await?;
     let response =
         |session_id: Option<String>, kept: bool, lines: Vec<SaidLine>| MemorySaidResponse {
             session_id,
@@ -318,6 +319,7 @@ pub async fn handle_memory_said(
             thing_id: thing_id.clone(),
             thing_title: thing_title.clone(),
             lines,
+            seen_again,
         };
     match read {
         // The conversation itself says it: its own lines win over a copy.

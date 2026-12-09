@@ -17,6 +17,7 @@ const TABLES: &[&str] = &[
     "narrative_cache",
     "pages",
     "pages_fts",
+    "preference_seen_again",
     "profiles",
     "session_snapshots",
     "spaces",

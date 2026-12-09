@@ -25,6 +25,10 @@ pub struct SetupArgs {
     pub config_only: bool,
     /// Skip the settings and do only what follows them (see [`finish`]).
     pub finish: bool,
+    pub quiet: bool,
+    /// Caller identity, so nested tool connections respect AI-session rules.
+    pub agent_name: Option<String>,
+    pub explicit_session: Option<String>,
     pub format: crate::output::ResolvedFormat,
 }
 
@@ -182,7 +186,14 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
 /// because bringing a folder in needs it running.
 async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     println!();
-    let tools = super::init::connect_tools(client, super::init::Connect::All).await?;
+    let tools = super::init::connect_tools(
+        client,
+        super::init::Connect::All,
+        args.quiet,
+        args.agent_name.as_deref(),
+        args.explicit_session.as_deref(),
+    )
+    .await?;
     tools.print();
     if tools.new > 0 {
         println!("Restart them to pick Wenlan up. `wenlan connect --help` lists more tools.");
@@ -215,7 +226,10 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
             )
             .await;
             if let Err(error) = added {
-                eprintln!("wenlan: the folder was not brought in: {error:#}");
+                eprintln!(
+                    "wenlan: the folder was not brought in: {}",
+                    crate::client::recovery::display_error(&error)
+                );
             }
         }
     } else {

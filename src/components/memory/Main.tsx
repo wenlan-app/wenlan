@@ -64,6 +64,8 @@ import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
 import { SectionListPage } from "./pages/SectionListPage";
+import { RuleTabView, SkillTabView } from "./skills/TileTabView";
+import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
@@ -75,7 +77,7 @@ import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./page
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { NoteTabs } from "./pages/NoteTabs";
-import { isNoteView, matchesNote, noteId, noteReadingKey, noteReadingPositionsFor, promoteNoteTab, reorderNoteTab, upsertNoteTab, type NoteTab, type NoteView } from "./pages/noteTabState";
+import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, noteReadingPositionsFor, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
   PageDraftEditor,
@@ -142,6 +144,12 @@ function scrollDestinationKey(view: View): string {
       return `memory:${view.sourceId}`;
     case "page":
       return `page:${view.pageId}`;
+    case "skill-tile":
+      return `skill:${view.name}`;
+    case "rule-tile":
+      return `rule:${view.key}`;
+    case "pages":
+      return view.section && view.section !== "docs" ? `pages:${view.section}` : "pages";
     case "team-page":
       return `team-page:${view.teamId}:${view.pageId}`;
     case "page-draft":
@@ -168,6 +176,8 @@ function sameDestination(current: View, next: View): boolean {
   switch (current.kind) {
     case "page": return next.kind === "page" && current.pageId === next.pageId
       && (current.mode ?? "edit") === (next.mode ?? "edit");
+    case "skill-tile": return next.kind === "skill-tile" && current.name === next.name;
+    case "rule-tile": return next.kind === "rule-tile" && current.key === next.key;
     case "team-page": return next.kind === "team-page" && current.teamId === next.teamId && current.pageId === next.pageId;
     case "graph": return next.kind === "graph" && current.focusPageId === next.focusPageId && current.focusThingId === next.focusThingId && current.focusSpace === next.focusSpace && current.replay === next.replay;
     case "source-document": return next.kind === "source-document" && current.file.source === next.file.source && current.file.source_id === next.file.source_id && (current.file.space ?? null) === (next.file.space ?? null);
@@ -326,7 +336,7 @@ export default function Main({
     // The example wiki is a wiki to browse, so it opens on its pages.
     : initialView ?? (exampleWikiActive() ? { kind: "pages" } : { kind: "home" }),
   );
-  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isNoteView(view) ? upsertNoteTab([], view) : []);
+  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isTabView(view) ? upsertNoteTab([], view) : []);
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
   const [wikiCreationFolderPath, setWikiCreationFolderPath] = useState<string | null>(null);
@@ -337,7 +347,7 @@ export default function Main({
   // workspace's own column when the sidebar has no room for it.
   const [workspaceDirectoryHost, setWorkspaceDirectoryHost] = useState<HTMLDivElement | null>(null);
   const updateNoteTabs = (next: NoteTab[]) => { noteTabsRef.current = next; setNoteTabs(next); };
-  const findPrimaryNoteTab = (next: NoteView) => noteTabsRef.current.find(tab =>
+  const findPrimaryNoteTab = (next: TabView) => noteTabsRef.current.find(tab =>
     matchesNote(tab, next)
     || (next.kind === "page-draft" && !!next.draftId && primaryDraftIdentityByTab.current.get(tab.key) === next.draftId)
   );
@@ -404,10 +414,10 @@ export default function Main({
     if (dismissSearchOverlay) dismissSearch();
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
       void secondaryGroupRef.current.open(next);
-      if (isNoteView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") return;
+      if (isTabView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") return;
       next = { kind: "pages" };
     }
-    if (isNoteView(next)) {
+    if (isTabView(next)) {
       const existing = findPrimaryNoteTab(next);
       if (existing) next = existing.view;
       else updateNoteTabs(upsertNoteTab(noteTabsRef.current, next));
@@ -434,6 +444,8 @@ export default function Main({
   };
   const pageSelectionsRef = useRef(new Map<string, MarkdownEditorSelection>());
   const readingPositions = noteReadingPositionsFor(pageSelectionsRef.current);
+  // The Skills and Rules lists keep their filters and search while a tile is open as a tab.
+  const [tileListMemory] = useState<TileListMemory>(() => new Map());
   const [readyEditorView, setReadyEditorView] = useState<View | null>(null);
   const [readySourceView, setReadySourceView] = useState<View | null>(null);
   const [sourceLibraryState, setSourceLibraryState] = useState<SourceLibraryState>({ search: "", filter: "all" });
@@ -758,7 +770,7 @@ export default function Main({
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
       const ownedNote = next;
-      if (isNoteView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") {
+      if (isTabView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") {
         setOwnershipNotice({ side: "secondary", note: ownedNote });
       }
       else afterNavigationGuards(() => { showView({ kind: "home" }); void secondaryGroupRef.current?.open(ownedNote); }, onRefused, true);
@@ -775,17 +787,19 @@ export default function Main({
       return;
     }
     const destination = next;
-    const existingTab = isNoteView(destination) ? findPrimaryNoteTab(destination) : undefined;
+    const existingTab = isTabView(destination) ? findPrimaryNoteTab(destination) : undefined;
     afterNavigationGuards((sourceView) => {
       // A tab may be closed while the current editor's asynchronous save runs.
       // Completion must not resurrect that explicitly closed destination.
       if (existingTab && !noteTabsRef.current.some(tab => tab.key === existingTab.key)) return;
-      updateHistory([...viewHistoryRef.current, sourceView], []);
+      // A skill or rule tab that was closed (it is gone) is not a place to come back to.
+      const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
+      updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, sourceView], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
         : next));
-    }, onRefused, !isNoteView(next) && next.kind !== "pages" && next.kind !== "home");
+    }, onRefused, !isTabView(next) && next.kind !== "pages" && next.kind !== "home");
   };
 
   // The map re-centres in place: the current tab becomes the target page
@@ -801,7 +815,7 @@ export default function Main({
   };
   const closeNoteTab = (tab: NoteTab) => {
     if (movingNoteRef.current) return;
-    const active = isNoteView(viewRef.current) && matchesNote(tab, viewRef.current);
+    const active = isTabView(viewRef.current) && matchesNote(tab, viewRef.current);
     const close = () => {
       const before = noteTabsRef.current;
       const index = before.findIndex(current => current.key === tab.key);
@@ -828,15 +842,17 @@ export default function Main({
     else navigateTo(next);
   };
   const moveToSecondary = (tab: NoteTab, beforeKey?: string | null) => {
-    if (movingNoteRef.current) return;
+    // A skill or Rules tab is not a page: the second group holds pages only.
+    if (movingNoteRef.current || isTileView(tab.view)) return;
     // Block editing only during the save-and-transfer transaction. Neither
     // group gives up its tab until both current documents have been saved.
     movingNoteRef.current = true; setMovingNote(true);
     const finish = () => { movingNoteRef.current = false; setMovingNote(false); };
     const source = viewRef.current;
     afterPrimaryNavigationGuards(() => {
-      const current = noteTabsRef.current.find(item => item.key === tab.key);
-      if (!current || !secondaryGroupRef.current) { finish(); return; }
+      const found = noteTabsRef.current.find(item => item.key === tab.key);
+      if (!found || !isNoteView(found.view) || !secondaryGroupRef.current) { finish(); return; }
+      const current = found as PageTab;
       const draftId = primaryDraftIdentityByTab.current.get(current.key);
       const outgoing = draftId && current.view.kind === "page-draft"
         ? { ...current, view: { ...current.view, draftId } }
@@ -888,7 +904,7 @@ export default function Main({
     } else void secondaryGroupRef.current?.move(tabKey, beforeKey);
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
-    activeKey={isNoteView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
+    activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
     onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab}
     onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
@@ -923,6 +939,23 @@ export default function Main({
     if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
   };
   // A section's row always opens that section's list (UX-FIND-4).
+  // A skill or Rules tile opens as a tab, as a doc does.
+  // The tab's title follows the live skill or rule once it has loaded.
+  const handleTileTitle = (key: string, title: string) => {
+    const next = noteTabsRef.current.map(tab => tab.key === key && tab.title !== title ? { ...tab, title } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
+  };
+  const openSkillTile = (name: string) => navigateTo({ kind: "skill-tile", name });
+  const openRuleTile = (key: string, title: string) => navigateTo({ kind: "rule-tile", key, title });
+  // A tab whose skill or rule has gone: close it and show the list it came from.
+  const leaveTile = (tile: TileView) => {
+    const key = tileTabKey(tile);
+    updateNoteTabs(noteTabsRef.current.filter(tab => tab.key !== key));
+    // Back must not re-show the tile that is gone, as with a deleted page.
+    const isTile = (candidate: View) => isTileView(candidate) && tileTabKey(candidate) === key;
+    updateHistory(viewHistoryRef.current.filter(candidate => !isTile(candidate)), viewForwardRef.current.filter(candidate => !isTile(candidate)));
+    navigateSection(tile.kind === "skill-tile" ? "skills" : "rules");
+  };
   const navigateSection = (section: PageSection) => navigateTo(section === "docs" ? { kind: "pages" } : { kind: "pages", section });
 
   const externalDetailExit = view.kind === "memory" && !!initialMemoryId
@@ -949,7 +982,7 @@ export default function Main({
   const navigateBack = () => {
     if (movingNoteRef.current) return;
     const destination = viewHistoryRef.current[viewHistoryRef.current.length - 1] ?? fallbackView;
-    const leavingNotes = !isNoteView(destination) && destination.kind !== "pages" && destination.kind !== "home";
+    const leavingNotes = !isTabView(destination) && destination.kind !== "pages" && destination.kind !== "home";
     afterNavigationGuards(applyBackNavigation, undefined, leavingNotes);
   };
   const navigateForward = () => {
@@ -960,7 +993,7 @@ export default function Main({
       if (!forward.length) return;
       updateHistory([...viewHistoryRef.current, sourceView], forward.slice(0, -1));
       showView(forward[forward.length - 1]);
-    }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isNoteView(next) && next.kind !== "pages" && next.kind !== "home"; })());
+    }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isTabView(next) && next.kind !== "pages" && next.kind !== "home"; })());
   };
 
   // Legacy standalone PageDetail confirms before calling this callback.
@@ -983,7 +1016,7 @@ export default function Main({
   const shownSidebarPreferences: SidebarPreferences = autoSidebar.compact ? { ...sidebarPreferences, mode: "icons" } : sidebarPreferences;
   const effectiveSidebar = sidebarPreview ?? shownSidebarPreferences;
   const { query, setQuery, debouncedQuery, results, isLoading: memorySearchLoading, error: memorySearchError } = useSearch();
-  const isWikiWorkspaceView = view.kind === "pages" || view.kind === "home" || view.kind === "page" || view.kind === "page-draft";
+  const isWikiWorkspaceView = view.kind === "pages" || view.kind === "home" || view.kind === "page" || view.kind === "page-draft" || isTileView(view);
 
   useViewScroll(mainContentRef, viewScrollDestination,
     view.kind === "source-document" ? readySourceView === view : view.kind !== "page" || view.mode === "read" || readyEditorView === view,
@@ -1193,6 +1226,7 @@ export default function Main({
       updateHistory([], []);
       pageSelectionsRef.current.clear();
       readingPositions.clear();
+      tileListMemory.clear();
       setOwnershipNotice(null);
       setSecondaryOpen(false);
       setExampleWorkspaceEpoch(value => value + 1);
@@ -1561,6 +1595,7 @@ export default function Main({
 
   return (
     <ScopeProvider value={scope}>
+    <TileListMemoryContext.Provider value={tileListMemory}>
     <ReferenceNavigationProvider
       onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
       onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}
@@ -1674,9 +1709,12 @@ export default function Main({
             onNavigatePages={() => navigateSection("docs")}
             onNavigateSkills={() => navigateSection("skills")}
             onNavigateRules={() => navigateSection("rules")}
+            onOpenSkill={openSkillTile}
+            onOpenRule={openRuleTile}
             onOpenPinnedPage={teamSide ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
+            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
@@ -1776,6 +1814,8 @@ export default function Main({
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
                 onOpenSkills={() => navigateSection("skills")}
+                onOpenSkill={openSkillTile}
+                onOpenRule={openRuleTile}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onBrowseArchived={noHome ? () => {
@@ -1850,6 +1890,8 @@ export default function Main({
               onSpaceRenamed={handleSpaceRenamed}
               onRegisterFlush={registerSpaceIdentityFlush}
               onOpenSettings={(section) => navigateTo({ kind: "settings", section: section ?? "general" })}
+              onOpenSection={navigateSection}
+              onOpenSkill={openSkillTile}
             />
           ) : view.kind === "team-page" ? (
             <TeamJoinedPage teamId={view.teamId} pageId={view.pageId} onBack={navigateBack} />
@@ -1995,6 +2037,32 @@ export default function Main({
               onOpenSettings={(section) => navigateTo({ kind: "settings", section: section ?? "general" })}
               pageTour={gettingStarted.visible || exampleWiki}
             />
+            </WikiWorkspace>
+          ) : isTileView(view) ? (
+            <WikiWorkspace key={exampleWiki ? "example" : "own"}
+              tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
+              onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
+              secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
+              inventoryMode={wikiInventoryMode}
+              directoryOpenRequest={wikiDirectoryOpenRequest}
+              directoryCloseRequest={wikiDirectoryCloseRequest}
+              externalDirectory
+              onDirectoryHost={setWorkspaceDirectoryHost}
+              onInventoryModeChange={setWikiInventoryMode}
+              directoryHidden={!docsTreeShown}
+              filter={pageInventoryFilter}
+              onFilterChange={setPageInventoryFilter}
+              onBrowse={(scope) => navigateTo({ kind: "pages", inventoryScope: scope })}
+              onCreatePage={(folderPath) => navigateTo({ kind: "page-draft", space: null, folderPath })}
+              onOpenDraft={openWikiDraft}
+              onOpenPage={openWikiPage}
+              onDeletePage={handleDirectoryNoteDeleted}
+              onArchiveOpenPage={archiveOpenPage}
+              onRestorePage={handlePageRestored}
+            >
+              {view.kind === "skill-tile"
+                ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel
@@ -2180,6 +2248,7 @@ export default function Main({
     </WorkspaceReadingHostContext.Provider>
     </WorkspaceNavigationProvider>
     </ReferenceNavigationProvider>
+    </TileListMemoryContext.Provider>
     </ScopeProvider>
   );
 }

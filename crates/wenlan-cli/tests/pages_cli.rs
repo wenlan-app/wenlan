@@ -168,7 +168,7 @@ fn pages_errors_when_the_selected_daemon_is_unreachable() {
         .assert()
         .failure()
         .stdout("")
-        .stderr(predicates::str::contains("/api/knowledge/path"));
+        .stderr(predicates::str::contains("Wenlan is not running"));
     drop(held);
 }
 
