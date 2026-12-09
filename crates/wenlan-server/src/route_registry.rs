@@ -476,6 +476,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/person/browser-pass",
     // Whether the asking tab counts as the person: a yes or no only.
     "/api/person/here",
+    // Remote-link lifecycle status and commands return fixed status values only.
+    "/api/remote-link/status", "/api/remote-link/reload", "/api/remote-link/stop",
+    "/api/remote-link/test", "/api/remote-link/notice/take",
     // Whether a path the person typed is a folder (the web build has no
     // folder dialog): booleans and the full path, person only. No user data.
     "/api/fs/folder-check",

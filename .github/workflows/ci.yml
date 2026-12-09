@@ -226,8 +226,7 @@ jobs:
             # so `conclusion` reports green with zero jobs run (silent-green).
             native-contracts:
               - 'scripts/platform-contracts/**'
-              - 'app/src/process_identity.rs'
-              - 'app/src/remote_access_platform*.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/shutdown.rs'
               - 'app/src/source_paths.rs'
               - 'app/src/search.rs'
               - 'app/src/remote_access.rs'
@@ -551,6 +550,10 @@ jobs:
               - 'crates/wenlan-core/src/person_key.rs'
               # The shared-edits answers test sets the data folder to `0700` on Unix (`cfg(unix)`).
               - 'crates/wenlan-server/src/person_key_test.rs'
+              # Remote-link storage, process control, and relay transport use
+              # Unix permissions, sockets, and platform-specific path handling.
+              - 'crates/wenlan-remote-link/src/**'
+              - 'crates/wenlan-server/src/remote_link_routes.rs'
               # The real-renderer guard parses `#[cfg(target_os = "macos")]` test attributes.
               - 'crates/wenlan-core/src/drift_guard/rulesync_real_renderer_test.rs'
               - 'crates/wenlan-core/src/repo_wiki_test.rs'
@@ -737,6 +740,9 @@ jobs:
               - 'crates/wenlan-server/src/main.rs'
               - 'crates/wenlan-server/src/main/startup.rs'
               - 'crates/wenlan-server/src/presence_review_test.rs'
+              # Route remote-link changes through the existing Windows compile and contract checks.
+              - 'crates/wenlan-remote-link/src/**'
+              - 'crates/wenlan-server/src/remote_link_routes.rs'
               - 'crates/wenlan-server/src/repair_runtime_routes.rs'
               - 'crates/wenlan-server/src/repair_operation_routes.rs'
               - 'crates/wenlan-server/src/repair_prepare_operation_routes.rs'
@@ -953,6 +959,9 @@ jobs:
               - 'crates/wenlan-core/src/bin/model_probe.rs'
               - 'crates/wenlan-server/src/main.rs'
               - 'crates/wenlan-server/src/telemetry.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/reverse_socket.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/store.rs'
+              - 'crates/wenlan-remote-link/src/supervisor.rs'
               - 'crates/wenlan-mcp/npm/install.js'
               - 'crates/wenlan-cli/src/commands/home_bin.rs'
               - 'install.sh'

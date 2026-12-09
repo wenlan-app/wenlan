@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
+use tokio::sync::oneshot;
 
 use clap::{Parser, Subcommand};
 use rmcp::ServiceExt;
@@ -83,6 +84,10 @@ struct ServeArgs {
     /// Uncategorized) instead of one pinned Space
     #[arg(long)]
     whole_library: bool,
+
+    /// Internal lifecycle pipe used by Wenlan's managed HTTP sidecars.
+    #[arg(long, hide = true)]
+    watch_parent_stdin: bool,
 }
 
 #[derive(Parser)]
@@ -254,6 +259,14 @@ async fn run_serve_with_token_resolver(
     agent_name: EffectiveAgentName,
     resolve_token: impl FnOnce(&ServeArgs) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<()> {
+    // Start watching the supervisor's pipe before doing startup work. The
+    // retained writer lives only in the supervisor; EOF means it has exited.
+    let parent_shutdown = if args.watch_parent_stdin {
+        Some(start_parent_stdin_watcher()?)
+    } else {
+        None
+    };
+
     let connector_profile = serve::is_connector_profile(args.tool_profile);
     if connector_profile && args.no_auth {
         anyhow::bail!("{}", serve::connector_auth_error(args.tool_profile));
@@ -331,7 +344,37 @@ async fn run_serve_with_token_resolver(
         whole_library: args.whole_library,
     };
 
-    serve::run_serve_with_profile(config, args.tool_profile).await
+    serve::run_serve_with_profile_and_parent_shutdown(config, args.tool_profile, parent_shutdown)
+        .await
+}
+
+const PARENT_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn start_parent_stdin_watcher() -> std::io::Result<oneshot::Receiver<()>> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name("wenlan-mcp-parent-watch".into())
+        .spawn(move || {
+            let stdin = std::io::stdin();
+            read_until_parent_stdin_eof(&mut stdin.lock());
+            let _ = shutdown_tx.send(());
+            // Axum's graceful shutdown can wait forever on an open MCP stream.
+            // Keep a process-level deadline so a dead supervisor cannot leave
+            // the helper alive indefinitely.
+            std::thread::sleep(PARENT_SHUTDOWN_GRACE);
+            std::process::exit(0);
+        })?;
+    Ok(shutdown_rx)
+}
+
+fn read_until_parent_stdin_eof(stdin: &mut impl std::io::Read) {
+    let mut buffer = [0_u8; 1024];
+    loop {
+        match stdin.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+    }
 }
 
 fn resolve_token(args: &ServeArgs) -> anyhow::Result<Option<String>> {
@@ -409,6 +452,13 @@ fn run_token(args: TokenArgs) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn parent_stdin_watcher_consumes_data_until_eof() {
+        let mut stdin = std::io::Cursor::new(b"parent remains alive".to_vec());
+        read_until_parent_stdin_eof(&mut stdin);
+        assert_eq!(stdin.position(), 20);
+    }
 
     fn explicit_agent(name: &str) -> EffectiveAgentName {
         EffectiveAgentName {
@@ -577,6 +627,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(
@@ -603,6 +654,7 @@ mod tests {
                 user_id: None,
                 allowed_origins: "*".into(),
                 whole_library: false,
+                watch_parent_stdin: false,
             };
 
             let error = run_serve_with_token_resolver(
@@ -630,6 +682,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(
@@ -655,6 +708,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(

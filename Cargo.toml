@@ -7,6 +7,7 @@ members = [
     "crates/wenlan-server",
     "crates/wenlan-mcp",
     "crates/wenlan-tray",
+    "crates/wenlan-remote-link",
     "app",
 ]
 # default-members keeps `cargo build`/`test`/`clippy` (no -p/--workspace) on the
@@ -19,6 +20,7 @@ default-members = [
     "crates/wenlan-core",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
+    "crates/wenlan-remote-link",
 ]
 
 [workspace.package]
@@ -31,6 +33,7 @@ repository = "https://github.com/wenlan-app/wenlan"
 # Internal crates — both path AND version required for cargo publish
 wenlan-types = { path = "crates/wenlan-types", version = "0.23.0" }
 wenlan-core  = { path = "crates/wenlan-core",  version = "0.23.0" }
+wenlan-remote-link = { path = "crates/wenlan-remote-link" } # unpublished; version follows the workspace
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

@@ -393,6 +393,10 @@ fn update_restart_block_reason(
     }
 }
 
+fn update_success_needs_remote_recovery(outcome: &crate::daemon_start::SidecarStopOutcome) -> bool {
+    matches!(outcome, crate::daemon_start::SidecarStopOutcome::NoSidecar)
+}
+
 fn report_install_failure(
     app: &AppHandle,
     state: &SharedLifecycleState,
@@ -508,39 +512,14 @@ async fn recover_after_original_exit(
 }
 
 async fn resume_saved_remote_access(
-    app: &AppHandle,
-    state: &SharedLifecycleState,
+    _app: &AppHandle,
+    _state: &SharedLifecycleState,
 ) -> Option<String> {
-    let ticket = crate::remote_access::prepare_startup(app.clone()).await;
-    if let Some(ticket) = ticket {
-        // A later update may already have stopped remote access. Obtain the
-        // generation ticket first, then check the updater phase: a subsequent
-        // stop invalidates the ticket before it can start a new process.
-        loop {
-            let installing = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .phase
-                == LifecyclePhase::Installing;
-            if !installing {
-                break;
-            }
-            // A successful install ends this process. If it fails, let this
-            // recovery continue; the ticket still rejects any later stop.
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        crate::remote_access::resume_startup(app.clone(), ticket).await;
-    }
-    let app_state = app.state::<Arc<tokio::sync::RwLock<crate::state::AppState>>>();
-    let remote = { app_state.read().await.remote_access.clone() };
-    let status = remote.lock().await.status.clone();
-    match status {
-        crate::remote_access::RemoteAccessStatus::Error { error } => {
-            Some(format!("saved remote access could not resume: {error}"))
-        }
-        crate::remote_access::RemoteAccessStatus::Off
-        | crate::remote_access::RemoteAccessStatus::Starting
-        | crate::remote_access::RemoteAccessStatus::Connected { .. } => None,
+    let client = crate::api::WenlanClient::new();
+    match client.reload_remote_link_after_update().await {
+        Ok(status) => crate::remote_access::status_error(&status)
+            .map(|error| format!("saved remote access could not resume: {error}")),
+        Err(error) => Some(format!("saved remote access could not resume: {error}")),
     }
 }
 
@@ -550,6 +529,7 @@ async fn report_failure_after_cleanup(
     version: &str,
     message: String,
     restart_stopped_sidecar: bool,
+    install_lease: crate::remote_access::RemoteLinkUpdateLease,
 ) {
     let mut recovery_errors = Vec::new();
     if restart_stopped_sidecar {
@@ -570,6 +550,9 @@ async fn report_failure_after_cleanup(
     report_then_recover(
         || report_install_failure(app, state, version, message),
         async move {
+            // Keep the cross-process update lease through recovery so another
+            // app instance cannot clear the daemon inhibit mid-restoration.
+            let _install_lease = install_lease;
             if let Some(error) = resume_saved_remote_access(&recovery_app, &recovery_state).await {
                 log::error!("[updater] remote access recovery failed: {error}");
             }
@@ -730,15 +713,14 @@ async fn check_once_after_begin(
         }
     };
 
-    if let Err(error) = crate::remote_access::shutdown_for_exit(app).await {
-        drop(install_lease);
-        report_failure_after_cleanup(app, state, &version, error, false).await;
+    let client = crate::api::WenlanClient::new();
+    if let Err(error) = client.stop_remote_link_for_update().await {
+        report_failure_after_cleanup(app, state, &version, error, false, install_lease).await;
         return;
     }
 
     let (outcome, stop_ticket) = crate::daemon_start::stop_sidecar_with_ticket().await;
     if let Some(mut message) = update_restart_block_reason(&outcome) {
-        drop(install_lease);
         if let Some(ticket) = stop_ticket {
             let client = crate::api::WenlanClient::new();
             if let Err(error) = recover_after_original_exit(
@@ -750,16 +732,47 @@ async fn check_once_after_begin(
                 message = format!("{message} (daemon recovery failed: {error})");
             }
         }
-        report_failure_after_cleanup(app, state, &version, message, false).await;
+        report_failure_after_cleanup(app, state, &version, message, false, install_lease).await;
         return;
     }
 
     if let Err(error) = update.install(bytes) {
-        drop(install_lease);
         let sidecar_was_stopped = matches!(outcome, crate::daemon_start::SidecarStopOutcome::Ended);
-        report_failure_after_cleanup(app, state, &version, error.to_string(), sidecar_was_stopped)
-            .await;
+        report_failure_after_cleanup(
+            app,
+            state,
+            &version,
+            error.to_string(),
+            sidecar_was_stopped,
+            install_lease,
+        )
+        .await;
         return;
+    }
+
+    // NoSidecar means this app did not stop a daemon process. A service or
+    // externally-owned daemon may still hold the update inhibit, so clear it
+    // after install succeeds. Recovery reload is idempotent if it restarted.
+    if update_success_needs_remote_recovery(&outcome) {
+        let recovery_client = crate::api::WenlanClient::new();
+        match tokio::time::timeout(
+            Duration::from_secs(20),
+            recovery_client.reload_remote_link_after_update(),
+        )
+        .await
+        {
+            Ok(Ok(status)) => {
+                if let Some(error) = crate::remote_access::status_error(&status) {
+                    log::error!("[updater] app installed and update inhibit cleared, but remote access did not resume: {error}");
+                }
+            }
+            Ok(Err(error)) => log::error!(
+                "[updater] app installed, but surviving daemon remote-link recovery failed: {error}"
+            ),
+            Err(_) => log::error!(
+                "[updater] app installed, but surviving daemon remote-link recovery timed out"
+            ),
+        }
     }
 
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -1023,6 +1036,18 @@ mod tests {
         // The caller returns through report_install_failure, which restores
         // Idle so an explicit retry can be accepted after a blocked restart.
         assert!(LifecyclePhase::Idle.accepts_manual_check());
+    }
+
+    #[test]
+    fn successful_update_releases_remote_link_inhibit_for_a_surviving_daemon() {
+        use crate::daemon_start::SidecarStopOutcome;
+
+        assert!(update_success_needs_remote_recovery(
+            &SidecarStopOutcome::NoSidecar,
+        ));
+        assert!(!update_success_needs_remote_recovery(
+            &SidecarStopOutcome::Ended,
+        ));
     }
 
     #[test]

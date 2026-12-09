@@ -1,18 +1,18 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-//! Typed desktop control-plane client for the standalone relay. Credentials
-//! stay native: these types must not be returned by a Tauri command or logged.
+// SPDX-License-Identifier: Apache-2.0
+//! Typed local control-plane client for the standalone relay. Credentials stay
+//! native and are never returned by a user-facing status or logged.
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(crate) mod disconnect;
+pub mod disconnect;
 pub(crate) mod orphan;
 pub(crate) mod renewal;
 pub(crate) mod reverse_client;
 pub(crate) mod reverse_peer;
 pub(crate) mod reverse_protocol;
 pub(crate) mod reverse_runtime;
-pub(crate) mod reverse_socket;
+pub mod reverse_socket;
 pub mod runtime;
 pub(crate) mod shutdown;
 pub(crate) mod startup;
@@ -240,7 +240,7 @@ impl RelayClient {
         )
     }
 
-    fn build(origin: Url, https_only: bool) -> Result<Self, RelayError> {
+    pub(crate) fn build(origin: Url, https_only: bool) -> Result<Self, RelayError> {
         let http = Client::builder()
             .https_only(https_only)
             .redirect(reqwest::redirect::Policy::none())

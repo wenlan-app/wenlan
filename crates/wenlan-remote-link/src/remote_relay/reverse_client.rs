@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! Native control-plane calls for a reverse connector.
 
 use super::{decode, now_ms, valid_id, valid_space, DeviceCredential, RelayClient, RelayError};
@@ -36,6 +36,16 @@ pub struct PreparedReverse {
     #[serde(flatten)]
     pub credential: DeviceCredential,
     pub pending_until: u64,
+}
+
+/// Relay-confirmed lifecycle state for a saved reverse enrollment. Only an
+/// expired, never-activated enrollment may be replaced automatically.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReverseEnrollmentStatus {
+    Pending,
+    Active,
+    Expired,
 }
 
 impl std::fmt::Debug for PreparedReverse {
@@ -91,6 +101,27 @@ impl RelayClient {
             return Err(RelayError::InvalidResponse);
         }
         Ok(prepared)
+    }
+
+    pub async fn reverse_enrollment_status(
+        &self,
+        credential: &DeviceCredential,
+    ) -> Result<ReverseEnrollmentStatus, RelayError> {
+        let response = Self::send(self.request(
+            Method::GET,
+            "/devices/reverse/enrollment",
+            Some(credential),
+        )?)
+        .await?;
+        if response.status() != StatusCode::OK {
+            return Err(RelayError::InvalidResponse);
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Status {
+            status: ReverseEnrollmentStatus,
+        }
+        Ok(decode::<Status>(response).await?.status)
     }
 
     pub async fn reverse_status(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activateReverseDevice, authenticateReverseDevice, prepareReverseDevice, reverseConnectionCurrent } from '../src/reverse-devices.ts';
+import { activateReverseDevice, authenticateReverseDevice, prepareReverseDevice, reverseConnectionCurrent, reverseEnrollmentStatus } from '../src/reverse-devices.ts';
 import { authenticateDevice, deviceKey, enrollDevice, refreshDevice, revokeDevice, rotateDeviceCredential, type DeviceRecord } from '../src/devices.ts';
 import { connectorKey, type PairingStore, type Transaction } from '../src/pairing.ts';
 import { maintainAuthority } from '../src/cleanup.ts';
@@ -45,6 +45,32 @@ test('preparation creates only a disabled pending device, never an OAuth route',
   assert.equal(await authenticateReverseDevice(store, credential.id, credential.managementToken, options.clock), true);
   await maintainAuthority(store, async () => {}, now);
   assert.equal(store.data.has(deviceKey(credential.id)), true);
+});
+
+test('enrollment status confirms expiry only for a matching never-activated device', async () => {
+  const store = new MemoryStore();
+  const credential = (await prepareReverseDevice(store, candidate, options.clock))!;
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, options.clock), 'pending');
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, 'x'.repeat(43), options.clock), null);
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, () => now + 300_001), 'expired');
+
+  const active = (await prepareReverseDevice(store, candidate, options.clock))!;
+  assert(await activateReverseDevice(store, active.id, active.managementToken, connection, probe, options));
+  assert.equal(await reverseEnrollmentStatus(store, active.id, active.managementToken, () => now + 300_001), 'active');
+});
+
+test('confirmed expired pending revoke deletes its record before re-enrollment', async () => {
+  const store = new MemoryStore();
+  const credential = (await prepareReverseDevice(store, candidate, options.clock))!;
+  const expiredAt = credential.pendingUntil + 1;
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, () => expiredAt), 'expired');
+  assert.equal(await revokeDevice(store, credential.id, credential.managementToken, () => expiredAt), true);
+  assert.equal(store.data.has(deviceKey(credential.id)), false);
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, () => expiredAt), null);
+
+  const active = (await prepareReverseDevice(store, candidate, options.clock))!;
+  assert(await activateReverseDevice(store, active.id, active.managementToken, connection, probe, options));
+  assert.equal(await reverseEnrollmentStatus(store, active.id, active.managementToken, () => expiredAt), 'active');
 });
 
 test('invalid preparation writes nothing and invalid credentials cannot probe', async () => {
@@ -103,7 +129,7 @@ test('revocation and cleanup during verification prevent delayed resurrection', 
   assert.equal(store.data.has(connectorKey(credential.id)), false);
 });
 
-test('pending expiry during verification rejects activation and permits cleanup', async () => {
+test('pending expiry rejects activation and cleanup frees the unowned device', async () => {
   const store = new MemoryStore();
   let time = now;
   const clock = () => time;
@@ -115,8 +141,20 @@ test('pending expiry during verification rejects activation and permits cleanup'
   gate.resume();
   assert.equal(await result, null);
   assert.equal(await authenticateReverseDevice(store, credential.id, credential.managementToken, clock), false);
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, clock), 'expired');
   await maintainAuthority(store, async () => {}, time);
+  const receipt = store.data.get(deviceKey(credential.id)) as DeviceRecord;
+  assert.equal(receipt.expiredPendingReverse, true);
+  assert.equal(receipt.pendingReverse, undefined);
+  assert.equal('backendToken' in receipt, false);
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, credential.managementToken, clock), 'expired');
+  assert.equal(await reverseEnrollmentStatus(store, credential.id, 'x'.repeat(43), clock), null);
+  assert.equal(await revokeDevice(store, credential.id, credential.managementToken, clock), true);
   assert.equal(store.data.has(deviceKey(credential.id)), false);
+
+  const abandoned = (await prepareReverseDevice(store, candidate, options.clock))!;
+  await maintainAuthority(store, async () => {}, abandoned.expiresAt + 1);
+  assert.equal(store.data.has(deviceKey(abandoned.id)), false);
 });
 
 test('socket loss before commit cannot activate a pending route', async () => {

@@ -124,6 +124,10 @@ name = "wenlan-server"
 version = "0.4.1"
 
 [[package]]
+name = "wenlan-remote-link"
+version = "0.4.1"
+
+[[package]]
 name = "wenlan-tray"
 version = "0.4.1"
 
@@ -176,11 +180,11 @@ LOCK_VERSIONS=$(awk '
   in_pkg && $1 == "name" && $2 == "=" { name=$3; gsub(/"/, "", name); next }
   in_pkg && $1 == "version" && $2 == "=" {
     version=$3; gsub(/"/, "", version)
-    if (name == "wenlan" || name == "wenlan-app" || name == "wenlan-core" || name == "wenlan-mcp" || name == "wenlan-server" || name == "wenlan-tray" || name == "wenlan-types") print name ":" version
+    if (name == "wenlan" || name == "wenlan-app" || name == "wenlan-core" || name == "wenlan-mcp" || name == "wenlan-server" || name == "wenlan-remote-link" || name == "wenlan-tray" || name == "wenlan-types") print name ":" version
     in_pkg=0
   }
 ' "$TMPDIR_TEST/Cargo.lock" | sort)
-for crate in wenlan wenlan-app wenlan-core wenlan-mcp wenlan-server wenlan-tray wenlan-types; do
+for crate in wenlan wenlan-app wenlan-core wenlan-mcp wenlan-remote-link wenlan-server wenlan-tray wenlan-types; do
   printf '%s\n' "$LOCK_VERSIONS" | grep -qx "${crate}:0.5.0" || { echo "FAIL: Cargo.lock ${crate} not bumped to 0.5.0 (got: $(printf '%s' "$LOCK_VERSIONS" | grep "^${crate}:" || echo none))"; exit 1; }
 done
 # External deps must be left alone.

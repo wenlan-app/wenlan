@@ -59,6 +59,7 @@ pub mod profile_agents_routes;
 pub mod profile_narrative_routes;
 pub mod read_scope;
 pub mod refinery_routes;
+pub mod remote_link_routes;
 pub mod repair_operation_routes;
 pub mod repair_prepare_operation_routes;
 pub mod repair_read_routes;

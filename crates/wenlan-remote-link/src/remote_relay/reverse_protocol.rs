@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 //! The desktop half of the relay's frozen v1 reverse wire protocol.
 //!
 //! This module owns framing and validation only. It does not authenticate a
@@ -607,14 +607,18 @@ mod tests {
         assert_eq!(format!("{error:?}"), "ReverseProtocolError");
     }
 
+    /// Sorted, so the check holds whether or not another workspace crate
+    /// turns on serde_json's `preserve_order` feature.
     fn keys(text: &str) -> Vec<String> {
-        serde_json::from_str::<Value>(text)
+        let mut keys: Vec<String> = serde_json::from_str::<Value>(text)
             .unwrap()
             .as_object()
             .unwrap()
             .keys()
             .cloned()
-            .collect()
+            .collect();
+        keys.sort();
+        keys
     }
 
     #[derive(Deserialize)]
@@ -626,7 +630,7 @@ mod tests {
     #[test]
     fn shared_typescript_corpus_matches_rust_codec() {
         let corpus: ReverseProtocolCorpus = serde_json::from_str(include_str!(
-            "../../../relay/tests/fixtures/reverse-protocol-corpus.json"
+            "../../../../relay/tests/fixtures/reverse-protocol-corpus.json"
         ))
         .unwrap();
 

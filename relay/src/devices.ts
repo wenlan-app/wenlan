@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { verifyConnector, type ConnectorCandidate } from './connector-check.ts';
+import { validConnectorContract, verifyConnector, type ConnectorCandidate } from './connector-check.ts';
 import { connectorKey, type DeviceIdentity, type PairingStore, type Transaction } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
@@ -15,6 +15,8 @@ export interface DeviceRecord {
   expiresAt: number;
   revision: number;
   pendingReverse?: { backendToken: string; space: string; expiresAt: number };
+  /** Secret-free receipt retained only so an offline daemon can confirm expiry. */
+  expiredPendingReverse?: true;
 }
 interface DeviceOptions {
   fetch?: typeof globalThis.fetch;
@@ -132,7 +134,7 @@ export async function refreshDevice(
 }
 
 export async function revokeDevice(
-  store: PairingStore, id: string, managementToken: string, _clock = Date.now,
+  store: PairingStore, id: string, managementToken: string, clock = Date.now,
 ): Promise<boolean> {
   if (!validSecret(id) || !validSecret(managementToken)) return false;
   const digest = await hashSecret(managementToken);
@@ -146,6 +148,23 @@ export async function revokeDevice(
     if (!device || device.id !== id || !device.subject
       || typeof device.credentialHash !== 'string' || !sameHash(device.credentialHash, digest)
       || (route && (route.id !== id || route.subject !== device.subject))) return false;
+    const pending = device.pendingReverse;
+    const now = clock();
+    if (!device.enabled && !route && pending
+      && Number.isFinite(pending.expiresAt) && pending.expiresAt <= now
+      && validConnectorContract(pending)) {
+      // An expired pending enrollment can never activate or own a route. Once
+      // its matching capability confirms revocation, remove it immediately so
+      // retrying enrollment does not consume one authority slot per attempt.
+      await tx.delete(deviceKey(id));
+      return true;
+    }
+    if (!device.enabled && !route && device.expiredPendingReverse === true) {
+      // Cleanup removed the pending backend token but retained this
+      // credential-hash receipt. A matching revoke frees its single slot.
+      await tx.delete(deviceKey(id));
+      return true;
+    }
     // Expired or already-disabled credentials may only attenuate access. Keep
     // checking the current hash so a rotated credential cannot revoke its heir.
     if (device.enabled || device.pendingReverse) {

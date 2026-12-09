@@ -46,8 +46,7 @@ mod presence;
 mod problem_report;
 mod quick_capture;
 pub mod remote_access;
-mod remote_access_platform;
-pub mod remote_relay;
+pub use wenlan_remote_link::remote_relay;
 mod repair;
 mod repo_wiki;
 mod research;
@@ -636,9 +635,6 @@ fn force_full_quit(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(e) = crate::lifecycle::quit_origin(&app).await {
             log::error!("[app] forced quit failed: {e}");
-            if let Err(error) = crate::remote_access::shutdown_for_exit(&app).await {
-                log::error!("[app] forced remote access cleanup did not finish: {error}");
-            }
             crate::lifecycle::exit_after_quit(&app, 1);
         }
     });
@@ -866,7 +862,6 @@ pub fn run() {
     };
 
     tracing_subscriber::registry()
-        .with(remote_relay::reverse_socket::transport_log_filter())
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(true)
@@ -1570,9 +1565,8 @@ pub fn run() {
             }
 
             // SIGTERM (`kill`, logout, a supervisor) ends the process without any
-            // Tauri exit event, so stop the app-owned remote transport and sidecar
-            // explicitly. LaunchAgents and a launchd-owned daemon are not ours to
-            // remove on a signal.
+            // Tauri exit event, so stop the app-owned daemon sidecar explicitly.
+            // The daemon-owned Remote Link is left to the daemon lifecycle.
             #[cfg(unix)]
             {
                 let handle = app.handle().clone();
@@ -1596,23 +1590,12 @@ pub fn run() {
                                 std::process::exit(1);
                             });
                             // Three-way, not fire-and-forget: a SIGTERM'd app
-                            // that leaves its daemon or remote MCP behind is the
-                            // shape the next launch meets as a held port, and the
-                            // only place that fact can still be written down is
-                            // this log line.
+                            // that leaves its owned daemon sidecar behind is the
+                            // shape the next launch meets as a held port.
                             use crate::daemon_start::SidecarStopOutcome;
                             match tokio::time::timeout(
                                 SIGTERM_STOP_LIMIT,
-                                async {
-                                    if let Err(error) =
-                                        crate::remote_access::shutdown_for_exit(&handle).await
-                                    {
-                                        log::error!(
-                                            "[app] remote access cleanup did not finish: {error}"
-                                        );
-                                    }
-                                    crate::daemon_start::stop_sidecar().await
-                                },
+                                crate::daemon_start::stop_sidecar(),
                             )
                             .await
                             {
@@ -1638,10 +1621,6 @@ pub fn run() {
                     }
                 });
             }
-
-            let remote_prepare = tauri::async_runtime::spawn(
-                crate::remote_access::prepare_startup(handle.clone()),
-            );
 
             // Wait for daemon health, then initialize local state + file watcher
             if !daemon_startup_preflight_ok {
@@ -1710,13 +1689,11 @@ pub fn run() {
                     }
                 }
 
-                // Resume only the startup snapshot after daemon health. Pending
-                // disconnect cleanup already runs independently of this task.
-                if let Ok(Some(ticket)) = remote_prepare.await {
-                    tauri::async_runtime::spawn(
-                        crate::remote_access::resume_startup(remote_handle, ticket),
-                    );
-                }
+                // The daemon starts the supervisor from the saved profile.
+                // Mirror status changes into the existing Tauri event consumed
+                // by the settings UI without restarting a live connection.
+                crate::remote_access::recover_interrupted_update(remote_handle.clone());
+                crate::remote_access::watch_status(remote_handle);
 
                 // Initialize local state (activities, config, file sources)
                 let paths = {

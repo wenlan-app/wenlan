@@ -2619,7 +2619,7 @@ fn ci_routing_contract_violations(
         "no platform behavioral inputs changed",
         "PLATFORM_CONTRACT_ONLY_PATHS = {",
         "path not in PLATFORM_CONTRACT_ONLY_PATHS",
-        "behavioral_packages = {\"wenlan-core\", \"wenlan-server\", \"wenlan\", \"wenlan-tray\"}",
+        "behavioral_packages = {\n            \"wenlan-core\",\n            \"wenlan-server\",\n            \"wenlan-remote-link\",\n            \"wenlan\",\n            \"wenlan-tray\",\n        }",
         "choices=(\"canonical\", \"platform\")",
     ] {
         if !planner_source.contains(contract) {

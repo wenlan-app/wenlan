@@ -14,6 +14,8 @@ use super::{
 
 #[rustfmt::skip]
 pub(super) const ROUTES: &[SensitiveReadRoute] = &[
+    row!(Get,"/api/remote-link/status","remote_link_status",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Post,"/api/remote-link/notice/take","remote_link_notice",NoSelector,AuthenticatedPerson,Global,NoGate,NotApplicable,GlobalRead),
     row!(Get,"/api/research/source-lifecycle","source_lifecycle",QueryThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/research/source-lifecycle","source_lifecycle",BodyThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/research/source-lifecycle/reference","source_reference_identity",QueryThenHeader,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),

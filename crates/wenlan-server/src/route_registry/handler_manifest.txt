@@ -468,4 +468,9 @@ main|post|/api/skills/registry/install|wenlan_server::skill_registry_routes::han
 main|post|/api/skills/registry/remove|wenlan_server::skill_registry_routes::handle_registry_remove
 main|post|/api/person/browser-pass|wenlan_server::person_key::handle_browser_pass
 main|get|/api/person/here|wenlan_server::person_key::handle_person_here
+main|get|/api/remote-link/status|wenlan_server::remote_link_routes::status
+main|post|/api/remote-link/reload|wenlan_server::remote_link_routes::reload
+main|post|/api/remote-link/stop|wenlan_server::remote_link_routes::stop
+main|post|/api/remote-link/test|wenlan_server::remote_link_routes::test_connection
+main|post|/api/remote-link/notice/take|wenlan_server::remote_link_routes::take_notice
 main|get|/api/fs/folder-check|wenlan_server::folder_check_routes::handle_folder_check

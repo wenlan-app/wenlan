@@ -644,26 +644,27 @@ pub async fn get_activity(
 #[tauri::command]
 pub async fn toggle_remote_access(
     app_handle: tauri::AppHandle,
+    state: tauri::State<'_, State>,
     enabled: bool,
     expected_revision: Option<String>,
 ) -> Result<crate::remote_access::RemoteAccessStatus, String> {
+    let _transition = crate::remote_access::lock_transition(&state).await;
+    crate::daemon_start::ensure_update_spawn_allowed()?;
+    let client = daemon_client(&state).await;
     if enabled {
-        crate::daemon_start::ensure_update_spawn_allowed()?;
-        crate::remote_access::ensure_shutdown_confirmed(&app_handle).await?;
+        crate::remote_access::ensure_remote_restart_allowed(state.inner()).await?;
         let revision = expected_revision.ok_or_else(|| {
             "Choose and confirm the remote data scope before enabling access".to_string()
         })?;
         crate::remote_relay::runtime::storage(move |store| store.enable(&revision)).await?;
-
-        let handle = app_handle.clone();
-        tauri::async_runtime::spawn(async move {
-            crate::remote_access::toggle_on(handle, false).await;
-        });
-
-        Ok(crate::remote_access::RemoteAccessStatus::Starting)
+        Ok(crate::remote_access::reload_after_profile_change(
+            &app_handle,
+            &client,
+            "Access was saved, but the daemon did not reload. Retry reconnect.",
+        )
+        .await)
     } else {
-        crate::remote_access::toggle_off(&app_handle).await?;
-        Ok(crate::remote_access::RemoteAccessStatus::Off)
+        crate::remote_access::disable_remote_access(&app_handle, &client).await
     }
 }
 
@@ -673,11 +674,11 @@ pub async fn reconnect_remote_access(
     state: tauri::State<'_, State>,
     expected_revision: String,
 ) -> Result<crate::remote_access::RemoteAccessStatus, String> {
+    let _transition = crate::remote_access::lock_transition(&state).await;
+    crate::daemon_start::ensure_update_spawn_allowed()?;
+    crate::remote_access::ensure_remote_restart_allowed(state.inner()).await?;
     let client = daemon_client(&state).await;
-    let ticket =
-        crate::remote_access::prepare_reconnect(&app_handle, expected_revision, client).await?;
-    tauri::async_runtime::spawn(crate::remote_access::resume_reconnect(app_handle, ticket));
-    Ok(crate::remote_access::RemoteAccessStatus::Starting)
+    crate::remote_access::reconnect_remote_link(&app_handle, &client, expected_revision).await
 }
 
 /// Give this computer a fresh 90-day key and reconnect. Apps connected before
@@ -688,9 +689,11 @@ pub async fn renew_remote_access(
     state: tauri::State<'_, State>,
     expected_revision: String,
 ) -> Result<crate::remote_access::RemoteAccessStatus, String> {
+    let _transition = crate::remote_access::lock_transition(&state).await;
+    crate::daemon_start::ensure_update_spawn_allowed()?;
+    crate::remote_access::ensure_remote_restart_allowed(state.inner()).await?;
     let client = daemon_client(&state).await;
-    crate::remote_access::renew_access(&app_handle, expected_revision, client).await?;
-    Ok(crate::remote_access::RemoteAccessStatus::Starting)
+    crate::remote_access::renew_remote_link(&app_handle, &client, expected_revision).await
 }
 
 /// The reason Web access stopped on its own, once. The window shows it as a
@@ -699,8 +702,8 @@ pub async fn renew_remote_access(
 pub async fn take_remote_access_notice(
     state: tauri::State<'_, State>,
 ) -> Result<Option<crate::remote_access::RemoteAccessNotice>, String> {
-    let remote_access = { state.read().await.remote_access.clone() };
-    let notice = remote_access.lock().await.pending_notice.take();
+    let slot = { state.read().await.remote_access_notice.clone() };
+    let notice = slot.lock().await.take();
     Ok(notice)
 }
 
@@ -713,28 +716,38 @@ pub async fn get_remote_access_profile(
 
 #[tauri::command]
 pub async fn configure_remote_access(
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, State>,
     expected_revision: Option<String>,
     scope: crate::remote_relay::ScopeChoice,
 ) -> Result<crate::remote_relay::store::ProfileView, String> {
+    let _transition = crate::remote_access::lock_transition(&state).await;
+    crate::daemon_start::ensure_update_spawn_allowed()?;
     let space = scope.saved_space()?.to_string();
+    crate::remote_access::ensure_remote_restart_allowed(state.inner()).await?;
     let client = daemon_client(&state).await;
     crate::remote_access::confirm_saved_scope(&client, &space).await?;
-    crate::remote_relay::runtime::storage(move |store| {
+    let profile = crate::remote_relay::runtime::storage(move |store| {
         store
             .configure(expected_revision.as_deref(), &space)
             .map(|profile| profile.view())
     })
-    .await
+    .await?;
+    crate::remote_access::reload_after_profile_change(
+        &app_handle,
+        &client,
+        "Sharing settings were saved, but the daemon did not reload. Check the connection status.",
+    )
+    .await;
+    Ok(profile)
 }
 
 #[tauri::command]
 pub async fn get_remote_access_status(
     state: tauri::State<'_, State>,
 ) -> Result<crate::remote_access::RemoteAccessStatus, String> {
-    let remote_access = { state.read().await.remote_access.clone() };
-    let ra = remote_access.lock().await;
-    Ok(ra.status.clone())
+    let client = daemon_client(&state).await;
+    crate::remote_access::status_with_pending_stop_warning(&client, state.inner()).await
 }
 
 #[tauri::command]
@@ -792,14 +805,24 @@ pub async fn deny_remote_pairing(
 #[tauri::command]
 pub async fn approve_remote_pairing(
     app_handle: tauri::AppHandle,
+    state: tauri::State<'_, State>,
     expected_revision: String,
     inspected: crate::remote_relay::PairingView,
     access: Option<crate::remote_relay::GrantAccess>,
 ) -> Result<(), String> {
+    let _transition = crate::remote_access::lock_transition(&state).await;
+    crate::daemon_start::ensure_update_spawn_allowed()?;
     let access = access.unwrap_or_default();
+    crate::remote_access::ensure_remote_restart_allowed(state.inner()).await?;
     crate::remote_relay::runtime::approve_inspected(expected_revision, inspected, access).await?;
-    if access == crate::remote_relay::GrantAccess::Write {
-        crate::remote_access::ensure_write_process(&app_handle).await;
+    if crate::remote_access::approval_changes_saved_profile(access) {
+        let client = daemon_client(&state).await;
+        crate::remote_access::reload_after_profile_change(
+            &app_handle,
+            &client,
+            "Write access was approved, but the daemon did not reload. Check the connection status.",
+        )
+        .await;
     }
     Ok(())
 }
@@ -829,11 +852,12 @@ pub async fn revoke_remote_grant(
     let device = profile
         .device()
         .ok_or_else(|| "Remote device not registered".to_string())?;
-    crate::remote_relay::RelayClient::new()
+    let result = crate::remote_relay::RelayClient::new()
         .map_err(|e| e.to_string())?
         .revoke_grant(device, &grant_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(result)
 }
 
 #[derive(serde::Serialize)]
@@ -847,33 +871,24 @@ pub struct RemoteConnectionTest {
 pub async fn test_remote_mcp_connection(
     state: tauri::State<'_, State>,
 ) -> Result<RemoteConnectionTest, String> {
-    let remote_access = { state.read().await.remote_access.clone() };
-    let target = {
-        let ra = remote_access.lock().await;
-        crate::remote_access::connection_target(&ra)
-    };
+    let client = daemon_client(&state).await;
     let start = std::time::Instant::now();
-    // Two facts, both checked: the protected local backend answers, and the relay
-    // reports this app's own connection as live. That is "the relay can reach this
-    // computer"; it is not an AI app's OAuth conversation or a tool call, and a
-    // control-plane call that merely authenticates is not enough to claim it.
-    let result = async {
-        let (port, connection_id) =
-            target.ok_or_else(|| "Remote Access not connected".to_string())?;
-        let profile = crate::remote_relay::runtime::enabled_profile().await?;
-        crate::remote_relay::runtime::verify_backend(port, &profile)
-            .await
-            .map_err(|e| e.to_string())?;
-        crate::remote_relay::reverse_runtime::check(&profile, &connection_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok::<(), String>(())
-    }
-    .await;
+    let result = client.test_remote_link().await;
+    let (ok, error) = match result {
+        Ok(result) if result.connected => (true, None),
+        Ok(result) => (
+            false,
+            result
+                .error
+                .map(|error| crate::remote_access::fixed_link_error(error).to_string())
+                .or_else(|| Some("Remote Access not connected".to_string())),
+        ),
+        Err(error) => (false, Some(error)),
+    };
     Ok(RemoteConnectionTest {
-        ok: result.is_ok(),
+        ok,
         latency_ms: Some(start.elapsed().as_millis() as u64),
-        error: result.err(),
+        error,
     })
 }
 
