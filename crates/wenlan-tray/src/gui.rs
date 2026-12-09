@@ -500,8 +500,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let panel_proxy = event_loop.create_proxy();
     std::thread::spawn(move || {
         loop {
-            if wenlan_tray::should_exit(&poll_root) && !poll_quitting.load(Ordering::SeqCst) {
-                break;
+            // No break: an Exit dropped while a Quit was stopping Wenlan is
+            // sent again on the next round if that Quit failed. The loop ends
+            // when the event loop is gone.
+            if wenlan_tray::should_exit(&poll_root)
+                && !poll_quitting.load(Ordering::SeqCst)
+                && proxy.send_event(Message::Exit).is_err()
+            {
+                return;
             }
             let healthy = healthy(&client, &poll_host);
             if proxy.send_event(Message::Tick(healthy)).is_err() {
@@ -509,7 +515,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        let _ = proxy.send_event(Message::Exit);
     });
     let quit_proxy = event_loop.create_proxy();
     event_loop.run(move |event, target, control_flow| {
