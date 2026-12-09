@@ -3385,6 +3385,9 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
              its new version.",
         ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
+        Some("brief_summary_replaced") => {
+            Some("Call brief, then write a summary of this session's work only, not an older one.")
+        }
         // Any other code the daemon already explained in its own way; a step
         // by status could contradict it (a person-only refusal is not a
         // setting to change). Only a refusal with no code gets one.
@@ -7355,24 +7358,10 @@ impl WenlanMcpServer {
                 }),
             mutations: params.mutations.into_iter().map(Into::into).collect(),
         };
-        let sent = if post {
-            client.post(endpoint, &request).await
+        let receipt: wenlan_types::brief::HandoffReceipt = if post {
+            try_call!(client.post(endpoint, &request), verb)
         } else {
-            client.patch(endpoint, &request).await
-        };
-        let receipt: wenlan_types::brief::HandoffReceipt = match sent {
-            Ok(receipt) => receipt,
-            Err(WenlanError::Api {
-                status: 422,
-                reason: None,
-            }) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                    "The {verb} was refused and nothing changed. If the summary repeats an older one \
-                     the Brief already replaced, call brief and write a summary of this session's \
-                     work only; otherwise check each argument against the tool's description."
-                ))]));
-            }
-            Err(error) => return Ok(tool_error(error, verb)),
+            try_call!(client.patch(endpoint, &request), verb)
         };
         let value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
@@ -13621,6 +13610,8 @@ mod tests {
             refusal_next_step(409, None)
         );
         assert_eq!(refusal_next_step(500, Some("mystery")), None);
+        assert!(refusal_next_step(422, Some("brief_summary_replaced: x"))
+            .is_some_and(|step| step.contains("call brief") || step.contains("Call brief")));
     }
 
     #[test]

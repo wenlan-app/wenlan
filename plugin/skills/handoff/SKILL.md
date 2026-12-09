@@ -6,6 +6,7 @@ description: >
   the end of a task. Updates the current Space Brief only; stores no memories,
   writes no session log and edits no pages. Invoked as `/handoff`.
 allowed-tools: ["Bash", "mcp__plugin_wenlan_wenlan__handoff"]
+disable-model-invocation: true
 ---
 
 # /handoff

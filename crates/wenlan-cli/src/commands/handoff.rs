@@ -68,13 +68,18 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&receipt)?,
-                    ResolvedFormat::Table => println!(
-                        "Handoff saved for Space '{}' at Brief version {} ({} applied, {} conflicts).",
-                        receipt.space,
-                        receipt.brief_version,
-                        receipt.applied.len(),
-                        receipt.conflicts.len()
-                    ),
+                    ResolvedFormat::Table => {
+                        println!(
+                            "Handoff saved for Space '{}' at Brief version {} ({} applied, {} conflicts).",
+                            receipt.space,
+                            receipt.brief_version,
+                            receipt.applied.len(),
+                            receipt.conflicts.len()
+                        );
+                        for warning in &receipt.warnings {
+                            println!("Warning: {warning}");
+                        }
+                    }
                 }
             }
         }

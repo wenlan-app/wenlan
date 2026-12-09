@@ -226,15 +226,20 @@ async fn brief_item_exists(
     Ok(false)
 }
 
-/// A hand-off writes this session's summary. Text that equals an older
-/// summary this Space already replaced is old work coming back, so refuse it
-/// and say what to do instead of overwriting the current summary.
-async fn reject_resurrected_summary(
+/// A hand-off that resends an older summary the Brief already replaced,
+/// from a caller whose version is behind, is stale text coming back. Refuse
+/// it by code before anything changes. A caller that is current may repeat an
+/// earlier summary honestly ("Nothing in progress." again), so that is saved.
+async fn reject_stale_summary(
     tx: &libsql::Transaction,
     space_id: &str,
-    space: &str,
+    expected_version: i64,
+    current_version: i64,
     text: &str,
 ) -> Result<(), WenlanError> {
+    if expected_version >= current_version {
+        return Ok(());
+    }
     let mut rows = tx
         .query(
             "SELECT 1 FROM brief_history h
@@ -251,10 +256,10 @@ async fn reject_resurrected_summary(
         .map_err(|error| WenlanError::VectorDb(format!("brief summary history row: {error}")))?
         .is_some()
     {
-        return Err(WenlanError::Validation(format!(
-            "This summary matches an older one for Space '{}' that a newer summary already replaced, so it was not saved and the current summary is unchanged. Read the Brief, then hand off a summary of this session's work only.",
-            space.trim()
-        )));
+        return Err(WenlanError::Validation(
+            "brief_summary_replaced: This summary matches an older one that a newer summary already replaced, so nothing was saved. Read the Brief, then hand off a summary of this session's work only."
+                .to_string(),
+        ));
     }
     Ok(())
 }
@@ -658,8 +663,14 @@ impl MemoryDB {
 
         if let Some(summary) = &request.summary {
             if !created_brief {
-                reject_resurrected_summary(&tx, &space_id, &request.space, summary.text.trim())
-                    .await?;
+                reject_stale_summary(
+                    &tx,
+                    &space_id,
+                    summary.expected_version,
+                    starting_brief_version,
+                    summary.text.trim(),
+                )
+                .await?;
             }
             let version_matches = if created_brief {
                 summary.expected_version == 0

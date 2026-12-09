@@ -1431,7 +1431,7 @@ fn summary_request(space: &str, op: &str, text: &str, version: i64) -> BriefUpda
 }
 
 #[tokio::test]
-async fn handoff_refuses_a_summary_that_brings_back_replaced_text() {
+async fn handoff_refuses_stale_replaced_summary_but_accepts_an_honest_repeat() {
     let (db, _temp) = test_db().await;
     db.apply_brief_update(&update_request("revive", "create", Vec::new()))
         .await
@@ -1443,21 +1443,41 @@ async fn handoff_refuses_a_summary_that_brings_back_replaced_text() {
         .await
         .unwrap();
 
+    // A caller still on version 2 resending the replaced text is refused by code.
     let error = db
-        .apply_brief_update(&summary_request("revive", "s3", "old summary", 3))
+        .apply_brief_update(&summary_request("revive", "s3", "old summary", 2))
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("older one"), "{error}");
-    assert!(error.contains("Read the Brief"), "{error}");
+    assert!(error.contains("brief_summary_replaced"), "{error}");
     let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
     assert_eq!(brief.last_session_summary, "new summary");
     assert_eq!(brief.version, 3);
 
-    // Re-sending the current summary is not a revival.
-    db.apply_brief_update(&summary_request("revive", "s4", "new summary", 3))
+    // A current caller repeating an earlier summary honestly is saved, and a
+    // Complete in the same request lands.
+    let item = db
+        .apply_brief_update(&update_request(
+            "revive",
+            "add",
+            vec![add("Finish it", BriefItemState::Active)],
+        ))
         .await
         .unwrap();
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    let item_id = brief.active[0].id.clone();
+    let item_version = brief.active[0].version;
+    let mut request = summary_request("revive", "s4", "old summary", brief.version);
+    request.mutations = vec![BriefMutation::Complete {
+        item_id,
+        expected_version: item_version,
+    }];
+    let _ = item;
+    let receipt = db.apply_brief_update(&request).await.unwrap();
+    assert_eq!(receipt.applied.len(), 2, "{receipt:?}");
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    assert_eq!(brief.last_session_summary, "old summary");
+    assert!(brief.active.is_empty());
 }
 
 #[tokio::test]

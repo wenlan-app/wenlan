@@ -806,6 +806,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "person_asked_invalid"
             | "page_space_version_conflict"
             | "page_space_title_taken"
+            | "brief_summary_replaced"
             | "page_space_not_movable"
             | "page_space_unknown"
             | "page_space_needs_global_scope"

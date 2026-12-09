@@ -7,6 +7,7 @@ description: >
   writes no session log and edits no pages. Invoked as `/handoff`.
 allowed-tools: ["Bash", "mcp__wenlan__handoff"]
 user-invocable: true
+disable-model-invocation: true
 ---
 
 # /handoff
