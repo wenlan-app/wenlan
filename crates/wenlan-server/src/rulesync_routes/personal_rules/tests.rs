@@ -6373,3 +6373,30 @@ fn the_same_proposal_again_returns_the_held_plan() {
     );
     assert_eq!(restored.id, restored_again.id);
 }
+
+#[test]
+fn a_tool_layer_is_found_by_any_spelling_of_its_name() {
+    for spelling in [
+        "claudecode",
+        "claude-code",
+        "claude_code",
+        "Claude Code",
+        "claude",
+    ] {
+        let layer = canonical_layer(PersonalRuleLayer::Tool {
+            tool: spelling.into(),
+        })
+        .unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        assert_eq!(
+            layer,
+            PersonalRuleLayer::Tool {
+                tool: CLAUDE_RULES.into()
+            },
+            "{spelling}"
+        );
+    }
+    assert!(canonical_layer(PersonalRuleLayer::Tool {
+        tool: "not-a-tool".into()
+    })
+    .is_err());
+}
