@@ -10,9 +10,10 @@ import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsH
 import { toolList } from "./rulesSetupText";
 import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
-import { ALL_PLACES, inPlace, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
+import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
+import { ToolMarks } from "./ToolMarks";
 import { focusTile, PanelMarkdown, TileDetailPanel } from "./TileDetailPanel";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
@@ -156,7 +157,7 @@ export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): s
   return rulePreview(first ? first.text : page.content ?? "");
 }
 
-type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
+type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
 export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
   readonly showStore: boolean;
@@ -214,11 +215,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       const groups = ruleGroups(tool.text);
       if (!groups.length) continue;
       const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
     }
     for (const item of data.read_when_needed ?? []) {
       const names = item.only.map(targetDisplayName);
-      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
+      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
     }
   }
   for (const { page, label, space } of spacePages) {
@@ -231,7 +232,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
   // Only in some tools: a tool's own rules, or a read-when-needed item for some tools.
-  const isSome = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
+  const isSome = isSomeTools;
   // The search reads a tile's title, its tag and every rule in it.
   const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
@@ -268,7 +269,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
         })}
       </ul></div>
       {openEntry && <TileDetailPanel id={panelId} name={rulePreview(openEntry.title)} onClose={() => { setOpen(null); focusTile(`.skills-list-tile[data-rule-key="${CSS.escape(openEntry.key)}"]`); }}
-        chips={<>{openEntry.where !== undefined && <WhereChip where={openEntry.where} />}{openEntry.tag && <span className="skills-tile-tag">{openEntry.tag}</span>}</>}>
+        chips={<>{openEntry.where !== undefined && <WhereChip where={openEntry.where} panel />}{openEntry.tag && <span className="skills-tile-tag">{openEntry.tag}</span>}</>}>
         <PanelMarkdown text={openEntry.body} />
       </TileDetailPanel>}
       </div>
@@ -277,13 +278,24 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   </>;
 }
 
+const isSomeTools = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
+
+/** A tile's tag. Where tools hold it the logos say so; a read-when-needed
+ *  tile keeps its words and shows them beside it. The panel says it all in words. */
+function RuleTileTag({ entry }: { readonly entry: RuleTile }) {
+  const { t } = useTranslation();
+  const marks = entry.toolIds && entry.tools ? <ToolMarks tools={entry.toolIds.map((id, index) => ({ id, name: entry.tools![index] }))} /> : null;
+  if (!marks) return entry.tag ? <span className="skills-tile-tag">{entry.tag}</span> : null;
+  return entry.key.startsWith("read-") ? <><span className="skills-tile-tag">{t("rulesSetup.store.readWhenNeeded")}</span>{marks}</> : marks;
+}
+
 function FragmentTile({ entry, title, preview, expanded, panelId, toggle, openPage, openMenu }: {
   entry: RuleTile; title: string; preview: string; expanded: boolean; panelId: string; toggle: () => void;
   openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
   const { t } = useTranslation();
   return <>
-    <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
+    <li className="skills-list-tile" data-open={expanded || undefined} data-reach={reachOf(entry.where, isSomeTools(entry))} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
       <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page && expanded ? panelId : undefined}
         onClick={() => entry.page ? openPage(entry.page) : toggle()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}
@@ -291,7 +303,7 @@ function FragmentTile({ entry, title, preview, expanded, panelId, toggle, openPa
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}<RuleTileTag entry={entry} /></span>
       </button>
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}

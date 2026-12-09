@@ -78,11 +78,12 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
     // The tags reflect where the skills reached on disk.
-    expect(openSkill("acpx").querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
+    expect(openSkill("acpx").querySelector(".skills-tile-where")).toBeNull();
+    expect(openSkill("acpx").closest("li")).toHaveAttribute("data-reach", "shared");
     expect(openSkill("acpx").querySelector(".skills-tile-tag")).toBeNull();
-    expect(openSkill("harness-retro")).toHaveTextContent("Only in Claude Code");
-    expect(openSkill("orca-cli")).toHaveTextContent("Claude Code and Codex");
-    expect(openSkill("orchestration")).toHaveTextContent("Only in Codex");
+    expect(within(openSkill("harness-retro")).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
+    expect(within(openSkill("orca-cli")).getByRole("img", { name: "Only in Claude Code and Codex" })).toBeInTheDocument();
+    expect(within(openSkill("orchestration")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
     // A skill that also has a page is listed once and counted once.
     expect(screen.getAllByText("handoff")).toHaveLength(1);
   });
@@ -122,16 +123,16 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(all).toHaveAttribute("aria-pressed", "false");
     const shown = skillTiles().getAllByRole("listitem");
     expect(shown).toHaveLength(Number(/(\d+)$/.exec(everywhere.textContent ?? "")![1]));
-    expect(shown.every((tile) => tile.querySelector('.skills-tile-where[data-where="everywhere"]'))).toBe(true);
+    expect(shown.every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
     expect(skillTiles().queryByText("last30days")).toBeNull();
-    // Only some tools shows the tiles with no Shared chip that carry a tool tag, a local skill among them.
+    // Only some tools shows the tiles that carry tool logos, a local skill among them.
     const some = skillTiles().getByRole("button", { name: /^Only some tools · \d+$/ });
     await userEvent.click(some);
     expect(some).toHaveAttribute("aria-pressed", "true");
     const limited = skillTiles().getAllByRole("listitem");
     const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
     expect(limited).toHaveLength(count(some));
-    expect(limited.every((tile) => !tile.querySelector(".skills-tile-where") && !!tile.querySelector(".skills-tile-tag"))).toBe(true);
+    expect(limited.every((tile) => tile.getAttribute("data-reach") === "some" && !tile.querySelector(".skills-tile-where"))).toBe(true);
     expect(skillTiles().getByText("last30days")).toBeVisible();
     // The chips together never count more than All.
     const spaces = within(skillTiles().getByRole("group", { name: "Filter by where it applies" })).getAllByRole("button")
@@ -537,7 +538,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     const row = await localLine("last30days");
     // Wenlan does not hold it yet, so its tile does not say where it applies.
     expect(row.querySelector(".skills-tile-where")).toBeNull();
-    expect(row).toHaveTextContent("Only in Claude Code");
+    expect(within(row).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["last30days"] }));
@@ -554,7 +555,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await localLine("last30days");
     const tile = (name: string) => openSkill(name).closest("li") as HTMLElement;
     // Kept in Codex only (a real setup: 32 of 38 skills sit in one tool).
-    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+    expect(within(openSkill("codex-review")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
     // A skill in every tool, in two tools, or with a card waiting has no press.
     for (const name of ["verify-agent-handoffs", "harness-retro", "changelog"]) {
       expect(within(tile(name)).queryByRole("button", { name: `Use ${name} in all tools` })).toBeNull();
@@ -577,7 +578,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(tile).getByRole("button", { name: "Use codex-review in all tools" }));
     expect(await within(tile).findByRole("alert")).toHaveTextContent(reason);
     expect(within(tile).getByRole("button", { name: "Use codex-review in all tools" })).toBeEnabled();
-    expect(openSkill("codex-review")).toHaveTextContent("Only in Codex");
+    expect(within(openSkill("codex-review")).getByRole("img", { name: "Only in Codex" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: a skill saved for one tool has no Use in all tools on its tile", async () => {
@@ -589,7 +590,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, store: "saved" } : skill) };
     });
     await localLine("last30days");
-    expect(openSkill("hooks-setup")).toHaveTextContent("Only in Claude Code");
+    expect(within(openSkill("hooks-setup")).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use hooks-setup in all tools" })).toBeNull();
     expect(screen.getByRole("button", { name: "Use subagent-design in all tools" })).toBeInTheDocument();
   });

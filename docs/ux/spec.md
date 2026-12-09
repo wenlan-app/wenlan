@@ -2179,11 +2179,15 @@ and wait for evidence that people need them.
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a chip saying where the
-  rules apply: "Shared" (every tool, every Space; hover says "In every tool
-  and every Space"), or the Space's name for a rules page of one
-  Space (the Space the page list reads from the page). A rules page with no
-  Space carries the tag Page and no chip. A tile whose rules not every tool
-  gets carries no Shared chip, only one tag: Only in a tool, or Read when needed (choice card "All, then build", 2026-12-09).
+  rules apply: a shared tile (every tool, every Space) carries no chip,
+  as shared is the normal case and only exceptions are marked; the Space's
+  name for a rules page of one Space (the Space the page list reads from the
+  page). A rules page with no Space carries the tag Page and no chip. A tile
+  whose rules only some tools get shows those tools' logos (a tool with no
+  logo by its name), with "Only in Claude Code" on hover and in the tile's
+  accessible name, and a Read when needed tile keeps those words and shows the
+  logos beside them ("when we say only in, can it just be icon rather than
+  text?" 2026-12-09).
   Filter chips show "All", which the page opens on, "Shared", "Only some
   tools" (the tool tiles and the read-when-needed items for some tools; shown
   when there is one) and each Space
@@ -2197,8 +2201,9 @@ and wait for evidence that people need them.
   read-when-needed tiles appear for every tool; restricted items appear only
   for their tools, and Space and page tiles appear only under All. A store
   tile opens its rules in a side panel on the right of the grid, which stays
-  beside it, narrower (the panel's name as its heading, the same where chip and
-  tag as the tile, the rules read as Markdown); another tile swaps the panel's
+  beside it, narrower (the panel's name as its heading, where the rules apply in
+  words: the quiet "Shared" chip, the Space's name, or "Only in Claude Code" in
+  place of the logos; the rules read as Markdown); another tile swaps the panel's
   content, and Escape, its × button or a second press of the tile closes it,
   with the focus back on the tile. In a narrow window the panel is a sheet over
   the list. A Space or page
@@ -3089,12 +3094,18 @@ and wait for evidence that people need them.
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
   each with its name, a description of up to two lines, and a chip saying
-  where it applies: "Shared" (every tool, every Space), or the Space's name
-  for a skill kept for one Space. A skill limited to some tools, a skill
-  Wenlan does not hold yet, and one no tool's folder has, carry no such chip. A skill that not every tool has also carries one tag saying
-  which: "Only in Claude Code", the tool names for several tools, or "Not in
-  any tool's folder"; a skill every tool has carries no tag (choice card
-  "All, then build", 2026-12-09, on the brief "Where each rule applies").
+  where it applies: the Space's name for a skill kept for one Space; a
+  shared skill (every tool, every Space) carries no chip, as shared is the
+  normal case. A skill limited to some tools, a skill Wenlan does not hold
+  yet, and one no tool's folder has, carry no such chip either. A skill that
+  not every tool has shows the logos of the tools that have it (a tool with
+  no logo by its name, more than four as "+N"), with "Only in Claude Code" or
+  "Only in Claude Code and Codex" on hover and as the tile's accessible name,
+  and in words in the opened panel ("when we say only in, can it just be icon
+  rather than text?" 2026-12-09); one in no tool carries the tag "Not in any
+  tool's folder"; a skill every tool has carries no tag (choice card "All,
+  then build", 2026-12-09, on the brief "Where each rule applies"). The opened
+  panel keeps the words: a quiet "Shared" chip for a shared skill.
   Filter chips above
   it say where: "All · N", which the page opens on, "Shared · N", "Only some tools · N"
   (held skills in some tools, and every skill a tool has that Wenlan does not

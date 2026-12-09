@@ -10,8 +10,11 @@ import "./findSkills.css";
 export type Where = string | null;
 /** `undefined` is a tile Wenlan cannot say it for: it carries no chip. */
 
-export function WhereChip({ where }: { readonly where: Where }) {
+/** On a tile Shared is the normal case and carries no chip; the side panel
+ *  (`panel`) still says it in words (UX-SKILL-42). */
+export function WhereChip({ where, panel = false }: { readonly where: Where; readonly panel?: boolean }) {
   const { t } = useTranslation();
+  if (where === null && !panel) return null;
   return <span className="skills-tile-where" data-where={where === null ? "everywhere" : "space"}
     title={where === null ? t("rulesSetup.where.everywhereHint") : t("rulesSetup.where.spaceHint", { space: where })}>
     {where !== null && <RepoMark space={where} />}{where ?? t("rulesSetup.where.everywhere")}</span>;

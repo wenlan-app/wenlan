@@ -33,6 +33,11 @@ export function inPlace(filter: WhereFilter, where: string | null | undefined, s
   return where === filter.name;
 }
 
+/** What a tile is to the filter, for tests and styling: shared, a Space's, or only in some tools. */
+export function reachOf(where: string | null | undefined, some: boolean): "shared" | "space" | "some" | undefined {
+  return where === null ? "shared" : typeof where === "string" ? "space" : some ? "some" : undefined;
+}
+
 export function ToolFilterChips({ all, everywhere, some, spaces, place, onPlace, tools, active, onChange, label, toolsLabel }: {
   /** How many "All" shows. */
   readonly all: number;

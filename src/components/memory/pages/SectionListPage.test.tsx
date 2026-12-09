@@ -338,9 +338,9 @@ describe("personal rules setup in the section lists", () => {
     const tiles = within(screen.getByRole("region", { name: "Skills" }));
     expect(tiles.getByRole("button", { name: "All · 9", pressed: true })).toBeInTheDocument();
     expect(tiles.getAllByRole("listitem")).toHaveLength(9);
-    // More than two tools would wrap the tag: it says how many, and names them on hover.
-    expect(tiles.getByRole("button", { name: "Open three-tools" })).toHaveTextContent("In 3 tools");
-    expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
+    // Tools that hold a skill show as logos; the name and the hover say which.
+    const three = tiles.getByRole("button", { name: "Open three-tools" });
+    expect(within(three).getByRole("img", { name: "Only in Claude Code, Codex, and Cursor" })).toHaveAttribute("title", "Only in Claude Code, Codex, and Cursor");
     expect(tiles.getByRole("button", { name: "Open draft-guide" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Writing$/);
     // A skill in three tools is not Shared: no chip, only its tag.
     expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toBeNull();
@@ -676,7 +676,9 @@ describe("rules every tool gets on the Rules page", () => {
     expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("2 rules");
-    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
+    // Shared is the normal case: no chip on the tile.
+    expect(working.querySelector(".skills-tile-where")).toBeNull();
+    expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
     expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
@@ -697,7 +699,7 @@ describe("rules every tool gets on the Rules page", () => {
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
-    expect(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(within(store).getByRole("button", { name: /^Claude Code1 rule/ })).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     await userEvent.click(all);
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(3);
     expect(screen.queryByText("No rules yet")).toBeNull();

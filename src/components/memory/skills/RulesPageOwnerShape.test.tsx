@@ -348,7 +348,9 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("6 rules");
-    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Shared$/);
+    // Shared is the normal case: no chip on the tile.
+    expect(working.querySelector(".skills-tile-where")).toBeNull();
+    expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
     expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
     await userEvent.click(working);
@@ -384,7 +386,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
     expect(tileRuleSum(store)).toBe(claudeCount);
-    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
     await userEvent.click(within(store).getByRole("button", { name: "All tools" }));
     expect(tileRuleSum(store)).toBe(allCount);
@@ -397,11 +399,11 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     await userEvent.click(some);
     const limited = [...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")];
     expect(limited.length).toBeGreaterThan(0);
-    expect(limited.every((tile) => !tile.querySelector(".skills-tile-where") && !!tile.querySelector(".skills-tile-tag"))).toBe(true);
+    expect(limited.every((tile) => tile.getAttribute("data-reach") === "some" && !tile.querySelector(".skills-tile-where"))).toBe(true);
     expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toBeVisible();
     await userEvent.click(shared);
     expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).not.toHaveLength(0);
-    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.querySelector('.skills-tile-where[data-where="everywhere"]'))).toBe(true);
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
     expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
     expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
     await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));
@@ -431,11 +433,11 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
     const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => !tile.dataset.pageId && !tile.querySelector(".skills-tile-tag"));
+      .filter((tile) => tile.dataset.reach === "shared" && !tile.dataset.pageId);
     const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(sharedRules).toBe(55);
     const toolTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Only in "));
+      .filter((tile) => tile.dataset.reach === "some");
     const toolRules = toolTiles.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(toolRules).toBe(32);
     const pageTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile[data-page-id]")];

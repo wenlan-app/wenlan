@@ -147,7 +147,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
   const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
-  await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Shared");
+  await expect(ruleTiles.locator("li", { has: page.getByRole("button", { name: /^Working together/ }) })).toHaveAttribute("data-reach", "shared");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();
   await expect(rows).toHaveCount(3);
@@ -187,7 +187,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
   // A tile carries where the skill is held and opens its preview in place.
   const orchestration = tiles.getByRole("button", { name: "Open orchestration" });
-  await expect(orchestration).toContainText("Only in Codex");
+  await expect(orchestration.getByRole("img", { name: "Only in Codex" })).toBeVisible();
   await orchestration.click();
   await expect(orchestration).toHaveAttribute("aria-expanded", "true");
   const panel = tiles.getByRole("region", { name: "orchestration" });
@@ -214,12 +214,12 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   for (const name of ["last30days", "remotion-best-practices"]) {
     await tiles.getByRole("button", { name: `Use ${name} in all tools` }).click();
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
-    await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Shared");
+    await expect(tiles.locator("li", { has: page.getByRole("button", { name: `Open ${name}` }) })).toHaveAttribute("data-reach", "shared");
   }
   await tiles.getByRole("button", { name: "All tools", exact: true }).click();
   await expect(all).toHaveAttribute("aria-pressed", "true");
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
-  await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
+  await expect(tiles.getByRole("button", { name: "Open orca-cli" }).getByRole("img", { name: "Only in Claude Code and Codex" })).toBeVisible();
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
   const acpx = directory.getByRole("region", { name: "acpx" });

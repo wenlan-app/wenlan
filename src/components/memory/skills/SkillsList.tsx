@@ -19,7 +19,8 @@ import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } 
 import { targetDisplayName } from "./RulesToolsHeader";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
-import { ALL_PLACES, inPlace, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
+import { ToolMarks } from "./ToolMarks";
+import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { skillBodyText } from "./RulesNeedYou";
 import { focusTile, PanelMarkdown, TileDetailPanel } from "./TileDetailPanel";
 import { toolList } from "./rulesSetupText";
@@ -43,6 +44,14 @@ export function skillWhere(skill: HeldSkill): string | null | undefined {
 const toolNames = (skill: HeldSkill) => {
   const where = placed(skill);
   return where.kind === "tools" ? [...new Set(where.tools.map(targetDisplayName))] : [];
+};
+
+/** The distinct tools a skill is listed in, with their ids for the logos. */
+const toolsOf = (skill: HeldSkill) => {
+  const where = placed(skill);
+  const seen = new Map<string, { id: string; name: string }>();
+  if (where.kind === "tools") for (const id of where.tools) seen.set(targetDisplayName(id), { id, name: targetDisplayName(id) });
+  return [...seen.values()];
 };
 
 export function SkillsList({ held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], after, reviewEnabled = true }: {
@@ -212,12 +221,12 @@ function SkillItem({ skill, open, panelId, onToggle, waiting, updated, onNote, s
   // Wenlan's own sentence on why the skill stays, when it gave one.
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   return (
-    <li className="skills-list-tile" data-skill={skill.name} data-open={open || undefined}>
+    <li className="skills-list-tile" data-skill={skill.name} data-open={open || undefined} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
       <button type="button" className="skills-tile-button" aria-expanded={open} aria-controls={open ? panelId : undefined}
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onToggle}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} /></span>
+        <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile /></span>
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
@@ -230,7 +239,7 @@ function SkillItem({ skill, open, panelId, onToggle, waiting, updated, onNote, s
 }
 
 /** Where a held skill applies: the chip says it, the tag says which tools hold it when not all do. */
-function SkillTags({ skill }: { readonly skill: HeldSkill }) {
+function SkillTags({ skill, tile = false }: { readonly skill: HeldSkill; readonly tile?: boolean }) {
   const { t, i18n } = useTranslation();
   const where = placed(skill);
   const names = toolNames(skill);
@@ -241,7 +250,9 @@ function SkillTags({ skill }: { readonly skill: HeldSkill }) {
     // More than two names would wrap the tag: say how many, and name them on hover.
     : names.length > 2 ? t("rulesSetup.skillList.tagSome", { count: names.length })
     : t("rulesSetup.skillList.tagNone");
-  return <>{applies !== undefined && <WhereChip where={applies} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</>;
+  // A tile shows the tools' logos; the opened panel says it in words.
+  if (tile && where.kind === "tools" && names.length > 0) return <ToolMarks tools={toolsOf(skill)} />;
+  return <>{applies !== undefined && <WhereChip where={applies} panel={!tile} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</>;
 }
 
 /** A skill one AI tool has that Wenlan doesn't hold yet: it stays where it
@@ -284,11 +295,11 @@ function LocalSkillItem({ skill, canUse, onUsed, waiting }: { readonly skill: Lo
   const { refused, refusedForSize, refusedForKey } = use;
   const tooLarge = skill.tooLarge === true || refusedForSize;
   return (
-    <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local>
+    <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, !!skill.tool)}>
       <div className="skills-tile-content">
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span className="skills-tile-description" title={skill.description}>{skill.description}</span>}
-        <span className="skills-tile-tags"><span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : skill.tool ? t("rulesSetup.skillList.tagOnly", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagNone")}</span></span>
+        <span className="skills-tile-tags">{!tooLarge && skill.tool ? <ToolMarks tools={[{ id: skill.tool, name: targetDisplayName(skill.tool) }]} /> : <span className="skills-tile-tag">{tooLarge ? (skill.tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(skill.tool) }) : t("rulesSetup.skillList.tagTooLarge")) : t("rulesSetup.skillList.tagNone")}</span>}</span>
         {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
           aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>
           {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
