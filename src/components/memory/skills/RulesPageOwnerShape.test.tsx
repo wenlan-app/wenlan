@@ -8,7 +8,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -93,6 +93,7 @@ const row = (list: HTMLElement, title: string) => {
 beforeEach(async () => {
   mock.mockReset();
   localStorage.clear();
+  setExampleWikiActive(false);
   await i18n.changeLanguage("en");
 });
 
@@ -1356,6 +1357,20 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(i18n.t("rulesSetup.store.teamShare.closeNotice")).toBe("關閉這則訊息");
   });
 
+  it("UX-RULE-SHARE-1: a list that opens before its setup is read keeps the page's notice", async () => {
+    const fixture = living([{ space: "everyone", markdown: DELEGATION }]);
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tab = render(<QueryClientProvider client={client}><RuleTabView tileKey="shared-h:Delegation" title="Delegation" onBackToList={vi.fn()} /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole("button", { name: "Stop sharing everywhere" }));
+    await screen.findByText("Stopped sharing “Delegation” everywhere.");
+    tab.unmount();
+    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn(), onOpen: vi.fn() };
+    const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
+    rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
+    expect(await screen.findByText("Stopped sharing “Delegation” everywhere.")).toBeInTheDocument();
+  });
+
   it("UX-RULE-SHARE-1: Undo of a share refused because the team's rules changed says so for the page", async () => {
     const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
     mountTabs((command, args, clear) => command === "team_rules_unshare" ? refusal("changed", "English only.") : fixture(command, args, clear));
@@ -1479,11 +1494,13 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     const tab = render(<QueryClientProvider client={client}><RuleTabView tileKey="shared-h:Delegation" title="Delegation" onBackToList={vi.fn()} /></QueryClientProvider>);
     await userEvent.click(await screen.findByRole("button", { name: "Stop sharing everywhere" }));
     await screen.findByText("Stopped sharing “Delegation” everywhere.");
-    // Back on the list, which a joined team's view then hides.
+    // Back on the list, which a view without this computer's rules (here the example wiki) then hides.
     tab.unmount();
     const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn(), onOpen: vi.fn() };
+    setExampleWikiActive(true);
     const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
+    act(() => setExampleWikiActive(false));
     rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
     await screen.findByRole("button", { name: OWN_DELEGATION });
     expect(screen.queryByText(/^Stopped sharing/)).toBeNull();

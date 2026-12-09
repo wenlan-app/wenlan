@@ -159,7 +159,7 @@ export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefine
 /** The team's Rules this computer hosts, and whether that is known yet:
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
-function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean } {
+function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
   // managed on a server elsewhere shares from there.
@@ -171,6 +171,8 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
     hosting: showStore && hosting,
     settled: !showStore || (statusSettled && (!hosting || shared.data !== undefined || shared.isError)),
     failed: showStore && hosting && shared.isError && shared.data === undefined,
+    // The status has answered (now or earlier) and no team is hosted here.
+    noTeam: statusSettled && !hosting,
   };
 }
 
@@ -396,7 +398,12 @@ export function useTeamRuleShare(showStore: boolean) {
   const live = useRef(false);
   live.current = showStore && team !== undefined;
   const gone = !showStore || (host.settled && !host.hosting);
-  useEffect(() => { if (gone) setNotice(null); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The notice is hidden while the team's Rules do not show; it is forgotten
+  // only when that lasts (a team's side, the example wiki, or no team hosted
+  // here), not while a list that is opening has not read its setup yet.
+  const shownHere = useRulesStoreShown();
+  const forget = !shownHere || host.noTeam;
+  useEffect(() => { if (forget) setNotice(null); }, [forget]); // eslint-disable-line react-hooks/exhaustive-deps
   const post = (next: ShareNotice) => { if (live.current) setNotice(next); };
   // One take-back or Undo at a time, on the list and in a tab alike: while
   // one runs the page's other share, stop and Undo controls wait, so a late
