@@ -2203,7 +2203,7 @@ and wait for evidence that people need them.
   tile opens its rules in a side panel on the right of the grid, which stays
   beside it, narrower (the panel's name as its heading, where the rules apply in
   words: the quiet "Shared" chip, the Space's name, or "Only in Claude Code" in
-  place of the logos; the rules read as Markdown); another tile swaps the panel's
+  place of the logos, and a Read when needed tile keeps its tag with the tools named in it; the rules read as Markdown); another tile swaps the panel's
   content, and Escape, its × button or a second press of the tile closes it,
   with the focus back on the tile. In a narrow window the panel is a sheet over
   the list. A Space or page

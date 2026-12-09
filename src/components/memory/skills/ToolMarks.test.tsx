@@ -26,4 +26,9 @@ describe("UX-SKILL-42: the tools that hold a tile show as logos", () => {
     const marks = screen.getByRole("img", { name: "Only in claude-code, codex, cursor, opencode, antigravity, and gemini-cli" });
     expect(marks.querySelectorAll("svg")).toHaveLength(6);
   });
+
+  it("UX-SKILL-42: a tool listed twice shows one logo and is named once", () => {
+    render(<ToolMarks tools={[{ id: "codex", name: "Codex" }, { id: "codex", name: "Codex" }]} />);
+    expect(screen.getByRole("img", { name: "Only in Codex" }).querySelectorAll("svg")).toHaveLength(1);
+  });
 });

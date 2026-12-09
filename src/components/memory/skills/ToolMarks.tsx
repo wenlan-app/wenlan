@@ -6,8 +6,10 @@ import { useTranslation } from "react-i18next";
 import { hasToolLogo, targetAgentId, ToolMark } from "./RulesToolsHeader";
 import { toolList } from "./rulesSetupText";
 
-export function ToolMarks({ tools }: { readonly tools: readonly { readonly id: string; readonly name: string }[] }) {
+export function ToolMarks({ tools: given }: { readonly tools: readonly { readonly id: string; readonly name: string }[] }) {
   const { t, i18n } = useTranslation();
+  // One mark per tool, however many of its ids the tile lists.
+  const tools = [...new Map(given.map((tool) => [tool.name, tool])).values()];
   if (tools.length === 0) return null;
   const names = tools.map((tool) => tool.name);
   const label = tools.length === 1 ? t("rulesSetup.skillList.tagOnly", { name: names[0] }) : t("rulesSetup.where.onlyIn", { tools: toolList(i18n.resolvedLanguage, names) });

@@ -251,7 +251,7 @@ function SkillTags({ skill, tile = false }: { readonly skill: HeldSkill; readonl
     : names.length > 2 ? t("rulesSetup.skillList.tagSome", { count: names.length })
     : t("rulesSetup.skillList.tagNone");
   // A tile shows the tools' logos; the opened panel says it in words.
-  if (tile && where.kind === "tools" && names.length > 0) return <ToolMarks tools={toolsOf(skill)} />;
+  if (tile && where.kind === "tools" && names.length > 0) return <>{typeof applies === "string" && <WhereChip where={applies} />}<ToolMarks tools={toolsOf(skill)} /></>;
   return <>{applies !== undefined && <WhereChip where={applies} panel={!tile} />}{tag && <span className="skills-tile-tag" title={names.length > 2 ? toolList(i18n.resolvedLanguage, names) : undefined}>{tag}</span>}</>;
 }
 
