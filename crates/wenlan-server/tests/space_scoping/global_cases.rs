@@ -381,6 +381,9 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Get, "/api/team/library/draft"),
         (Method::Get, "/api/team/library/spaces"),
         (Method::Get, "/api/team/library/sent"),
+        (Method::Get, "/api/team/rules/shared"),
+        (Method::Post, "/api/team/rules/share"),
+        (Method::Post, "/api/team/rules/unshare"),
         (Method::Post, "/api/team/rules/proposals"),
         (Method::Post, "/api/team/rules/propose"),
         (Method::Post, "/api/rules/setup/settings/apply"),
@@ -403,6 +406,9 @@ pub async fn global_routes_enforce_scope_contracts() {
             // No verified app name: refused before any Space or rules read.
             "/api/rules/web/suggest" => {
                 Some(serde_json::json!({"kind":"rules","block":"- fixture","base_version":""}))
+            }
+            "/api/team/rules/share" | "/api/team/rules/unshare" => {
+                Some(serde_json::json!({"space":"everyone","heading":"fixture"}))
             }
             "/api/team/rules/propose" => {
                 Some(serde_json::json!({"space":"fixture","markdown":"- fixture"}))

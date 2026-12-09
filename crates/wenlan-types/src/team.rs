@@ -787,3 +787,39 @@ pub struct TeamToolsOnServer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
+
+/// Approved Rules held by this team host.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesShared {
+    pub team: String,
+    pub scopes: Vec<TeamRulesSharedScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesSharedScope {
+    pub space: String,
+    pub markdown: String,
+    /// The approved version read; `null` while the page has none.
+    pub head: Option<String>,
+    /// A version of the page is not on this computer yet (still
+    /// downloading), so `markdown` may be behind and a change there is
+    /// refused (`unreadable`).
+    #[serde(default)]
+    pub unreadable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamRulesShareRequest {
+    pub space: String,
+    pub heading: String,
+    /// The page's `head` from the read the person decided on; the change is
+    /// refused (`changed`) once the page moved on. `null` for a page that
+    /// had no version.
+    #[serde(default)]
+    pub head: Option<String>,
+    /// The rule's text under its heading as the person saw it (the tile's
+    /// body). A share needs it and is refused (`rule_changed`) when the
+    /// rule no longer reads so; stop sharing leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}

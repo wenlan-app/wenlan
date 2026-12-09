@@ -1571,6 +1571,101 @@ and wait for evidence that people need them.
   `team_rules_refuse_an_ai_tool_before_the_daemon`,
   `team_rules_list_and_propose_use_the_host_routes`, and
   `team_rules_decide_needs_a_terminal`.
+- **UX-RULE-SHARE-1** `shipped` On the computer that hosts a team, the owner
+  shares one `##` group of their own rules with the team from its tile on the
+  Rules page: the tile opens as a tab (UX-SKILL-42) whose actions hold "Share
+  with team". The owner takes it back from the team's tile's tab
+  ("Stop sharing"; "Remove from team" on a team tile whose heading and text
+  match none of the owner's own rules, with the same one yes) or from their
+  own tile's tab ("Stop sharing" with the place, beside its one "Shared with
+  the team" line); that own tile carries an "Also in team rules" tag (the tab shows only the line) in the list.
+  Until the owner's own rules are read, a team tile offers neither. After
+  each, the page (not the tile, which may move or go) says
+  what happened and offers Undo where it is safe: Undo of a share takes it
+  back at the version of the team's page read right after the share, and is
+  offered only when that read shows the rule there once; Undo of Stop
+  sharing shares the same text there again; a removed rule that is not the
+  owner's gets the message only. The message sits at the top of the list,
+  not over it, and under the actions in the tab it came from (a team rule
+  taken back from its tab says it is no longer here, with the message and
+  the way back), has a close control, and goes when the person searches,
+  changes the filter, starts another share or stop, or the team's rules are
+  no longer shown. While a stop or an Undo runs, the page's other share,
+  stop and Undo controls wait. An Undo refused because the rule or the
+  team's page changed says so for the page and points to the rule's tile. The dialog asks where: Everywhere (the team-wide Rules
+  page) or One project (one team Space). It goes into the team's Rules right
+  away, with no review step: the owner's one yes proposes and accepts the change under the same locks
+  and delivers it as an accepted proposal is delivered. What is shared is
+  exactly the group the tile shows, and the yes covers that text: the share
+  sends it, and a rule that reads otherwise by then is refused. The terminal
+  prints the text before it asks. The team's own rules appear as tiles in
+  the same list with a team chip ("Team: " and the team's name, or team and
+  Space) in place of a where chip: an exception, so they show under All only
+  and add nothing to the counts; with none of the owner's own rules, the
+  filter chips are left out. A computer that does not
+  host a team, or manages one on a server elsewhere, shows the page as
+  before. From the terminal: `wenlan team rules shared|share|unshare`, which
+  ask once at a terminal. Nothing goes to teammates' computers by itself, and
+  no AI tool can share or take back (the routes are person-only).
+  Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
+  `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
+  same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
+  `share_a_cjk_heading_after_the_rules_already_there`,
+  `unshare_leaves_the_neighbours_as_they_were`,
+  `share_then_unshare_then_share_again`,
+  `team_rules_share_onto_an_empty_team_page`,
+  `team_rules_share_on_a_space_page_and_the_team_wide_page`,
+  `team_rules_share_cjk_heading_and_take_back_between_neighbours`,
+  `team_rules_share_routes_answer_the_person_with_codes`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `share_and_unshare_name_their_own_space_and_refuse_an_ai_tool`,
+  `the_question_says_where`, `the_share_question_shows_the_text_it_sends`,
+  `team_rules_share_needs_a_terminal`, and
+  `team_rules_shared_reads_the_host_route`.
+- **UX-RULE-SHARE-2** `shipped` A share that cannot be done is refused with
+  a plain reason and changes nothing: the rule is not in your rules, appears
+  more than once in your rules, looks like a password or key, changed since
+  the person saw it, has a code block that is not closed or does not read as
+  one rule on its own (said of the person's own rule), is already
+  shared there, is not shared there, appears more than once there, the team's
+  rules there end inside a code block, the team's rules there changed since
+  the person opened them, part of them is not on this computer yet, sync to
+  the tools is off, a change there is waiting ("decide the
+  waiting change first"), the project is not a team Space or has no Rules page
+  yet, the Rules are kept on the team host, or only the person can do it. The
+  screen says each in the app's language, inside the dialog or on the page;
+  an unknown case shows the daemon's own sentence. After a rule or a team
+  page changed since the dialog opened, the dialog keeps the reason and
+  turns Share off, and the page reads both again, so the old text is never
+  sent twice. A heading already taken there says to rename the rule's
+  heading or share it in another place. A personal tile whose
+  heading is already shared says where, and the dialog offers that place as
+  "Already shared" (only where the same heading has the same text); a place
+  with a version not on this computer yet is offered as "Not on this
+  computer yet", and sharing into one project never makes a second first
+  version of such a page; with no team project, One project is off and says why.
+  Taking back a rule from a place with no Rules page yet says it is not
+  shared there and makes no page.
+  Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
+  `share_refuses_a_heading_the_page_already_has`,
+  `share_refuses_what_the_tile_would_not_show`,
+  `share_refuses_a_rule_that_looks_like_a_key`,
+  `unshare_refuses_a_heading_not_there_once`,
+  `a_page_ending_inside_a_code_block_is_refused`, `refusals_say_where`,
+  `team_rules_share_refuses_a_heading_already_there`,
+  `team_rules_share_refuses_the_persons_own_rule`,
+  `team_rules_share_waits_for_a_pending_change`,
+  `team_rules_unshare_without_a_page_makes_none`,
+  `team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read`,
+  `team_rules_share_waits_for_a_version_not_read_yet`,
+  `team_rules_share_refuses_a_rule_changed_since_the_person_saw_it`,
+  `team_rules_share_into_a_project_leaves_an_unread_team_page_alone`,
+  `a_shared_rule_with_a_code_block_left_open_is_refused`,
+  `a_shared_rule_markdown_splits_otherwise_points_at_your_rule`,
+  `unshare_keeps_the_group_after_a_comment_start_in_a_code_block`,
+  `a_page_markdown_splits_otherwise_is_refused`,
+  `team_rules_share_names_only_team_spaces`, and
+  `team_rules_share_routes_refuse_a_computer_that_is_not_the_host`.
 - **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
   once, with no model and no accept. On a page in a folder named Rules (規則,
   规则; any depth, any app language), each top-level bullet the person wrote is

@@ -13,6 +13,19 @@ function flattenKeys(value: unknown, prefix = ""): string[] {
 }
 
 describe("translation resources", () => {
+  it("names rule sharing in every locale, with a sentence for each refusal", () => {
+    expect(supportedAppLocales.map(locale => resources[locale].translation.rulesSetup.store.teamShare.action)).toEqual(["Share with team", "分享给团队", "分享給團隊"]);
+    const codes = Object.keys(resources.en.translation.rulesSetup.store.teamShare.refused).sort();
+    expect(codes).toEqual([
+      "already_shared", "changed", "decide_first", "empty_in_your_rules", "looks_like_key", "no_rules_yet", "not_in_your_rules",
+      "not_shared", "not_team_space", "on_the_host", "only_person", "open_code_in_your_rules", "repeated_in_your_rules",
+      "repeated_there", "rule_changed", "sync_off", "unclean", "unclean_in_your_rules", "unreadable",
+    ]);
+    for (const locale of supportedAppLocales) {
+      expect(Object.keys(resources[locale].translation.rulesSetup.store.teamShare.refused).sort()).toEqual(codes);
+    }
+  });
+
   it("defines the supported app locales in a stable order", () => {
     expect(supportedAppLocales).toEqual(["en", "zh-Hans", "zh-Hant"]);
   });

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleGroups } from "./RulesStoreList";
+
+// The same cases `rulesync_team::rule_groups` reads: a rule shared with the
+// team is exactly the group its tile shows.
+const cases = JSON.parse(readFileSync(resolve("crates/wenlan-core/tests/fixtures/rule_groups/cases.json"), "utf8")) as
+  { name: string; text: string; groups: { heading: string | null; body: string; rules: number }[] }[];
+
+describe("ruleGroups", () => {
+  it("reads every shared fixture case as the team share does", () => {
+    expect(cases.length).toBeGreaterThan(10);
+    for (const { name, text, groups } of cases) expect(ruleGroups(text), name).toEqual(groups);
+  });
+});

@@ -4031,6 +4031,56 @@ pub async fn team_library_sent(
         .await
 }
 
+#[tauri::command]
+pub async fn team_rules_shared(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::team::TeamRulesShared, String> {
+    daemon_client(&state).await.team_rules_shared().await
+}
+
+#[tauri::command]
+pub async fn team_rules_share(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    head: Option<String>,
+    text: String,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_share(
+            "share",
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+                text: Some(text),
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn team_rules_unshare(
+    state: tauri::State<'_, State>,
+    space: String,
+    heading: String,
+    head: Option<String>,
+) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+    daemon_client(&state)
+        .await
+        .team_rules_share(
+            "unshare",
+            &wenlan_types::team::TeamRulesShareRequest {
+                space,
+                heading,
+                head,
+                text: None,
+            },
+        )
+        .await
+}
+
 /// Lists the team-library Spaces available to the person choosing a publish
 /// destination. This is a read, but it remains person-only because the local
 /// daemon must not expose the host library to an AI caller.

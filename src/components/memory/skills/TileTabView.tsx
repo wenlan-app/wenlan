@@ -11,7 +11,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { storeRuleEntries, useRulesOverview, rulePreview } from "./RulesStoreList";
+import { rulesStoreReadable, storeRuleEntries, teamRuleEntries, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
 import { useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
 import { WhereChip } from "./WhereChip";
@@ -89,26 +89,57 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   );
 }
 
-/** A Rules tile that is not a page (shared rules, one tool's own rules, or
- *  what is read when needed), opened as a tab. */
+/** A Rules tile that is not a page (shared rules, one tool's own rules,
+ *  what is read when needed, or a rule on the team's Rules this computer
+ *  hosts), opened as a tab. The team owner shares a rule, or takes one back,
+ *  from here (UX-RULE-SHARE-1): the actions sit with the tab's other actions,
+ *  and the page's notice shows under them, in the tab it came from only, as
+ *  it does atop the Rules list. */
 export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(true);
-  const entry = overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage).find((item) => item.key === tileKey) : undefined;
+  const shown = useRulesStoreShown();
+  // The same condition as the Rules list: a setup read, with saved rules
+  // that can be read. Until the setup is read, a team tile is still opening.
+  const rulesRead = useRulesSetupRead(shown);
+  const setup = useRulesSetup(shown);
+  // A setup read that failed is not "gone": the tab says it could not load.
+  const setupFailed = shown && !rulesRead.hasData && !rulesRead.loading;
+  const storeKnown = rulesRead.hasData;
+  const showStore = shown && rulesStoreReadable(setup);
+  const share = useTeamRuleShare(showStore);
+  const teamTile = tileKey.startsWith("team-");
+  const entry = teamTile
+    ? share.team ? teamRuleEntries(share.team, overview.data, t).find((item) => item.key === tileKey) : undefined
+    : overview.data ? storeRuleEntries(overview.data, t, i18n.resolvedLanguage, undefined, share.team).find((item) => item.key === tileKey) : undefined;
   // A query that is off (a team's side, the example wiki) with nothing cached
   // never loads: that is "not here", not "loading".
-  const gone = (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
-  const shown = entry ? rulePreview(entry.title) : title;
+  const gone = teamTile
+    ? !shown || (storeKnown && (!showStore || (share.settled && !share.failed && !entry)))
+    : (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
+  const failed = teamTile ? share.failed || setupFailed : overview.isError;
+  const heading = entry ? rulePreview(entry.title) : title;
   const liveTitle = entry ? rulePreview(entry.title) : undefined;
   useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (entry) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (gone) return <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
+  // Team tiles are not the person's own rules: Recent does not list them.
+  useEffect(() => { if (entry && !teamTile) recordRecentPlace({ kind: "rule", id: tileKey, title: rulePreview(entry.title) }); }, [entry !== undefined, tileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A rule taken off the team's Rules from here is gone at once: the notice
+  // says what happened, with its Undo, above the way back.
+  const notice = share.noticeIn(tileKey);
+  if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
+    <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} /></>;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
-    {overview.isError ? <p className="find-skills-note" role="alert">{t("rulesSetup.store.loadFailed")}</p> : <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>}
+    {failed ? <p className="find-skills-note" role="alert">{t("rulesSetup.store.loadFailed")}</p> : <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>}
   </DetailReadingFrame></div>;
-  return (
-    <TileFrame title={shown} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</>}>
+  const actions = share.actionsFor(entry);
+  return <>
+    <TileFrame title={heading} origin={sharedWithTeamText(t, i18n.resolvedLanguage, entry)} chips={<>{entry.where !== undefined && <WhereChip where={entry.where} panel />}{entry.tag && !entry.sharedIn && <span className="skills-tile-tag" data-team={entry.teamSpace !== undefined || undefined}>{entry.tag}</span>}</>}
+      actions={actions.length > 0 || notice ? <>
+        {actions.map((action) => <button key={action.label} type="button" className="find-skills-link-button" disabled={action.disabled} onClick={action.run}>{action.label}</button>)}
+        {notice}
+      </> : undefined}>
       <TileMarkdown text={entry.body} />
     </TileFrame>
-  );
+    {share.dialog}
+  </>;
 }

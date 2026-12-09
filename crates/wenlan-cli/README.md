@@ -1270,6 +1270,40 @@ Review the team-wide Rules and each Space's Rules this team host keeps.
 wenlan team rules [OPTIONS] <COMMAND>
 ```
 
+##### `wenlan team rules shared`
+
+Show the approved text of each Rules page this team host keeps.
+
+```text
+wenlan team rules shared [OPTIONS]
+```
+
+##### `wenlan team rules share`
+
+Share one `##` group of your own rules with the team, after you type yes.
+
+```text
+wenlan team rules share [OPTIONS] --rule <HEADING>
+```
+
+Options:
+
+- `--rule <HEADING>`: The group's heading, without `##`.
+- `--space <NAME>`: A team Space, or `everyone` for the whole team. Default: `everyone`.
+
+##### `wenlan team rules unshare`
+
+Take a shared group back off the team's Rules, after you type yes.
+
+```text
+wenlan team rules unshare [OPTIONS] --rule <HEADING>
+```
+
+Options:
+
+- `--rule <HEADING>`: The group's heading, without `##`.
+- `--space <NAME>`: A team Space, or `everyone` for the whole team. Default: `everyone`.
+
 ##### `wenlan team rules proposals`
 
 List the changes to the team's Rules waiting for review.

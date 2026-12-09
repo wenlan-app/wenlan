@@ -875,6 +875,21 @@ describe("rules every tool gets on the Rules page", () => {
     expect(screen.getByTestId("section-list").querySelector(".rules-tiles")).toBeNull();
   });
 
+  it("UX-RULE-SHARE-1: a team host with team rules and none of its own lists them without No rules yet", async () => {
+    active.mockResolvedValue([]);
+    mockRules({ shared: "<!-- generated -->\n", tools: [] });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "team_status") return { team: { id: "t", name: "Fixture team" }, members: [], spaces: [], listening: "127.0.0.1:7879" };
+      if (command === "team_rules_shared") return { team: "Fixture team", scopes: [{ space: "everyone", markdown: "## Shared practice\n\n- Review changes.\n", head: "h1" }] };
+      return base(command, args);
+    });
+    setup({ section: "rules" });
+    const store = await rulesTileSection();
+    expect(within(store).getByRole("button", { name: /^Shared practice/ })).toBeInTheDocument();
+    expect(screen.queryByText("No rules yet")).toBeNull();
+  });
+
   it("keeps listing stored rules after a restore turns delivery off", async () => {
     active.mockResolvedValue([]);
     mockRules(overview, [], { ...synced, adopted: false, in_sync: false });

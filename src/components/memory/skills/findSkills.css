@@ -134,6 +134,25 @@ button.skills-tile-state { cursor: pointer; }
   .skills-list-filters::-webkit-scrollbar { display: none; }
   .skills-list-filters button { flex: none; }
 }
+/* Share a rule with the team: where it goes. */
+.share-rule-choices { display: grid; gap: 10px; }
+.share-rule-fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.share-rule-fieldset legend { padding: 0; margin-bottom: 4px; }
+.share-rule-choice { display: flex; align-items: center; gap: 8px; color: var(--mem-text); font-size: 14px; }
+.share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
+.share-rule-choice .find-skills-muted { margin-left: auto; }
+.share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
+.rules-tile-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rules-tile-share .find-skills-link-button { margin-left: 0; }
+/* What the page says after a share or a take-back; it stays in view while the tiles scroll. */
+/* After a share or stop: a plain line at the top of the list, as quiet as the page's other status lines. */
+.rules-share-notice { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 12px; padding: 8px 10px 8px 12px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-4); color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-share-notice p { margin: 0; flex: 1 1 240px; }
+.rules-share-notice[data-refused] p { color: var(--mem-text); }
+.rules-share-notice .find-skills-link-button { margin-left: 0; }
+.rules-share-notice-close { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--mem-r-4); background: transparent; color: var(--mem-text-secondary); cursor: pointer; }
+.rules-share-notice-close:hover { background: var(--mem-hover); color: var(--mem-text); }
 
 /* A skill or rule opened as a tab (UX-SKILL-42, UX-SKILL-19): laid out as a doc page; only what a page has no class for is here. */
 .tile-tab-chips { margin: 0 0 12px; }
@@ -149,3 +168,6 @@ button.skills-tile-state { cursor: pointer; }
 .tile-tab .rules-store-body pre code { padding: 0; background: none; }
 .tile-tab .rules-store-body table { border-collapse: collapse; display: block; overflow-x: auto; }
 .tile-tab .rules-store-body th, .tile-tab .rules-store-body td { padding: 4px 8px; border: 1px solid var(--mem-border); }
+/* In a rule's tab the page's notice sits under the share actions, a line of its own. */
+.tile-tab-actions > .rules-share-notice { flex: 1 1 100%; margin: 4px 0 0; }
+.tile-tab-notice .rules-share-notice { margin: 0; }

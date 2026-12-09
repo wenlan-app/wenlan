@@ -2,19 +2,21 @@
 //! The team host's own review of the Rules pages it keeps: the team-wide
 //! page (`everyone`) and each Space's page. These routes answer on the
 //! host's loopback daemon only, to the person using it; the team listener
-//! never serves them, and no MCP tool calls them.
+//! never serves them, and no MCP tool calls them. The person may also share
+//! one group of their own rules onto one of these pages, and take it back:
+//! one yes proposes and accepts the change together.
 
 use std::path::Path as FilePath;
 
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use wenlan_core::error::WenlanError;
 use wenlan_core::rulesync_team;
 use wenlan_core::shared_space;
 use wenlan_types::team::{
     TeamRulesDecisionRequest, TeamRulesHostDecision, TeamRulesHostProposal,
-    TeamRulesHostProposeRequest,
+    TeamRulesHostProposeRequest, TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
 };
 
 use crate::error::ServerError;
@@ -36,6 +38,180 @@ async fn host_person(headers: &HeaderMap) -> Result<(), ServerError> {
         return Err(ServerError::ValidationError(ON_THE_HOST.into()));
     }
     Ok(())
+}
+
+/// A refusal with a stable `code` beside the sentence, so a screen can say
+/// it in the person's language. The CLI and AI tools read `error` as usual.
+fn coded(status: StatusCode, code: &str, message: impl Into<String>) -> ServerError {
+    ServerError::Structured {
+        status,
+        body: serde_json::json!({ "error": message.into(), "code": code }),
+    }
+}
+
+/// [`host_person`], with its refusals coded for the share screens.
+async fn share_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    host_person(headers).await.map_err(|error| match error {
+        ServerError::ValidationError(message) if message == ONLY_THE_PERSON => {
+            coded(StatusCode::UNPROCESSABLE_ENTITY, "only_person", message)
+        }
+        ServerError::ValidationError(message) if message == ON_THE_HOST => {
+            coded(StatusCode::UNPROCESSABLE_ENTITY, "on_the_host", message)
+        }
+        ServerError::Conflict(message) => coded(StatusCode::CONFLICT, "sync_off", message),
+        error => error,
+    })
+}
+
+/// GET /api/team/rules/shared — the approved text of each Rules page this
+/// host keeps, for the share picker and the team tiles.
+pub(super) async fn shared(headers: HeaderMap) -> Result<Json<TeamRulesShared>, ServerError> {
+    share_person(&headers).await?;
+    tokio::task::spawn_blocking(|| shared_at(&shared_space::settings_path()))
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map(Json)
+}
+
+/// POST /api/team/rules/share — shares one group of the person's own rules.
+pub(super) async fn share(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<TeamRulesShareRequest>,
+) -> Result<Json<TeamRulesHostDecision>, ServerError> {
+    share_person(&headers).await?;
+    let settings = shared_space::settings_path();
+    let decision = tokio::task::spawn_blocking({
+        let settings = settings.clone();
+        move || {
+            let personal = crate::rulesync_routes::shared_rules_text()
+                .map_err(|error| ServerError::Internal(format!("{error:#}")))?;
+            share_at(&settings, &personal, &request)
+        }
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))??;
+    let (db, root) = delivery_targets(&state).await;
+    Ok(Json(
+        deliver(decision, settings, db.as_deref(), root.as_deref()).await,
+    ))
+}
+
+/// POST /api/team/rules/unshare — takes a shared group back off a page.
+pub(super) async fn unshare(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<TeamRulesShareRequest>,
+) -> Result<Json<TeamRulesHostDecision>, ServerError> {
+    share_person(&headers).await?;
+    let settings = shared_space::settings_path();
+    let decision = tokio::task::spawn_blocking({
+        let settings = settings.clone();
+        move || unshare_at(&settings, &request)
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))??;
+    let (db, root) = delivery_targets(&state).await;
+    Ok(Json(
+        deliver(decision, settings, db.as_deref(), root.as_deref()).await,
+    ))
+}
+
+async fn delivery_targets(
+    state: &SharedState,
+) -> (
+    Option<std::sync::Arc<wenlan_core::db::MemoryDB>>,
+    Option<std::path::PathBuf>,
+) {
+    let db = state.read().await.db.clone();
+    let root = crate::repo_wiki_routes::page_root_of(state).await;
+    (db, root)
+}
+
+pub(super) fn shared_at(settings: &FilePath) -> Result<TeamRulesShared, ServerError> {
+    let rules = rulesync_team::host_shared_rules(settings)
+        .map_err(crate::repo_wiki_routes::team_rule_error)?;
+    Ok(TeamRulesShared {
+        team: rules.team,
+        scopes: rules
+            .scopes
+            .into_iter()
+            .map(|scope| TeamRulesSharedScope {
+                space: scope.space,
+                markdown: scope.markdown,
+                head: scope.head,
+                unreadable: scope.unreadable,
+            })
+            .collect(),
+    })
+}
+
+pub(super) fn share_at(
+    settings: &FilePath,
+    personal: &str,
+    request: &TeamRulesShareRequest,
+) -> Result<TeamRulesHostDecision, ServerError> {
+    // The person's yes covers the text they saw; a share that names none
+    // shares nothing.
+    let Some(seen_text) = request.text.as_deref() else {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "text_missing",
+            "A share must name the rule's text as you saw it. Open your rules again, then share the rule from its tile.",
+        ));
+    };
+    rulesync_team::share_rule_group(
+        settings,
+        &request.space,
+        &request.heading,
+        personal,
+        request.head.as_deref(),
+        seen_text,
+    )
+    .map_err(|error| share_error(settings, &request.space, error))
+}
+
+pub(super) fn unshare_at(
+    settings: &FilePath,
+    request: &TeamRulesShareRequest,
+) -> Result<TeamRulesHostDecision, ServerError> {
+    rulesync_team::unshare_rule_group(
+        settings,
+        &request.space,
+        &request.heading,
+        request.head.as_deref(),
+    )
+    .map_err(|error| share_error(settings, &request.space, error))
+}
+
+fn share_error(settings: &FilePath, space: &str, error: rulesync_team::ShareError) -> ServerError {
+    match error {
+        rulesync_team::ShareError::Refused { refusal, message } => {
+            let status = if refusal.is_conflict() {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            coded(status, refusal.code(), message)
+        }
+        rulesync_team::ShareError::Review(rulesync_team::ReviewError::NotConfigured) => {
+            let waits = !rulesync_team::name_looks_secret(space)
+                && wenlan_core::team::hosted_folder(settings, space)
+                    .is_ok_and(|folder| folder.is_some());
+            coded(
+                StatusCode::NOT_FOUND,
+                if waits {
+                    "no_rules_yet"
+                } else {
+                    "not_team_space"
+                },
+                no_rules_for(settings, space),
+            )
+        }
+        rulesync_team::ShareError::Review(error) => {
+            crate::repo_wiki_routes::team_rule_error(error).into()
+        }
+    }
 }
 
 /// POST /api/team/rules/proposals
@@ -108,21 +284,34 @@ pub(super) async fn decide_and_deliver(
     db: Option<&wenlan_core::db::MemoryDB>,
     page_root: Option<&FilePath>,
 ) -> Result<TeamRulesHostDecision, ServerError> {
-    let mut decision = super::blocking({
+    let decision = super::blocking({
         let settings = settings.clone();
         move || decide_at(&settings, &id, accept)
     })
     .await?;
-    if decision.accepted {
-        let tool_files = match db {
-            Some(db) => crate::skill_grow::sync_rules_files_reporting(db, page_root).await,
-            None => crate::skill_grow::ToolFiles::NotUpdated(NO_DATABASE.into()),
-        };
-        if decision.note.is_none() {
-            decision.note = delivery_note(tool_files, settings, decision.space.clone()).await;
-        }
+    if !decision.accepted {
+        return Ok(decision);
     }
-    Ok(decision)
+    Ok(deliver(decision, settings, db, page_root).await)
+}
+
+/// After an accept, updates the tool files right away; the note says when
+/// they were not updated, or no checkout here receives the text, unless it
+/// already says the text reaches no repository.
+pub(super) async fn deliver(
+    mut decision: TeamRulesHostDecision,
+    settings: std::path::PathBuf,
+    db: Option<&wenlan_core::db::MemoryDB>,
+    page_root: Option<&FilePath>,
+) -> TeamRulesHostDecision {
+    let tool_files = match db {
+        Some(db) => crate::skill_grow::sync_rules_files_reporting(db, page_root).await,
+        None => crate::skill_grow::ToolFiles::NotUpdated(NO_DATABASE.into()),
+    };
+    if decision.note.is_none() {
+        decision.note = delivery_note(tool_files, settings, decision.space.clone()).await;
+    }
+    decision
 }
 
 /// What an accept's reply says about the tool files: nothing when they were

@@ -1170,6 +1170,19 @@ impl WenlanClient {
             .map_err(|error| team_user_error("sent", error))
     }
 
+    pub async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared, String> {
+        self.get_json_as_person("/api/team/rules/shared").await
+    }
+
+    pub async fn team_rules_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamRulesShareRequest,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(&format!("/api/team/rules/{action}"), request)
+            .await
+    }
+
     pub async fn team_library_spaces(
         &self,
     ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {

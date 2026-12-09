@@ -1991,6 +1991,34 @@ impl WenlanClient {
         Ok(url.into())
     }
 
+    pub(crate) async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared> {
+        self.get_local_as_person("/api/team/rules/shared").await
+    }
+
+    pub(crate) async fn team_rules_share(
+        &self,
+        heading: &str,
+        space: &str,
+        head: Option<String>,
+        text: Option<String>,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
+        // A share names the text the person said yes to; a take-back none.
+        let action = if text.is_some() { "share" } else { "unshare" };
+        let url = self.team_rules_url(&[action])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesShareRequest {
+                heading: heading.into(),
+                space: space.into(),
+                head,
+                text,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn team_rules_proposals(
         &self,
     ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>> {
