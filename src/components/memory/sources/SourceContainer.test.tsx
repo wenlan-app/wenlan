@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
+import { getKnowledgePath, getKnowledgePathInfo, getNoteAiChanges, listIndexedFiles, listNoteProposals, listRegisteredSources, listUnreadableFiles, readSourceDir, readSourceText, removeSource, setSourceFollowChanges, syncRegisteredSource, type RegisteredSource } from "../../../lib/tauri";
 import SourceLibrary, { type SourceLibraryState } from "./SourceLibrary";
 import { useState } from "react";
 
@@ -15,6 +15,7 @@ vi.mock("../../../lib/tauri", () => ({
   listUnreadableFiles: vi.fn(),
   readSourceDir: vi.fn(),
   readSourceText: vi.fn(),
+  removeSource: vi.fn(),
   syncRegisteredSource: vi.fn(),
   setSourceFollowChanges: vi.fn(),
   sourceFollowsChanges: (s: { status: unknown }) => s.status !== "Paused",
@@ -30,6 +31,9 @@ vi.mock("../../../lib/tauri", () => ({
   acceptNoteProposal: vi.fn(),
   dismissNoteProposal: vi.fn(),
 }));
+
+vi.mock("../../../web/runtime", () => ({ isWebBuild: vi.fn(() => false) }));
+import { isWebBuild } from "../../../web/runtime";
 
 const source: RegisteredSource = {
   id: "vault-1", source_type: "obsidian", path: "/notes/Vault", status: "Active",
@@ -124,6 +128,7 @@ describe("Sources containers", () => {
 
   it("keeps folder read errors visible and retries the same directory", async () => {
     vi.mocked(readSourceDir).mockRejectedValueOnce(new Error("unreadable")).mockResolvedValue([{ name: "Recovered", isDirectory: true }]);
+    vi.mocked(readSourceText).mockRejectedValue(new Error("is a directory"));
     renderLibrary();
     fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
 
@@ -131,6 +136,93 @@ describe("Sources containers", () => {
     fireEvent.click(screen.getByRole("button", { name: /Try again|retryFolder/ }));
     expect(await screen.findByText("Recovered")).toBeInTheDocument();
     expect(readSourceDir).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a single file added as a source as a file, with Remove and no folder error", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::/docs/Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
+    vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
+    vi.mocked(removeSource).mockResolvedValue(undefined);
+    renderLibrary();
+    fireEvent.click((await screen.findAllByRole("button", { name: /Plan/ }))[0]);
+
+    expect(await screen.findByText("Body.")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(screen.getByText("File")).toBeInTheDocument();
+    expect(screen.getByText("Keep in sync")).toBeInTheDocument();
+    expect(readSourceText).toHaveBeenCalledWith("/docs/Plan.md");
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
+  it("keeps a dotted folder whose read fails as a folder with its error, Retry and Remove", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "dir-1", source_type: "directory", path: "/work/notes.v2" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("native only"));
+    vi.mocked(readSourceText).mockRejectedValue(new Error("is a directory"));
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /notes\.v2/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
+    expect(screen.getByRole("button", { name: /Try again|retryFolder/ })).toBeInTheDocument();
+  });
+
+  it("does not show the folder error while the indexed list is still loading", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listIndexedFiles).mockReturnValue(new Promise(() => {}));
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /Plan/ }));
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+    await waitFor(() => expect(readSourceDir).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+  });
+
+  it("recognises a single-file source whose Windows path uses backslashes", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "C:\\docs\\Plan.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::C:\\docs\\Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
+    // Web build: the native "reads as text" probe is off, so only the indexed-key match can say "file".
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
+    renderLibrary();
+    fireEvent.click((await screen.findAllByRole("button", { name: /Plan/ }))[0]);
+    expect(await screen.findByText("Body.")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(screen.getByText("Indexed as")).toBeInTheDocument();
+    vi.mocked(isWebBuild).mockReturnValue(false);
+  });
+
+  it("in the app, treats a not-yet-indexed source that reads as text as a file", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(readSourceText).mockResolvedValue("# New\n\nFresh body.");
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /New\.md/ }));
+    expect(await screen.findByText("Fresh body.")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+  });
+
+  it("in the web build, never reads the path as text and shows the folder error", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-2", source_type: "directory", path: "/docs/New.md" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /New\.md/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
+    expect(readSourceText).not.toHaveBeenCalled();
+    vi.mocked(isWebBuild).mockReturnValue(false);
+  });
+
+  it("offers Remove on the source root only, not for a file inside a folder", async () => {
+    vi.mocked(readSourceDir).mockResolvedValue([{ name: "notes.md", isDirectory: false }]);
+    vi.mocked(readSourceText).mockResolvedValue("Body text");
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    await screen.findByRole("button", { name: /notes\.md/ });
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+    expect(await screen.findByText("Body text")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
   it("reads the complete local Markdown file through the shared document layout", async () => {

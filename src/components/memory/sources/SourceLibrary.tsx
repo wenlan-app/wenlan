@@ -14,6 +14,7 @@ import { SourceCollection, SourceCollectionToolbar, type SourceCollectionItem } 
 import SourceContainer, { type SourceContainerLocation } from "./SourceContainer";
 import "../assets/assetCards.css";
 import "../assets/collectionToolbar.css";
+import { displayTitle } from "../../../lib/displayTitle";
 import "./SourceLibrary.css";
 
 /** An app filter lists only that app's saved sources; "links" keeps the ordinary web pages. */
@@ -150,7 +151,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
       const presentation = getSourcePresentation(file, { document: t("sourceLibrary.document"), webExcerpt: t("sourceLibrary.webExcerpt"), language: i18n.language });
       return {
         id: `${file.source}:${file.source_id}`,
-        title: file.title || pathName(path),
+        title: displayTitle(file.title) || pathName(path),
         metadata: presentation.metadata,
         kind: presentation.iconKind,
         onSelect: () => {

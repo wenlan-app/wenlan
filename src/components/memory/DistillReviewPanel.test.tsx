@@ -252,7 +252,7 @@ describe("DistillReviewPanel", () => {
     expect(await screen.findByText("Retrieval Pipeline")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Pages with new sources" })).toBeInTheDocument();
     expect(screen.getByText("Retrieval Pipeline")).toBeInTheDocument();
-    expect(screen.getByText(/first 10 stale pages/i)).toBeInTheDocument();
+    expect(screen.getByText(/first 10 out-of-date pages/i)).toBeInTheDocument();
     expect(screen.getByText(/Background discoveries are available in Activity/)).toBeInTheDocument();
     expect(screen.queryByText("Vector clocks")).toBeNull();
     expect(screen.queryByRole("heading", { name: "New page candidates" })).toBeNull();
@@ -376,6 +376,18 @@ describe("DistillReviewPanel review queue", () => {
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
   });
 
+  it("marks the pending count with + when stale pages are truncated", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: true });
+    renderPanel();
+    expect(await screen.findByText(/^\d+\+ to decide$/)).toBeInTheDocument();
+  });
+
+  it("shows the plain pending count when nothing is truncated", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: false });
+    renderPanel();
+    expect(await screen.findByText(/^\d+ to decide$/)).toBeInTheDocument();
+  });
+
   it("shows no decisions waiting when only background discoveries remain", async () => {
     vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_pages: [], stale_truncated: false });
     renderPanel();
@@ -423,7 +435,7 @@ describe("DistillReviewPanel review queue", () => {
     })) });
     renderPanel();
 
-    expect(await screen.findByText("Only part of the review list was checked.")).toBeInTheDocument();
+    expect(await screen.findByText("Some review items could not be checked. Try again.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "All caught up" })).toBeNull();
     expect(screen.queryByRole("button", { name: /to decide/ })).toBeNull();
   });
@@ -476,7 +488,7 @@ describe("DistillReviewPanel review queue", () => {
     renderPanel();
 
     expect(await screen.findByRole("heading", { name: "Memory revisions" })).toBeInTheDocument();
-    expect(screen.getByText("2 to decide")).toBeInTheDocument();
+    expect(screen.getByText("2+ to decide")).toBeInTheDocument();
     // The card titles itself with the target memory's real name once fetched.
     expect(await screen.findByRole("button", { name: /Review Target memory/ })).toBeInTheDocument();
   });

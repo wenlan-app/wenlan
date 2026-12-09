@@ -288,6 +288,16 @@ describe("Review decision contracts", () => {
     else expect(button).toBeEnabled();
   });
 
+  it("keeps the raw developer issue in technical details and shows the plain hint once", async () => {
+    const user = userEvent.setup();
+    const raw = "Quality gate at 9900 basis points; lifecycle requires review";
+    mount({ ...archive, action: "lint_repair_review", payload: { action: "lint_repair_review", check_id: "unsupported.check", occurrence_digest: "a".repeat(64), owner_binding_digest: "b".repeat(64), issue: raw, choices: ["Keep original"], suggested_research_queries: [] } });
+    expect(screen.getAllByText(i18n.t("sourceRepair.reviewHint"))).toHaveLength(1);
+    await user.click(screen.getByText(i18n.t("sourceRepair.showDetails"), { selector: "summary" }));
+    expect(screen.getByText(raw)).toBeVisible();
+    expect(screen.getAllByText(i18n.t("sourceRepair.reviewHint"))).toHaveLength(1);
+  });
+
   it("shows actual repair choices without a generic approval", async () => {
     const user = userEvent.setup();
     mount({ ...archive, action: "lint_repair_review", payload: { action: "lint_repair_review", check_id: "source", occurrence_digest: "a".repeat(64), owner_binding_digest: "b".repeat(64), issue: "Quoted source changed", choices: ["Keep original", "Research source"], suggested_research_queries: [] } });

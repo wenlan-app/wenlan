@@ -211,7 +211,8 @@ export function toolFamilyOf(agent: { name: string; agent_type: string }): strin
   const fromType = clientTypeFamily(agent.agent_type);
   if (fromType) return fromType;
 
-  const name = agent.name;
+  // A session id glued to a tool name ("codex:01a1…") is the same tool.
+  const name = agent.name.replace(SESSION_ID_TAIL, "").trim() || agent.name;
 
   // The setup probe deliberately stays outside Wenlan's own family even
   // though `wenlan` is a known display-name key.

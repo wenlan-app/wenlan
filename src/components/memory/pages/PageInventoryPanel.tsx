@@ -22,6 +22,7 @@ import { useScope } from "../team/scope";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import "./pageInventory.css";
+import { displayTitle } from "../../../lib/displayTitle";
 import { howIWorkPageTitle } from "../skills/howIWorkModel";
 import { isBlockingRefreshReason } from "../page/NoteReviewNotice";
 
@@ -319,7 +320,7 @@ export function PageInventoryPanel({ currentPageId = null, currentFolderPath, fi
   };
   const renderPage = (page: Page) => {
     const draft = page.status === "draft";
-    const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
+    const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
     return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status}><button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={() => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : onOpenPage?.(page)}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot}{sharedMark(page)}</button></li>;
   };
   // A small amber dot after the title of a page whose last update failed.
