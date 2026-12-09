@@ -9,6 +9,63 @@ use wenlan_types::{
     SearchResult, SpaceRulesResponse,
 };
 
+/// What one reply may weigh, in characters. Assumption, not a measurement of
+/// every client: an AI tool reads a tool result whole only up to a limit (Claude
+/// Code saves a result over about 25k tokens to a file and the model then
+/// greps it). A reply of this many characters stays under that for any text,
+/// and `steep new` already budgets to the same figure. Measured problem: a
+/// `brief` over 100,000 characters and `recall` replies of 70,000 to 160,000
+/// on a copy of a real library, because every work item and whole page bodies
+/// were sent.
+pub(crate) const REPLY_BUDGET_CHARS: usize = 25_000;
+
+/// Longest excerpt of a memory or page one hit shows. Chosen so a default
+/// recall (10 memories plus the pages that come with them) is about half of
+/// [`REPLY_BUDGET_CHARS`]; `read_page` reads the whole page.
+/// Work items newest first (stable for equal times).
+pub(crate) fn newest_first(items: &[wenlan_types::BriefItem]) -> Vec<&wenlan_types::BriefItem> {
+    let mut sorted: Vec<&wenlan_types::BriefItem> = items.iter().collect();
+    sorted.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+    sorted
+}
+
+/// Brief limits, shared with the full profile in tools.rs.
+pub(crate) const BRIEF_SUMMARY_CHARS: usize = 2_000;
+pub(crate) const BRIEF_ITEM_CHARS: usize = 300;
+
+pub(crate) const EXCERPT_CHARS: usize = 600;
+
+/// `text` cut to at most `max` characters on a character boundary, with a
+/// trailing ellipsis when it was cut. The flag says whether it was cut.
+pub(crate) fn clip_chars(text: &str, max: usize) -> (String, bool) {
+    let text = text.trim();
+    match text.char_indices().nth(max) {
+        None => (text.to_string(), false),
+        Some((end, _)) => (format!("{}…", text[..end].trim_end()), true),
+    }
+}
+
+/// The excerpt a hit shows: the section of a page that matched, while its
+/// byte range still fits this version of the content, otherwise the opening.
+pub(crate) fn hit_excerpt(hit: &SearchResult) -> (String, bool) {
+    let section = hit
+        .matched_section
+        .as_ref()
+        .filter(|section| section.page_version == hit.version)
+        .and_then(|section| {
+            hit.content.get(
+                usize::try_from(section.byte_start).ok()?
+                    ..usize::try_from(section.byte_end).ok()?,
+            )
+        })
+        .filter(|text| !text.trim().is_empty());
+    let (text, cut) = clip_chars(section.unwrap_or(&hit.content), EXCERPT_CHARS);
+    (
+        text,
+        cut || section.is_some_and(|s| s.len() < hit.content.len()),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryHit {
@@ -28,7 +85,15 @@ impl From<&SearchResult> for QueryHit {
         Self {
             source_id: hit.source_id.clone(),
             title: hit.title.clone(),
-            content: hit.content.clone(),
+            // An excerpt, marked when shortened; read_page has the whole page.
+            content: {
+                let (excerpt, cut) = hit_excerpt(hit);
+                if cut {
+                    format!("{excerpt} [shortened; read_page reads the whole page]")
+                } else {
+                    excerpt
+                }
+            },
             is_archived: hit.is_archived,
             pending_revision: hit.pending_revision,
         }
@@ -103,6 +168,17 @@ pub struct QueryBrief {
     pub last_session_summary: String,
     pub active: Vec<QueryBriefItem>,
     pub backlog: Vec<QueryBriefItem>,
+    /// Work items left out so the reply stays readable whole (newest first,
+    /// so these are the oldest). Zero when every item is shown.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub items_not_shown: u32,
+    /// Pass this as `offset` to brief to read the next items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -167,7 +243,10 @@ impl From<&wenlan_types::GettingStarted> for QueryGettingStarted {
     }
 }
 
-pub fn project_brief(response: &BriefReadResponse) -> Result<QueryBriefOutput, &'static str> {
+pub fn project_brief(
+    response: &BriefReadResponse,
+    offset: usize,
+) -> Result<QueryBriefOutput, &'static str> {
     let brief = match response.state {
         BriefReadState::SpaceNotResolved | BriefReadState::BriefNotCreated => None,
         BriefReadState::Ready => {
@@ -175,26 +254,46 @@ pub fn project_brief(response: &BriefReadResponse) -> Result<QueryBriefOutput, &
                 .brief
                 .as_ref()
                 .ok_or("ready Brief response omitted brief")?;
+            let mut kept = 0usize;
+            let mut used = 0usize;
+            let mut seen = 0usize;
+            let mut full = false;
+            let mut select = |items: &[wenlan_types::BriefItem]| {
+                let mut out = Vec::new();
+                for item in newest_first(items) {
+                    seen += 1;
+                    if seen <= offset || full {
+                        continue;
+                    }
+                    let (text, _) = clip_chars(&item.text, BRIEF_ITEM_CHARS);
+                    let len = text.chars().count()
+                        + item.details.as_deref().map_or(0, |d| d.chars().count())
+                        + item.gate.as_deref().map_or(0, |g| g.chars().count());
+                    if kept > 0 && used + len > REPLY_BUDGET_CHARS / 2 {
+                        full = true;
+                        continue;
+                    }
+                    used += len;
+                    kept += 1;
+                    out.push(QueryBriefItem {
+                        text,
+                        details: item.details.clone(),
+                        gate: item.gate.clone(),
+                    });
+                }
+                out
+            };
+            let active = select(&brief.active);
+            let backlog = select(&brief.backlog);
+            let total = brief.active.len() + brief.backlog.len();
+            let not_shown = total.saturating_sub(offset + kept);
             Some(QueryBrief {
-                last_session_summary: brief.last_session_summary.clone(),
-                active: brief
-                    .active
-                    .iter()
-                    .map(|item| QueryBriefItem {
-                        text: item.text.clone(),
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    })
-                    .collect(),
-                backlog: brief
-                    .backlog
-                    .iter()
-                    .map(|item| QueryBriefItem {
-                        text: item.text.clone(),
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    })
-                    .collect(),
+                last_session_summary: clip_chars(&brief.last_session_summary, BRIEF_SUMMARY_CHARS)
+                    .0,
+                active,
+                backlog,
+                items_not_shown: u32::try_from(not_shown).unwrap_or(u32::MAX),
+                next_offset: (not_shown > 0).then_some(offset + kept),
             })
         }
     };
