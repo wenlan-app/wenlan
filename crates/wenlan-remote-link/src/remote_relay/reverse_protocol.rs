@@ -607,14 +607,18 @@ mod tests {
         assert_eq!(format!("{error:?}"), "ReverseProtocolError");
     }
 
+    /// Sorted, so the check holds whether or not another workspace crate
+    /// turns on serde_json's `preserve_order` feature.
     fn keys(text: &str) -> Vec<String> {
-        serde_json::from_str::<Value>(text)
+        let mut keys: Vec<String> = serde_json::from_str::<Value>(text)
             .unwrap()
             .as_object()
             .unwrap()
             .keys()
             .cloned()
-            .collect()
+            .collect();
+        keys.sort();
+        keys
     }
 
     #[derive(Deserialize)]
