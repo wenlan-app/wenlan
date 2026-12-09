@@ -20,16 +20,28 @@ impl std::str::FromStr for OpenTarget {
             "search" => Ok(Self::Search),
             "capture" => Ok(Self::Capture),
             _ => match value.strip_prefix("page/") {
-                Some(id) if (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) => Ok(Self::Page(id.to_owned())),
+                Some(id) if valid_page_id(id) => Ok(Self::Page(id.to_owned())),
                 _ => Err("expected page/<id>, review, search, or capture; page IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'".into()),
             },
         }
     }
 }
+/// A page id as it may appear in an address: 1-128 ASCII letters, digits,
+/// '.', '_' or '-'. Nothing in it needs escaping.
+fn valid_page_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 impl OpenTarget {
     fn fragment(&self) -> String {
         match self {
-            Self::Page(id) => format!("#/page/{id}"),
+            // Built without parsing, an id that is not a page id opens Home
+            // rather than reach the launcher page's markup.
+            Self::Page(id) if valid_page_id(id) => format!("#/page/{id}"),
+            Self::Page(_) => String::new(),
             Self::Review => "#/review".into(),
             Self::Search => "#/search".into(),
             Self::Capture => "#/capture".into(),
@@ -219,5 +231,11 @@ mod tests {
         assert!(format!("page/{}", "a".repeat(128))
             .parse::<OpenTarget>()
             .is_ok());
+        // Built directly, a bad id never reaches the address: Home opens.
+        let unparsed = OpenTarget::Page("\"><script>".into());
+        assert_eq!(
+            browser_url_with_pass("http://localhost", "abc", Some(&unparsed)),
+            "http://localhost/?pass=abc"
+        );
     }
 }

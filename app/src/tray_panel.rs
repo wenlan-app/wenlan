@@ -261,7 +261,11 @@ pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), St
         .as_deref()
         == Some("web")
     {
-        let browser_target = browser_target(&target)?;
+        // An id that is not a page id never reaches the address: open Home.
+        let browser_target = browser_target(&target).unwrap_or_else(|e| {
+            log::warn!("[tray-panel] not a page id; opening Wenlan's home: {e}");
+            None
+        });
         let browser_result = match client.browser_pass().await {
             Ok(pass) => {
                 let url = wenlan_core::browser_open::browser_url_with_pass(
@@ -277,11 +281,14 @@ pub async fn open_main(app: AppHandle, target: TrayPanelTarget) -> Result<(), St
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()))
-                .and_then(|read| {
-                    if read {
-                        Ok(())
-                    } else {
-                        Err("browser did not open the launcher".into())
+                .map(|read| {
+                    // Not seen read is not a failure: a slow browser or a
+                    // noatime disk opens the tab anyway, and showing the app
+                    // too would open Wenlan twice.
+                    if !read {
+                        log::warn!(
+                            "[tray-panel] browser did not read the launcher within the wait"
+                        );
                     }
                 })
             }
