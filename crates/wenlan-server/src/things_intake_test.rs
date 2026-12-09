@@ -2795,6 +2795,27 @@ async fn preferences_tool_problems_and_lessons_are_kept_with_their_source_and_no
     assert_eq!(again().await, 1);
     night_with(&db, &due, &found, &[SAID_AGAIN_NIGHT], &keep, &no_teams()).await;
     assert_eq!(again().await, 1);
+
+    // A kept lesson (mem_2, W1) named again from the second conversation,
+    // with no line: recorded once, however often it is named.
+    let lesson_again = || async {
+        db.seen_again_count("mem_2", &ReadScope::Global)
+            .await
+            .unwrap()
+    };
+    assert_eq!(lesson_again().await, 0);
+    for _ in 0..2 {
+        night_with(
+            &db,
+            &due,
+            &found,
+            &[r#"{"again":[{"kept":"W1","from":"C1","line":null}]}"#],
+            &keep,
+            &no_teams(),
+        )
+        .await;
+        assert_eq!(lesson_again().await, 1);
+    }
 }
 
 const SAID_AGAIN_NIGHT: &str = r#"{"working": [{"text": "Answer me in short sentences.",

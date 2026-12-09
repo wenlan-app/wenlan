@@ -176,8 +176,9 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Migration 173: `preference_seen_again`, one row for each standing
-    /// preference and each other conversation the person said it again in.
+    /// Migration 173: `preference_seen_again`, one row for each kept item and
+    /// each other conversation it happened again in. The name is from when it
+    /// held only preferences; it now holds preferences, gotchas and lessons.
     /// Created only when missing, so a crash before the version bump replays
     /// cleanly.
     pub(super) async fn migrate_173_preference_seen_again(
@@ -206,11 +207,11 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Record that the person said preference `memory_id` again in
-    /// `conversation`. One row per preference and
-    /// conversation, however often it is said there. Nothing is written,
-    /// and `false` returned, when the memory is not a preference or this is
-    /// the conversation it first came from.
+    /// Record that kept preference, gotcha or lesson `memory_id` happened
+    /// again in `conversation`. One row per item and conversation, however
+    /// often it happens there. Nothing is written, and `false` returned, when
+    /// the memory is none of those three kinds or this is the conversation it
+    /// first came from.
     pub async fn record_seen_again(
         &self,
         memory_id: &str,
@@ -225,7 +226,7 @@ impl MemoryDB {
                  SELECT ?1, ?2, ?3, ?4, ?5
                   WHERE EXISTS (SELECT 1 FROM memories
                                  WHERE source = 'memory' AND source_id = ?1
-                                   AND memory_type = 'preference'
+                                   AND memory_type IN ('preference', 'gotcha', 'lesson')
                                    AND COALESCE(supersede_mode, '') != 'evicted'
                                    AND (session_id IS NULL OR session_id != ?2))",
                 libsql::params![
@@ -237,11 +238,11 @@ impl MemoryDB {
                 ],
             )
             .await
-            .map_err(db_err("record preference again"))?;
+            .map_err(db_err("record seen again"))?;
         Ok(written > 0)
     }
 
-    /// In how many other conversations the person said a preference again,
+    /// In how many other conversations a kept item happened again,
     /// counting only conversations `scope` may see.
     pub async fn seen_again_count(
         &self,
@@ -256,7 +257,7 @@ impl MemoryDB {
                     libsql::params![memory_id],
                 )
                 .await
-                .map_err(db_err("count preference again"))?;
+                .map_err(db_err("count seen again"))?;
             let mut sessions = Vec::new();
             while let Some(row) = rows
                 .next()

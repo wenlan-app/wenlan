@@ -1399,22 +1399,25 @@ pub struct WorkingPoint {
 pub struct Dream {
     pub points: Vec<DreamPoint>,
     pub working: Vec<WorkingPoint>,
-    /// Standing preferences the person said again. Not written anywhere
-    /// else: only recorded, so repeats can be counted.
+    /// Kept items that happened again in another conversation: a
+    /// preference the person typed, or a tool problem or lesson. Not written
+    /// anywhere else: only recorded, so repeats can be counted.
     pub again: Vec<SaidAgain>,
 }
 
-/// A preference already kept that the person typed again.
+/// A kept item that happened again: a preference the person typed again, or
+/// a kept tool problem or lesson whose same problem or fix showed up again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaidAgain {
-    /// Index of the kept preference among the working items offered.
+    /// Index of the kept item among the working items offered.
     pub kept: usize,
-    /// Index of the conversation it was said again in, never one whose
-    /// lines an assistant typed for the person.
+    /// Index of the conversation it happened again in. For a preference,
+    /// never one whose lines an assistant typed for the person; a gotcha or
+    /// lesson counts there too.
     pub from: usize,
-    /// Index into [`dream_lines`] of the line the person typed, always one
-    /// of that conversation.
-    pub line: usize,
+    /// Index into [`dream_lines`] of the line that shows it, always one of
+    /// that conversation. Required for a preference, optional otherwise.
+    pub line: Option<usize>,
 }
 
 /// A point the model wrote.
@@ -1584,14 +1587,16 @@ conversation understands, in {language}. Already kept from it:\n{working_text}\n
 Preferences already kept from all of the person's work:\n{preferences_text}\n\n\
 Leave out anything already kept; when one no longer holds, give the new one and name the old \
 one in \"replaces\" (\"W0\"). At most {MAX_DREAM_WORKING}; none is a fine answer.\n\
-Separately, in \"again\", name each preference already kept from all of the person's work \
-that the person typed again in these conversations: its id (\"W0\"), the conversation and the \
-one line the person typed. Only preferences, and never from what an assistant typed for them. \
-It still stays out of \"working\". At most {MAX_DREAM_AGAIN}; none is a fine answer.\n\
+Separately, in \"again\", name each item already kept (only those listed above) that happened \
+again in these conversations: its id (\"W0\") and the conversation. A preference: the person \
+typed it again, with the one line they typed (required), never from what an assistant typed for \
+them. A gotcha or lesson: the same problem or the same fix happened again, not merely the same \
+topic; the line is optional. It still stays out of \"working\". At most {MAX_DREAM_AGAIN}; none \
+is a fine answer.\n\
 Answer with JSON only: {{\"points\": [{{\"text\": string, \"settled\": true|false, \
 \"from\": \"C0\", \"line\": \"L0\", \"replaces\": \"P0\" or null, \"map\": \"N0\" or null{topic_field}}}], \
 \"working\": [{{\"text\": string, \"kind\": \"preference\"|\"gotcha\"|\"lesson\", \
-\"from\": \"C0\", \"line\": \"L0\" or null, \"replaces\": \"W0\" or null}}], \"again\": [{{\"kept\": \"W0\", \"from\": \"C0\", \"line\": \"L0\"}}]}}"
+\"from\": \"C0\", \"line\": \"L0\" or null, \"replaces\": \"W0\" or null}}], \"again\": [{{\"kept\": \"W0\", \"from\": \"C0\", \"line\": \"L0\" or null}}]}}"
     )
 }
 
@@ -1906,10 +1911,16 @@ pub fn parse_dream(
         .filter_map(|item| {
             let kept = index(item.get("kept")?.as_str()?, 'W', working.len())?;
             let from = index(item.get("from")?.as_str()?, 'C', conversations)?;
-            let line = index(item.get("line")?.as_str()?, 'L', line_owners.len())?;
-            if working[kept] != WorkingKind::Preference
-                || on_behalf[from]
-                || line_owners[line] != from
+            let preference = working[kept] == WorkingKind::Preference;
+            // A line is optional for a gotcha or lesson, but one that is
+            // named must belong to the conversation. A preference needs it.
+            let line = match item.get("line").and_then(|l| l.as_str()) {
+                Some(l) => Some(index(l, 'L', line_owners.len())?),
+                None if preference => return None,
+                None => None,
+            };
+            if (preference && on_behalf[from])
+                || line.is_some_and(|l| line_owners[l] != from)
                 || !seen_again.insert((kept, from))
             {
                 return None;

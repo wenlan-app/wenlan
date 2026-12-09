@@ -1676,7 +1676,7 @@ async fn the_standing_preferences_include_confirmed_ones_the_person_saved() {
 }
 
 #[tokio::test]
-async fn preference_seen_again_counts_distinct_other_conversations_only() {
+async fn seen_again_counts_distinct_other_conversations_only() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     let (site, notes) = two_things(&db, now).await;
@@ -1705,6 +1705,21 @@ async fn preference_seen_again_counts_distinct_other_conversations_only() {
         None,
     )
     .await;
+    for (id, text, kind) in [
+        (
+            "gotcha_repeat",
+            "The proxy needs the registry setting.",
+            "gotcha",
+        ),
+        ("fact_repeat", "The notes ship weekly on Friday.", "fact"),
+        (
+            "decision_repeat",
+            "The notes go out on Fridays.",
+            "decision",
+        ),
+    ] {
+        remember(&db, id, text, kind, None).await;
+    }
     db.attach_dream_working("pref_repeat", &first.session_id, None)
         .await
         .unwrap();
@@ -1714,10 +1729,24 @@ async fn preference_seen_again_counts_distinct_other_conversations_only() {
         .record_seen_again("pref_repeat", &first, now)
         .await
         .unwrap());
-    assert!(!db
-        .record_seen_again("lesson_repeat", &second, now)
-        .await
-        .unwrap());
+    // A tool problem and a lesson count like a preference; a fact or a
+    // decision never does.
+    for id in ["lesson_repeat", "gotcha_repeat"] {
+        assert!(
+            db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+        assert!(
+            !db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
+    for id in ["fact_repeat", "decision_repeat"] {
+        assert!(
+            !db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
     assert!(db
         .record_seen_again("pref_repeat", &second, now)
         .await
