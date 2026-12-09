@@ -20,11 +20,10 @@ describe("UX-SKILL-42: the tools that hold a tile show as logos", () => {
     expect(marks.querySelector(".rules-tools-badge")).toBeNull();
   });
 
-  it("UX-SKILL-42: six tools show four logos and +2, and the name lists all six", () => {
+  it("UX-SKILL-42: six tools show six logos, and the name lists all six", () => {
     const tools = ["claude-code", "codex", "cursor", "opencode", "antigravity", "gemini-cli"].map((id) => ({ id, name: id }));
     render(<ToolMarks tools={tools} />);
     const marks = screen.getByRole("img", { name: "Only in claude-code, codex, cursor, opencode, antigravity, and gemini-cli" });
-    expect(marks.querySelectorAll("svg")).toHaveLength(4);
-    expect(marks).toHaveTextContent("+2");
+    expect(marks.querySelectorAll("svg")).toHaveLength(6);
   });
 });

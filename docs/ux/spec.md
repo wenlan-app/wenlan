@@ -3099,7 +3099,7 @@ and wait for evidence that people need them.
   normal case. A skill limited to some tools, a skill Wenlan does not hold
   yet, and one no tool's folder has, carry no such chip either. A skill that
   not every tool has shows the logos of the tools that have it (a tool with
-  no logo by its name, more than four as "+N"), with "Only in Claude Code" or
+  no logo by its name), with "Only in Claude Code" or
   "Only in Claude Code and Codex" on hover and as the tile's accessible name,
   and in words in the opened panel ("when we say only in, can it just be icon
   rather than text?" 2026-12-09); one in no tool carries the tag "Not in any

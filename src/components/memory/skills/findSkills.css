@@ -104,9 +104,8 @@
 .skills-tile-local .skills-list-use { margin: 0; }
 /* The chips sit at the tile's foot, so they line up across a row. */
 /* Tools that hold a tile: quiet logos, no pill; a tool without a logo is named in words. */
-.skills-tile-marks { display: inline-flex; align-items: center; gap: 6px; color: var(--mem-text-secondary); }
+.skills-tile-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--mem-text-secondary); }
 .skills-tile-marks .rules-tools-logo { width: 16px; height: 16px; }
-.skills-tile-mark-more { font-size: 12px; line-height: 1.4; color: var(--mem-text-secondary); }
 .skills-tile-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; max-width: 100%; }
 .skills-tile-where { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 /* Everywhere is the usual case and stays quiet; one Space stands out. */
