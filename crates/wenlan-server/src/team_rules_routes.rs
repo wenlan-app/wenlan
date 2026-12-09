@@ -16,7 +16,8 @@ use wenlan_core::rulesync_team;
 use wenlan_core::shared_space;
 use wenlan_types::team::{
     TeamRulesDecisionRequest, TeamRulesHostDecision, TeamRulesHostProposal,
-    TeamRulesHostProposeRequest, TeamRulesShareRequest, TeamRulesShared, TeamRulesSharedScope,
+    TeamRulesHostProposeRequest, TeamRulesReceived, TeamRulesShareRequest, TeamRulesShared,
+    TeamRulesSharedScope,
 };
 
 use crate::error::ServerError;
@@ -71,6 +72,32 @@ pub(super) async fn shared(headers: HeaderMap) -> Result<Json<TeamRulesShared>, 
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
+}
+
+/// The refusal of the received Rules to an AI tool, or any caller but the
+/// person.
+const ONLY_THE_PERSON_RECEIVED: &str =
+    "only the person using the daemon on this computer can see the team Rules it received";
+
+/// GET /api/team/rules/received — on a teammate's computer: the team Rules
+/// it last received from each team it is on, and where each page applies.
+/// Nothing in it is written into AI tools' files yet.
+pub(super) async fn received(headers: HeaderMap) -> Result<Json<TeamRulesReceived>, ServerError> {
+    if crate::rulesync_routes::require_local_person(&headers).is_err() {
+        return Err(ServerError::ValidationError(
+            ONLY_THE_PERSON_RECEIVED.into(),
+        ));
+    }
+    tokio::task::spawn_blocking(|| {
+        shared_space::received_rules_at(
+            &shared_space::settings_path(),
+            &crate::rulesync_checkout::repos_here(),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map(Json)
+    .map_err(ServerError::from)
 }
 
 /// POST /api/team/rules/share — shares one group of the person's own rules.

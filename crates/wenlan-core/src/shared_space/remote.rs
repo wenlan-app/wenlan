@@ -293,6 +293,64 @@ pub async fn library<T: serde::de::DeserializeOwned>(
         .map_err(|_| format!("{url} is not a Wenlan team server"))
 }
 
+/// The most bytes of team Rules one answer may carry; more is not read.
+/// Larger than [`super::received_rules::RECEIVED_RULES_TOTAL_MAX`], so an
+/// answer just over what this computer keeps still arrives and its pages
+/// are kept out one by one, with the reason.
+const MAX_RULES_ANSWER_BYTES: usize = 4 * super::received_rules::RECEIVED_RULES_TOTAL_MAX;
+
+/// What `GET /team/v1/library/rules` answered.
+pub(super) enum RulesAnswer {
+    Rules(wenlan_types::team::TeamMemberRules),
+    /// The same pages as the version named by `If-None-Match`.
+    Unchanged,
+    /// The server keeps no team library (or is a Wenlan from before team
+    /// Rules reached members), so it has no team Rules for anyone.
+    NotServed,
+}
+
+/// The team's approved Rules this member may read, with the member key.
+/// `etag` is the last answer's, so an unchanged answer is only a 304.
+pub(super) async fn library_rules(
+    url: &str,
+    key: &str,
+    etag: Option<&str>,
+) -> Result<RulesAnswer, SyncError> {
+    let url = check_url(url)?;
+    let mut request = library_client()?
+        .get(format!("{url}/team/v1/library/rules"))
+        .bearer_auth(key);
+    if let Some(etag) = etag {
+        request = request.header(reqwest::header::IF_NONE_MATCH, format!("\"{etag}\""));
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|error| unreachable(&url, error))?;
+    match response.status() {
+        reqwest::StatusCode::NOT_MODIFIED => return Ok(RulesAnswer::Unchanged),
+        reqwest::StatusCode::NOT_FOUND => return Ok(RulesAnswer::NotServed),
+        status if !status.is_success() => return Err(response_error(&url, status)),
+        _ => {}
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| unreachable(&url, error))?
+    {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_RULES_ANSWER_BYTES {
+            return Err(SyncError::Unavailable(format!(
+                "the team server at {url} sent more team Rules than this computer takes"
+            )));
+        }
+    }
+    serde_json::from_slice(&body)
+        .map(RulesAnswer::Rules)
+        .map_err(|_| SyncError::Unavailable(format!("{url} is not a Wenlan team server")))
+}
+
 async fn call_team(
     url: &str,
     key: &str,

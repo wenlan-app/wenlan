@@ -90,7 +90,9 @@ pub mod library;
 mod member_import;
 mod memories;
 pub mod merge;
+mod received_rules;
 pub mod remote;
+pub use received_rules::{received_rules_at, RECEIVED_RULES_TOTAL_MAX};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
@@ -277,6 +279,10 @@ struct SettingsStore {
     /// The last approved Rules version pulled for each Space on each server.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_rules: BTreeMap<String, BTreeMap<String, TeamRuleLayer>>,
+    /// The team Rules last received from each team server, by its url
+    /// ([`received_rules`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    received_rules: BTreeMap<String, received_rules::ReceivedRules>,
 }
 
 /// This person on one team server ([`SettingsStore::memberships`]).
@@ -326,6 +332,7 @@ pub fn remember_membership(
             .is_some_and(|before| before.member_id != membership.member_id)
         {
             changed |= store.team_rules.remove(url).is_some();
+            changed |= received_rules::forget(store, url);
         }
         for share in store
             .spaces
@@ -377,7 +384,8 @@ pub fn forget_membership(path: &Path, url: &str) -> Result<(), WenlanError> {
     change_settings(path, |store| {
         let membership = store.memberships.remove(url).is_some();
         let rules = store.team_rules.remove(url).is_some();
-        (membership || rules, ())
+        let received = received_rules::forget(store, url);
+        (membership || rules || received, ())
     })
 }
 
@@ -477,7 +485,10 @@ fn clear_team_rule_layer(
         }
         let mut changed = match space {
             Some(space) => remove_cached_rule_scope(store, url, space),
-            None => store.team_rules.remove(url).is_some(),
+            None => {
+                let layers = store.team_rules.remove(url).is_some();
+                received_rules::forget(store, url) || layers
+            }
         };
         if let Some(membership) = store.memberships.get_mut(url) {
             changed |= membership.rule_grants.is_none();

@@ -835,7 +835,24 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         .unwrap();
     let response = app.clone().oneshot(person).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    // A computer that received no team Rules reads none.
+    let person = HttpRequest::builder()
+        .uri("/api/team/rules/received")
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(PERSON_KEY_HEADER, test_key())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(person).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::json!({"teams": []})
+    );
     for (method, path, body) in [
+        ("GET", "/api/team/rules/received", ""),
         ("GET", "/api/team/rules/shared", ""),
         (
             "POST",
@@ -890,11 +907,12 @@ async fn team_rules_routes_refuse_an_ai_tool() {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "{path} {identity}: {answer}"
             );
-            assert_eq!(
-                refusal(&answer),
-                "only the person using the daemon on this computer can review the team's Rules",
-                "{path} {identity}: {answer}"
-            );
+            let expected = if path.ends_with("/received") {
+                "only the person using the daemon on this computer can see the team Rules it received"
+            } else {
+                "only the person using the daemon on this computer can review the team's Rules"
+            };
+            assert_eq!(refusal(&answer), expected, "{path} {identity}: {answer}");
             if path.contains("share") {
                 // The share screens key their own wording on the code.
                 assert_eq!(answer["code"], "only_person", "{path}: {answer}");
