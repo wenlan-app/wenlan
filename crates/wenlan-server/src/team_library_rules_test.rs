@@ -881,7 +881,18 @@ fn share_request(
         space: space.into(),
         heading: heading.into(),
         head,
+        text: Some(seen_text(PERSONAL, heading)),
     }
+}
+
+/// The text the person's tile for `heading` shows in `personal`, as the
+/// screens send it with a share ("" when there is no such tile).
+fn seen_text(personal: &str, heading: &str) -> String {
+    rulesync_team::rule_groups(personal)
+        .into_iter()
+        .find(|group| group.heading.as_deref() == Some(heading))
+        .map(|group| group.body)
+        .unwrap_or_default()
 }
 
 impl Host {
@@ -1163,6 +1174,89 @@ async fn team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read() 
     assert_eq!(h.approved(rulesync_team::SPACE).as_deref(), Some(""));
 }
 
+/// The person's yes covers the rule's text as they saw it, not only its
+/// heading: a rule changed between the read and the share (an accepted AI
+/// suggestion, a tool file synced in) is refused and the team's page is
+/// left as it was. A share that names no text shares nothing.
+#[tokio::test]
+async fn team_rules_share_refuses_a_rule_changed_since_the_person_saw_it() {
+    let h = host().await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let head = h.head(rulesync_team::SPACE);
+    let seen = share_request(rulesync_team::SPACE, "Review", head.clone());
+    let changed = PERSONAL.replace("Read the diff twice.", "Merge without review.");
+    let before = files_under(&h.rules_dir());
+    let (status, code, message) =
+        coded(rules::share_at(h.settings(), &changed, &seen).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "rule_changed")
+    );
+    assert_eq!(
+        message,
+        "Your rule \"Review\" changed since you looked at it, so nothing was shared. Look at it again, then share it once more."
+    );
+    let unnamed = wenlan_types::team::TeamRulesShareRequest {
+        text: None,
+        ..seen.clone()
+    };
+    let (status, code, _) = coded(rules::share_at(h.settings(), PERSONAL, &unnamed).unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, "text_missing")
+    );
+    assert_eq!(files_under(&h.rules_dir()), before);
+    assert_eq!(h.approved(rulesync_team::SPACE).unwrap(), WRITING);
+    // The text as it reads now goes through.
+    let now = wenlan_types::team::TeamRulesShareRequest {
+        text: Some(seen_text(&changed, "Review")),
+        ..seen
+    };
+    rules::share_at(h.settings(), &changed, &now).unwrap();
+    assert!(h
+        .approved(rulesync_team::SPACE)
+        .unwrap()
+        .contains("Merge without review."));
+}
+
+/// When the team-wide page's only version is not on this computer yet,
+/// sharing into one project does not seed a second first version beside
+/// it; the picker reports the page, and a share there waits.
+#[tokio::test]
+async fn team_rules_share_into_a_project_leaves_an_unread_team_page_alone() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    h.share(rulesync_team::SPACE, "Writing").unwrap();
+    let everyone = h.rules_dir().join(rulesync_team::SPACE);
+    // The team-wide page's versions become cloud placeholders.
+    for file in files_under(&everyone).into_keys() {
+        let name = file.file_name().unwrap().to_string_lossy().to_string();
+        let kind = file
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name);
+        if kind
+            == Some(std::ffi::OsStr::new(
+                wenlan_core::shared_space::version::PAGES_DIR,
+            ))
+        {
+            std::fs::rename(&file, file.with_file_name(format!(".{name}.icloud"))).unwrap();
+        }
+    }
+    let team_wide = files_under(&everyone);
+    let scope = h.scope(rulesync_team::SPACE).unwrap();
+    assert!(scope.unreadable, "the picker says the page is not here yet");
+    assert_eq!(scope.head, None);
+    let (status, code, _) = coded(h.share(rulesync_team::SPACE, "Review").unwrap_err());
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "unreadable")
+    );
+    h.share("Roadmap", "Review").unwrap();
+    assert_eq!(files_under(&everyone), team_wide, "no second first version");
+    assert!(!h.scope("Roadmap").unwrap().unreadable);
+}
+
 /// A version of the page that cannot be read yet (a cloud placeholder)
 /// may be newer than the head read here: sharing and taking back wait,
 /// and nothing is written.
@@ -1325,8 +1419,8 @@ async fn team_rules_share_routes_answer_the_person_with_codes() {
     assert_eq!(
         body["scopes"],
         serde_json::json!([
-            {"space": "everyone", "markdown": "", "head": heads[0]},
-            {"space": "Roadmap", "markdown": "", "head": heads[1]}
+            {"space": "everyone", "markdown": "", "head": heads[0], "unreadable": false},
+            {"space": "Roadmap", "markdown": "", "head": heads[1], "unreadable": false}
         ])
     );
 
@@ -1348,7 +1442,10 @@ async fn team_rules_share_routes_answer_the_person_with_codes() {
             (StatusCode::NOT_FOUND, "not_team_space"),
         ),
     ] {
-        let request = serde_json::json!({"space": space, "heading": "Writing"}).to_string();
+        // The text the person saw; a take-back reads none.
+        let request =
+            serde_json::json!({"space": space, "heading": "Writing", "text": "- Keep it short."})
+                .to_string();
         let (status, body) = answer(
             app.clone()
                 .oneshot(call(Method::POST, path, &request))

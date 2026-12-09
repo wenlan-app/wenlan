@@ -248,7 +248,10 @@ their own rules with the team from its tile on the Rules page: everywhere
 (the team-wide Rules page) or in one team Space. The owner's one yes is the
 review: the rule goes into the team's Rules right away, with no review step,
 and the owner's own rule stays as it is. The share names the version of the
-team's Rules page the owner read, and is refused if that page changed since. "Stop sharing" on the team's tile takes it back. A share is
+team's Rules page the owner read and the rule's text as the owner saw it,
+and is refused if either changed since. "Stop sharing" on the team's tile
+takes it back ("Remove from team" on a team rule that is none of the
+owner's own). A share is
 refused, and nothing changes, while another change to that Rules page waits
 for a decision. From a terminal: `wenlan team rules shared` prints the team's
 approved Rules (never a waiting change), `wenlan team rules share --rule

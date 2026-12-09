@@ -18,8 +18,8 @@ describe("translation resources", () => {
     const codes = Object.keys(resources.en.translation.rulesSetup.store.teamShare.refused).sort();
     expect(codes).toEqual([
       "already_shared", "changed", "decide_first", "empty_in_your_rules", "looks_like_key", "no_rules_yet", "not_in_your_rules",
-      "not_shared", "not_team_space", "on_the_host", "only_person", "repeated_in_your_rules", "repeated_there", "sync_off",
-      "unclean", "unreadable",
+      "not_shared", "not_team_space", "on_the_host", "only_person", "open_code_in_your_rules", "repeated_in_your_rules",
+      "repeated_there", "rule_changed", "sync_off", "unclean", "unclean_in_your_rules", "unreadable",
     ]);
     for (const locale of supportedAppLocales) {
       expect(Object.keys(resources[locale].translation.rulesSetup.store.teamShare.refused).sort()).toEqual(codes);

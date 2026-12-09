@@ -715,7 +715,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   share_space: (a) => post(`/api/spaces/${enc(String(a.space))}/shared/sync`, { folder: String(a.folder) }),
   team_status: () => get("/api/team"),
   team_rules_shared: () => get("/api/team/rules/shared", AS_PERSON),
-  team_rules_share: (a) => post("/api/team/rules/share", { space: a.space, heading: a.heading, head: a.head ?? null }, AS_PERSON),
+  team_rules_share: (a) => post("/api/team/rules/share", { space: a.space, heading: a.heading, head: a.head ?? null, text: a.text }, AS_PERSON),
   team_rules_unshare: (a) => post("/api/team/rules/unshare", { space: a.space, heading: a.heading, head: a.head ?? null }, AS_PERSON),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),

@@ -33,7 +33,7 @@ export function teamShareRefusal(t: TFunction, error: unknown, name: string, spa
  * disabled as "Already shared"; one whose rule of that name says something
  * else is left to the daemon, which refuses it.
  */
-export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onClose }: {
+export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new Set(), onShare, onClose }: {
   readonly heading: string;
   /** The team's name; empty when the host has not named it. */
   readonly team: string;
@@ -41,6 +41,8 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
   readonly spaces: readonly string[];
   /** Where this rule (heading and text) is already on the team's Rules. */
   readonly sharedIn: ReadonlySet<string>;
+  /** Places with a version not on this computer yet; a share there waits. */
+  readonly notHere?: ReadonlySet<string>;
   /** Shares it; a refusal rejects and is shown in the dialog. */
   readonly onShare: (space: string) => Promise<void>;
   readonly onClose: () => void;
@@ -52,8 +54,9 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  const everywhereFree = !sharedIn.has(TEAM_RULES_EVERYONE);
-  const freeSpaces = spaces.filter((space) => !sharedIn.has(space));
+  const taken = (space: string) => sharedIn.has(space) || notHere.has(space);
+  const everywhereFree = !taken(TEAM_RULES_EVERYONE);
+  const freeSpaces = spaces.filter((space) => !taken(space));
   const [mode, setMode] = useState<"everyone" | "space">(everywhereFree || freeSpaces.length === 0 ? "everyone" : "space");
   const [space, setSpace] = useState(freeSpaces[0] ?? "");
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
   const canShare = !busy && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
-    : freeSpaces.length === 0 ? t("rulesSetup.store.teamShare.noFreeProject") : null;
+    : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -120,7 +123,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
               <input type="radio" name={`${titleId}-where`} checked={mode === "everyone"} disabled={!everywhereFree}
                 onChange={() => { setMode("everyone"); setRefusal(null); }} />
               <span>{t("rulesSetup.store.teamShare.everywhere")}</span>
-              {!everywhereFree && <span className="find-skills-muted">{t("rulesSetup.store.teamShare.alreadyShared")}</span>}
+              {!everywhereFree && <span className="find-skills-muted">{t(sharedIn.has(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamShare.alreadyShared" : "rulesSetup.store.teamShare.notHereYet")}</span>}
             </label>
             <label className="share-rule-choice">
               <input type="radio" name={`${titleId}-where`} checked={mode === "space"} disabled={projectReason !== null}
@@ -133,8 +136,9 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, onShare, onCl
                 <span className="find-skills-muted">{t("rulesSetup.store.teamShare.chooseProject")}</span>
                 <Select id={selectId} size="sm" value={space} onChange={(event) => { setSpace(event.target.value); setRefusal(null); }}>
                   {spaces.map((name) => (
-                    <option key={name} value={name} disabled={sharedIn.has(name)}>
-                      {sharedIn.has(name) ? t("rulesSetup.store.teamShare.alreadyIn", { space: name }) : name}
+                    <option key={name} value={name} disabled={taken(name)}>
+                      {sharedIn.has(name) ? t("rulesSetup.store.teamShare.alreadyIn", { space: name })
+                        : notHere.has(name) ? t("rulesSetup.store.teamShare.notHereIn", { space: name }) : name}
                     </option>
                   ))}
                 </Select>

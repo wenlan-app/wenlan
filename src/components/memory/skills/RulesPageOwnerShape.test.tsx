@@ -873,8 +873,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   const HOST = { team: { id: "t", name: "Fixture team" }, members: [], spaces: ["Roadmap"], listening: "127.0.0.1:7879" };
   const TEAM_TEXT = "## Shared practice\n\n- Review changes.\n";
   /** The personal Delegation group as its tile shows it, shared as is. */
-  const DELEGATION = `## Delegation\n\n${Array.from({ length: 8 }, (_, index) => `- Delegation: rule ${index + 1}.`).join("\n")}\n`;
-  const hosting = (pages: { space: string; markdown: string; head?: string }[], answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined, status: object = HOST): Fixture => {
+  const DELEGATION_TEXT = Array.from({ length: 8 }, (_, index) => `- Delegation: rule ${index + 1}.`).join("\n");
+  const DELEGATION = `## Delegation\n\n${DELEGATION_TEXT}\n`;
+  const hosting = (pages: { space: string; markdown: string; head?: string; unreadable?: boolean }[], answer: (command: string, args?: Record<string, unknown>) => unknown = () => undefined, status: object = HOST): Fixture => {
     const owner = createOwnerRulesFixture();
     const scopes = pages.map((scope) => ({ ...scope, head: scope.head ?? null }));
     return (command, args, clear) => {
@@ -936,8 +937,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toBeChecked();
     expect(within(dialog).getByRole("radio", { name: "Everywhere" })).toHaveFocus();
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    // The share names the version of the page the dialog was read from.
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "head-everyone" }));
+    // The share names the version of the page the dialog was read from,
+    // and the rule's text as its tile showed it: the yes covers that text.
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "everyone", heading: "Delegation", head: "head-everyone", text: DELEGATION_TEXT }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(await within(section).findByText("Shared “Delegation” with the team everywhere.")).toHaveAttribute("role", "status");
   });
@@ -951,7 +953,25 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     await userEvent.click(within(dialog).getByRole("radio", { name: "One project" }));
     await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Project" }), "Website");
     await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "Website", heading: "Delegation", head: null }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_share", { space: "Website", heading: "Delegation", head: null, text: DELEGATION_TEXT }));
+  });
+
+  it("UX-RULE-SHARE-2: a page not on this computer yet is offered as such, and a rule changed since is said plainly", async () => {
+    const answer = (command: string) => command === "team_rules_share"
+      ? refusal("rule_changed", "English only.") : undefined;
+    mount(false, hosting([{ space: "everyone", markdown: "", unreadable: true }, { space: "Roadmap", markdown: "" }, { space: "Website", markdown: "", unreadable: true }], answer));
+    const section = await rulesTileSection();
+    await openTile(section, /^Delegation/);
+    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("radio", { name: /Everywhere/ })).toBeDisabled();
+    expect(within(dialog).getByText("Not on this computer yet")).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: /One project/ })).toBeChecked();
+    expect(within(dialog).getByRole<HTMLOptionElement>("option", { name: "Website (not on this computer yet)" }).disabled).toBe(true);
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("Roadmap");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Share" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Your rule “Delegation” changed since you opened this, so nothing was shared. Look at it again, then share it once more.");
   });
 
   it("UX-RULE-SHARE-2: a rule already shared says so and its place is offered as already shared", async () => {
@@ -1013,16 +1033,34 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     const asked: string[] = [];
     setConfirmPresenter(async (message) => { asked.push(message); return true; });
     const answer = (command: string) => command === "team_rules_unshare" && refuse
-      ? refusal("not_shared", "\"Shared practice\" is not shared with the team everywhere.") : undefined;
-    mount(false, hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "head-everyone" }], answer));
+      ? refusal("not_shared", "\"Delegation\" is not shared with the team everywhere.") : undefined;
+    mount(false, hosting([{ space: "everyone", markdown: DELEGATION, head: "head-everyone" }], answer));
     const section = await rulesTileSection();
-    await openTile(section, /^Shared practice/);
+    await openTile(section, /^Delegation.*Fixture team/);
     await userEvent.click(within(section).getByRole("button", { name: "Stop sharing" }));
-    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Shared practice", head: "head-everyone" }));
-    expect(asked).toEqual(["Stop sharing “Shared practice” with the team everywhere?"]);
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Delegation", head: "head-everyone" }));
+    expect(asked).toEqual(["Stop sharing “Delegation” with the team everywhere?"]);
+    expect(await within(section).findByText("Stopped sharing “Delegation” everywhere.")).toHaveAttribute("role", "status");
     refuse = true;
     await userEvent.click(within(section).getByRole("button", { name: "Stop sharing" }));
-    expect(await within(section).findByRole("alert")).toHaveTextContent("“Shared practice” is not shared with the team everywhere.");
+    expect(await within(section).findByRole("alert")).toHaveTextContent("“Delegation” is not shared with the team everywhere.");
+  });
+
+  it("UX-RULE-SHARE-1: a team rule that is none of the owner's own reads Remove from team, with the same one yes", async () => {
+    const asked: string[] = [];
+    setConfirmPresenter(async (message) => { asked.push(message); return true; });
+    mount(false, hosting([{ space: "everyone", markdown: `${TEAM_TEXT}\n## Delegation\n\n- Cite every source.\n`, head: "head-everyone" }]));
+    const section = await rulesTileSection();
+    await openTile(section, /^Shared practice/);
+    expect(within(section).queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    await userEvent.click(within(section).getByRole("button", { name: "Remove from team" }));
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("team_rules_unshare", { space: "everyone", heading: "Shared practice", head: "head-everyone" }));
+    expect(asked).toEqual(["Remove “Shared practice” from the team’s rules everywhere?"]);
+    expect(await within(section).findByText("Removed “Shared practice” from the team’s rules everywhere.")).toHaveAttribute("role", "status");
+    // Same heading as one of the owner's rules, other text: not theirs either.
+    await openTile(section, /^Delegation.*Fixture team/);
+    expect(within(section).getByRole("button", { name: "Remove from team" })).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Stop sharing" })).toBeNull();
   });
   it("UX-RULE-SHARE-2: a team rule with the same heading but other text is not marked shared, and the refusal says so plainly", async () => {
     const answer = (command: string) => command === "team_rules_share"
@@ -1068,6 +1106,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     rerender(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
     expect(screen.queryByRole("button", { name: /^Shared practice/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
     expect(screen.queryByText("Fixture team")).toBeNull();
   });
 });

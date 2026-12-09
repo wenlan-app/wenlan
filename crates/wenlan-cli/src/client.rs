@@ -1999,15 +1999,18 @@ impl WenlanClient {
         heading: &str,
         space: &str,
         head: Option<String>,
-        share: bool,
+        text: Option<String>,
     ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
-        let url = self.team_rules_url(&[if share { "share" } else { "unshare" }])?;
+        // A share names the text the person said yes to; a take-back none.
+        let action = if text.is_some() { "share" } else { "unshare" };
+        let url = self.team_rules_url(&[action])?;
         self.post_url_as_person(
             &url,
             &wenlan_types::team::TeamRulesShareRequest {
                 heading: heading.into(),
                 space: space.into(),
                 head,
+                text,
             },
             None,
             true,

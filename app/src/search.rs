@@ -4044,6 +4044,7 @@ pub async fn team_rules_share(
     space: String,
     heading: String,
     head: Option<String>,
+    text: String,
 ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
     daemon_client(&state)
         .await
@@ -4053,6 +4054,7 @@ pub async fn team_rules_share(
                 space,
                 heading,
                 head,
+                text: Some(text),
             },
         )
         .await
@@ -4073,6 +4075,7 @@ pub async fn team_rules_unshare(
                 space,
                 heading,
                 head,
+                text: None,
             },
         )
         .await

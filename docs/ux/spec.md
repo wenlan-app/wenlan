@@ -1574,11 +1574,14 @@ and wait for evidence that people need them.
 - **UX-RULE-SHARE-1** `shipped` On the computer that hosts a team, the owner
   shares one `##` group of their own rules with the team from its tile on the
   Rules page ("Share with team"), and takes it back from the team's tile
-  ("Stop sharing"). The dialog asks where: Everywhere (the team-wide Rules
+  ("Stop sharing"; "Remove from team" on a team tile whose heading and text
+  match none of the owner's own rules, with the same one yes). The dialog asks where: Everywhere (the team-wide Rules
   page) or One project (one team Space). It goes into the team's Rules right
   away, with no review step: the owner's one yes proposes and accepts the change under the same locks
   and delivers it as an accepted proposal is delivered. What is shared is
-  exactly the group the tile shows. The team's own rules appear as tiles with
+  exactly the group the tile shows, and the yes covers that text: the share
+  sends it, and a rule that reads otherwise by then is refused. The terminal
+  prints the text before it asks. The team's own rules appear as tiles with
   a team chip (the team's name, or team and Space). A computer that does not
   host a team, or manages one on a server elsewhere, shows the page as
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
@@ -1596,11 +1599,14 @@ and wait for evidence that people need them.
   `team_rules_share_routes_answer_the_person_with_codes`,
   `team_rules_routes_refuse_an_ai_tool`,
   `share_and_unshare_name_their_own_space_and_refuse_an_ai_tool`,
-  `the_question_says_where`, `team_rules_share_needs_a_terminal`, and
+  `the_question_says_where`, `the_share_question_shows_the_text_it_sends`,
+  `team_rules_share_needs_a_terminal`, and
   `team_rules_shared_reads_the_host_route`.
 - **UX-RULE-SHARE-2** `shipped` A share that cannot be done is refused with
   a plain reason and changes nothing: the rule is not in your rules, appears
-  more than once in your rules, looks like a password or key, is already
+  more than once in your rules, looks like a password or key, changed since
+  the person saw it, has a code block that is not closed or does not read as
+  one rule on its own (said of the person's own rule), is already
   shared there, is not shared there, appears more than once there, the team's
   rules there end inside a code block, the team's rules there changed since
   the person opened them, part of them is not on this computer yet, sync to
@@ -1610,8 +1616,10 @@ and wait for evidence that people need them.
   screen says each in the app's language, inside the dialog or by the tile;
   an unknown case shows the daemon's own sentence. A personal tile whose
   heading is already shared says where, and the dialog offers that place as
-  "Already shared" (only where the same heading has the same text); with no
-  team project, One project is off and says why.
+  "Already shared" (only where the same heading has the same text); a place
+  with a version not on this computer yet is offered as "Not on this
+  computer yet", and sharing into one project never makes a second first
+  version of such a page; with no team project, One project is off and says why.
   Taking back a rule from a place with no Rules page yet says it is not
   shared there and makes no page.
   Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
@@ -1626,6 +1634,10 @@ and wait for evidence that people need them.
   `team_rules_unshare_without_a_page_makes_none`,
   `team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read`,
   `team_rules_share_waits_for_a_version_not_read_yet`,
+  `team_rules_share_refuses_a_rule_changed_since_the_person_saw_it`,
+  `team_rules_share_into_a_project_leaves_an_unread_team_page_alone`,
+  `a_shared_rule_with_a_code_block_left_open_is_refused`,
+  `a_shared_rule_markdown_splits_otherwise_points_at_your_rule`,
   `unshare_keeps_the_group_after_a_comment_start_in_a_code_block`,
   `a_page_markdown_splits_otherwise_is_refused`,
   `team_rules_share_names_only_team_spaces`, and

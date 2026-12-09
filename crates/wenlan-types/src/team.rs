@@ -801,6 +801,11 @@ pub struct TeamRulesSharedScope {
     pub markdown: String,
     /// The approved version read; `null` while the page has none.
     pub head: Option<String>,
+    /// A version of the page is not on this computer yet (still
+    /// downloading), so `markdown` may be behind and a change there is
+    /// refused (`unreadable`).
+    #[serde(default)]
+    pub unreadable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -812,4 +817,9 @@ pub struct TeamRulesShareRequest {
     /// had no version.
     #[serde(default)]
     pub head: Option<String>,
+    /// The rule's text under its heading as the person saw it (the tile's
+    /// body). A share needs it and is refused (`rule_changed`) when the
+    /// rule no longer reads so; stop sharing leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }

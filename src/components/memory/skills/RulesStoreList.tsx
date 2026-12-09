@@ -253,7 +253,9 @@ type RuleTile = { key: string; title: string; body: string; tag: string; tools: 
   /** A group on the team's Rules this computer hosts: the page it is on. */
   teamSpace?: string;
   /** The version of that page the tile was read from. */
-  teamHead?: string | null };
+  teamHead?: string | null;
+  /** That team group is one of the owner's own rules, heading and text. */
+  ownRule?: boolean };
 
 /** What a tile says after the person shared or took back a rule from it. */
 type TileNotice = { key: string; text: string; refused: boolean };
@@ -270,29 +272,33 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const overview = useRulesOverview(showStore);
   const client = useQueryClient();
   const team = useHostTeamRules(showStore);
-  // The dialog keeps the read it opened on: what it offers, and the page
-  // versions the share names, so a page changed since is refused.
-  const [sharing, setSharing] = useState<{ key: string; heading: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
+  // The dialog keeps the read it opened on: what it offers, the page
+  // versions the share names, and the rule's text as its tile showed it, so
+  // a page or a rule changed since is refused.
+  const [sharing, setSharing] = useState<{ key: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
   const [notice, setNotice] = useState<TileNotice | null>(null);
   // The daemon's delivery note is English text for a terminal; the page says only what changed.
   const changed = async (key: string, done: string) => {
     await client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });
     setNotice({ key, text: done, refused: false });
   };
-  const share = async (key: string, heading: string, space: string, read: TeamRulesShared) => {
-    await teamRulesShare(space, heading, read.scopes.find((scope) => scope.space === space)?.head ?? null);
+  const share = async (key: string, heading: string, text: string, space: string, read: TeamRulesShared) => {
+    await teamRulesShare(space, heading, read.scopes.find((scope) => scope.space === space)?.head ?? null, text);
     setSharing(null);
     await changed(key, t("rulesSetup.store.teamShare.done", { name: heading, place: teamPlace(t, space) }));
   };
-  const stopSharing = async (key: string, heading: string, space: string, head: string | null) => {
+  /** Takes a group off the team's Rules: "Stop sharing" for one of the
+   *  owner's own rules, "Remove from team" for one that is not (put there
+   *  by a proposal, or since changed); the same one yes either way. */
+  const stopSharing = async (key: string, heading: string, space: string, head: string | null, own: boolean) => {
     setNotice(null);
     const place = teamPlace(t, space);
-    const yes = await confirmAction(t("rulesSetup.store.teamShare.stopConfirm", { name: heading, place }),
-      { confirm: t("rulesSetup.store.teamShare.stop"), cancel: t("common.cancel"), tone: "neutral" });
+    const yes = await confirmAction(t(own ? "rulesSetup.store.teamShare.stopConfirm" : "rulesSetup.store.teamShare.removeConfirm", { name: heading, place }),
+      { confirm: t(own ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"), cancel: t("common.cancel"), tone: "neutral" });
     if (!yes) return;
     try {
       await teamRulesUnshare(space, heading, head);
-      await changed(key, t("rulesSetup.store.teamShare.stopped", { name: heading, place }));
+      await changed(key, t(own ? "rulesSetup.store.teamShare.stopped" : "rulesSetup.store.teamShare.removed", { name: heading, place }));
     } catch (error) {
       setNotice({ key, text: teamShareRefusal(t, error, heading, space), refused: true });
     }
@@ -351,6 +357,9 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
     }
   }
+  // The owner's own rule groups, to tell a team rule shared from one of
+  // them (same heading, same text) from one that is not theirs.
+  const own = data ? ruleGroups(data.shared) : [];
   if (team) for (const scope of team.scopes) {
     const groups = ruleGroups(scope.markdown);
     const keys = teamRuleKeys(scope.space, groups);
@@ -358,7 +367,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     for (const [index, group] of groups.entries()) {
       entries.push({ key: keys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body,
         tag: scope.space === TEAM_RULES_EVERYONE ? name : t("rulesSetup.store.teamShare.chipSpace", { team: name, space: scope.space }),
-        tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined });
+        tools: [], rules: group.rules, teamSpace: scope.space, teamHead: scope.head, shareHeading: group.heading ?? undefined,
+        ownRule: own.some((mine) => mine.heading === group.heading && ruleText(mine.body) === ruleText(group.body)) });
     }
   }
   for (const { page, label } of spacePages) {
@@ -395,8 +405,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
               setOpen(expanded ? null : entry.key);
             }} openPage={openPage} openMenu={openMenu} notice={notice?.key === entry.key ? notice : null}
             action={entry.shareHeading === undefined ? undefined : entry.teamSpace !== undefined
-              ? { label: t("rulesSetup.store.teamShare.stop"), run: () => void stopSharing(entry.key, entry.shareHeading!, entry.teamSpace!, entry.teamHead ?? null) }
-              : { label: t("rulesSetup.store.teamShare.action"), run: () => { if (!team) return; setNotice(null); setSharing({ key: entry.key, heading: entry.shareHeading!, sharedIn: entry.sharedIn ?? new Set(), team }); } }} />;
+              ? { label: t(entry.ownRule ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"), run: () => void stopSharing(entry.key, entry.shareHeading!, entry.teamSpace!, entry.teamHead ?? null, entry.ownRule === true) }
+              : { label: t("rulesSetup.store.teamShare.action"), run: () => { if (!team) return; setNotice(null); setSharing({ key: entry.key, heading: entry.shareHeading!, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team }); } }} />;
         })}
       </ul>
       {visible.length === 0 && query.trim() && <p className="skills-list-none" role="status">{t("rulesSetup.store.searchNone", { query: query.trim() })}</p>}
@@ -404,7 +414,8 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     {sharing && team && <ShareRuleDialog heading={sharing.heading} team={sharing.team.team}
       spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
       sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
-      onShare={(space) => share(sharing.key, sharing.heading, space, sharing.team)} />}
+      notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
+      onShare={(space) => share(sharing.key, sharing.heading, sharing.text, space, sharing.team)} />}
   </>;
 }
 

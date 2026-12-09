@@ -225,24 +225,25 @@ async fn change_share(
     // The yes below is about the page as read now; the daemon refuses it
     // once the page moved on.
     let head = seen_head(&shared, space);
-    let place = where_on_team(space);
-    let question = if share {
-        format!(
-            "Share \"{}\" from your rules with the team {place}? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
-            one_line(rule)
-        )
+    let personal = if share {
+        Some(client.personal_rules_overview().await?.shared)
     } else {
-        format!(
-            "Take \"{}\" back off the team's Rules {place}?",
-            one_line(rule)
-        )
+        None
     };
     println!("Team: {}", one_line(&shared.team));
-    if !person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), &question)? {
+    let Some(text) = ask_to_change(
+        &mut io::stdin().lock(),
+        &mut io::stdout(),
+        personal.as_deref(),
+        rule,
+        space,
+    )?
+    else {
         println!("Nothing changed.");
         return Ok(());
-    }
-    let decision = client.team_rules_share(rule, space, head, share).await?;
+    };
+    let decision = client.team_rules_share(rule, space, head, text).await?;
+    let place = where_on_team(space);
     match format {
         ResolvedFormat::Json => print_json(&decision)?,
         ResolvedFormat::Table => {
@@ -260,6 +261,46 @@ async fn change_share(
         }
     }
     Ok(())
+}
+
+/// Asks the person's one yes. A share (`personal` is the person's own rules)
+/// first prints the rule's text as it goes to the team, and the yes covers
+/// that text: what is returned is sent with the share, and the daemon
+/// refuses a rule that no longer reads so. `None` when the person did not
+/// say yes; `Some(None)` for a take-back, which sends no text.
+fn ask_to_change(
+    input: &mut dyn io::BufRead,
+    output: &mut dyn io::Write,
+    personal: Option<&str>,
+    rule: &str,
+    space: &str,
+) -> Result<Option<Option<String>>> {
+    let place = where_on_team(space);
+    let Some(personal) = personal else {
+        let question = format!(
+            "Take \"{}\" back off the team's Rules {place}?",
+            one_line(rule)
+        );
+        return Ok(person_says_yes(input, output, &question)?.then_some(None));
+    };
+    let Some(group) = wenlan_core::rulesync_team::rule_groups(personal)
+        .into_iter()
+        .find(|group| group.heading.as_deref() == Some(rule))
+    else {
+        anyhow::bail!(
+            "\"{}\" is not one of your rules, or has no rules under it. Share a rule by the heading it has in your rules.",
+            one_line(rule)
+        );
+    };
+    writeln!(output, "## {}\n", one_line(rule))?;
+    for line in printable(&group.body).lines() {
+        writeln!(output, "    {line}")?;
+    }
+    let question = format!(
+        "Share \"{}\" from your rules with the team {place}, as shown above? It goes into the team's Rules right away, with no review step. Your own rule stays as it is.",
+        one_line(rule)
+    );
+    Ok(person_says_yes(input, output, &question)?.then_some(Some(group.body)))
 }
 
 /// The approved version of `space`'s page in the read the person answers
@@ -401,6 +442,73 @@ mod share_command_tests {
         assert_eq!(seen_head(&shared, "Roadmap").as_deref(), Some("abc123"));
         assert_eq!(seen_head(&shared, "everyone"), None);
         assert_eq!(seen_head(&shared, "Nowhere"), None);
+    }
+
+    /// The share question shows the rule's text, and the yes sends exactly
+    /// that text, so the daemon can refuse a rule changed since.
+    #[test]
+    fn the_share_question_shows_the_text_it_sends() {
+        let personal = "# Mine\n\n## Writing\n- Keep it short. <!-- private -->\n\n## Review\n- Read the diff twice.\n";
+        let mut out = Vec::new();
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut out,
+            Some(personal),
+            "Writing",
+            "Roadmap",
+        )
+        .unwrap();
+        let said = String::from_utf8(out).unwrap();
+        assert!(
+            said.contains("## Writing\n\n    - Keep it short."),
+            "{said}"
+        );
+        assert!(
+            !said.contains("private") && !said.contains("Read the diff"),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "Share \"Writing\" from your rules with the team in \"Roadmap\", as shown above?"
+            ),
+            "{said}"
+        );
+        assert_eq!(sent, Some(Some("- Keep it short.".to_string())));
+        // No yes, nothing sent.
+        let sent = ask_to_change(
+            &mut io::Cursor::new("n\n"),
+            &mut Vec::new(),
+            Some(personal),
+            "Writing",
+            "everyone",
+        )
+        .unwrap();
+        assert_eq!(sent, None);
+        // A take-back sends no text.
+        let sent = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut Vec::new(),
+            None,
+            "Writing",
+            "everyone",
+        )
+        .unwrap();
+        assert_eq!(sent, Some(None));
+        // A rule not in the person's rules is not asked about.
+        let error = ask_to_change(
+            &mut io::Cursor::new("y\n"),
+            &mut Vec::new(),
+            Some(personal),
+            "Missing",
+            "everyone",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("\"Missing\" is not one of your rules"),
+            "{error}"
+        );
     }
 
     #[test]

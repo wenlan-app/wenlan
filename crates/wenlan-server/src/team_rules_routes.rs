@@ -140,6 +140,7 @@ pub(super) fn shared_at(settings: &FilePath) -> Result<TeamRulesShared, ServerEr
                 space: scope.space,
                 markdown: scope.markdown,
                 head: scope.head,
+                unreadable: scope.unreadable,
             })
             .collect(),
     })
@@ -150,12 +151,22 @@ pub(super) fn share_at(
     personal: &str,
     request: &TeamRulesShareRequest,
 ) -> Result<TeamRulesHostDecision, ServerError> {
+    // The person's yes covers the text they saw; a share that names none
+    // shares nothing.
+    let Some(seen_text) = request.text.as_deref() else {
+        return Err(coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "text_missing",
+            "A share must name the rule's text as you saw it. Open your rules again, then share the rule from its tile.",
+        ));
+    };
     rulesync_team::share_rule_group(
         settings,
         &request.space,
         &request.heading,
         personal,
         request.head.as_deref(),
+        seen_text,
     )
     .map_err(|error| share_error(settings, &request.space, error))
 }

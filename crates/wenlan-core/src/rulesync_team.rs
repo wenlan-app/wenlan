@@ -648,7 +648,10 @@ pub(crate) fn ensure_hosted_master(settings_path: &Path, space: &str) -> Result<
         return Ok(());
     };
     let _lock = hosted.lock()?;
-    if hosted.head()?.is_none() {
+    let history = hosted.history();
+    // A version not read yet (a cloud placeholder) may be the page's first:
+    // a seed beside it would make two competing first versions.
+    if history.skipped == 0 && approved_head(&history, &hosted.page_id)?.is_none() {
         let page = new_page(&hosted.page_id, "");
         let meta = metadata("", None, &owner.id, version::AuthorKind::Person, &now());
         version::write_version(
@@ -1603,11 +1606,12 @@ struct ScannedGroup {
     end: usize,
 }
 
-/// A text read into groups, and whether it ends inside a comment that was
-/// never closed (which hides everything after it).
+/// A text read into groups, and whether it ends inside a comment or a code
+/// block that was never closed (which takes in everything after it).
 struct Scanned {
     groups: Vec<ScannedGroup>,
     open_comment: bool,
+    open_fence: bool,
 }
 
 impl ScannedGroup {
@@ -1804,6 +1808,7 @@ fn scan(raw: &str) -> Scanned {
     Scanned {
         groups,
         open_comment,
+        open_fence: fence.is_some(),
     }
 }
 
@@ -1826,7 +1831,7 @@ fn markdown_headings(text: &str) -> (Vec<usize>, Vec<usize>) {
 }
 
 /// Whether the groups of `text` start exactly where Markdown's `##`
-/// headings do, with no comment left open.
+/// headings do, with no comment or code block left open.
 fn splits_like_markdown(text: &str) -> bool {
     let scanned = scan(text);
     let starts: Vec<usize> = scanned
@@ -1835,7 +1840,7 @@ fn splits_like_markdown(text: &str) -> bool {
         .filter(|group| group.heading.is_some())
         .map(|group| group.start)
         .collect();
-    !scanned.open_comment && markdown_headings(text).1 == starts
+    !scanned.open_comment && !scanned.open_fence && markdown_headings(text).1 == starts
 }
 
 /// The groups a Rules tile shows for `text`, in order.
@@ -1858,6 +1863,14 @@ pub enum ShareRefusal {
     EmptyInYourRules,
     /// The group holds a line that looks like a password or key.
     LooksLikeKey,
+    /// The group ends inside a code block it never closes, which would take
+    /// in every rule after it on the team's page.
+    OpenCodeInYourRules,
+    /// Markdown reads the group's own text as more than one rule (a heading
+    /// underlined with `=` or `-`, for one), so it cannot go as one.
+    UncleanInYourRules,
+    /// The group's text is not what the person saw when they said yes.
+    RuleChanged,
     /// The team's page there already has the heading.
     AlreadyShared,
     /// The team's page there does not have the heading.
@@ -1885,6 +1898,9 @@ impl ShareRefusal {
             Self::RepeatedInYourRules => "repeated_in_your_rules",
             Self::EmptyInYourRules => "empty_in_your_rules",
             Self::LooksLikeKey => "looks_like_key",
+            Self::OpenCodeInYourRules => "open_code_in_your_rules",
+            Self::UncleanInYourRules => "unclean_in_your_rules",
+            Self::RuleChanged => "rule_changed",
             Self::AlreadyShared => "already_shared",
             Self::NotShared => "not_shared",
             Self::RepeatedThere => "repeated_there",
@@ -1903,6 +1919,8 @@ impl ShareRefusal {
                 | Self::RepeatedInYourRules
                 | Self::EmptyInYourRules
                 | Self::LooksLikeKey
+                | Self::OpenCodeInYourRules
+                | Self::UncleanInYourRules
         )
     }
 
@@ -1927,6 +1945,15 @@ impl ShareRefusal {
             ),
             Self::EmptyInYourRules => format!("{name} has no rules under it in your rules."),
             Self::LooksLikeKey => "That rule holds a line that looks like a password or key, so it is not shared.".to_string(),
+            Self::OpenCodeInYourRules => format!(
+                "Your rule {name} has a code block that is not closed, so it is not shared. Close the code block in your rules, then share it."
+            ),
+            Self::UncleanInYourRules => format!(
+                "Wenlan cannot tell for sure where your rule {name} ends, so it is not shared. Check it for a heading underlined with = or -, or a code block or comment that is not closed."
+            ),
+            Self::RuleChanged => format!(
+                "Your rule {name} changed since you looked at it, so nothing was shared. Look at it again, then share it once more."
+            ),
             // The heading is taken there, by this rule or another one.
             Self::AlreadyShared => {
                 format!("The team's Rules {place} already have a rule called {name}.")
@@ -1990,6 +2017,9 @@ pub struct HostSharedScope {
     /// The approved version read (`None` while the page has none); a share
     /// or take-back names it, and is refused once the page moved on.
     pub head: Option<String>,
+    /// A version of the page cannot be read yet (a cloud placeholder), so
+    /// `markdown` and `head` may be behind; a change there is refused.
+    pub unreadable: bool,
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -2008,9 +2038,15 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
         if hosted.is_none() && space != SPACE {
             continue;
         }
-        let head = match hosted {
-            Some(hosted) => hosted.head()?,
-            None => None,
+        let (head, unreadable) = match hosted {
+            Some(hosted) => {
+                let history = hosted.history();
+                (
+                    approved_head(&history, &hosted.page_id)?.cloned(),
+                    history.skipped > 0,
+                )
+            }
+            None => (None, false),
         };
         let entry = HostSharedScope {
             space,
@@ -2019,6 +2055,7 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
                 .map(|head| head.page.body.clone())
                 .unwrap_or_default(),
             head: head.map(|head| head.sha),
+            unreadable,
         };
         if entry.space == SPACE {
             scopes.insert(0, entry);
@@ -2040,15 +2077,26 @@ pub fn host_shared_rules(settings_path: &Path) -> Result<HostSharedRules, Review
 /// out. The host's person says yes once: the change is proposed and
 /// accepted together. `seen` is the page's approved version the person
 /// read ([`HostSharedScope::head`]); a page that moved on since is refused.
+/// `seen_text` is the group's text as the person's tile showed it
+/// ([`RuleGroup::body`]); the yes covers only that text, so a group that
+/// changed since is refused.
 pub fn share_rule_group(
     settings_path: &Path,
     space: &str,
     heading: &str,
     personal: &str,
     seen: Option<&str>,
+    seen_text: &str,
 ) -> Result<TeamRulesHostDecision, ShareError> {
-    let (text, group) =
-        shared_text(personal, heading).map_err(|refusal| refused(refusal, heading, space))?;
+    let (text, group) = shared_text(personal, heading)
+        .and_then(|(text, group)| {
+            if group.body == seen_text {
+                Ok((text, group))
+            } else {
+                Err(ShareRefusal::RuleChanged)
+            }
+        })
+        .map_err(|refusal| refused(refusal, heading, space))?;
     change_group(settings_path, space, heading, seen, Some((&text, group)))
 }
 
@@ -2069,6 +2117,14 @@ fn shared_text(personal: &str, heading: &str) -> Result<(String, RuleGroup), Sha
         return Err(ShareRefusal::EmptyInYourRules);
     }
     let text = format!("## {heading}\n\n{}", group.body);
+    // The text must read as this one group on its own, whatever page it
+    // lands on: a code block left open would take in the rules after it.
+    if scan(&text).open_fence {
+        return Err(ShareRefusal::OpenCodeInYourRules);
+    }
+    if !splits_like_markdown(&text) || !markdown_headings(&text).0.is_empty() {
+        return Err(ShareRefusal::UncleanInYourRules);
+    }
     if check_markdown(&text).is_err() {
         return Err(ShareRefusal::LooksLikeKey);
     }
@@ -2526,6 +2582,61 @@ mod share_group_tests {
             ),
             Err(ShareRefusal::Unclean)
         );
+    }
+
+    /// A rule whose code block is never closed would take in every rule
+    /// after it on the team's page, so it is refused, and the refusal names
+    /// the person's own rule, not the team's page.
+    #[test]
+    fn a_shared_rule_with_a_code_block_left_open_is_refused() {
+        let personal = "## Deploy\n- Run this:\n```sh\nmake release\n";
+        assert_eq!(
+            shared_text(personal, "Deploy").unwrap_err(),
+            ShareRefusal::OpenCodeInYourRules
+        );
+        assert_eq!(
+            share("## Team\n- a\n", personal, "Deploy"),
+            Err(ShareRefusal::OpenCodeInYourRules)
+        );
+        assert_eq!(
+            share("", personal, "Deploy"),
+            Err(ShareRefusal::OpenCodeInYourRules)
+        );
+        assert_eq!(
+            ShareRefusal::OpenCodeInYourRules.sentence("Deploy", SPACE),
+            "Your rule \"Deploy\" has a code block that is not closed, so it is not shared. Close the code block in your rules, then share it."
+        );
+        // The same block, closed, goes.
+        assert!(share(
+            "",
+            "## Deploy\n- Run this:\n```sh\nmake release\n```\n",
+            "Deploy"
+        )
+        .is_ok());
+        // A page that would end inside an open block is refused as well.
+        assert!(!splits_like_markdown("## A\n- a\n```\n"));
+    }
+
+    /// A rule Markdown reads as more than one heading is refused as the
+    /// person's own rule, not as the team's page.
+    #[test]
+    fn a_shared_rule_markdown_splits_otherwise_points_at_your_rule() {
+        for personal in [
+            "## A\n- a\n\nSome text\n---\n- b\n",
+            "## A\n- a\n\nSome text\n===\n- b\n",
+        ] {
+            assert_eq!(
+                share("## Team\n- t\n", personal, "A"),
+                Err(ShareRefusal::UncleanInYourRules),
+                "{personal}"
+            );
+        }
+        let message = ShareRefusal::UncleanInYourRules.sentence("A", SPACE);
+        assert!(
+            message.starts_with("Wenlan cannot tell for sure where your rule \"A\" ends"),
+            "{message}"
+        );
+        assert!(!message.contains("team"), "{message}");
     }
 
     #[test]
