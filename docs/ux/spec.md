@@ -2571,7 +2571,8 @@ and wait for evidence that people need them.
   lives in one Wenlan file per item, not in every session's rules. Each item has
   a name, a "when" sentence ("Before opening a pull request") and its full text.
   Every enrolled tool's always-loaded rules get one line per item: "Before X,
-  read <path>". An item can be only for some tools; only those tools get its
+  read <path>", with a period, colon, comma or semicolon at the end of the
+  "when" sentence left out. An item can be only for some tools; only those tools get its
   line, and a tool that is not set up gets nothing. The AI proposes an item and
   the person confirms it through the same one plan as other rules. The card is
   titled by what it does with the "when" sentence (Add "…", Remove "…", Change
@@ -2591,15 +2592,19 @@ and wait for evidence that people need them.
   own lines next to it still work. Team sharing leaves these items out.
   Bringing rules in for the first time follows a rule line that points to a
   Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
-  also "see" and a Markdown link, with any words after the path). The path is
+  also "see" and a Markdown link, with any words after the path). A comma
+  works in place of the colon when the sentence starts with a word that says
+  when ("Before, After, When, Whenever, While, During, If, Once, For, To, On":
+  "Before a merge, read `rules/merge.md`."). Each sentence of a line is read on
+  its own, so a line with two pointers brings in both files. The path is
   relative to the folder of the file holding the line, or starts at `~/`.
   Each pointed file that exists becomes an item: its name comes from the file
-  name, its "when" sentence from the line before the colon, and its text from
-  the file. A home folder at the start of a path is written as `~` when it is
+  name, its "when" sentence from the words before the colon or comma, and its
+  text from the file. A home folder at the start of a path is written as `~` when it is
   the person's own (their home, or the same account name elsewhere, such as
   `/Users/ada` for `/home/ada`) and as "[another home folder]" when it is
-  anyone else's. The pointing line is dropped, since the item's own pointer
-  replaces it. Only `.md` files inside the folders of the tool rule files and
+  anyone else's. The pointing sentence is dropped, since the item's own
+  pointer replaces it; any other sentence on that line stays where it was. Only `.md` files inside the folders of the tool rule files and
   the shared rules are followed; on macOS and Windows two spellings of one
   file are one file. A web address, a file outside those folders, a rule file
   or a command or subagent Bring in already takes, a bare file name that is
@@ -2624,7 +2629,13 @@ and wait for evidence that people need them.
   path to a Markdown file shows its file name alone after "…", so the line it
   replaces still says which file it read; the header Wenlan writes at the
   top of a file it manages is left out. All of it is in the one Bring in
-  preview and is written only after the person approves it.
+  preview and is written only after the person approves it. Rules brought in
+  before pointed files were followed kept their pointer lines as text, and a
+  relative path in the shared rules stops resolving in another tool's folder:
+  the person's `wenlan rules status` names each saved line whose file a tool
+  cannot find there, with those tools, and says to ask an AI tool to bring the
+  file in as a rule read when needed or to remove the line; when Wenlan already
+  keeps a rule of that file's name, it says so and asks only to remove the line.
   Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
   `read_when_needed_for_one_tool_reaches_only_that_tool`,
   `read_when_needed_waits_for_a_tool_to_be_enrolled`,
@@ -2663,6 +2674,11 @@ and wait for evidence that people need them.
   `ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers`,
   `ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers`,
   `ux_skill_29_import_follows_markdown_links_and_see_lines`,
+  `ux_skill_29_import_follows_comma_lines_every_pointer_on_a_line_and_keeps_other_sentences`,
+  `ux_skill_29_import_leaves_ordinary_comma_sentences_as_text`,
+  `ux_skill_29_import_keeps_the_sentence_after_a_followed_pointer`,
+  `ux_skill_29_status_names_saved_pointer_lines_that_lead_nowhere`,
+  `rulesync_pointer_lines_split_into_sentences`,
   `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
   `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
   `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
