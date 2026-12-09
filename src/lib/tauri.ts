@@ -1351,7 +1351,19 @@ export interface RulesSkillProposal {
   base_conflict?: boolean;
   /** The AI tools the skill reaches once accepted. */
   reaches_tools?: string[];
+  /** Other AI tools that saved a different version while this one waits (UX-SKILL-50). */
+  also_saved_by?: string[];
+  /** Those other versions, each as its own change; leaving the card out brings the newest up. */
+  other_versions?: RulesSkillProposal[];
+  /** A web AI app suggested it, not a tool on this computer. */
+  from_web?: boolean;
+  /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
+  hold?: RulesSkillHold;
 }
+
+export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
+  | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed"
+  | "under_review" | "from_author" | "tool_has_own_version" | "tool_never_had_it";
 
 /** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
 export interface SkippedTool {
@@ -1444,6 +1456,8 @@ export interface ToolChangeSentLine {
   tool: string;
   /** The tools that got it, by display name. */
   tools: string[];
+  /** An AI tool's save Wenlan sent on by itself (UX-SKILL-50): `tool` is empty. */
+  from_ai_tool?: boolean;
   at: number;
 }
 export interface SkillUpdatedLine {

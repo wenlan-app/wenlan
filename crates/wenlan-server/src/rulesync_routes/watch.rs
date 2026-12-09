@@ -490,11 +490,9 @@ mod tests {
         assert_eq!(f.text(skill), before);
         assert!(f.text(CLAUDE).contains("Accepted in Wenlan."));
         assert!(!f.setup.home.join(".agents/skills/fresh").exists());
-        let proposals = super::super::rulesync_registry::pending_skill_reviews(
-            &f.setup.data,
-            &Default::default(),
-        )
-        .unwrap();
+        let proposals =
+            super::super::rulesync_registry::pending_skill_reviews(&f.setup, &Default::default())
+                .unwrap();
         assert!(proposals.is_empty(), "{proposals:?}");
     }
 

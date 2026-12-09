@@ -340,6 +340,28 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     expect(await screen.findByText("The other tools have the earlier weekly-report again. Your change stays in Codex.")).toBeInTheDocument();
   });
 
+  it("UX-SKILL-50: an AI tool's save sent on by itself is on its tile and Undo restores it", async () => {
+    const fixture = createOwnerRulesFixture();
+    mount(async (command, args, web) => {
+      const result = await fixture(command, args, web);
+      if (command !== "rules_setup_review_list") return result;
+      const list = result as RulesReviewList;
+      return { ...list, sent: (list.sent ?? []).map((line) => ({ ...line, tool: "", from_ai_tool: true, at: Date.now() / 1000 })) };
+    });
+    await needList();
+    const tile = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-updated="weekly-report"]');
+      if (!found) throw new Error("no sent tile");
+      return found;
+    });
+    // The same display name as its card, never the slug (UX-SKILL-50).
+    expect(tile).toHaveTextContent("Weekly report updated");
+    expect(tile).not.toHaveTextContent("weekly-report");
+    await userEvent.click(within(tile).getByRole("button", { name: "Undo the AI tool's change to Weekly report" }));
+    await waitFor(() => expect(calls("rules_setup_undo_update")).toEqual([["rules_setup_undo_update", { id: "sent:owner-review" }]]));
+    expect(await screen.findByText("The earlier Weekly report is back in your tools. If an AI tool saves this text again, Wenlan will ask you first.")).toBeInTheDocument();
+  });
+
   it("UX-SKILL-42: a waiting tile opens and focuses its review row", async () => {
     mount();
     const list = await needList();

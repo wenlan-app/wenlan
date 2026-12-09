@@ -51,6 +51,9 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
                     {
                         log::warn!("[shared_space] team {url}: cannot clear the refused Rules layer: {error}");
                     }
+                } else {
+                    // What was received before stays while the server is away.
+                    super::received_rules::mark_unreachable(settings_path, &url);
                 }
                 log::debug!("[shared_space] team {url}: not followed this time: {reason}");
                 continue;
@@ -65,6 +68,8 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
         if let Err(error) = super::remember_membership(settings_path, &url, &key, &me) {
             log::warn!("[shared_space] team {url}: membership not kept: {error}");
         }
+        // The team's Rules this member may read, kept for this computer.
+        super::received_rules::refresh(settings_path, &url, &key, &me.member_id).await;
         if let Err(error) = follow_renames(db, settings_path, &url, &me).await {
             log::warn!("[shared_space] team {url}: a renamed Space not followed: {error}");
         }

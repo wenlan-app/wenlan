@@ -361,6 +361,7 @@ pub(super) fn routes() -> Router<TeamState> {
     let router = get(memory).install(router, "/team/v1/library/memories/{id}");
     let router = get(recall).install(router, "/team/v1/library/recall");
     let router = get(brief).install(router, "/team/v1/library/brief");
+    let router = get(rules).install(router, "/team/v1/library/rules");
     let router = post(preview).install(router, "/team/v1/library/preview");
     let router = post(publish).install(router, "/team/v1/library/publish");
     let router = post(withdraw).install(router, "/team/v1/library/withdraw/{id}");
@@ -493,6 +494,51 @@ async fn brief(
         }
         .await,
     )
+}
+
+/// The team's approved Rules pages this member may read (read access is
+/// enough), with an `ETag`: an unchanged answer to `If-None-Match` is 304.
+async fn rules(
+    State(state): State<TeamState>,
+    Extension(member): Extension<Member>,
+    headers: HeaderMap,
+) -> MemberResponse {
+    let reader = match async { host(&state)?.reader(&state, &member).await }.await {
+        Ok(reader) => reader,
+        Err(error) => return failure(error),
+    };
+    let settings = state.settings_path.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        wenlan_core::rulesync_team::member_rules(&settings, &reader)
+    })
+    .await;
+    let rules = match answer {
+        Ok(Ok(rules)) => rules,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Team Rules unavailable to members");
+            return MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Team Rules read stopped");
+            return MemberResponse::status(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    let etag = rules.etag.clone();
+    if names_tag(&headers, &etag) {
+        return MemberResponse::status(StatusCode::NOT_MODIFIED).with_etag(&etag);
+    }
+    MemberResponse::json(StatusCode::OK, rules).with_etag(&etag)
+}
+
+/// Whether `If-None-Match` names `tag` (or is `*`).
+fn names_tag(headers: &HeaderMap, tag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|named| named.trim().trim_start_matches("W/").trim_matches('"'))
+        .any(|named| named == "*" || named == tag)
 }
 
 fn human(

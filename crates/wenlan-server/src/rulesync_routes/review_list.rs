@@ -438,7 +438,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
     );
     let mut tools = status.review_tools;
     let enrolled = setup.enrolled_target_ids()?;
-    for proposal in rulesync_registry::pending_skill_reviews(&setup.data, &enrolled)? {
+    for proposal in rulesync_registry::pending_skill_reviews(setup, &enrolled)? {
         if let Some(target) = proposal_tool(&proposal)
             .and_then(|tool| PERSONAL_TARGETS.iter().find(|target| target.tool == tool))
         {
@@ -827,6 +827,10 @@ mod tests {
             files: Vec::new(),
             changes: None,
             reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            hold: None,
             base_changed: false,
             base_conflict: false,
         };

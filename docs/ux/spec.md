@@ -1789,7 +1789,9 @@ and wait for evidence that people need them.
   原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
 - **UX-SKILL-13** `shipped` Only the person installs, takes in or removes a
   skill, because that puts files into every AI tool's folder or takes them
-  away. They do it in the app, or in their own terminal: `wenlan skills
+  away. (A plain text change an AI tool on this computer saves for a skill
+  the person already holds puts no new file anywhere and follows
+  UX-SKILL-50.) They do it in the app, or in their own terminal: `wenlan skills
   install` shows every file, the safety checks and the files that can run,
   then asks; `wenlan skills import` lists what it would take in, then asks;
   `wenlan skills remove` names the skill, then asks. A typed `y` or `yes`
@@ -2013,7 +2015,9 @@ and wait for evidence that people need them.
   `rulesync_restore_keeps_a_shared_addition_only_in_its_donor`.
 
 - **UX-SKILL-16** `shipped` `save_skill` in a local AI tool proposes the
-  skill's text and files. `wenlan skills save` saves the source directly when
+  skill's text and files; a plain text change to a skill the person already
+  holds goes on by itself and every other save stays a proposal
+  (UX-SKILL-50). `wenlan skills save` saves the source directly when
   the person runs it. Wenlan offers delivery to enrolled tools for review.
   Wenlan also detects a new or edited skill
   in a tool's folder. It offers that content for the current tool or all
@@ -3437,6 +3441,75 @@ and wait for evidence that people need them.
   Space, the query-only connection and local AI tools get none this way.
   Tests named `ux_skill_49_*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
+
+- **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
+  plain change an AI tool saved for a skill the person already holds asks
+  nothing. Every save an AI tool makes of one skill is the same item: the
+  newest save replaces the older ones, also the ones stored before this rule,
+  so the Skills page, the "need you" count, `wenlan skills review`, `wenlan
+  rules review` and what an AI tool can list show one item for the skill and
+  agree on the number. The same text from two tools is one item. Saves are
+  grouped by skill name and scope. Two tools' different texts are one
+  question that says another AI tool saved a different version: the card
+  shows the newest, keeps the other version on the card (See changes in the
+  app, the detail in the terminal). Accepting the card drops the other
+  versions, which were drafted on the skill as it was. Leaving the shown one
+  out brings the other up as a question: a version that came up this way is
+  never sent on by itself. A different version from another tool is never deleted; the same
+  tool's older save is replaced. Saves stored with no recorded time (by
+  0.23.0) cannot be told apart by age, so they always ask: they are one card,
+  every distinct text stays on it, and none is sent on by itself. A skill
+  under an interrupted review keeps its held card as it is, and an AI tool's
+  new save of it is refused, telling the AI tool that the person is in the
+  middle of reviewing the skill and should finish it in Wenlan's Skills page
+  or `wenlan rules review`, then save again. A card that asks says why in one
+  plain line picked from the check that stopped it ("It adds a line that can run
+  a command.", "It holds text that looks like a key.", "It adds or removes a
+  file.", "You undid this text before.", "Saved before this update, so it waits
+  for you."), said once per card, in the app and as one line in the terminal; "Another AI
+  tool saved a different version." is its own line. A change to a held skill is
+  named the same on the card, its "updated · Undo" line and the note after
+  Undo ("Muse delegate"; the skill's own tile keeps its name as every tile
+  on the page does), says where it came from once,
+  and is answered with "Update in all tools" and "Leave it out" (`update` and
+  `leave-out` in the terminal), not "Use in all tools" and "Dismiss", which stay
+  for a new skill. In Plain view a line that runs reads "Runs:" with the command shown as
+  code, its characters and spaces intact, and the other version follows the same Plain or
+  Exact choice as the shown one. A change to a held skill reads "<Skill name>: change
+  suggested by an AI tool" and shows only the lines that change ("Will be
+  added", "Will be removed"); where it came from reads "From an AI tool
+  on this computer." or "Saved from a web AI app.", never a tool's internal
+  name or an id. In the terminal each waiting skill is one plain line with
+  the start of its ID and no text; its changes show when the person names
+  the ID. A save from an AI tool on this computer goes to the tools by
+  itself, as in UX-SKILL-45, when all of these hold: the skill is one the
+  person already holds and every connected tool that has it gets it the same
+  way; it did not come from an author; the save changes only files the skill
+  already has, with no file added, deleted or given other permissions; it
+  holds nothing that can run, nothing that looks like a key and no hidden or
+  direction-changing character, by the checks a web app's suggestion passes;
+  and no other version waits beside it; a skill brought in from the tools
+  and not yet saved by Wenlan goes on only while every tool still holds the
+  text brought in. A new skill, a save from a web
+  app, and a save while Wenlan listens beyond this computer stay questions as
+  before, and so does a text the person undid or left out, and a save drafted on
+  an older copy of the skill. The review list records what
+  Wenlan did and the skill tile reads "<Skill name> updated" with Undo, for
+  fourteen days; several saves in a row are one line. Only the person undoes
+  (as in UX-SKILL-44): Undo gives every tool the skill's text from before
+  the first of those saves, and a later save of any of those texts asks
+  instead of going on, also when it differs only in trailing spaces or blank
+  lines. Leaving an AI tool's card out remembers its text the same way.
+  Remembered texts are short fingerprints, kept until the skill is removed. The tool name an AI tool
+  gives is its own word, a guard against mistakes and not a security
+  boundary. An AI tool's read of the list does not show these
+  lines. `save_skill`'s description and its reply say whether a save went on
+  by itself or waits for the person.
+  Qi-Xuan chose "Build all of it" (rule and skill changes flow by
+  themselves, told after with Undo; questions stay for two tools changing one
+  thing differently, something that runs or holds a key, a delete, and a
+  first skill from a new author), 2026-12-09.
+  Tests named `ux_skill_50_*`.
 
 ## From the terminal
 

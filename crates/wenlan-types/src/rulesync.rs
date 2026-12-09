@@ -717,6 +717,10 @@ pub struct ToolChangeSentLine {
     pub tool: String,
     /// The tools that got it.
     pub tools: Vec<String>,
+    /// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-50):
+    /// `tool` is empty and Undo gives every tool the earlier text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_ai_tool: bool,
     /// Seconds since 1970.
     pub at: u64,
 }

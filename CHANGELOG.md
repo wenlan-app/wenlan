@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.23.1](https://github.com/wenlan-app/wenlan/compare/v0.23.0...v0.23.1) (2026-12-09)
+
+
+### Features
+
+* **core:** record when a kept preference is said again ([#1541](https://github.com/wenlan-app/wenlan/issues/1541)) ([5d36c18](https://github.com/wenlan-app/wenlan/commit/5d36c18e647c1ba3a3d890f42bcf60fed6302c40))
+* **core:** record when a kept tool problem or lesson happens again ([#1560](https://github.com/wenlan-app/wenlan/issues/1560)) ([a07910e](https://github.com/wenlan-app/wenlan/commit/a07910e12477605da7d143f2b44cf2aa9a65d25c))
+* **mcp:** your rules arrive with the connection and stay after summarizing ([#1547](https://github.com/wenlan-app/wenlan/issues/1547)) ([2ef67e6](https://github.com/wenlan-app/wenlan/commit/2ef67e6e9755c0c96470a7f57749012d5fa44b24))
+* **remote-link:** run the Claude web-access link in the background service ([#1532](https://github.com/wenlan-app/wenlan/issues/1532)) ([2949637](https://github.com/wenlan-app/wenlan/commit/294963711f8a4ff2e56deb739609c784106c59b4))
+* **settings:** add an "Open in: App / Web" setting ([#1557](https://github.com/wenlan-app/wenlan/issues/1557)) ([a9bf8d5](https://github.com/wenlan-app/wenlan/commit/a9bf8d5179098d0557ac032a61b2e7c122991be5))
+* **team:** the owner shares a rule with the team from its tile ([#1550](https://github.com/wenlan-app/wenlan/issues/1550)) ([7f9b8f1](https://github.com/wenlan-app/wenlan/commit/7f9b8f1328417ab18a7fc2ce5761e3f730b9304d))
+* **tray:** show the full Wenlan panel from the menu-bar helper ([#1556](https://github.com/wenlan-app/wenlan/issues/1556)) ([72f6e69](https://github.com/wenlan-app/wenlan/commit/72f6e69622931a110e7f6c86f63f6d53df2e671f))
+* **tray:** standalone menu-bar icon helper that runs without the app ([#1531](https://github.com/wenlan-app/wenlan/issues/1531)) ([b1ce3af](https://github.com/wenlan-app/wenlan/commit/b1ce3af69eb247034467dc9387dcce1cd1889fb1))
+* **ui:** Rules and Skills mark only exceptions, show tool logos, and open as tabs like docs ([#1543](https://github.com/wenlan-app/wenlan/issues/1543)) ([14c8143](https://github.com/wenlan-app/wenlan/commit/14c81434bdfa5e3737e26c8d898e3a770f2a9487))
+* **ui:** search your own rules and skills on their pages ([#1536](https://github.com/wenlan-app/wenlan/issues/1536)) ([d4b2fd8](https://github.com/wenlan-app/wenlan/commit/d4b2fd8f22b0ae725a4718e2661f8a0b41248523))
+* **web:** let the daemon's web build run as the menu-bar panel ([#1555](https://github.com/wenlan-app/wenlan/issues/1555)) ([930b2ba](https://github.com/wenlan-app/wenlan/commit/930b2ba872b00609b0aad3bd0a88aab3d3194b8f))
+
+
+### Bug Fixes
+
+* **cli:** cut the rules review list to the terminal; add large-library list tests ([#1558](https://github.com/wenlan-app/wenlan/issues/1558)) ([9e6c6b2](https://github.com/wenlan-app/wenlan/commit/9e6c6b2c496e802adf9e7b4824d36fe2a0db174f))
+* connect sends adopted rules, lint is clean on a new library, one line when Wenlan is not running ([#1548](https://github.com/wenlan-app/wenlan/issues/1548)) ([041ed3e](https://github.com/wenlan-app/wenlan/commit/041ed3ef543d58afbb1314958b8167608f0f9798))
+* **dev:** bound the dev channel's disk use ([#1551](https://github.com/wenlan-app/wenlan/issues/1551)) ([98fee0d](https://github.com/wenlan-app/wenlan/commit/98fee0db91923da12d3c924beef02034ef690e50))
+* **mcp:** AI tools say what to do next, accept any spelling of a tool, and stop claiming the person was asked ([#1553](https://github.com/wenlan-app/wenlan/issues/1553)) ([60bc66f](https://github.com/wenlan-app/wenlan/commit/60bc66f730b7db337db404960c46111e8628d054))
+* **relay:** never store or replay a connection's instructions ([#1544](https://github.com/wenlan-app/wenlan/issues/1544)) ([aaa6c53](https://github.com/wenlan-app/wenlan/commit/aaa6c53cdc854d1c649df48149ebcc31de4b7f6b))
+* **sidebar:** Recent lists the last eight things opened ([#1539](https://github.com/wenlan-app/wenlan/issues/1539)) ([56e9961](https://github.com/wenlan-app/wenlan/commit/56e9961541b77e4c0b450bde79762940cd8926c2))
+* tests no longer read skills from the real ~/.wenlan; skills journeys on a long-used home ([#1545](https://github.com/wenlan-app/wenlan/issues/1545)) ([fef15b1](https://github.com/wenlan-app/wenlan/commit/fef15b1ef96af92e15752414500eeff61c5eda47))
+* **tray:** icon helper is built by the dev channel, has no Dock icon, and outlives its terminal ([#1549](https://github.com/wenlan-app/wenlan/issues/1549)) ([b3c7ad4](https://github.com/wenlan-app/wenlan/commit/b3c7ad4035d26f7db11ef6adcaa49e866cf85174))
+* **ui:** Rules and Skills say a file is missing, not deleted, and their chip counts add up ([#1554](https://github.com/wenlan-app/wenlan/issues/1554)) ([2aaa2a8](https://github.com/wenlan-app/wenlan/commit/2aaa2a8d3046d6afa3181700cc4892c85a046c1d))
+* **ui:** Skills search narrows the cards that need you; no-match line offers Clear search ([#1562](https://github.com/wenlan-app/wenlan/issues/1562)) ([13f41ac](https://github.com/wenlan-app/wenlan/commit/13f41acccd4af7f89a2764c8c8120b8c5637771d))
+* **ui:** soften tile and filter borders on Rules and Skills ([#1534](https://github.com/wenlan-app/wenlan/issues/1534)) ([5aa930f](https://github.com/wenlan-app/wenlan/commit/5aa930fb38c5da5ed135845c8f9ad686f692e3e7))
+* **web:** a view-only team member's page says so ([#1537](https://github.com/wenlan-app/wenlan/issues/1537)) ([7a6e507](https://github.com/wenlan-app/wenlan/commit/7a6e507f8d75c81aa0d3daa24755d6efc6802c86))
+
 ## [0.23.0](https://github.com/wenlan-app/wenlan/compare/v0.22.10...v0.23.0) (2026-12-08)
 
 

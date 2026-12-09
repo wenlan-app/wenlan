@@ -43,6 +43,14 @@ impl MemberResponse {
         Self::new((status, Json(body)).into_response())
     }
 
+    /// The same response with its `ETag` set to `tag` (quoted here).
+    pub(crate) fn with_etag(mut self, tag: &str) -> Self {
+        if let Ok(value) = HeaderValue::from_str(&format!("\"{tag}\"")) {
+            self.0.headers_mut().insert(header::ETAG, value);
+        }
+        self
+    }
+
     pub(crate) fn problem(status: StatusCode, error: &'static str) -> Self {
         Self::json(status, MemberProblem::new(error))
     }
@@ -350,6 +358,7 @@ member_bodies!(
     wenlan_types::team_library::TeamPublicationPreview,
     wenlan_types::team_library::TeamPublicationReceipt,
     wenlan_types::team_library::TeamToolKeyReceipt,
+    wenlan_types::team::TeamMemberRules,
 );
 
 trait ForwardedReply: IntoResponse {
