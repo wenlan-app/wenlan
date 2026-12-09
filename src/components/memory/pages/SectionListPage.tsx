@@ -16,7 +16,7 @@ import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
 import { SkillsList } from "../skills/SkillsList";
-import { overviewHasRules, RulesStoreList, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, RulesStoreList, rulesStoreReadable, storeRuleCount, teamHasRules, useHostTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -120,8 +120,7 @@ export function SectionListPage({
   // Stored rules stay visible after a restore turns delivery off: the store
   // still holds them, and the sidebar counts them.
   // Unreadable saved rules already say so above; the store has nothing to list.
-  const savedRulesUnreadable = !!rulesSetup?.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
-  const showStore = section === "rules" && !!rulesSetup && !savedRulesUnreadable;
+  const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
   const teamRules = useHostTeamRules(showStore);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));

@@ -1423,6 +1423,44 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     await waitFor(() => expect(within(again).getByRole("button", { name: "Share with team" })).toBeEnabled());
   });
 
+  it("UX-RULE-SHARE-1: the page's notice shows on the list and in the tab it came from, not in another rule's tab", async () => {
+    mountTabs(living([{ space: "everyone", markdown: TEAM_TEXT }]));
+    const evidence = await openTile(await rulesTileSection(), /^Evidence and verification/);
+    await userEvent.click(within(evidence).getByRole("button", { name: "Share with team" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
+    expect(await within(evidence).findByText("Shared “Evidence and verification” with the team everywhere.")).toBeInTheDocument();
+    const section = await backToList();
+    expect(screen.getByText("Shared “Evidence and verification” with the team everywhere.")).toBeInTheDocument();
+    const other = await openTile(section, OWN_DELEGATION);
+    expect(within(other).getByRole("button", { name: "Share with team" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Shared “Evidence/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: with the saved rules unreadable, a rule's tab offers no share, as the list shows none", async () => {
+    const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mock.mockImplementation(async (command, args) => command === "rules_setup_status"
+      ? { ...(fixture(command, args as Record<string, unknown> | undefined, false) as object), notice_codes: [{ code: "saved_rules_unreadable", path: "/data/wenlan/rulesync" }] }
+      : fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="shared-h:Delegation" title="Delegation" onBackToList={vi.fn()} /></QueryClientProvider>);
+    await screen.findByRole("heading", { level: 1, name: "Delegation" });
+    // Give the team's Rules time to be read, as a tab that offers Share would.
+    await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+    expect(screen.queryByRole("button", { name: "Share with team" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Stop sharing/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: a host with team rules and none of its own shows the team tiles with no empty filter chips", async () => {
+    const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mount(false, (command, args, clear) => command === "rules_setup_personal_overview" ? { shared: "", tools: [] }
+      : command === "list_pages" || command === "list_pages_explicit_browse" ? [] : fixture(command, args, clear));
+    const list = await screen.findByTestId("section-list");
+    expect(await within(list).findByRole("button", { name: /^Shared practice/ })).toBeInTheDocument();
+    expect(within(list).queryByRole("button", { name: /^All · / })).toBeNull();
+    expect(within(list).queryByRole("group")).toBeNull();
+  });
+
   it("UX-RULE-SHARE-2: after a rule changed since, the dialog does not send the old text again and the rules are read again", async () => {
     const answer = (command: string) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : undefined;
     mountTabs(hosting([{ space: "everyone", markdown: "" }], answer));

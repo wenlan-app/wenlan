@@ -4,7 +4,7 @@ import { X } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type TeamRulesShared } from "../../../lib/tauri";
+import { getPersonalRulesOverview, teamRulesShared, teamRulesShare, teamRulesUnshare, TEAM_RULES_EVERYONE, TeamRulesShareError, type PersonalRulesOverview, type Page, type RulesSetupStatus, type TeamRulesShared } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
@@ -112,6 +112,13 @@ export function useRulesOverview(enabled = true) {
 
 /** Whether this computer's personal rules can show here at all: the Review
  *  fixture, the example wiki and a team's library have none to show. */
+/** Whether the Rules page lists the person's rules (and the team's Rules
+ *  this computer hosts): a rules setup is read, and its saved rules can be
+ *  read. The list and a rule's tab both go by it. */
+export function rulesStoreReadable(setup: RulesSetupStatus | undefined): boolean {
+  return !!setup && !setup.notice_codes?.some((notice) => notice.code === "saved_rules_unreadable");
+}
+
 export function useRulesStoreShown(): boolean {
   const example = useExampleWikiActive();
   const { team } = useScope();
@@ -337,7 +344,9 @@ export function teamRuleEntries(team: TeamRulesShared, own: PersonalRulesOvervie
 /** What the page says after the person shared or took back a rule. It is
  *  the page's, not a tile's: the tile it came from may move or go, so the
  *  Rules list and a rule's tab show the same one. */
-type ShareNotice = { text: string; refused: boolean; undo?: { label: string; run: () => Promise<void> } };
+/** What the page says after a share or a stop, with the key of the tile
+ *  whose tab it came from: that tab shows it, and no other. */
+type ShareNotice = { text: string; refused: boolean; from: string; undo?: { label: string; run: () => Promise<void> } };
 
 /** A tile's button for sharing or taking back. */
 export type TileAction = { readonly label: string; readonly run: () => void; readonly disabled?: boolean };
@@ -392,7 +401,7 @@ export function useTeamRuleShare(showStore: boolean) {
   // The dialog keeps the read it opened on: what it offers, the page
   // versions the share names, and the rule's text as its tile showed it, so
   // a page or a rule changed since is refused.
-  const [sharing, setSharing] = useState<{ heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
+  const [sharing, setSharing] = useState<{ from: string; heading: string; text: string; sharedIn: ReadonlySet<string>; team: TeamRulesShared } | null>(null);
   // A notice belongs to the team's Rules shown here: once they are not
   // (a joined team's view, or no team), it goes, and a late answer is dropped.
   const live = useRef(false);
@@ -425,43 +434,43 @@ export function useTeamRuleShare(showStore: boolean) {
     void client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY });
     void client.invalidateQueries({ queryKey: TEAM_RULES_SHARED_QUERY_KEY });
   };
-  const refused = (error: unknown, heading: string, space: string, step: PageStep) => {
+  const refused = (from: string, error: unknown, heading: string, space: string, step: PageStep) => {
     refusedAfter(error);
-    post({ text: pageRefusal(t, error, heading, space, step), refused: true });
+    post({ from, text: pageRefusal(t, error, heading, space, step), refused: true });
   };
   // The daemon's delivery note is English text for a terminal; the page
   // says only what changed, and offers Undo where it is safe.
   /** After a share: Undo takes back exactly what the share put there, at
    *  the version read right after the share. */
-  const afterShare = (heading: string, text: string, space: string, after: TeamRulesShared | undefined) => {
+  const afterShare = (from: string, heading: string, text: string, space: string, after: TeamRulesShared | undefined) => {
     const head = headOf(after, space);
     const done = t("rulesSetup.store.teamShare.done", { name: heading, place: teamPlace(t, space) });
     // Undo only when the read after the share shows this rule there, once.
     const safe = head !== undefined && groupsThere(after, space, heading) === 1 && groupsThere(after, space, heading, text) === 1;
-    post({ text: done, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoShareNamed", { name: heading }), run: async () => {
+    post({ from, text: done, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoShareNamed", { name: heading }), run: async () => {
       try {
         await teamRulesUnshare(space, heading, head);
         await reread();
-        post({ text: t("rulesSetup.store.teamShare.stopped", { name: heading, place: teamPlace(t, space) }), refused: false });
-      } catch (error) { refused(error, heading, space, "undoShare"); }
+        post({ from, text: t("rulesSetup.store.teamShare.stopped", { name: heading, place: teamPlace(t, space) }), refused: false });
+      } catch (error) { refused(from, error, heading, space, "undoShare"); }
     } } : undefined });
   };
-  const share = async (heading: string, text: string, space: string, from: TeamRulesShared) => {
+  const share = async (from: string, heading: string, text: string, space: string, read: TeamRulesShared) => {
     try {
-      await teamRulesShare(space, heading, headOf(from, space) ?? null, text);
+      await teamRulesShare(space, heading, headOf(read, space) ?? null, text);
     } catch (error) {
       refusedAfter(error);
       throw error;
     }
     setSharing(null);
-    afterShare(heading, text, space, await reread());
+    afterShare(from, heading, text, space, await reread());
   };
   /** Takes a group off the team's Rules: "Stop sharing" for one of the
    *  owner's own rules, "Remove from team" for one that is not (put there
    *  by a proposal, or since changed); the same one yes either way. Undo
    *  shares the owner's own text there again; a rule that is not theirs
    *  cannot be shared back from here, so it gets none. */
-  const stopSharing = (heading: string, space: string, head: string | null, own: string | null) => exclusive(async () => {
+  const stopSharing = (from: string, heading: string, space: string, head: string | null, own: string | null) => exclusive(async () => {
     setNotice(null);
     const place = teamPlace(t, space);
     const yes = await confirmAction(t(own !== null ? "rulesSetup.store.teamShare.stopConfirm" : "rulesSetup.store.teamShare.removeConfirm", { name: heading, place }),
@@ -470,19 +479,19 @@ export function useTeamRuleShare(showStore: boolean) {
     try {
       await teamRulesUnshare(space, heading, head);
     } catch (error) {
-      refused(error, heading, space, "stop");
+      refused(from, error, heading, space, "stop");
       return;
     }
     const after = await reread();
     const afterHead = headOf(after, space);
     const text = t(own !== null ? "rulesSetup.store.teamShare.stopped" : "rulesSetup.store.teamShare.removed", { name: heading, place });
     const safe = own !== null && afterHead !== undefined && groupsThere(after, space, heading) === 0;
-    post({ text, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoStopNamed", { name: heading }), run: async () => {
+    post({ from, text, refused: false, undo: safe ? { label: t("rulesSetup.store.teamShare.undoStopNamed", { name: heading }), run: async () => {
       try {
         await teamRulesShare(space, heading, afterHead, own);
         await reread();
-        post({ text: t("rulesSetup.store.teamShare.done", { name: heading, place }), refused: false });
-      } catch (error) { refused(error, heading, space, "undoStop"); }
+        post({ from, text: t("rulesSetup.store.teamShare.done", { name: heading, place }), refused: false });
+      } catch (error) { refused(from, error, heading, space, "undoStop"); }
     } } : undefined });
   });
   const busy = state.busy;
@@ -495,16 +504,16 @@ export function useTeamRuleShare(showStore: boolean) {
       if (entry.ownRule === undefined) return [];
       const ownText = entry.ownRule;
       return [{ label: t(ownText !== null ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"),
-        disabled: busy, run: () => void stopSharing(heading, entry.teamSpace!, entry.teamHead ?? null, ownText) }];
+        disabled: busy, run: () => void stopSharing(entry.key, heading, entry.teamSpace!, entry.teamHead ?? null, ownText) }];
     }
     const actions: TileAction[] = [{ label: t("rulesSetup.store.teamShare.action"), disabled: busy, run: () => {
       if (!team) return;
       setNotice(null);
-      setSharing({ heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team });
+      setSharing({ from: entry.key, heading, text: entry.body, sharedIn: entry.sharedIn ?? new Set(), team });
     } }];
     for (const space of sortedPlaces(entry.sharedIn)) {
       actions.push({ label: t("rulesSetup.store.teamShare.stopAt", { place: teamPlace(t, space) }), disabled: busy,
-        run: () => void stopSharing(heading, space, headOf(team, space) ?? null, entry.body) });
+        run: () => void stopSharing(entry.key, heading, space, headOf(team, space) ?? null, entry.body) });
     }
     return actions;
   };
@@ -522,8 +531,10 @@ export function useTeamRuleShare(showStore: boolean) {
     spaces={sharing.team.scopes.map((scope) => scope.space).filter((space) => space !== TEAM_RULES_EVERYONE)}
     sharedIn={sharing.sharedIn} onClose={() => setSharing(null)}
     notHere={new Set(sharing.team.scopes.filter((scope) => scope.unreadable).map((scope) => scope.space))}
-    onShare={(space) => share(sharing.heading, sharing.text, space, sharing.team)} /> : null;
-  return { team, settled: host.settled, failed: host.failed, actionsFor, noticeView, dialog, clearNotice: () => setNotice(null) };
+    onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
+  /** The notice in a rule's tab: only the tab it came from shows it. */
+  const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
+  return { team, settled: host.settled, failed: host.failed, actionsFor, noticeView, noticeIn, dialog, clearNotice: () => setNotice(null) };
 }
 
 /** "Shared with the team: Everywhere and Roadmap" for one of the person's own rules already there. */
@@ -586,15 +597,18 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
       ? <RulesReadState health={health} retry={() => void overview.refetch()} className="section-list-state" failed={t("rulesSetup.store.loadFailed")} /> : null;
+  // With only the team's tiles (none of the person's own) the chips would all
+  // read 0 and filter nothing the team tiles show under: they are left out.
+  const ownTiles = entries.some((entry) => entry.teamSpace === undefined);
   return <>
     {status}
     {teamShare.noticeView}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
-      <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
+      {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
         everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
-        tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
+        tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />}
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);

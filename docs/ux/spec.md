@@ -1601,7 +1601,8 @@ and wait for evidence that people need them.
   prints the text before it asks. The team's own rules appear as tiles in
   the same list with a team chip ("Team: " and the team's name, or team and
   Space) in place of a where chip: an exception, so they show under All only
-  and add nothing to the counts. A computer that does not
+  and add nothing to the counts; with none of the owner's own rules, the
+  filter chips are left out. A computer that does not
   host a team, or manages one on a server elsewhere, shows the page as
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
   ask once at a terminal. Nothing goes to teammates' computers by itself, and
