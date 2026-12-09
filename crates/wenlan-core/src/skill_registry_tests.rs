@@ -1588,3 +1588,16 @@ async fn ux_skill_41_a_new_version_is_read_from_the_skills_npm_package() {
         1
     );
 }
+
+/// A test run with no data folder of its own once read the person's own
+/// `~/.wenlan` here, so their downloaded skills showed up in test homes and
+/// the suite failed on a machine that had any.
+#[test]
+fn a_test_run_never_reads_skills_from_the_real_home() {
+    temp_env::with_vars_unset(["WENLAN_DATA_DIR", "ORIGIN_DATA_DIR"], || {
+        let home = dirs::home_dir().expect("a home folder");
+        let root = default_wenlan_root();
+        assert_eq!(root, crate::config::wenlan_home());
+        assert!(!root.starts_with(&home), "{}", root.display());
+    });
+}

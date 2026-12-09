@@ -65,6 +65,10 @@ mod personal_files;
 pub(crate) mod personal_rules;
 mod personal_settings;
 mod read_when_needed;
+#[cfg(test)]
+pub(crate) mod real_setup_home;
+#[cfg(test)]
+mod real_setup_tests;
 mod restore_rules;
 mod review_list;
 mod rule_line_layers;
