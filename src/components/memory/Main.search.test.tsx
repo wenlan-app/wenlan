@@ -941,8 +941,9 @@ describe("Main search", () => {
       renderMain();
       await user.click(screen.getByRole("button", { name: "Open settings" }));
       expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Back to Docs" }));
-      expect(screen.getByTestId("section-list")).toHaveAttribute("data-section", "docs");
+      // One way back: the header Back arrow, no second "Back to Docs" control.
+      expect(screen.queryByRole("button", { name: "Back to Docs" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
     } finally {
       homeRetiredState.retired = false;
     }

@@ -1525,7 +1525,7 @@ export default function Main({
     : `${searchActionLabel} (${t("main.searchShortcut", { modifier: keyboardShortcutModifier })})`;
   const globalActions = (
           <div className="workspace-header-actions relative z-[1] flex items-center gap-1 shrink-0">
-            {(view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
+            {!(isSettingsView && noHome) && (view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
               <button
                 aria-expanded={isSettingsView ? undefined : mobileSearchOpen}
                 aria-label={searchActionLabel}
