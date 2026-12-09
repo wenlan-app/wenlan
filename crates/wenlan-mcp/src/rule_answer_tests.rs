@@ -130,7 +130,8 @@ async fn ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused() {
     assert!(is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Only the person can turn this on. Ask them to answer it in Wenlan."
+        "Only the person can turn this on. Ask them to answer it on the Rules screen in the \
+         Wenlan app, or in a terminal with `wenlan rules review`."
     );
     daemon.verify().await;
 }
@@ -308,9 +309,9 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     assert_eq!(
         text_of(&reply),
         "Send your 3 rules to Claude Code and Codex and keep them in sync? \
-         Only you can answer this. Nobody has been asked yet. It is waiting for the \
-         person's yes on the Rules screen in the Wenlan app, or in a terminal with \
-         `wenlan rules review`."
+         Only you can answer this. The Wenlan card asks the person here if this AI tool \
+         shows it; otherwise it waits for their yes on the Rules screen in the Wenlan \
+         app, or in a terminal with `wenlan rules review`."
     );
     let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
     assert_eq!(
@@ -391,6 +392,7 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::NOTHING_WAITING.to_string(),
         copy::LEFT_WAITING.to_string(),
         copy::NOT_ASKED_YET.to_string(),
+        copy::CARD_ASKS.to_string(),
         copy::LEFT_WAITING_HERE.to_string(),
         copy::NO_ANSWER.to_string(),
         copy::TURNED_ON.to_string(),

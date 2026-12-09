@@ -19,9 +19,16 @@ use wenlan_types::personal_rules::{
 /// `{"kind":"read_when_needed","name":NAME}`. A bare string also works: the
 /// layer name `shared` or `read_when_needed`, or a tool's name in any
 /// spelling (`claude-code`, `claude_code`, `claudecode`).
-#[derive(Debug, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug)]
 pub enum PersonalRuleLayerParam {
+    Shared,
+    Tool { tool: String },
+    ReadWhenNeeded { name: Option<String> },
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum TaggedLayer {
     Shared,
     Tool {
         /// The exact tool whose personal overlay is being read or proposed.
@@ -36,17 +43,24 @@ pub enum PersonalRuleLayerParam {
     },
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum TaggedLayer {
-    Shared,
-    Tool {
-        tool: String,
-    },
-    ReadWhenNeeded {
-        #[serde(default)]
-        name: Option<String>,
-    },
+/// The schema allows what `Deserialize` accepts: the tagged object, or a bare
+/// string (`shared`, `read_when_needed`, or a tool's name in any spelling).
+impl schemars::JsonSchema for PersonalRuleLayerParam {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PersonalRuleLayerParam".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "anyOf": [
+                {
+                    "type": "string",
+                    "description": "`shared`, `read_when_needed`, or a tool's name such as `claude-code`."
+                },
+                generator.subschema_for::<TaggedLayer>()
+            ]
+        })
+    }
 }
 
 impl<'de> Deserialize<'de> for PersonalRuleLayerParam {
@@ -1347,5 +1361,24 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    /// The schema must allow what the description advertises: a bare string.
+    #[test]
+    fn the_layer_schema_allows_a_bare_string_as_well_as_the_object() {
+        let read = serde_json::to_value(schemars::schema_for!(ReadPersonalRulesParams)).unwrap();
+        let schema = serde_json::to_string(&read).unwrap();
+        // Resolve the layer property (possibly through $ref) and look for both forms.
+        let layer = &read["properties"]["layer"];
+        let all = format!("{layer} {schema}");
+        assert!(all.contains("anyOf"), "{all}");
+        assert!(all.contains("\"type\":\"string\""), "no string form: {all}");
+        assert!(all.contains("\"kind\""), "no tagged form: {all}");
+        for value in ["shared", "claude-code"] {
+            let parsed = serde_json::from_value::<ReadPersonalRulesParams>(
+                serde_json::json!({"layer": value}),
+            );
+            assert!(parsed.is_ok(), "{value}");
+        }
     }
 }

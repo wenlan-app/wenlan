@@ -49,6 +49,9 @@ pub(crate) const ANSWER_IN_WENLAN: &str = "Please answer it in Wenlan.";
 /// Said to the AI tool when nothing was put in front of the person: it must
 /// not tell them "it asked you in the app". The Rules screen and
 /// `wenlan rules review` are where a waiting change shows.
+pub(crate) const CARD_ASKS: &str = "The Wenlan card asks the person here if this AI tool shows \
+     it; otherwise it waits for their yes on the Rules screen in the Wenlan app, or in a \
+     terminal with `wenlan rules review`.";
 pub(crate) const NOT_ASKED_YET: &str = "Nobody has been asked yet. It is waiting for the \
      person's yes on the Rules screen in the Wenlan app, or in a terminal with \
      `wenlan rules review`.";
@@ -62,28 +65,35 @@ pub(crate) const NOTHING_WAITING: &str = "No rule change is waiting for your ans
 pub(crate) const LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.";
 pub(crate) const NO_ANSWER: &str =
-    "No answer came, so nothing changed. It is still waiting, and you can answer it in Wenlan.";
+    "No answer came, so nothing changed. It is still waiting for the person's yes on the Rules \
+     screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 pub(crate) const TURNED_ON: &str = "Turned on. Your rules now go to your tools and stay in sync.";
 pub(crate) const ONLY_THE_PERSON: &str =
-    "Only the person can turn this on. Ask them to answer it in Wenlan.";
-const GONE: &str = "This change is no longer waiting here. Please answer it in Wenlan.";
+    "Only the person can turn this on. Ask them to answer it on the Rules screen in the Wenlan \
+     app, or in a terminal with `wenlan rules review`.";
+const GONE: &str =
+    "This change is no longer waiting here. Check the Rules screen in the Wenlan app, or run \
+     `wenlan rules review` in a terminal.";
 const CHANGED: &str =
     "The change waiting is not the one that was shown. Ask again to see the current one.";
 const NOT_TURNED_ON: &str =
-    "Wenlan could not turn it on, so nothing changed. Please answer it in Wenlan.";
+    "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
+     Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
 pub(crate) const CHANGE_LEFT_WAITING: &str =
-    "Left waiting. Nothing changed, and you can answer it in Wenlan.";
+    "Left waiting. Nothing changed, and you can answer it on the Rules screen in the Wenlan \
+     app, or in a terminal with `wenlan rules review`.";
 const NOT_CHANGED: &str =
-    "Wenlan could not make the change, so nothing changed. Please answer it in Wenlan.";
+    "Wenlan could not make the change, so nothing changed. Answer it on the Rules screen in the \
+     Wenlan app, or in a terminal with `wenlan rules review`.";
 /// The proposed skills the question box can show; a daemon from before it
 /// has no such route, and nothing is asked.
 const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
 const SKILL_NOT_SAVED: &str =
-    "Wenlan could not save the skill, so nothing changed. Please answer it in Wenlan.";
+    "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -445,7 +455,13 @@ impl WenlanMcpServer {
         };
         let question = question(&plan, &self.this_tool_name(peer));
         if !self.host_prompt_reaches_the_person(peer) {
-            let mut result = text(&format!("{question} {ONLY_YOU} {NOT_ASKED_YET}"));
+            // Over the web the in-tool card is shown and asks the person itself.
+            let said = if crate::serve::is_connector_profile(self.tool_profile) {
+                CARD_ASKS
+            } else {
+                NOT_ASKED_YET
+            };
+            let mut result = text(&format!("{question} {ONLY_YOU} {said}"));
             crate::updated::attach_waiting_plan(
                 &mut result,
                 WaitingPlanQuestion {

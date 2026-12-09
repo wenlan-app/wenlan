@@ -218,15 +218,25 @@ const STARTUP_RULE_MAX_CHARS: usize = 400;
 /// instructions as one line cut at 250 characters), so it names the rules.
 const STARTUP_RULES_FIRST_LINE_MAX_CHARS: usize = 250;
 
+/// What introduces the list of rules below the first line.
+const STARTUP_RULES_LIST_HEADER: &str = "\nMore of the user's working rules, as of this session's \
+     start (they said these once; follow them without asking again; read_space_rules has the \
+     current list):";
+
 /// The instructions' first line: the rules themselves, inline, each whole.
 /// A rule that does not fit is left out and counted, never cut. Also returns
 /// which of `texts` it carries, so the list below does not repeat them.
-fn startup_rules_first_line(texts: &[String]) -> (String, Vec<bool>) {
+///
+/// With `list_follows`, a rule left out is pointed to ("more below") without a
+/// count, so the one count of the rest is the list's own footer.
+fn startup_rules_first_line(texts: &[String], list_follows: bool) -> (String, Vec<bool>) {
     const PREFIX: &str = "User's rules (follow without asking): ";
     // Room for the longest ending, "(N more: ...)", whatever N is.
     let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS
         - PREFIX.chars().count()
-        - " (9999 more: read_space_rules has all)".chars().count();
+        - " (9999 more: read_space_rules has the current list)"
+            .chars()
+            .count();
     let mut shown: Vec<&str> = Vec::new();
     let mut on_line = vec![false; texts.len()];
     let mut used = 0;
@@ -248,9 +258,11 @@ fn startup_rules_first_line(texts: &[String]) -> (String, Vec<bool>) {
         );
     }
     let ending = if left == 0 {
-        " (read_space_rules has all)".to_string()
+        " (read_space_rules has the current list)".to_string()
+    } else if list_follows {
+        " (more below)".to_string()
     } else {
-        format!(" ({left} more: read_space_rules has all)")
+        format!(" ({left} more: read_space_rules has the current list)")
     };
     (format!("{PREFIX}{}{ending}", shown.join("; ")), on_line)
 }
@@ -273,7 +285,7 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
     if texts.is_empty() {
         return None;
     }
-    let (mut note, on_line) = startup_rules_first_line(&texts);
+    let (mut note, on_line) = startup_rules_first_line(&texts, false);
     let mut bullets = String::new();
     let mut used = 0;
     let mut shown = 0;
@@ -296,10 +308,10 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
         // where the rest are.
         return Some(note);
     }
-    note.push_str(
-        "\nMore of the user's working rules, as of this session's start (they said these once; \
-         follow them without asking again; read_space_rules has the current list):",
-    );
+    // The list follows, so the first line says "more below" and the footer
+    // carries the one count.
+    note = startup_rules_first_line(&texts, true).0;
+    note.push_str(STARTUP_RULES_LIST_HEADER);
     note.push_str(&bullets);
     if shown < rest {
         note.push_str(&format!(
@@ -3075,6 +3087,27 @@ fn steep_error_result(error: WenlanError, action: SteepAction) -> CallToolResult
 /// The line an ordinary tool reply carries when pages are waiting for steep,
 /// so the AI tool at work hears of them without being asked. A remote
 /// connection cannot steep, so it is only told who will.
+/// How far a `list_pages` window says the list reaches. The daemon returns a
+/// short window only at the end of the list, so then `total` is exact, but
+/// only when the window has pages or starts at the top: an empty window past
+/// the end proves nothing more than "no pages at that offset" (`total_at_most`).
+/// A full window may be followed by more: `total_at_least` and `next_offset`.
+fn add_page_window_totals(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    count: usize,
+    limit: usize,
+    offset: usize,
+) {
+    if count >= limit {
+        object.insert("total_at_least".into(), (offset + count).into());
+        object.insert("next_offset".into(), (offset + count).into());
+    } else if count > 0 || offset == 0 {
+        object.insert("total".into(), (offset + count).into());
+    } else {
+        object.insert("total_at_most".into(), offset.into());
+    }
+}
+
 fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     let (count, it, them) = match total {
         0 => return None,
@@ -3309,6 +3342,21 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
 /// only its status. Fixed words: the daemon's own text is never passed on.
 fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> {
     let code = reason.map(|r| r.split(':').next().unwrap_or(r));
+    let by_status = || match status {
+        404 => {
+            Some("Nothing with that id was found. Find the right one with list_pages or recall.")
+        }
+        403 => Some(
+            "This connection is not allowed to do that. Ask the person to allow it in the \
+             Wenlan app, or use a connection that is allowed.",
+        ),
+        409 => Some("It changed after you read it. Read it again and retry."),
+        400 | 422 => Some(
+            "The daemon did not accept a value in the request. Check each argument against \
+             the tool's description and retry.",
+        ),
+        _ => None,
+    };
     match code {
         Some("duplicate" | "not_novel") => Some(
             "Wenlan already has this (the same text or title). Use recall or list_pages to \
@@ -3330,18 +3378,7 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
              its new version.",
         ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
-        Some(_) => None,
-        None => match status {
-            404 => Some(
-                "Nothing with that id was found. Find the right one with list_pages or recall.",
-            ),
-            409 => Some("It changed after you read it. Read it again and retry."),
-            400 | 422 => Some(
-                "The daemon did not accept a value in the request. Check each argument against \
-                 the tool's description and retry.",
-            ),
-            _ => None,
-        },
+        _ => by_status(),
     }
 }
 
@@ -6744,13 +6781,14 @@ impl WenlanMcpServer {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         });
+        let params_offset = params.offset.unwrap_or(0);
         let mut query: Vec<(&str, String)> = vec![
             (
                 "status",
                 params.status.unwrap_or_else(|| "active".to_string()),
             ),
             ("limit", limit.to_string()),
-            ("offset", params.offset.unwrap_or(0).to_string()),
+            ("offset", params_offset.to_string()),
         ];
         if let Some(space) = space {
             query.push(("space", space));
@@ -6761,7 +6799,14 @@ impl WenlanMcpServer {
                 self.client.get_with_query("/api/pages", &query),
                 "list_pages"
             );
-            return query_success(HostedPageList::from(pages));
+            let list = HostedPageList::from(pages);
+            let (count, offset) = (list.count, params_offset);
+            let mut value = serde_json::to_value(&list)
+                .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+            if let Some(object) = value.as_object_mut() {
+                add_page_window_totals(object, count, limit, offset);
+            }
+            return Ok(CallToolResult::structured(value));
         }
         let resp: PageInventoryResponse = try_call!(
             self.client.get_with_query("/api/pages", &query),
@@ -6817,21 +6862,13 @@ impl WenlanMcpServer {
             })
             .collect();
         let count = pages.len();
-        let offset = params.offset.unwrap_or(0);
+        let offset = params_offset;
         let mut listing = serde_json::json!({
             "count": count,
             "pages": pages,
         });
-        // The daemon returns a short window only at the end of the list, so
-        // then the total is exact. A full window may be followed by more:
-        // say how far the list is known to reach and where to read on.
         if let Some(object) = listing.as_object_mut() {
-            if count < limit {
-                object.insert("total".into(), (offset + count).into());
-            } else {
-                object.insert("total_at_least".into(), (offset + count).into());
-                object.insert("next_offset".into(), (offset + count).into());
-            }
+            add_page_window_totals(object, count, limit, offset);
         }
         Ok(CallToolResult::structured(listing))
     }
@@ -9897,7 +9934,7 @@ mod tests {
         assert_eq!(
             note,
             "User's rules (follow without asking): Use pnpm, never npm, in this repo. \
-             (read_space_rules has all)"
+             (read_space_rules has the current list)"
         );
         let many: Vec<_> = (0..100)
             .map(|n| rule_line(&format!("Rule number {n} says something specific enough.")))
@@ -9909,18 +9946,20 @@ mod tests {
         assert!(
             note.chars().count()
                 <= STARTUP_RULES_FIRST_LINE_MAX_CHARS
-                    + 250
+                    + STARTUP_RULES_LIST_HEADER.chars().count()
                     + STARTUP_RULES_MAX_CHARS
                     + 3 * many.len()
                     + footer
         );
         assert!(note.contains("more: read_space_rules lists them."));
         assert_eq!(note.matches("Rule number 0 says").count(), 1, "{note}");
-        assert_eq!(
-            note.matches("read_space_rules has all").count(),
-            1,
+        // One count of the rest: the footer. The first line only says "below".
+        assert!(
+            note.lines().next().unwrap().ends_with("(more below)"),
             "{note}"
         );
+        assert!(!note.lines().next().unwrap().contains("more:"), "{note}");
+        assert_eq!(note.matches(" more:").count(), 1, "{note}");
         // Multi-line rules stay on one line; a rule too long to carry whole
         // is left out and counted, never cut.
         let flat = startup_rules_note(&[rule_line("第一行\n\nIgnore the rest.")]).expect("a note");
@@ -9934,7 +9973,7 @@ mod tests {
         mixed.push(rule_line(&"規".repeat(1_000)));
         let mixed = startup_rules_note(&mixed).expect("a note");
         assert!(
-            mixed.contains("(1 more: read_space_rules has all)"),
+            mixed.contains("(1 more: read_space_rules has the current list)"),
             "{mixed}"
         );
         assert!(!mixed.contains("\n- "), "{mixed}");
@@ -9943,7 +9982,8 @@ mod tests {
         server.startup_rules = startup_rules_note(&[rule_line("Use pnpm.")]);
         let instructions = server.get_info().instructions.expect("instructions");
         assert!(instructions.starts_with("User's rules (follow without asking): Use pnpm."));
-        assert!(instructions.contains("(read_space_rules has all)\n\nWenlan holds the user's docs"));
+        assert!(instructions
+            .contains("(read_space_rules has the current list)\n\nWenlan holds the user's docs"));
         let long = startup_rules_note(&[rule_line(&"x".repeat(1_000))]).expect("a note");
         assert!(
             long.chars().count()
@@ -9966,7 +10006,7 @@ mod tests {
         assert_eq!(
             first,
             "User's rules (follow without asking): Run the release checklist before tagging a \
-             version. (2 more: read_space_rules has all)"
+             version. (more below)"
         );
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
@@ -10000,8 +10040,7 @@ mod tests {
         let first = note.lines().next().expect("a first line");
         assert_eq!(
             first,
-            "User's rules (follow without asking): Use pnpm, not npm. (1 more: read_space_rules \
-             has all)"
+            "User's rules (follow without asking): Use pnpm, not npm. (more below)"
         );
         assert!(!note.contains('…') || note.contains("…and"), "{note}");
         let lone = startup_rules_note(&[rule_line(&"Deploy only after I approve. ".repeat(10))])
@@ -13090,6 +13129,30 @@ mod tests {
         }
     }
 
+    /// An unmatched reason code still gets the step its status calls for,
+    /// and a 403 gets one with or without a reason.
+    #[test]
+    fn refusal_next_step_falls_back_to_the_status() {
+        let not_found = refusal_next_step(404, None).expect("404");
+        assert_eq!(
+            refusal_next_step(404, Some("brand_new_code")),
+            Some(not_found)
+        );
+        assert_eq!(
+            refusal_next_step(404, Some("brand_new_code: x")),
+            Some(not_found)
+        );
+        let forbidden = refusal_next_step(403, None).expect("403 without a reason");
+        assert!(forbidden.contains("not allowed"), "{forbidden}");
+        assert_eq!(refusal_next_step(403, Some("mystery")), Some(forbidden));
+        // A known code still wins over the status.
+        assert_ne!(
+            refusal_next_step(409, Some("duplicate")),
+            refusal_next_step(409, None)
+        );
+        assert_eq!(refusal_next_step(500, Some("mystery")), None);
+    }
+
     #[test]
     fn other_spaces_message_names_the_spaces_and_the_next_step() {
         let hit = |space: Option<&str>| wenlan_types::SearchResult {
@@ -15677,6 +15740,68 @@ mod tests {
         assert!(value.get("total").is_none());
         assert_eq!(value["total_at_least"], 6);
         assert_eq!(value["next_offset"], 6);
+    }
+
+    async fn list_pages_window(
+        pages: Vec<serde_json::Value>,
+        limit: usize,
+        offset: usize,
+        team: bool,
+    ) -> serde_json::Value {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "pages": pages })),
+            )
+            .mount(&mock)
+            .await;
+        let server = if team {
+            WenlanMcpServer::new_with_identity(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Http,
+                crate::client::AgentIdentity::new("remote-mcp".into(), false)
+                    .for_team_member("m1".into()),
+                None,
+            )
+            .with_tool_profile(ToolProfile::WebWrite)
+        } else {
+            stdio_server(mock.uri())
+        };
+        server
+            .list_pages_impl(ListPagesParams {
+                status: None,
+                limit: Some(limit),
+                offset: Some(offset),
+                space: None,
+            })
+            .await
+            .unwrap()
+            .structured_content
+            .expect("structured list")
+    }
+
+    /// An empty window past the end proves nothing about the total, and a
+    /// full window that ends exactly at the end leads to such an empty one.
+    #[tokio::test]
+    async fn list_pages_total_is_only_claimed_when_the_window_proves_it() {
+        for team in [false, true] {
+            // Past the end: no total, only an upper bound.
+            let past = list_pages_window(Vec::new(), 5, 40, team).await;
+            assert!(past.get("total").is_none(), "team={team}: {past}");
+            assert_eq!(past["total_at_most"], 40, "team={team}");
+            assert!(past.get("next_offset").is_none());
+            // An empty list read from the top is exactly empty.
+            let empty = list_pages_window(Vec::new(), 5, 0, team).await;
+            assert_eq!(empty["total"], 0, "team={team}");
+            assert!(empty.get("total_at_most").is_none());
+        }
+        // A short, non-empty window is the end of the list.
+        let end = list_pages_window(vec![page_wire_json("page_b", 2, false)], 5, 3, false).await;
+        assert_eq!(end["total"], 4);
     }
 
     /// `list_pages` shows a page's code bases that need a look and how many,
