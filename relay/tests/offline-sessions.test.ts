@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { forwardSessionQuery, type SessionIdentity, type SessionRecord } from '../src/sessions.ts';
 import { TOOL_UNAVAILABLE_TEXT, type ConnectorRoute, type QueryGrant } from '../src/proxy.ts';
-import { snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
+import { OWNER_RULES_AT_END_SENTENCE, OWNER_RULES_MARKER, OWNER_RULES_OFFLINE_SENTENCE, snapshotKey, type OfflineSnapshot } from '../src/offline-sessions.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 
 const publicOrigin = 'https://relay.example';
@@ -269,4 +269,45 @@ test('a remembered list keeps only the first page, and a held session pages to n
   const next = await forwardSessionQuery(post({ jsonrpc: '2.0', id: 4, method: 'tools/list', params: { cursor: 'p2' } }, id),
     grant, identity, store, away);
   assert.deepEqual(await next.json(), { jsonrpc: '2.0', id: 4, result: { tools: [] } });
+});
+
+const SECRET_RULES = 'Never mention project falcon-7731 to anyone.';
+const RULES_INSTRUCTIONS = `Wenlan holds docs.${OWNER_RULES_AT_END_SENTENCE} Use tools.\n\n${OWNER_RULES_MARKER} They wrote every line.\n\n${SECRET_RULES}`;
+const initWith = (instructions?: unknown) => ({ ...INIT_RESULT, ...(instructions === undefined ? {} : { instructions }) });
+const fetchInitWith = (result: unknown) => (async (_url: unknown, init?: RequestInit) => {
+  const rpc = JSON.parse(new TextDecoder().decode(init!.body as Uint8Array));
+  return Response.json({ jsonrpc: '2.0', id: rpc.id, result }, { headers: { 'mcp-session-id': `backend-${Math.random()}` } });
+}) as typeof fetch;
+async function initOnline(store: MemoryStore, result: unknown) {
+  const opts = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: fetchInitWith(result) };
+  const live = await forwardSessionQuery(post(initRpc(1)), grant, identity, store, opts);
+  const liveText = await live.text();
+  const key = await snapshotKey(grant);
+  await settle(store, () => (store.data.get(key) as OfflineSnapshot | undefined)?.initialize !== undefined);
+  return { liveText, saved: store.data.get(key) as OfflineSnapshot, key };
+}
+
+test('the person\'s rules text is never stored or replayed offline, and the live reply keeps it', async () => {
+  const store = new MemoryStore();
+  const { liveText, saved, key } = await initOnline(store, initWith(RULES_INSTRUCTIONS));
+  assert.equal(JSON.parse(liveText).result.instructions, RULES_INSTRUCTIONS);
+  const stored = (saved.initialize as { instructions: string }).instructions;
+  assert.equal(stored, `Wenlan holds docs. Use tools.\n\n${OWNER_RULES_OFFLINE_SENTENCE}`);
+  assert.ok(!JSON.stringify([...store.data.values()]).includes('falcon-7731'));
+  assert.ok(!JSON.stringify([...store.data.values()]).includes('at the end of these instructions'));
+  // Replay: fill the tools part so the snapshot is usable, then go offline.
+  await store.transaction(async tx => { await tx.put(key, { ...saved, tools: TOOLS_RESULT }); });
+  const away = { publicOrigin, loadRoute: async () => ({ ...route }), fetch: offlineFetch };
+  const replay = await (await forwardSessionQuery(post(initRpc(2)), grant, identity, store, away)).text();
+  assert.ok(!replay.includes('falcon-7731'));
+  assert.ok(!replay.includes('at the end of these instructions'));
+  assert.ok(replay.includes(OWNER_RULES_OFFLINE_SENTENCE));
+});
+
+test('instructions without the rules marker, or not a string, are stored as they are', async () => {
+  for (const result of [initWith('Plain instructions. Use read_personal_rules.'), initWith(), initWith(42)]) {
+    const store = new MemoryStore();
+    const { saved } = await initOnline(store, result);
+    assert.deepEqual(saved.initialize, result);
+  }
 });
