@@ -2786,6 +2786,46 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_team_part_on_record_edited_refuses_rather_than_drop_the_persons_lines() {
+        use crate::rulesync_team_part::team_section;
+        let mut master = PersonalMaster {
+            overlays: BTreeMap::new(),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        let home = Path::new("/home/person");
+        let generated = |part: &str| {
+            [
+                crate::skill_grow::team_part_entry(part),
+                "Prefer tests.".to_owned(),
+            ]
+        };
+        let earlier = generated(&team_section(
+            "Fixture team",
+            "2026-12-01",
+            "- Write the test first.\n",
+        ));
+        let current = generated(&team_section(
+            "Fixture team",
+            "2026-12-09",
+            "- Read the diff.\n",
+        ));
+        let written_before = master.with_generated("codexcli", "", &earlier, home);
+        // The person fixed a word in one of the earlier team rules and added
+        // a line of their own after the part.
+        let edited = written_before.replace("Write the test first.", "Write the tests first.");
+        assert_ne!(edited, written_before);
+        let kept = format!("Codex rule.\n{edited}- my line\n");
+        master.overlays.insert("codexcli".into(), kept.clone());
+        assert!(master
+            .settle_written_part("codexcli", &current, Some(&written_before), home)
+            .is_err());
+        assert_eq!(master.overlays["codexcli"], kept);
+    }
+
+    #[test]
     fn rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs() {
         let home = Path::new("/home/ada");
         let pointer = read_when_needed_pointer(

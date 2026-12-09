@@ -341,12 +341,18 @@ pub fn without_wenlan_sections(text: &str) -> String {
 /// own text, or a section with a current heading and date holds other
 /// rules (the person's edit): that file is refused ([`DAMAGED_TEAM_PART`]).
 pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) -> Option<String> {
-    if let Some(own) = earlier.and_then(|earlier| {
-        place_last(live, earlier)
-            .own()
-            .filter(|_| has_trace(live, earlier))
-            .map(str::to_owned)
-    }) {
+    let earlier = earlier.filter(|earlier| has_trace(live, earlier));
+    let earlier_own = earlier.map(|earlier| place_last(live, earlier).own().map(str::to_owned));
+    if let Some(None) = earlier_own {
+        // The part Wenlan wrote earlier is on record but no longer there as
+        // written: only the current part, found whole with nothing else of
+        // the team's around it, tells the person's lines apart. Anything
+        // else would drop what they edited or added, so it is refused.
+        let own = place_last(live, part?).own()?.to_owned();
+        return (without_wenlan_sections(&own) == own && !edited_current_section(&own, part))
+            .then_some(own);
+    }
+    if let Some(Some(own)) = earlier_own {
         // Any other team section left (the current part, or an older one)
         // is still the team's.
         let own = match part {
