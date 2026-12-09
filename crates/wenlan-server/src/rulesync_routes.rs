@@ -1526,6 +1526,11 @@ impl Setup {
             manifest.team_rules_moved_notice_pending = false;
             self.save(&manifest)?;
         }
+        if person {
+            status
+                .notes
+                .extend(dead_pointer_notes(&self.home, &manifest));
+        }
         status.waiting_plans = personal_rules::pending_page_plans(self)?
             .into_iter()
             .map(|plan| wenlan_types::rulesync::WaitingRulePlan {
@@ -2014,6 +2019,69 @@ impl BatchDirectories {
         }
         Ok(())
     }
+}
+
+/// Lines in the saved rules that point to a file a tool cannot find there
+/// (UX-SKILL-29): Bring in before pointed files were followed kept them as
+/// text, and a relative path in the shared rules stops resolving in another
+/// tool's folder. One note for files Wenlan already keeps, one for the rest.
+fn dead_pointer_notes(home: &Path, manifest: &Manifest) -> Vec<String> {
+    use wenlan_core::rulesync_personal::{PersonalTarget, PERSONAL_TARGETS};
+    let delivered: Vec<&PersonalTarget> = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| {
+            manifest
+                .delivered
+                .contains_key(Path::new(target.rules.destination))
+        })
+        .collect();
+    let mut texts = vec![(
+        manifest.master.shared.as_str(),
+        delivered
+            .iter()
+            .map(|target| (target.id, target.folder()))
+            .collect(),
+    )];
+    for (tool, overlay) in &manifest.master.overlays {
+        if let Some(target) = delivered.iter().find(|target| target.id == tool) {
+            texts.push((overlay.as_str(), vec![(target.id, target.folder())]));
+        }
+    }
+    let (kept, missing): (Vec<_>, Vec<_>) = wenlan_core::rulesync_adopt::dead_pointers(home, texts)
+        .into_iter()
+        .partition(|dead| {
+            dead.name
+                .as_ref()
+                .is_some_and(|name| manifest.master.read_when_needed.contains_key(name))
+        });
+    let list = |dead: &[wenlan_core::rulesync_adopt::DeadPointer]| {
+        dead.iter()
+            .map(|dead| {
+                let tools: Vec<_> = dead
+                    .tools
+                    .iter()
+                    .filter_map(|id| personal_target(id))
+                    .map(|target| target.tool.display_name())
+                    .collect();
+                format!("`{}` (for {})", dead.target, tools.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut notes = Vec::new();
+    if !kept.is_empty() {
+        notes.push(format!(
+            "These lines in your rules point to a file that isn't there, and Wenlan already keeps each one as a rule read when needed: {}. Ask your AI tool to remove those lines from your rules.",
+            list(&kept)
+        ));
+    }
+    if !missing.is_empty() {
+        notes.push(format!(
+            "These lines in your rules point to a file that isn't there for the tools named: {}. If you still have the file, ask your AI tool to bring it in as a rule read when needed; otherwise ask it to remove the line.",
+            list(&missing)
+        ));
+    }
+    notes
 }
 
 const RULE_IMPORT_NOTICE: &str = "Edit your shared rules in Wenlan from now on.";

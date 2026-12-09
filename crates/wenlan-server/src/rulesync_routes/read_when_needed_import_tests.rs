@@ -950,3 +950,151 @@ fn ux_skill_29_import_follows_pointed_files_one_level_deep() {
     );
     assert!(!f.setup.home.join(".wenlan/rules/release.md").exists());
 }
+
+/// The shapes people write in an "on-demand" section: a comma before
+/// "read", two pointers on one line, and a sentence after the pointer.
+#[test]
+fn ux_skill_29_import_follows_comma_lines_every_pointer_on_a_line_and_keeps_other_sentences() {
+    let comma = "- Before multi-step work, unattended work, or a new check, read `rules/loop.md`.";
+    let two = "- Before picking a team, read `rules/routing.md`. Before a cross-family route, read `rules/acpx.md`.";
+    let trailing = "- Before shell pipelines: read `rules/evidence.md`. Reading an exit-code field alone does not need it.";
+    let after_comma =
+        "- Before a merge review, read `rules/review.md`. Small edits reuse the last direction.";
+    let f = pointing_fixture(
+        &lines(&[comma, two, trailing, after_comma]),
+        "",
+        &[
+            (".agents/rules/loop.md", "Prove it first.\n"),
+            (".agents/rules/routing.md", "Pick the cheapest lane.\n"),
+            (".agents/rules/acpx.md", "Run it unsandboxed.\n"),
+            (".agents/rules/evidence.md", "Check each exit status.\n"),
+            (".agents/rules/review.md", "Look at the render.\n"),
+        ],
+    );
+    let (plan, manifest) = bring_in(&f);
+    no_pointer_rows(&plan);
+    let items = &manifest.master.read_when_needed;
+    assert_eq!(
+        items.keys().collect::<Vec<_>>(),
+        ["acpx", "evidence", "loop", "review", "routing"],
+        "{items:?}"
+    );
+    assert_eq!(
+        items["loop"].when,
+        "Before multi-step work, unattended work, or a new check"
+    );
+    assert_eq!(items["routing"].when, "Before picking a team");
+    assert_eq!(items["acpx"].when, "Before a cross-family route");
+    assert_eq!(items["evidence"].when, "Before shell pipelines");
+    assert_eq!(items["review"].when, "Before a merge review");
+    // The sentences after a pointer stay where the person wrote them.
+    assert_kept(
+        &f,
+        &manifest,
+        "- Reading an exit-code field alone does not need it.\n",
+        &[CLAUDE, CODEX],
+    );
+    assert_kept(
+        &f,
+        &manifest,
+        "- Small edits reuse the last direction.\n",
+        &[CLAUDE, CODEX],
+    );
+    let stored = std::iter::once(&manifest.master.shared).chain(manifest.master.overlays.values());
+    for text in stored {
+        assert!(!text.contains("rules/"), "{text}");
+        assert!(!text.contains("Before picking a team"), "{text}");
+    }
+}
+
+#[test]
+fn ux_skill_29_import_leaves_ordinary_comma_sentences_as_text() {
+    let lines_kept = [
+        "The guide says, read `rules/pr-proof.md` later.",
+        "Before a PR, read the proof notes in rules/pr-proof.md.",
+        "Invoke it only when asked; then read `rules/pr-proof.md`.",
+    ];
+    let f = pointing_fixture(&lines(&lines_kept), "", &[PR_PROOF]);
+    let (plan, manifest) = bring_in(&f);
+    no_pointer_rows(&plan);
+    assert_no_items(&f, &manifest);
+    for line in lines_kept {
+        assert_kept(&f, &manifest, line, &[CLAUDE, CODEX]);
+    }
+}
+
+#[test]
+fn ux_skill_29_import_keeps_the_sentence_after_a_followed_pointer() {
+    let line = "- Before shell pipelines: read `rules/evidence.md`. Reading an exit-code field alone does not need it.";
+    let f = pointing_fixture(
+        &lines(&[line]),
+        "",
+        &[(".agents/rules/evidence.md", "Check each exit status.\n")],
+    );
+    let (plan, manifest) = bring_in(&f);
+    no_pointer_rows(&plan);
+    assert_eq!(
+        manifest.master.read_when_needed["evidence"].when,
+        "Before shell pipelines"
+    );
+    assert_kept(
+        &f,
+        &manifest,
+        "\n- Reading an exit-code field alone does not need it.\n",
+        &[CLAUDE, CODEX],
+    );
+}
+
+/// Rules brought in before pointed files were followed kept their pointer
+/// lines as text. Status names each line whose file a tool cannot find, and
+/// says when Wenlan already keeps that file, so the person can act.
+#[test]
+fn ux_skill_29_status_names_saved_pointer_lines_that_lead_nowhere() {
+    let kept_line = "- Before a design review: read `rules/design-review.md`.";
+    let lost_line = "- Before shell pipelines: read `rules/evidence.md`.";
+    // Claude's own folder has the evidence file; Codex's does not.
+    let f = pointing_fixture(
+        &lines(&[kept_line, lost_line]),
+        "",
+        &[(".claude/rules/evidence.md", "Check each exit status.\n")],
+    );
+    let (_, mut manifest) = bring_in(&f);
+    assert_kept(&f, &manifest, kept_line, &[CLAUDE, CODEX]);
+    assert_kept(&f, &manifest, lost_line, &[CLAUDE, CODEX]);
+    let quiet = f.setup.status().unwrap();
+    let notes = quiet.notes.join("\n");
+    assert!(
+        notes.contains("`rules/design-review.md` (for Claude Code, Codex)")
+            && notes.contains("`rules/evidence.md` (for Codex)")
+            && notes.contains("ask your AI tool to bring it in as a rule read when needed"),
+        "{notes}"
+    );
+    assert!(!notes.contains("already keeps"), "{notes}");
+
+    // An item of that name was added by hand later: the line is a leftover.
+    manifest.master.read_when_needed.insert(
+        "design-review".into(),
+        wenlan_core::rulesync_personal::ReadWhenNeeded::parse_document(
+            "When: Before a design review\n\nLook at the render.\n",
+        )
+        .unwrap(),
+    );
+    f.setup.save(&manifest).unwrap();
+    let notes = f.setup.status().unwrap().notes;
+    let leftover = notes
+        .iter()
+        .find(|note| note.contains("already keeps"))
+        .unwrap_or_else(|| panic!("{notes:?}"));
+    assert!(leftover.contains("`rules/design-review.md`"), "{leftover}");
+    assert!(!leftover.contains("evidence"), "{leftover}");
+    // Only the person's own status says it; nothing changes on disk.
+    let ai = f.setup.status_for_caller(false).unwrap().notes.join("\n");
+    assert!(!ai.contains("point to a file"), "{ai}");
+
+    // Once the files are there for every tool, the notes are gone.
+    put(&f, ".codex/rules/evidence.md", b"Check each exit status.\n");
+    put(&f, ".claude/rules/design-review.md", b"Look.\n");
+    put(&f, ".codex/rules/design-review.md", b"Look.\n");
+    let notes = f.setup.status().unwrap().notes.join("\n");
+    assert!(!notes.contains("point to a file"), "{notes}");
+}

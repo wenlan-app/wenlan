@@ -1917,7 +1917,13 @@ fn with_read_when_needed_pointers(
 }
 
 /// One pointer line: trigger first, then the absolute path as written.
+/// A "when" written as a sentence loses its end mark, so the line never
+/// reads "Before X., read".
 pub fn read_when_needed_pointer(when: &str, path: &Path) -> String {
+    let when = when
+        .trim_end()
+        .trim_end_matches(['.', ',', ';', ':', '。', '，', '；', '：'])
+        .trim_end();
     format!("- {when}, read {}", path.display())
 }
 
@@ -2654,6 +2660,19 @@ mod tests {
             read_when_needed_pointer("Before a pull request", windows),
             r"- Before a pull request, read C:\Users\person\.wenlan\rules\pr-proof.md"
         );
+        // A "when" written as a sentence does not end in "., read".
+        let path = Path::new("/home/ada/.wenlan/rules/acpx.md");
+        for when in [
+            "Before a cross-family route.",
+            "Before a cross-family route; ",
+            "Before a cross-family route:",
+        ] {
+            assert_eq!(
+                read_when_needed_pointer(when, path),
+                "- Before a cross-family route, read /home/ada/.wenlan/rules/acpx.md",
+                "{when}"
+            );
+        }
         assert_eq!(
             read_when_needed_path("pr-proof"),
             Path::new(".wenlan").join("rules").join("pr-proof.md")
