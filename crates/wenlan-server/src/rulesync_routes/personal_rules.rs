@@ -2024,7 +2024,11 @@ impl Setup {
             self.prepare_page_plan_by(&manifest, &pages, generated, proposer, by_wenlan, render)?;
         if prepared.plan.changes.is_empty() {
             // Nothing to write, but a record of what was decided still counts.
-            if let Some(auto) = extras.auto {
+            if extras.merge {
+                // The move itself is answered all the same, so it is done
+                // and its offers go: a later pass finds nothing to redo.
+                self.mark_merged_locked(extras.auto.and_then(|auto| auto.record))?;
+            } else if let Some(auto) = extras.auto {
                 self.record_auto(auto)?;
             }
             return Ok(PageRuleOutcome::default());
@@ -3086,9 +3090,11 @@ fn next_origins(
         for origin in lines.iter_mut().flatten() {
             if origin.time.is_none() && !origin.kept_shared && !origin.pages.is_empty() {
                 origin.time = Some(at);
-                if held.pages.as_ref().is_some_and(|pages| !pages.is_merge())
-                    && !held.auto.as_ref().is_some_and(|auto| auto.by_wenlan)
+                if held.pages.as_ref().is_some_and(|pages| !pages.is_merge()) && held.auto.is_none()
                 {
+                    // Not Wenlan's change, and not an Undo either: lines an
+                    // Undo puts back are confirmed by the person, not
+                    // written by them.
                     origin.author = Some("person".into());
                 }
             }
@@ -3378,7 +3384,7 @@ impl Setup {
                 .into(),
                 time: Some(at),
                 author: (!held.pages.as_ref().is_some_and(PagePlan::is_merge)
-                    && !held.auto.as_ref().is_some_and(|auto| auto.by_wenlan))
+                    && held.auto.is_none())
                 .then(|| "person".into()),
                 proposer: held.response.proposer.clone(),
                 confirmer: Some(

@@ -8503,6 +8503,132 @@ fn ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached() {
     assert!(tools_reached(&status, &holding(&["claude.md"]), &held, true).is_empty());
 }
 
+/// A Space's accepted rules page with one every-Space line from a source
+/// page, read the way cleanup reads it (`page_rules::all`). `ai_session`
+/// makes the source page an AI-written one citing one memory from one
+/// conversation; otherwise the person wrote it.
+async fn evidence_of_the_one_page_rule(ai_session: bool) -> (usize, Vec<bool>, String) {
+    let scratch = Scratch::new(true).await;
+    scratch
+        .db
+        .create_space("Habits", None, false)
+        .await
+        .unwrap();
+    let source = create_person_page(
+        &scratch.db,
+        &scratch.pages,
+        "Habits",
+        "Habits",
+        if ai_session {
+            "Placeholder to fill in."
+        } else {
+            GENERAL_QUOTE
+        },
+    )
+    .await;
+    if ai_session {
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: "m_one".into(),
+                title: "m_one".into(),
+                content: "Memory one.".into(),
+                memory_type: Some("fact".into()),
+                space: Some("Habits".into()),
+                source_agent: Some("claude-code".into()),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        scratch
+            .db
+            .stamp_memory_session(
+                "m_one",
+                &wenlan_types::sessions::SessionRef::new("claude-code", "chat-one").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+        scratch
+            .db
+            .update_page_content(
+                &source,
+                &format!("{GENERAL_QUOTE}[1]"),
+                &["m_one"],
+                "agent_refresh",
+            )
+            .await
+            .unwrap();
+        let citation = serde_json::json!([{"occurrence": 1, "marker": 1,
+            "source_kind": "memory", "locator": "m_one", "score": 0.9, "status": "verified"}]);
+        scratch
+            .db
+            .set_page_citations(&source, Some(&citation.to_string()))
+            .await
+            .unwrap();
+    }
+    let model = GrowModel {
+        general_in: Some("Habits".into()),
+        ..GrowModel::new()
+    };
+    refresh(&scratch, &model).await;
+    let space = scratch.db.list_spaces().await.unwrap().remove(0);
+    let _ = handle_accept_space_rules(
+        axum::extract::State(scratch.shared.clone()),
+        person_headers(),
+        AxumPath(space.id.clone()),
+        Query(SpaceAnswerScope::default()),
+    )
+    .await
+    .unwrap();
+    let snapshot = page_rules::all(&scratch.db, Some(&scratch.pages))
+        .await
+        .unwrap();
+    let evidence =
+        crate::rulesync_routes::personal_rules::applied::rule_evidence(&scratch.db, &snapshot)
+            .await
+            .unwrap();
+    let rules_page = scratch
+        .db
+        .space_rules_state(&space.id)
+        .await
+        .unwrap()
+        .and_then(|state| state.rules_page_id)
+        .unwrap_or_default();
+    // The line sits on Wenlan's rules page and was taken from the source.
+    for rule in &snapshot.rules {
+        assert_eq!(rule.location.page_id.as_deref(), Some(rules_page.as_str()));
+        assert_eq!(rule.source_page_id, source);
+        assert!(rule.source_quote.contains(GENERAL_QUOTE));
+    }
+    (
+        snapshot.rules.len(),
+        evidence.iter().map(|evidence| evidence.passes()).collect(),
+        source,
+    )
+}
+
+#[tokio::test]
+async fn ux_skill_52_evidence_is_judged_on_the_source_page_not_the_rules_page() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (count, passes, _) = evidence_of_the_one_page_rule(false).await;
+    assert_eq!((count, passes), (1, vec![true]), "the person's own words");
+}
+
+#[tokio::test]
+async fn ux_skill_52_an_ai_line_from_one_conversation_fails_the_cleanup_bar() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let (count, passes, _) = evidence_of_the_one_page_rule(true).await;
+    assert_eq!((count, passes), (1, vec![false]), "one conversation");
+}
+
 /// UX-SKILL-50 through the real route: an AI tool's save of a skill nobody
 /// holds is a question, a second tool's different version is kept on the
 /// same card, and a save during an interrupted review is refused.

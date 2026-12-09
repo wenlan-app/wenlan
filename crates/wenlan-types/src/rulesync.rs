@@ -759,7 +759,15 @@ pub struct AppliedChanges {
 pub struct AppliedChangeUndone {
     pub id: String,
     pub kind: AppliedChangeKind,
+    /// How many lines the Undo changed.
     pub count: usize,
+    /// Lines of an addition left in place because they are the person's now.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.

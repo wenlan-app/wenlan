@@ -294,6 +294,219 @@ fn undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference() {
     assert!(again.unwrap_err().to_string().contains("already undone"));
 }
 
+fn origin_of_shared_line(
+    f: &Fixture,
+    text: &str,
+) -> wenlan_types::personal_rules::PersonalRuleOrigin {
+    let manifest = manifest(f);
+    let records = super::origin_lines(
+        &manifest,
+        &super::PersonalRuleLayer::Shared,
+        &manifest.master.shared,
+    )
+    .unwrap();
+    manifest
+        .master
+        .shared
+        .split_inclusive('\n')
+        .zip(records)
+        .find(|(line, _)| line.contains(text))
+        .and_then(|(_, origin)| origin)
+        .expect("a record for the line")
+}
+
+/// Undo of a removal puts lines back as the person's confirmed lines, never
+/// as written by them, remembers nothing as "undone", and Wenlan does not
+/// take them out again.
+#[test]
+fn undo_of_a_removal_is_not_remembered_and_the_restored_line_is_confirmed_not_authored() {
+    let f = page_rules_moved_fixture();
+    let rule = page_rule("Wenlan line.", "page-b", 2);
+    add(&f, vec![rule.clone()], None);
+    let AutoOutcome::Applied { id, .. } = remove(&f, std::slice::from_ref(&rule)) else {
+        panic!("not removed");
+    };
+    assert!(!shared(&f).contains("Wenlan line."));
+    let undone = f
+        .setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(undone.kind, AppliedChangeKind::TakenOut);
+    let after = manifest(&f);
+    assert!(after.master.shared.contains("Wenlan line."));
+    assert!(
+        after.auto_undone.is_empty(),
+        "putting a line back remembers nothing: {:?}",
+        after.auto_undone
+    );
+    let origin = origin_of_shared_line(&f, "Wenlan line.");
+    assert_eq!(origin.confirmer.as_deref(), Some("person"));
+    assert_eq!(origin.author, None);
+    let version = super::read_version(
+        &f.setup,
+        &after,
+        after.personal_rule_history.last().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(version.summary.confirmer.as_deref(), Some("person"));
+    assert_eq!(version.summary.author, None);
+    // Wenlan does not take the restored line out again.
+    assert_eq!(remove(&f, &[rule]), AutoOutcome::Nothing);
+    assert!(shared(&f).contains("Wenlan line."));
+}
+
+/// A plain memory that backed an undone line is not remembered: another
+/// line citing the same memory still goes in. Only a preference is.
+#[test]
+fn undo_of_an_addition_blocks_the_preference_and_the_text_not_a_plain_memory() {
+    let f = page_rules_moved_fixture();
+    let first = page_rule("First backed line.", "page-b", 2);
+    let mut evidence = Evidence::default();
+    evidence.memory_ids.insert("mem_plain".into());
+    let line = auto_line(&first, &evidence);
+    assert!(line.memory_ids.is_empty(), "{:?}", line.memory_ids);
+    let AutoOutcome::Applied { id, .. } = add(&f, vec![first], None) else {
+        panic!("not applied");
+    };
+    f.setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert!(manifest(&f)
+        .auto_undone
+        .iter()
+        .all(|entry| !entry.contains("mem_plain")));
+    let second = page_rule("Second backed line.", "page-c", 2);
+    let again = f.setup.apply_by_wenlan_blocking(
+        &crate::skill_grow::tfl(&["One rule.".to_string()]),
+        AutoRequest {
+            caller: AutoCaller::SpaceNight,
+            op: AutoOp::Add,
+            lines: vec![auto_line(&second, &evidence)],
+            waiting_id: None,
+            snapshot: PageRuleSnapshot {
+                rules: vec![second],
+                ..Default::default()
+            },
+        },
+        &fixture_rule_renderer,
+    );
+    assert!(matches!(again.unwrap(), AutoOutcome::Applied { .. }));
+}
+
+/// Undo of an addition leaves a line that is the person's now.
+#[test]
+fn undo_of_an_addition_keeps_a_line_that_became_the_persons() {
+    let f = page_rules_moved_fixture();
+    let rule = page_rule("Wenlan line.", "page-b", 2);
+    let AutoOutcome::Applied { id, .. } = add(&f, vec![rule], None) else {
+        panic!("not applied");
+    };
+    // The person confirms the line after Wenlan added it.
+    let mut stored = manifest(&f);
+    let shared_text = stored.master.shared.clone();
+    let at = shared_text
+        .split_inclusive('\n')
+        .position(|line| line.contains("Wenlan line."))
+        .unwrap();
+    for record in &mut stored.personal_rule_origins {
+        if record.layer == super::PersonalRuleLayer::Shared {
+            let origin = record.lines[at].as_mut().unwrap();
+            origin.confirmer = Some("person".into());
+        }
+    }
+    f.setup.save(&stored).unwrap();
+    let undone = f
+        .setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!((undone.count, undone.kept), (0, 1), "{undone:?}");
+    assert!(shared(&f).contains("Wenlan line."));
+    assert_eq!(manifest(&f).auto_changes[0].state, AutoState::Undone);
+}
+
+/// A sentence several pages repeat is one taken-out line, counted once.
+#[test]
+fn a_repeated_failing_sentence_is_taken_out_and_counted_once() {
+    let f = adopted_fixture();
+    let generated = ["Twice said.".to_string()];
+    f.sync_generated(&generated);
+    let rules = vec![
+        page_rule("Twice said.", "page-a", 1),
+        page_rule("Twice said.", "page-b", 1),
+    ];
+    let snapshot = PageRuleSnapshot {
+        rules,
+        ..Default::default()
+    };
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.to_vec());
+    let outcome = f
+        .setup
+        .cleanup_blocking(
+            &tool_lines,
+            snapshot,
+            &[Evidence::default(), Evidence::default()],
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        CleanupOutcome {
+            moved: 0,
+            taken_out: 1
+        }
+    );
+    let after = manifest(&f);
+    assert_eq!(after.auto_changes.len(), 1);
+    assert_eq!(after.auto_changes[0].lines.len(), 1);
+}
+
+/// A merge that writes nothing still answers the move, so the next pass
+/// does not make a second change for the same lines.
+#[test]
+fn a_merge_that_changes_nothing_is_done_and_a_second_pass_adds_no_change() {
+    let f = adopted_fixture();
+    let tool_lines = crate::skill_grow::ToolFileLines::from_lines(Vec::new());
+    let passing = page_rule("One rule.", "page-a", 1);
+    let failing = page_rule("Failing line.", "page-b", 1);
+    let run = |rules: Vec<super::PageRule>, evidence: &[Evidence]| {
+        let snapshot = PageRuleSnapshot {
+            rules,
+            ..Default::default()
+        };
+        f.setup
+            .cleanup_blocking(&tool_lines, snapshot, evidence, &fixture_rule_renderer)
+            .unwrap()
+    };
+    // The lines are in shared with their pages recorded already (a move that
+    // was written but never marked done), so merging them changes nothing.
+    run(vec![passing.clone()], &[Evidence::the_persons_own()]);
+    let mut stored = manifest(&f);
+    stored.page_rules = PageRulesState::Unanswered;
+    f.setup.save(&stored).unwrap();
+
+    let rules = vec![passing, failing];
+    let evidence = [Evidence::the_persons_own(), Evidence::default()];
+    let first = run(rules.clone(), &evidence);
+    assert_eq!(first.taken_out, 1);
+    let after = manifest(&f);
+    assert_eq!(after.page_rules, PageRulesState::Merged);
+    assert_eq!(after.auto_changes.len(), 1);
+    assert_eq!(run(rules, &evidence), CleanupOutcome::default());
+    assert_eq!(manifest(&f).auto_changes.len(), 1);
+}
+
 /// An AI tool cannot undo what Wenlan did for the person.
 #[tokio::test]
 async fn undo_refused_for_ai_caller() {

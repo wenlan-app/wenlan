@@ -158,6 +158,8 @@ fn add_rule(
             || line.saved_from.is_some()
             || line.person_edited
             || line.id.starts_with("preference:"),
+        source_page_id: line.source_page_id.clone(),
+        source_quote: line.source_quote.clone(),
     });
 }
 

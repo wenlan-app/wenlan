@@ -1300,17 +1300,7 @@ async fn run_inner(
                     });
                 }
                 let undone = client.undo_rules_applied(&line.id).await?;
-                return show(format, quiet, &undone, |undone| {
-                    format!(
-                        "{}. They are back, and Wenlan will not do it again.\n",
-                        match undone.kind {
-                            AppliedChangeKind::Added =>
-                                format!("Took {} out of your tools", plural(undone.count, "rule")),
-                            AppliedChangeKind::TakenOut =>
-                                format!("Put {} back in your tools", plural(undone.count, "rule")),
-                        }
-                    )
-                });
+                return show(format, quiet, &undone, undone_message);
             }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
@@ -1535,6 +1525,34 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
     out
 }
 
+/// What an Undo of a change Wenlan made says, in the web app's words.
+fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
+    let mut out = match undone.kind {
+        AppliedChangeKind::Added => format!(
+            "Took {} out of your tools. Wenlan will not add {} again.\n",
+            plural(undone.count, "rule"),
+            if undone.count == 1 { "it" } else { "them" }
+        ),
+        AppliedChangeKind::TakenOut => format!(
+            "Put {} back in your tools. Wenlan will not take {} out again.\n",
+            plural(undone.count, "rule"),
+            if undone.count == 1 { "it" } else { "them" }
+        ),
+    };
+    if undone.kept > 0 {
+        out.push_str(&format!(
+            "{} stayed because {} yours now.\n",
+            plural(undone.kept, "rule"),
+            if undone.kept == 1 {
+                "it is"
+            } else {
+                "they are"
+            }
+        ));
+    }
+    out
+}
+
 /// `wenlan rules review spaces [accept-all|no]`: the new rules of each Space
 /// that waits, answered for the person at their own terminal.
 async fn answer_spaces(
@@ -1565,6 +1583,13 @@ async fn answer_spaces(
             out
         });
     };
+    if spaces.is_empty() {
+        // The library's one yes is recorded with the first Space it covers;
+        // with none waiting there is nothing to answer and nothing recorded.
+        return show(format, quiet, &0usize, |_| {
+            "Nothing is waiting for an answer, so nothing was accepted or recorded.\n".to_string()
+        });
+    }
     let (accept, library) = match answer {
         ReviewAction::AcceptAll => (true, true),
         ReviewAction::Accept => (true, false),
@@ -3622,6 +3647,27 @@ mod tests {
         assert!(applied_line(&review, "abc").is_some());
         assert!(applied_line(&review, "zzz").is_none());
         assert!(review_for_a_person(&review).contains("Done by Wenlan"));
+    }
+
+    #[test]
+    fn ux_skill_51_undo_says_what_happened_in_the_web_apps_words() {
+        use wenlan_types::rulesync::AppliedChangeUndone;
+        let undone = |kind, count, kept| AppliedChangeUndone {
+            id: "abc".into(),
+            kind,
+            count,
+            kept,
+        };
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::Added, 2, 0)),
+            "Took 2 rules out of your tools. Wenlan will not add them again.\n"
+        );
+        assert_eq!(
+            undone_message(&undone(AppliedChangeKind::TakenOut, 1, 0)),
+            "Put 1 rule back in your tools. Wenlan will not take it out again.\n"
+        );
+        assert!(undone_message(&undone(AppliedChangeKind::Added, 0, 1))
+            .contains("1 rule stayed because it is yours now."));
     }
 
     #[test]

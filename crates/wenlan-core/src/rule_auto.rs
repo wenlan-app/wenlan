@@ -103,7 +103,8 @@ pub struct AutoLine {
     pub source_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<String>,
-    /// The memories it came from, as `preference:<id>`.
+    /// The confirmed preference it came from, as `preference:<id>`. Plain
+    /// memories behind other lines are not kept here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory_ids: Vec<String>,
     /// The separate conversations behind it.
@@ -145,6 +146,9 @@ impl AutoChange {
             .lines
             .iter()
             .flat_map(|line| line.memory_ids.iter().cloned())
+            // Only a confirmed preference is remembered by its memory: a
+            // plain memory also backs other lines, which must not be blocked.
+            .filter(|memory| memory.starts_with("preference:"))
             .collect();
         (texts, memories)
     }
@@ -188,7 +192,8 @@ pub fn is_wenlans(origin: Option<&PersonalRuleOrigin>) -> bool {
     })
 }
 
-fn text_of(line: &str) -> String {
+/// The normalized words of one shared-rules line, without its bullet.
+pub fn text_of(line: &str) -> String {
     let line = line.trim();
     normalized(line.strip_prefix("- ").unwrap_or(line))
 }
@@ -320,6 +325,24 @@ mod tests {
         assert_eq!(out[0].skip, Some(Skip::Undone));
         assert_eq!(out[1].skip, Some(Skip::Undone));
         assert_eq!(out[2].skip, None);
+    }
+
+    #[test]
+    fn only_a_preference_memory_is_remembered_by_an_undo() {
+        let mut backed = line("Backed by a plain memory.");
+        backed.memory_ids = vec!["mem_plain".into(), "preference:m1".into()];
+        let change = AutoChange {
+            id: "a".into(),
+            at: 1,
+            caller: AutoCaller::Cleanup,
+            op: AutoOp::Add,
+            target: AutoTarget::Shared,
+            lines: vec![backed],
+            state: AutoState::Applied,
+            skipped_tools: Vec::new(),
+        };
+        let (_, memories) = change.remembered();
+        assert_eq!(memories, BTreeSet::from(["preference:m1".to_owned()]));
     }
 
     #[test]

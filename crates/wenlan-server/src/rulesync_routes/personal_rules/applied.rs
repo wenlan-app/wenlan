@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 
 use wenlan_core::rule_auto::{
-    self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget, Skip,
+    self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget,
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
 use wenlan_types::rulesync::{
@@ -55,8 +55,13 @@ impl AutoUpdate {
             if let Some(change) = manifest.auto_changes.iter_mut().find(|old| old.id == id) {
                 let (texts, memories) = change.remembered();
                 change.state = AutoState::Undone;
-                manifest.auto_undone.extend(texts);
-                manifest.auto_undone.extend(memories);
+                // Only the undo of an addition says "do not add this
+                // again". Putting back what was taken out remembers
+                // nothing: the lines are the person's now.
+                if change.op == AutoOp::Add {
+                    manifest.auto_undone.extend(texts);
+                    manifest.auto_undone.extend(memories);
+                }
             }
         }
     }
@@ -305,10 +310,11 @@ impl Setup {
             change.state != AutoState::Undone,
             "That change was already undone."
         );
-        let done = AppliedChangeUndone {
+        let mut done = AppliedChangeUndone {
             id: change.id.clone(),
             kind: kind_of(&change),
             count: change.lines.len(),
+            kept: 0,
         };
         let undo = AutoUpdate {
             by_wenlan: false,
@@ -324,14 +330,29 @@ impl Setup {
         let (snapshot, remove) = match change.op {
             // The inverse of an addition takes its lines out of shared; the
             // inverse of a removal puts them back.
-            AutoOp::Add => (
-                PageRuleSnapshot::default(),
-                change
-                    .lines
-                    .iter()
-                    .filter_map(|line| line.rule_id.clone())
-                    .collect(),
-            ),
+            AutoOp::Add => {
+                // A line that is the person's now (they confirmed or edited
+                // it since) stays: Undo takes back only what Wenlan did.
+                let current = shared_lines(&manifest)?;
+                let persons = |line: &AutoLine| {
+                    let key = wenlan_core::skill_grow::normalized(&line.text);
+                    current.iter().any(|(text, origin)| {
+                        rule_auto::text_of(text) == key
+                            && rule_auto::origin_is_the_persons(origin.as_ref())
+                    })
+                };
+                let (kept, going): (Vec<_>, Vec<_>) =
+                    change.lines.iter().partition(|line| persons(line));
+                done.kept = kept.len();
+                done.count = going.len();
+                (
+                    PageRuleSnapshot::default(),
+                    going
+                        .iter()
+                        .filter_map(|line| line.rule_id.clone())
+                        .collect(),
+                )
+            }
             AutoOp::Remove => (
                 PageRuleSnapshot {
                     rules: change.lines.iter().map(page_rule_of).collect(),
@@ -362,6 +383,11 @@ impl Setup {
     /// offer of the move: the one question it asked is gone.
     pub(crate) fn mark_merged_by_wenlan(&self, record: Option<AutoChange>) -> Result<()> {
         let _lock = self.lock()?;
+        self.mark_merged_locked(record)
+    }
+
+    /// [`Self::mark_merged_by_wenlan`] under the rules lock the caller holds.
+    pub(super) fn mark_merged_locked(&self, record: Option<AutoChange>) -> Result<()> {
         let mut manifest = self.load_if_present()?.unwrap_or_else(|| {
             let mut manifest = empty_manifest();
             manifest.settings_only = true;
@@ -410,6 +436,8 @@ fn page_rule_of(line: &AutoLine) -> PageRule {
         author: None,
         proposer: None,
         person_made: line.person_made,
+        source_page_id: String::new(),
+        source_quote: String::new(),
     }
 }
 
@@ -548,7 +576,7 @@ pub(crate) fn auto_line(rule: &PageRule, evidence: &Evidence) -> AutoLine {
         memory_ids: if rule.is_preference() {
             vec![rule.rule_id.clone()]
         } else {
-            evidence.memory_ids.iter().cloned().collect()
+            Vec::new()
         },
         session_ids: evidence.sessions.iter().cloned().collect(),
     }
@@ -566,13 +594,17 @@ pub(crate) async fn rule_evidence(
         let evidence = match (&rule.location.page_id, rule.person_made) {
             (_, true) | (None, _) => Evidence::the_persons_own(),
             (Some(page_id), false) => {
-                wenlan_core::rule_evidence::line_evidence_with(
-                    db,
-                    &mut reads,
-                    page_id,
-                    &rule.source_text,
-                )
-                .await?
+                // The same judgment as the nightly pass: on the page the
+                // line was taken from and what it quotes there, not on the
+                // rules page it now sits on. A line kept before those were
+                // recorded falls back to its own page.
+                let (source, quote) = if rule.source_page_id.is_empty() {
+                    (page_id.as_str(), rule.source_text.as_str())
+                } else {
+                    (rule.source_page_id.as_str(), rule.source_quote.as_str())
+                };
+                wenlan_core::rule_evidence::line_evidence_with(db, &mut reads, source, quote)
+                    .await?
             }
         };
         out.push(evidence);
@@ -644,11 +676,9 @@ impl Setup {
             &manifest.auto_undone,
             AutoOp::Remove,
         );
-        let failing: Vec<AutoLine> = decisions
-            .into_iter()
-            .filter(|decision| decision.skip != Some(Skip::PersonsLine))
-            .map(|decision| decision.line)
-            .collect();
+        // One line is taken out once per distinct text: a sentence several
+        // pages repeat is one line.
+        let failing: Vec<AutoLine> = rule_auto::going(&decisions);
         let taken_out = failing.len();
         let record = (!failing.is_empty()).then(|| AutoChange {
             id: Uuid::new_v4().simple().to_string(),
@@ -741,8 +771,43 @@ async fn retry_waiting(state: &SharedState) -> Result<(), ServerError> {
     Ok(())
 }
 
-async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
+/// When the one-time cleanup last had to wait. While something waits, the
+/// evidence is not read again for an hour: reading it costs the library.
+static CLEANUP_WAITED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const CLEANUP_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+fn cleanup_backing_off() -> bool {
+    CLEANUP_WAITED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_some_and(|at| at.elapsed() < CLEANUP_BACKOFF)
+}
+
+fn cleanup_waited(waited: bool) {
+    *CLEANUP_WAITED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = waited.then(std::time::Instant::now);
+}
+
+/// The cheap questions first: whether the cleanup could run at all now.
+async fn cleanup_may_run() -> Result<bool, ServerError> {
     if !page_rules_unanswered()? {
+        return Ok(false);
+    }
+    let manifest = tokio::task::spawn_blocking(|| data_only_setup().load_if_present())
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))?
+        .map_err(server_error)?;
+    Ok(manifest.is_some_and(|manifest| {
+        manifest.adopted
+            && !manifest.settings_only
+            && pages::merge_offered(&manifest)
+            && !must_wait(&manifest, false)
+    }))
+}
+
+async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
+    if cleanup_backing_off() || !cleanup_may_run().await? {
         return Ok(());
     }
     let (db, root) = {
@@ -770,9 +835,9 @@ async fn cleanup(state: &SharedState) -> Result<(), ServerError> {
         })
     })
     .await
-    .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map_err(server_error)?;
-    let _ = outcome;
+    .map_err(|error| ServerError::Internal(error.to_string()))?;
+    cleanup_waited(outcome.is_err());
+    outcome.map_err(server_error)?;
     record_the_library_yes_after_cleanup(super::pages::page_rules_state()?)
 }
 

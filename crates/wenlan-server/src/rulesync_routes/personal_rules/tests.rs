@@ -90,6 +90,8 @@ fn page_rule(text: &str, id: &str, line: usize) -> PageRule {
         author: None,
         proposer: None,
         person_made: false,
+        source_page_id: String::new(),
+        source_quote: String::new(),
     }
 }
 
@@ -105,6 +107,8 @@ fn preference_rule(text: &str, memory: &str, line: usize) -> PageRule {
         author: None,
         proposer: None,
         person_made: true,
+        source_page_id: String::new(),
+        source_quote: String::new(),
     }
 }
 

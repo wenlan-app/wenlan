@@ -56,6 +56,13 @@ pub(crate) struct PageRule {
     /// preference they confirmed: it needs no evidence check (UX-SKILL-51).
     #[serde(default)]
     pub person_made: bool,
+    /// The page the line was taken from, and what it quotes there: the
+    /// evidence is judged on these, as the nightly pass does. Empty for a
+    /// line saved before they were kept.
+    #[serde(default)]
+    pub source_page_id: String,
+    #[serde(default)]
+    pub source_quote: String,
 }
 
 impl PageRule {
