@@ -15,6 +15,7 @@ import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
+import { useTileListState } from "../skills/tileListMemory";
 import { SkillsList } from "../skills/SkillsList";
 import { overviewHasRules, RulesStoreList, storeRuleCount, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
@@ -348,6 +349,14 @@ export function SectionListPage({
   const shownPageRows = section === "skills" ? pageRows.filter((page) => !(page.status === "active" && skillNames.has(page.title))) : pageRows;
   const updateNames = readHealth(waitingReview) === "failed" ? [] : [...waitingReview.data?.updated ?? [], ...waitingReview.data?.sent ?? []].map((line) => line.name);
   const extraUpdates = new Set(updateNames.filter((name) => !skillNames.has(name)));
+  // One search for the Skills page: the list's box narrows its tiles and, while
+  // the box is on screen, the cards that need the person above them.
+  const skillListState = useTileListState("skills");
+  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0;
+  const skillSearch = showSkillList ? {
+    query: skillListState.query, clear: () => skillListState.setQuery(""),
+    describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
+  } : undefined;
   const skillCount = ownSkills && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // Skills · 37: the count the sidebar shows, once it is known.
   // Rules count the same way as the sidebar: each rules page, plus every rule the shared store hands out.
@@ -423,7 +432,7 @@ export function SectionListPage({
         </div>
       </header>
 
-      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
       {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
@@ -459,7 +468,7 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
+          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

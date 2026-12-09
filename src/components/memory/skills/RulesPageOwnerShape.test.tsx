@@ -130,6 +130,10 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(within(section).getByRole("status")).toHaveTextContent("No rule matches “zzz”.");
     await userEvent.keyboard("{Escape}");
     expect(tiles()).toHaveLength(total);
+    // With nothing found, the line itself offers the way back.
+    await userEvent.type(within(section).getByRole("searchbox"), "zzz");
+    await userEvent.click(within(within(section).getByRole("status")).getByRole("button", { name: "Clear search" }));
+    expect(tiles()).toHaveLength(total);
   });
   it("UX-SKILL-19: the pill counts exactly the rows of the one list, and no banner or tool rows repeat them", async () => {
     mount();

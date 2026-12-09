@@ -189,6 +189,36 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().queryByRole("button", { name: "Open harness-retro" })).toBeNull();
   });
 
+  it("UX-SKILL-42: the search narrows the cards that need you too, and a search with no match offers Clear search", async () => {
+    mount();
+    await needList();
+    const allTitles = () => [...document.querySelectorAll(".rules-need-title")].map((title) => title.textContent);
+    const before = allTitles();
+    expect(before).toContain("New skill: Ship");
+    const pill = screen.getByText(/\d+ needs? you$/).textContent;
+    const box = skillTiles().getByRole("searchbox", { name: "Search your skills" });
+    await userEvent.type(box, "ship");
+    await waitFor(() => expect(allTitles()).toEqual(["New skill: Ship"]));
+    // A new skill has no tile yet, so its card is the match: no "No skill matches" line.
+    expect(skillTiles().queryByText(/No skill matches/)).toBeNull();
+    // A tile the search keeps keeps its card, so "Needs your answer" still opens it.
+    await userEvent.clear(box);
+    await userEvent.type(box, "harness-retro");
+    await waitFor(() => expect(allTitles()).toEqual(["Claude Code changed the skill Harness retro"]));
+    expect(openSkill("harness-retro")).toBeVisible();
+    // The pill still counts everything that waits.
+    expect(screen.getByText(/\d+ needs? you$/).textContent).toBe(pill);
+    await userEvent.clear(box);
+    await userEvent.type(box, "zzz");
+    await waitFor(() => expect(allTitles()).toEqual([]));
+    const none = skillTiles().getByRole("status");
+    expect(none).toHaveTextContent("No skill matches “zzz”.");
+    await userEvent.click(within(none).getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+    expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
+    await waitFor(() => expect(allTitles()).toEqual(before));
+  });
+
   it("UX-SKILL-42: a command the tool deleted says so, and its answers are remove or put back", async () => {
     mount();
     const list = await needList();
