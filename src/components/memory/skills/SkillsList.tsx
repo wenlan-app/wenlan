@@ -155,9 +155,10 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
-  // A card above the tiles that the search found (a new skill has no tile yet) means something matched.
+  // A card above the tiles that the search found (a new skill has no tile yet) means something matched,
+  // unless a chip emptied the tiles: then the line stays, with its Clear search.
   const describe = (name: string) => held.find((skill) => skill.name === name)?.description ?? local.find((skill) => skill.name === name)?.description;
-  const cardMatches = !!query.trim() && !!data && data.items.some((item) => isSkillItem(item) && reviewItemMatches(query, reviewItemTitle(t, item, data), item, describe));
+  const cardMatches = !!query.trim() && !shownFilter && shownPlace.kind === "all" && !!data && data.items.some((item) => isSkillItem(item) && reviewItemMatches(query, reviewItemTitle(t, item, data), item, describe));
   const usedNotes = used.flatMap((name) => {
     const skill = held.find((item) => item.name === name);
     return skill ? [<p key={name} className="find-skills-muted skills-list-used" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill)}</p>] : [];
