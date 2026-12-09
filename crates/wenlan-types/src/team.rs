@@ -951,6 +951,28 @@ pub struct TeamMemberRules {
     /// oldest first. A decision changes the ETag too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<TeamRulesOwnOffer>,
+    /// The skills the team's owner shared, one entry per place that has
+    /// any: Everywhere first, then each team Space by name. Kept apart from
+    /// `scopes`, so a place with skills and no rules never reaches a
+    /// computer as a Rules page with no text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_scopes: Vec<TeamMemberSkillScope>,
+}
+
+/// The skills shared in one place, in [`TeamMemberRules`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMemberSkillScope {
+    /// `everyone` for Everywhere, else the team Space's name.
+    pub space: String,
+    /// The team Space's id on the server; `None` for Everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// A digest of the repository the team server linked this Space to, when
+    /// it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    /// The skills shared here, by name.
+    pub skills: Vec<TeamSharedSkill>,
 }
 
 /// One approved Rules page in [`TeamMemberRules`].
@@ -971,10 +993,6 @@ pub struct TeamMemberRulesScope {
     /// When this version was approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_at: Option<String>,
-    /// The skills the team's owner shared here, by name. A place with
-    /// skills and no rules is sent with empty `markdown`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub skills: Vec<TeamSharedSkill>,
 }
 
 /// One skill the team's owner shared with the team: only text files

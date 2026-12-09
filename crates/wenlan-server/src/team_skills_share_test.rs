@@ -48,8 +48,14 @@ async fn member_skills(h: &Host, key: &str) -> (String, Vec<(String, Vec<String>
     assert_eq!(response.status(), StatusCode::OK);
     let body: wenlan_types::team::TeamMemberRules =
         serde_json::from_str(&response_text(response).await).unwrap();
+    assert!(
+        body.scopes
+            .iter()
+            .all(|scope| !scope.markdown.trim().is_empty()),
+        "a place with skills and no rules is not sent as a Rules page"
+    );
     let skills = body
-        .scopes
+        .skill_scopes
         .iter()
         .map(|scope| {
             (
@@ -105,6 +111,18 @@ async fn team_skills_share_reaches_members_by_place() {
                 "---\nname: runner\ndescription: Runs things\n---\nRun it.\n",
             ),
             ("run.sh", "echo hi\n"),
+        ],
+    );
+    // Shaped like a key to the credential scanner; not a real key.
+    keep(
+        "keyed",
+        SavedSkillScope::Shared,
+        &[
+            (
+                "SKILL.md",
+                "---\nname: keyed\ndescription: Has a key\n---\nUse it.\n",
+            ),
+            ("notes.md", "AKIAABCDEFGHIJKLMNOP\n"),
         ],
     );
     let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
@@ -185,6 +203,11 @@ async fn team_skills_share_reaches_members_by_place() {
             (StatusCode::UNPROCESSABLE_ENTITY, "not_your_skill"),
         ),
         (
+            "keyed",
+            "everyone",
+            (StatusCode::UNPROCESSABLE_ENTITY, "looks_like_key"),
+        ),
+        (
             "ship",
             "Roadmap",
             (StatusCode::CONFLICT, "shared_elsewhere"),
@@ -209,7 +232,7 @@ async fn team_skills_share_reaches_members_by_place() {
         assert!(
             body["error"]
                 .as_str()
-                .is_some_and(|error| !error.is_empty()),
+                .is_some_and(|error| !error.is_empty() && !error.contains("AKIA")),
             "{body}"
         );
     }

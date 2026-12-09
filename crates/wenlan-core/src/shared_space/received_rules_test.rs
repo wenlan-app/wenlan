@@ -36,7 +36,6 @@ fn scope(space: &str, markdown: &str, repo: Option<&str>) -> TeamMemberRulesScop
         markdown: markdown.into(),
         revision: "a".repeat(64),
         approved_at: Some("2026-12-09T00:00:00Z".into()),
-        skills: Vec::new(),
     }
 }
 
@@ -46,6 +45,7 @@ fn rules(scopes: Vec<TeamMemberRulesScope>) -> RulesAnswer {
         etag: "b".repeat(64),
         scopes,
         offers: Vec::new(),
+        skill_scopes: Vec::new(),
     })
 }
 
@@ -543,4 +543,86 @@ fn a_space_linked_team_without_membership_gets_its_everywhere_layer() {
         .unwrap()
         .teams
         .is_empty());
+}
+
+/// Received skills are kept only when they pass the team's checks again:
+/// one whose SKILL.md sets more than its name and description, or with a
+/// file that starts `#!`, is dropped alone. Skills in a place with no
+/// rules give no Rules page and nothing for a checkout.
+#[test]
+fn received_skills_outside_the_shared_format_are_dropped() {
+    use crate::skill_registry::project_sync;
+    use wenlan_types::team::{TeamMemberSkillScope, TeamProjectSkillFile, TeamSharedSkill};
+
+    let good = |name: &str| {
+        let files = std::collections::BTreeMap::from([(
+            "SKILL.md".to_string(),
+            format!("---\nname: {name}\ndescription: A step\n---\nDo it.\n").into_bytes(),
+        )]);
+        let skill = project_sync::shareable(name, &files).unwrap();
+        TeamSharedSkill {
+            name: skill.name,
+            revision: "c".repeat(64),
+            approved_at: None,
+            files: skill.files,
+        }
+    };
+    let mut extra = good("extra");
+    extra.files[0].text = extra.files[0]
+        .text
+        .replacen("---\n", "---\nallowed-tools: Bash\n", 1);
+    let mut shebang = good("shebang");
+    shebang.files.push(TeamProjectSkillFile {
+        path: "run.md".into(),
+        text: "#!/bin/sh\necho hi\n".into(),
+    });
+    let m = member();
+    m.answer(
+        Ok(RulesAnswer::Rules(TeamMemberRules {
+            team: "Fixture team".into(),
+            etag: "b".repeat(64),
+            scopes: Vec::new(),
+            offers: Vec::new(),
+            skill_scopes: vec![
+                TeamMemberSkillScope {
+                    space: rulesync_team::SPACE.into(),
+                    space_id: None,
+                    repo_id: None,
+                    skills: vec![good("ship"), extra, shebang],
+                },
+                TeamMemberSkillScope {
+                    space: "Roadmap".into(),
+                    space_id: Some("id-Roadmap".into()),
+                    repo_id: rulesync_team::repo_identity(REMOTE),
+                    skills: vec![good("review")],
+                },
+            ],
+        })),
+        "t1",
+    );
+    let kept = load(&m.settings, URL).unwrap().unwrap();
+    let names: Vec<(&str, Vec<&str>)> = kept
+        .skill_scopes
+        .iter()
+        .map(|place| {
+            (
+                place.space.as_str(),
+                place
+                    .skills
+                    .iter()
+                    .map(|skill| skill.name.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (rulesync_team::SPACE, vec!["ship"]),
+            ("Roadmap", vec!["review"])
+        ]
+    );
+    assert!(project_layers(&m.settings).unwrap().is_empty());
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert!(m.team().scopes.is_empty());
 }

@@ -75,7 +75,7 @@ impl Team {
 
 fn skill_names(rules: &TeamMemberRules) -> Vec<(&str, Vec<&str>)> {
     rules
-        .scopes
+        .skill_scopes
         .iter()
         .map(|scope| {
             (
@@ -97,15 +97,17 @@ fn skill_names(rules: &TeamMemberRules) -> Vec<(&str, Vec<&str>)> {
 fn share_round_trip_reaches_members_and_stops() {
     let t = team();
     let member = t.reader();
-    assert!(t.read_as(&member).scopes.is_empty());
+    assert!(t.read_as(&member).skill_scopes.is_empty());
 
     let shared = share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
     assert_eq!(shared.outcome, "shared");
     let rules = t.read_as(&member);
     assert_eq!(skill_names(&rules), [(SPACE, vec!["ship"])]);
-    let scope = &rules.scopes[0];
-    assert_eq!(scope.markdown, "", "a place with skills and no rules");
-    let skill = &scope.skills[0];
+    assert!(
+        rules.scopes.is_empty(),
+        "a place with skills and no rules sends no Rules page"
+    );
+    let skill = &rules.skill_scopes[0].skills[0];
     assert!(is_sha(&skill.revision) && skill.approved_at.is_some());
     let paths: Vec<_> = skill.files.iter().map(|file| file.path.as_str()).collect();
     assert_eq!(paths, ["SKILL.md", "notes/checks.md"]);
@@ -120,7 +122,7 @@ fn share_round_trip_reaches_members_and_stops() {
     assert_eq!(updated.outcome, "updated");
     let after = t.read_as(&member);
     assert_ne!(after.etag, rules.etag);
-    assert_eq!(after.scopes[0].skills[0].files.len(), 1);
+    assert_eq!(after.skill_scopes[0].skills[0].files.len(), 1);
 
     let (_, listed) = host_shared_skills(&t.settings).unwrap();
     assert_eq!(listed.len(), 1);
@@ -134,7 +136,7 @@ fn share_round_trip_reaches_members_and_stops() {
         (stopped.space.as_str(), stopped.outcome),
         (SPACE, "stopped")
     );
-    assert!(t.read_as(&member).scopes.is_empty());
+    assert!(t.read_as(&member).skill_scopes.is_empty());
     assert!(host_shared_skills(&t.settings).unwrap().1.is_empty());
     assert_eq!(
         t.refusal(SPACE, "ship", None),
@@ -239,7 +241,11 @@ fn a_skill_a_team_may_not_receive_is_refused() {
         ),
         (
             held(&[("SKILL.md", SKILL_MD), ("../escape.md", "out\n")]),
-            not(NotShareableReason::NotText("../escape.md".into())),
+            not(NotShareableReason::UnsafePath("../escape.md".into())),
+        ),
+        (
+            held(&[("SKILL.md", SKILL_MD), ("notes.md", "Ship\u{200b} it.\n")]),
+            not(NotShareableReason::HiddenText("notes.md".into())),
         ),
         (
             held(&[("SKILL.md", SKILL_MD), ("big.md", &"a".repeat(70 * 1024))]),
@@ -291,9 +297,14 @@ fn a_skill_a_team_may_not_receive_is_refused() {
         t.refusal(SPACE, "ship", Some(&held(&many))),
         not(NotShareableReason::TooLarge)
     );
+    let nothing = t.read_as(&t.reader());
     assert!(
-        t.read_as(&t.reader()).scopes.is_empty(),
+        nothing.skill_scopes.is_empty() && nothing.scopes.is_empty(),
         "nothing was written"
+    );
+    assert_eq!(
+        not(NotShareableReason::UnsafePath("../escape.md".into())).code(),
+        "unsafe_path"
     );
     assert_eq!(
         SkillRefusal::OneTool(vec!["Claude Code".into()]).sentence("ship", SPACE),
@@ -321,7 +332,7 @@ fn a_person_edit_follows_only_a_shared_skill() {
         .unwrap();
     assert_eq!(followed.outcome, "updated");
     let rules = t.read_as(&t.reader());
-    assert!(rules.scopes[0].skills[0].files[0]
+    assert!(rules.skill_scopes[0].skills[0].files[0]
         .text
         .contains("ship today."));
 }
@@ -333,7 +344,7 @@ fn received_skills_are_checked_and_forged_versions_are_not_sent() {
     let t = team();
     share_skill(&t.settings, SPACE, "ship", Some(&ship())).unwrap();
     let rules = t.read_as(&t.reader());
-    let mut skill = rules.scopes[0].skills[0].clone();
+    let mut skill = rules.skill_scopes[0].skills[0].clone();
     assert!(check_received(&skill).is_ok());
     skill.files.push(wenlan_types::team::TeamProjectSkillFile {
         path: "run.sh".into(),
@@ -358,5 +369,49 @@ fn received_skills_are_checked_and_forged_versions_are_not_sent() {
         &now(),
     );
     version::write_version(&folder, &t.owner.id, &id, &version::render(&page, &meta)).unwrap();
-    assert!(t.read_as(&t.reader()).scopes.is_empty());
+    assert!(t.read_as(&t.reader()).skill_scopes.is_empty());
+}
+
+/// A place with shared skills and no rules is not sent as a Rules page, so
+/// a member's first offer there is on top of no version and is taken; an
+/// offer an older computer sends with an empty base is taken too.
+#[test]
+fn a_member_offers_rules_where_only_skills_are_shared() {
+    let t = team();
+    t.space("Roadmap", false);
+    share_skill(&t.settings, "Roadmap", "ship", Some(&ship())).unwrap();
+    let member = t.reader();
+    let rules = t.read_as(&member);
+    assert!(rules.scopes.is_empty(), "{:?}", rules.scopes);
+    assert_eq!(skill_names(&rules), [("Roadmap", vec!["ship"])]);
+
+    let reader = t.library.reader(&member.id, None).unwrap();
+    for (base, markdown) in [
+        (None, "- Ship behind a flag.\n"),
+        (Some(String::new()), "- Ship behind a flag today.\n"),
+    ] {
+        let offer = TeamRulesOffer {
+            space: "Roadmap".into(),
+            base,
+            markdown: markdown.into(),
+            by_ai_tool: false,
+        };
+        let receipt = member_offer(&t.settings, &reader, &offer, version::AuthorKind::Person)
+            .unwrap_or_else(|error| panic!("offer refused: {error}"));
+        assert_eq!(receipt.space, "Roadmap");
+    }
+}
+
+/// A key-like skill the person holds is refused for what it is, and its
+/// text is never repeated.
+#[test]
+fn a_key_like_held_skill_is_refused_as_such() {
+    let SkillShareError::Refused { refusal, message } = key_like_refusal("ship", SPACE) else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(refusal.code(), "looks_like_key");
+    assert!(
+        message.contains("looks like a password or key"),
+        "{message}"
+    );
 }

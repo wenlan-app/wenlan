@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_types::team::{
-    TeamMemberRulesScope, TeamRulesOwnOffer, TeamRulesPlace, TeamRulesProject, TeamRulesReceived,
-    TeamRulesReceivedScope, TeamRulesReceivedTeam, TeamRulesRefusal, TeamRulesRefusedScope,
-    TeamRulesRepository,
+    TeamMemberRulesScope, TeamMemberSkillScope, TeamRulesOwnOffer, TeamRulesPlace,
+    TeamRulesProject, TeamRulesReceived, TeamRulesReceivedScope, TeamRulesReceivedTeam,
+    TeamRulesRefusal, TeamRulesRefusedScope, TeamRulesRepository,
 };
 
 use super::remote::{self, RulesAnswer, SyncError};
@@ -69,6 +69,10 @@ pub(super) struct ReceivedRules {
     /// This member's own offers to the team's Rules, as last received.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     offers: Vec<TeamRulesOwnOffer>,
+    /// The skills the team's owner shared, by place, as last received and
+    /// checked: nothing here is written into an AI tool yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skill_scopes: Vec<TeamMemberSkillScope>,
 }
 
 impl ReceivedRules {
@@ -390,7 +394,7 @@ pub fn project_layers(settings_path: &Path) -> Result<Vec<TeamRuleLayer>, Wenlan
             kept.scopes
                 .iter()
                 .filter(|scope| scope.space_id.is_some())
-                // A place sent for its shared skills alone has no rules.
+                // A page with no rules writes nothing.
                 .filter(|scope| !scope.markdown.trim().is_empty())
                 .map(|scope| as_layer(&id, name.as_deref(), kept.fetched_at.as_deref(), scope)),
         );
@@ -522,10 +526,12 @@ fn keep_answer(
         scopes: Vec::new(),
         refused: Vec::new(),
         offers: Vec::new(),
+        skill_scopes: Vec::new(),
     };
     let fresh = |etag: Option<String>,
                  scopes: Vec<TeamMemberRulesScope>,
-                 offers: Vec<TeamRulesOwnOffer>| {
+                 offers: Vec<TeamRulesOwnOffer>,
+                 skill_scopes: Vec<TeamMemberSkillScope>| {
         let (scopes, refused) = screen(scopes);
         ReceivedRules {
             etag: etag.filter(|etag| is_plain_tag(etag)),
@@ -534,12 +540,18 @@ fn keep_answer(
             scopes,
             refused,
             offers,
+            skill_scopes: screen_skills(skill_scopes),
             ..empty()
         }
     };
     match answer {
-        Ok(RulesAnswer::Rules(rules)) => Some(fresh(Some(rules.etag), rules.scopes, rules.offers)),
-        Ok(RulesAnswer::NotServed) => Some(fresh(None, Vec::new(), Vec::new())),
+        Ok(RulesAnswer::Rules(rules)) => Some(fresh(
+            Some(rules.etag),
+            rules.scopes,
+            rules.offers,
+            rules.skill_scopes,
+        )),
+        Ok(RulesAnswer::NotServed) => Some(fresh(None, Vec::new(), Vec::new(), Vec::new())),
         Ok(RulesAnswer::Unchanged) => {
             // A 304 to a tag this computer no longer has: nothing to keep.
             let mut kept = before?.clone();
@@ -623,24 +635,49 @@ fn screen(mut scopes: Vec<TeamMemberRulesScope>) -> (Vec<TeamMemberRulesScope>, 
                 repo_id: scope.repo_id,
                 reason,
             }),
-            None => kept.push(shareable_skills_only(scope)),
+            None => kept.push(scope),
         }
     }
     (kept, refused)
 }
 
-/// `scope` with only the shared skills a team may send: text files, no
-/// key-like lines, within the limits. One that is not is left out alone,
-/// by name in the log only.
-fn shareable_skills_only(mut scope: TeamMemberRulesScope) -> TeamMemberRulesScope {
-    scope.skills.retain(|skill| {
-        let checked = rulesync_team::skills::check_received(skill);
-        if checked.is_err() {
-            log::warn!("[shared_space] a received team skill was left out: it is outside the shared text format");
-        }
-        checked.is_ok()
+/// Keeps only the shared skills a team may send: text files, no key-like
+/// lines, within the limits, in a place that makes sense (Everywhere with
+/// no Space id, a Space with one, each place once) and whose name does not
+/// look like a key. One that is not is left out alone, by name in the log
+/// only; a place left with no skills is dropped.
+fn screen_skills(mut places: Vec<TeamMemberSkillScope>) -> Vec<TeamMemberSkillScope> {
+    places.sort_by(|a, b| {
+        (a.space != rulesync_team::SPACE, &a.space, &a.space_id).cmp(&(
+            b.space != rulesync_team::SPACE,
+            &b.space,
+            &b.space_id,
+        ))
     });
-    scope
+    let mut seen = BTreeSet::new();
+    let mut kept = Vec::new();
+    for mut place in places {
+        let everywhere = place.space == rulesync_team::SPACE;
+        if everywhere == place.space_id.is_some()
+            || !seen.insert(place.space_id.clone())
+            || rulesync_team::name_looks_secret(&place.space)
+        {
+            log::warn!("[shared_space] received team skills with no clear place were dropped");
+            continue;
+        }
+        let mut names = BTreeSet::new();
+        place.skills.retain(|skill| {
+            let checked = rulesync_team::skills::check_received(skill);
+            if checked.is_err() {
+                log::warn!("[shared_space] a received team skill was left out: it is outside the shared text format");
+            }
+            checked.is_ok() && names.insert(skill.name.clone())
+        });
+        if !place.skills.is_empty() {
+            kept.push(place);
+        }
+    }
+    kept
 }
 
 /// Removes what was received from the team at `url`; whether there was any.

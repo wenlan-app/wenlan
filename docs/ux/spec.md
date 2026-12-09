@@ -1885,8 +1885,10 @@ and wait for evidence that people need them.
   stops sharing it. The owner's own copy stays as it is. A skill is shared
   in one place at a time. Only text skills are shared (`.md` and `.txt`,
   with a `SKILL.md` that sets only its name and description); a skill with
-  a file that can run, another kind of file, a line that looks like a
-  password or key, hidden characters, extra settings such as
+  a file that can run, another kind of file, a file path outside the
+  skill's folder, a line that looks like a password or key (also when that
+  keeps it out of the owner's skills list), hidden characters, extra
+  settings such as
   `allowed-tools`, or more than the limits (32 files, 64 KB a file, 512 KB
   in all; 32 skills and 512 KB in one place), and one kept for one AI tool
   or one Space, is refused with a plain reason and the next step; nothing
@@ -1905,6 +1907,8 @@ and wait for evidence that people need them.
   `a_skill_a_team_may_not_receive_is_refused`,
   `a_person_edit_follows_only_a_shared_skill`,
   `received_skills_are_checked_and_forged_versions_are_not_sent`,
+  `received_skills_outside_the_shared_format_are_dropped`,
+  `a_member_offers_rules_where_only_skills_are_shared`,
   `team_skills_share_reaches_members_by_place`,
   `team_rules_routes_refuse_an_ai_tool`,
   `ux_skill_share_1_share_parses_its_place_and_refuses_an_ai_tool`,

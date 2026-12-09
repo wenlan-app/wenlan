@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use wenlan_types::team::{
-    TeamAccess, TeamFileList, TeamInfo, TeamMemberRules, TeamMemberRulesScope, TeamProjectSkill,
-    TeamRole, TeamRuleGroupChange, TeamRulesHostDecision, TeamRulesHostProposal, TeamRulesManifest,
-    TeamRulesOffer, TeamRulesOfferCode, TeamRulesOfferReceipt, TeamRulesOfferRefusal,
-    TeamRulesOfferState, TeamRulesOwnOffer, TeamRulesProject, TeamRulesProposal,
+    TeamAccess, TeamFileList, TeamInfo, TeamMemberRules, TeamMemberRulesScope,
+    TeamMemberSkillScope, TeamProjectSkill, TeamRole, TeamRuleGroupChange, TeamRulesHostDecision,
+    TeamRulesHostProposal, TeamRulesManifest, TeamRulesOffer, TeamRulesOfferCode,
+    TeamRulesOfferReceipt, TeamRulesOfferRefusal, TeamRulesOfferState, TeamRulesOwnOffer,
+    TeamRulesProject, TeamRulesProposal,
 };
 
 use crate::error::WenlanError;
@@ -2100,10 +2101,16 @@ pub fn member_rules(
     let _authority = authority_lock(&path)?;
     let file = team::read_team(&path)?;
     let Some(info) = file.info() else {
-        return Ok(member_rules_answer(String::new(), Vec::new(), Vec::new()));
+        return Ok(member_rules_answer(
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
     let mut scopes = Vec::new();
     let mut offers = Vec::new();
+    let mut skill_scopes = Vec::new();
     for space in readable_scope_names(&file, settings_path)? {
         let Some(hosted) = readable_page(&file, settings_path, reader, &space) else {
             continue;
@@ -2124,40 +2131,42 @@ pub fn member_rules(
             reader.actor(),
             &space,
         ));
-        // The skills the owner shared here go with the page, and a place
-        // with skills and no rules is sent too, with no text.
+        // The skills the owner shared here go apart from the Rules page,
+        // so a place with skills and no rules is never sent as an empty
+        // Rules page (a computer on an older Wenlan would write one).
+        let repo_id = hosted
+            .project
+            .as_ref()
+            .and_then(|project| project.repo_id.clone());
         let skills =
             skills::member_skills(&file, settings_path, space_id.map_or(SPACE, String::as_str));
-        let rules = rules
-            .filter(|rules| !is_empty_seed(&hosted, rules) && !rules.page.body.trim().is_empty());
-        if rules.is_none() && skills.is_empty() {
-            continue;
+        if !skills.is_empty() {
+            skill_scopes.push(TeamMemberSkillScope {
+                space: space.clone(),
+                space_id: space_id.cloned(),
+                repo_id: repo_id.clone(),
+                skills,
+            });
         }
-        let (markdown, revision, approved_at) = match rules {
-            Some(rules) => (
-                rules.page.body,
-                rules.sha,
-                Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
-            ),
-            None => (String::new(), String::new(), None),
+        let Some(rules) = rules
+            .filter(|rules| !is_empty_seed(&hosted, rules) && !rules.page.body.trim().is_empty())
+        else {
+            continue;
         };
         scopes.push(TeamMemberRulesScope {
             space,
             space_id: space_id.cloned(),
-            repo_id: hosted
-                .project
-                .as_ref()
-                .and_then(|project| project.repo_id.clone()),
-            markdown,
-            revision,
-            approved_at,
-            skills,
+            repo_id,
+            markdown: rules.page.body,
+            revision: rules.sha,
+            approved_at: Some(rules.meta.ts).filter(|ts| !ts.is_empty()),
         });
     }
     Ok(member_rules_answer(
         info.name.unwrap_or_default(),
         scopes,
         offers,
+        skill_scopes,
     ))
 }
 
@@ -2228,26 +2237,24 @@ fn member_rules_answer(
     team: String,
     mut scopes: Vec<TeamMemberRulesScope>,
     mut offers: Vec<TeamRulesOwnOffer>,
+    mut skill_scopes: Vec<TeamMemberSkillScope>,
 ) -> TeamMemberRules {
     scopes.sort_by(|a, b| {
+        (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
+    });
+    skill_scopes.sort_by(|a, b| {
         (a.space != SPACE, &a.space, &a.space_id).cmp(&(b.space != SPACE, &b.space, &b.space_id))
     });
     offers.sort_by(|a, b| (&a.offered_at, &a.id).cmp(&(&b.offered_at, &b.id)));
     let mut lines: Vec<String> = scopes
         .iter()
         .map(|scope| {
-            let skills: Vec<String> = scope
-                .skills
-                .iter()
-                .map(|skill| format!("{}={}", skill.name, skill.revision))
-                .collect();
             format!(
-                "{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}",
                 scope.space_id.as_deref().unwrap_or(SPACE),
                 scope.space,
                 scope.repo_id.as_deref().unwrap_or_default(),
-                scope.revision,
-                skills.join(",")
+                scope.revision
             )
         })
         .chain(
@@ -2255,6 +2262,20 @@ fn member_rules_answer(
                 .iter()
                 .map(|offer| format!("offer\t{}\t{}\t{:?}", offer.id, offer.space, offer.state)),
         )
+        .chain(skill_scopes.iter().map(|place| {
+            let skills: Vec<String> = place
+                .skills
+                .iter()
+                .map(|skill| format!("{}={}", skill.name, skill.revision))
+                .collect();
+            format!(
+                "skills\t{}\t{}\t{}\t{}",
+                place.space_id.as_deref().unwrap_or(SPACE),
+                place.space,
+                place.repo_id.as_deref().unwrap_or_default(),
+                skills.join(",")
+            )
+        }))
         .collect();
     lines.sort();
     lines.insert(0, team.clone());
@@ -2263,6 +2284,7 @@ fn member_rules_answer(
         etag: version::sha256_hex(lines.join("\n").as_bytes()),
         scopes,
         offers,
+        skill_scopes,
     }
 }
 
@@ -2320,7 +2342,8 @@ pub fn member_offer(
     let markdown = offer.markdown.replace("\r\n", "\n").replace('\r', "\n");
     let member = reader.actor();
     let path = team_path(settings_path);
-    let base = offer.base.as_deref();
+    // An empty base is a page received with no version: as none.
+    let base = offer.base.as_deref().filter(|base| !base.is_empty());
     // Before anything is made: the page is there, may be read, and is
     // still the version the member changed.
     let seed = {
@@ -2329,7 +2352,7 @@ pub fn member_offer(
         match readable_page(&file, settings_path, reader, space) {
             Some(hosted) => {
                 let head = offer_head(&hosted, space)?;
-                if !still_seen(head.as_ref(), base) {
+                if !member_saw(head.as_ref(), base) {
                     return Err(offer_refused(
                         TeamRulesOfferCode::Stale,
                         space,
@@ -2371,7 +2394,7 @@ pub fn member_offer(
         .ok_or_else(|| offer_refused(TeamRulesOfferCode::NotFound, space, None))?;
     let _lock = hosted.lock()?;
     let head = offer_head(&hosted, space)?;
-    if !still_seen(head.as_ref(), base) {
+    if !member_saw(head.as_ref(), base) {
         return Err(offer_refused(
             TeamRulesOfferCode::Stale,
             space,
@@ -2847,6 +2870,16 @@ fn readable_head(
 
 /// Whether the page's approved `head` is still the version the person read.
 /// A page they read with no version may since have its empty first one.
+/// Whether a member who offers a change on top of `base` saw the page as
+/// it is: members are sent no page that holds no rules (an empty first
+/// version, or every rule taken off), so no base matches such a page.
+fn member_saw(head: Option<&version::PageVersion>, base: Option<&str>) -> bool {
+    match (head, base) {
+        (Some(head), None) => head.page.body.trim().is_empty(),
+        _ => still_seen(head, base),
+    }
+}
+
 fn still_seen(head: Option<&version::PageVersion>, seen: Option<&str>) -> bool {
     match (head, seen) {
         (Some(head), Some(seen)) => head.sha == seen,

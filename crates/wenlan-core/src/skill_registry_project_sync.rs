@@ -214,10 +214,13 @@ fn portable_component(component: &str) -> bool {
             && base.as_bytes()[3].is_ascii_digit())
 }
 
+/// A relative path inside the skill's folder that every computer can hold.
+fn safe_path(path: &str) -> bool {
+    path.len() <= 240 && path.split('/').count() <= 8 && path.split('/').all(portable_component)
+}
+
 fn safe_text_path(path: &str) -> bool {
-    path.len() <= 240
-        && path.split('/').count() <= 8
-        && path.split('/').all(portable_component)
+    safe_path(path)
         && path.rsplit_once('.').is_some_and(|(_, extension)| {
             extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("txt")
         })
@@ -301,9 +304,11 @@ pub(crate) enum NotShareable {
     NoSkillMd,
     /// A file that can run (a script, a program, or text starting `#!`).
     Runnable(String),
-    /// A file that is not `.md` or `.txt` text, or with a path not every
-    /// computer can hold.
+    /// A file that is not `.md` or `.txt` text.
     NotText(String),
+    /// A file whose path leaves the skill's folder or that not every
+    /// computer can hold.
+    UnsafePath(String),
     /// A file with characters a reader cannot see.
     HiddenText(String),
     /// `SKILL.md` sets more than its name and description.
@@ -341,6 +346,9 @@ pub(crate) fn shareable(
         let Ok(text) = std::str::from_utf8(bytes) else {
             return Err(NotShareable::NotText(path.clone()));
         };
+        if !safe_path(path) {
+            return Err(NotShareable::UnsafePath(path.clone()));
+        }
         if !safe_text_path(path) {
             return Err(NotShareable::NotText(path.clone()));
         }

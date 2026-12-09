@@ -92,6 +92,7 @@ pub enum NotShareableReason {
     NoSkillMd,
     Runnable(String),
     NotText(String),
+    UnsafePath(String),
     HiddenText(String),
     ExtraSettings(Vec<String>),
     FrontMatter,
@@ -106,6 +107,7 @@ impl From<NotShareable> for NotShareableReason {
             NotShareable::NoSkillMd => Self::NoSkillMd,
             NotShareable::Runnable(path) => Self::Runnable(path),
             NotShareable::NotText(path) => Self::NotText(path),
+            NotShareable::UnsafePath(path) => Self::UnsafePath(path),
             NotShareable::HiddenText(path) => Self::HiddenText(path),
             NotShareable::ExtraSettings(keys) => Self::ExtraSettings(keys),
             NotShareable::FrontMatter => Self::FrontMatter,
@@ -127,6 +129,7 @@ impl SkillRefusal {
                 NotShareableReason::NoSkillMd => "no_skill_md",
                 NotShareableReason::Runnable(_) => "runnable_file",
                 NotShareableReason::NotText(_) => "not_text",
+                NotShareableReason::UnsafePath(_) => "unsafe_path",
                 NotShareableReason::HiddenText(_) => "hidden_text",
                 NotShareableReason::ExtraSettings(_) => "extra_settings",
                 NotShareableReason::FrontMatter => "front_matter",
@@ -187,6 +190,10 @@ impl SkillRefusal {
                 ),
                 NotShareableReason::NotText(path) => format!(
                     "{skill} has a file that is not .md or .txt text ({}), so it is not shared. Only text skills can be shared.",
+                    shown(path)
+                ),
+                NotShareableReason::UnsafePath(path) => format!(
+                    "{skill} has a file whose path is not safe to copy ({}), so it is not shared. Keep every file inside the skill's folder, with plain names, then share it.",
                     shown(path)
                 ),
                 NotShareableReason::HiddenText(path) => format!(
@@ -303,7 +310,9 @@ struct SharedBook {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BookEntry {
-    space: String,
+    /// Where it is shared, by store key (`everyone` or the team Space's
+    /// id), so a renamed Space keeps it.
+    place: String,
     /// A digest of the owner's copy as it was shared ([`held_digest`]).
     person_digest: String,
     /// The team's version it became.
@@ -522,6 +531,21 @@ pub fn share_skill(
     name: &str,
     held: Option<&HeldSkill>,
 ) -> Result<SkillShared, SkillShareError> {
+    // Only a follow (with a place) shares nothing.
+    share_in(settings_path, space, name, held, None)?
+        .ok_or(SkillShareError::Review(ReviewError::NotConfigured))
+}
+
+/// [`share_skill`]; with `follow` (the store key the owner's record held),
+/// shares only while that record still says the skill is shared there,
+/// checked under the team's lock, and is `Ok(None)` otherwise.
+fn share_in(
+    settings_path: &Path,
+    space: &str,
+    name: &str,
+    held: Option<&HeldSkill>,
+    follow: Option<&str>,
+) -> Result<Option<SkillShared>, SkillShareError> {
     let fail = |refusal| refused(refusal, name, space);
     let held = held.ok_or_else(|| fail(SkillRefusal::NotYours))?;
     match &held.scope {
@@ -555,6 +579,16 @@ pub fn share_skill(
     let root = skills_root(&file, settings_path).ok_or(ReviewError::NotConfigured)?;
     let key =
         place_key(&file, settings_path, space)?.ok_or_else(|| fail(SkillRefusal::NotTeamSpace))?;
+    if let Some(place) = follow {
+        // Stopped, or moved, while the edit was read: nothing follows.
+        let recorded = read_book(settings_path)
+            .skills
+            .get(name)
+            .map(|entry| entry.place.clone());
+        if recorded.as_deref() != Some(place) || key != place {
+            return Ok(None);
+        }
+    }
     let folder = root.join(&key);
     let _lock = lock_place(&folder)?;
     if let Some(other) = shared_place(&root, name).filter(|other| other != &key) {
@@ -596,17 +630,28 @@ pub fn share_skill(
     book.skills.insert(
         name.to_string(),
         BookEntry {
-            space: space.to_string(),
+            place: key,
             person_digest: held.digest(),
             revision,
         },
     );
     write_book(settings_path, &book)?;
-    Ok(SkillShared {
+    Ok(Some(SkillShared {
         name: name.to_string(),
         space: space.to_string(),
         outcome,
-    })
+    }))
+}
+
+/// The refusal for a skill the person holds that is kept out of their
+/// skills list because a file looks like a password or key. The text is
+/// never repeated.
+pub fn key_like_refusal(name: &str, space: &str) -> SkillShareError {
+    refused(
+        SkillRefusal::NotShareable(NotShareableReason::LooksLikeKey),
+        name,
+        space,
+    )
 }
 
 /// Call only after authenticating the person on the team host's loopback
@@ -671,7 +716,17 @@ pub fn follow_person_edit(
     if held.digest() == entry.person_digest {
         return Ok(None);
     }
-    share_skill(settings_path, &entry.space, name, Some(held)).map(Some)
+    // The place's name now: a renamed Space keeps the share.
+    let space = {
+        let path = team_path(settings_path);
+        let _authority = authority_lock(&path)?;
+        let file = team::read_team(&path)?;
+        place_names(&file, settings_path)?.remove(&entry.place)
+    };
+    let Some(space) = space else {
+        return Ok(None);
+    };
+    share_in(settings_path, &space, name, Some(held), Some(&entry.place))
 }
 
 /// Whether this computer's record says the owner shares skill `name`.
@@ -703,7 +758,7 @@ pub fn host_shared_skills(
             let person_digest = book
                 .skills
                 .get(&name)
-                .filter(|entry| &entry.space == space)
+                .filter(|entry| entry.place == key)
                 .map(|entry| entry.person_digest.clone());
             shared.push(HostSharedSkill {
                 name,

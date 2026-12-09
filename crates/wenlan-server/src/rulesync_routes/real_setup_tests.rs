@@ -698,7 +698,6 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
         markdown: markdown.into(),
         revision: "a".repeat(64),
         approved_at: Some("2026-12-09T00:00:00Z".into()),
-        skills: Vec::new(),
     };
     wenlan_core::shared_space::keep_received_for_test(
         settings,
@@ -713,6 +712,7 @@ fn with_team_rules_saying(settings: &Path, rule: &str) -> Vec<String> {
                 scope("Roadmap", Some("space-1"), &format!("- {PROJECT_RULE}\n")),
             ],
             offers: Vec::new(),
+            skill_scopes: Vec::new(),
         },
     )
     .unwrap();

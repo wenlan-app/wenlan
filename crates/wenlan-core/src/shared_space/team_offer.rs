@@ -171,7 +171,8 @@ pub async fn offer_team_rules(
     let base = kept
         .as_ref()
         .and_then(|kept| kept.scope(&space))
-        .map(|scope| scope.revision.clone());
+        .map(|scope| scope.revision.clone())
+        .filter(|revision| !revision.is_empty());
     let offer = TeamRulesOffer {
         space: space.clone(),
         base,

@@ -19,6 +19,7 @@ use wenlan_types::team::{
 
 use super::rules::coded;
 use crate::error::ServerError;
+use crate::rulesync_routes::TeamHeld;
 
 /// The answer when this computer keeps no team to share with.
 const NO_TEAM: &str = "This computer hosts no team, so there is nothing to share skills with.";
@@ -49,7 +50,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// The person's own skills, read for a share.
-fn held() -> Result<std::collections::BTreeMap<String, skills::HeldSkill>, ServerError> {
+fn held() -> Result<TeamHeld, ServerError> {
     crate::rulesync_routes::held_for_team()
         .map_err(|error| ServerError::Internal(format!("your skills could not be read: {error:#}")))
 }
@@ -94,7 +95,7 @@ pub(super) async fn unshare(
 
 pub(super) fn shared_at(
     settings: &FilePath,
-    held: &std::collections::BTreeMap<String, skills::HeldSkill>,
+    held: &TeamHeld,
 ) -> Result<TeamSkillsShared, ServerError> {
     let (team, shared) = skills::host_shared_skills(settings).map_err(review_error)?;
     Ok(TeamSkillsShared {
@@ -102,7 +103,7 @@ pub(super) fn shared_at(
         skills: shared
             .into_iter()
             .map(|skill| {
-                let own = held.get(&skill.name);
+                let own = held.skills.get(&skill.name);
                 TeamSkillsSharedRow {
                     changed_since_shared: own.is_some_and(|own| {
                         skill.person_digest.as_deref() != Some(own.digest().as_str())
@@ -120,13 +121,23 @@ pub(super) fn shared_at(
 
 pub(super) fn share_at(
     settings: &FilePath,
-    held: &std::collections::BTreeMap<String, skills::HeldSkill>,
+    held: &TeamHeld,
     request: &TeamSkillShareRequest,
 ) -> Result<TeamSkillShareAnswer, ServerError> {
     let space = request.space.as_deref().unwrap_or(rulesync_team::SPACE);
-    skills::share_skill(settings, space, &request.name, held.get(&request.name))
-        .map(answer)
-        .map_err(share_error)
+    // A skill the person holds that is kept out of their list for a
+    // key-like file is refused as such, not as "not one of your skills".
+    if !held.skills.contains_key(&request.name) && held.key_like.contains(&request.name) {
+        return Err(share_error(skills::key_like_refusal(&request.name, space)));
+    }
+    skills::share_skill(
+        settings,
+        space,
+        &request.name,
+        held.skills.get(&request.name),
+    )
+    .map(answer)
+    .map_err(share_error)
 }
 
 pub(super) fn unshare_at(
@@ -153,7 +164,7 @@ pub(crate) fn follow_person_edit(name: &str) {
             return;
         }
     };
-    if let Err(error) = skills::follow_person_edit(&settings, name, held.get(name)) {
+    if let Err(error) = skills::follow_person_edit(&settings, name, held.skills.get(name)) {
         tracing::warn!(%error, "[team skills] the team's copy of an edited skill was not updated");
     }
 }

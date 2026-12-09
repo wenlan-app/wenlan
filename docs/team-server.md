@@ -322,11 +322,13 @@ team skills shared` lists that skill as "changed since shared" with the
 command that updates the team's copy.
 
 Teammates' computers receive shared skills with the team's Rules
-(`GET /team/v1/library/rules`, under each place's `skills`): a member with
-the whole team library gets the team-wide skills and those of each Space
-they can read; a member given only some Spaces gets only those Spaces'.
-A place with skills and no rules is sent with empty rules text. A received
-skill that fails the same checks is left out. In this version a teammate's
+(`GET /team/v1/library/rules`, under `skill_scopes`, one entry per place
+apart from the Rules pages): a member with the whole team library gets the
+team-wide skills and those of each Space they can read; a member given only
+some Spaces gets only those Spaces'. A place with skills and no rules sends
+no Rules page, so a computer on an older Wenlan, which ignores
+`skill_scopes`, writes nothing for it. A received skill that fails the same
+checks is left out. In this version a teammate's
 computer keeps what it received but does not yet put shared skills into
 its AI tools' folders.
 
@@ -334,7 +336,8 @@ A member can offer a change to a team Rules page they can read (read access
 is enough): the team-wide page with access to the whole team library, a
 team Space's page with access to that Space
 (`POST /team/v1/library/rules/offers` with the Space, the page's version
-they read, and the whole new text). Nothing changes until the team's owner
+they read, and the whole new text; no version, or an empty one, for a page
+they received no rules from, which matches a page that has none). Nothing changes until the team's owner
 accepts it. The server refuses, and writes nothing, when the page is not
 there or the member may not read it (the same "not found" for both), when
 the page's Rules changed since that version (it answers the version now),
