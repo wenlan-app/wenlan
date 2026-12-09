@@ -136,6 +136,10 @@ button.skills-tile-state { cursor: pointer; }
 .rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rules-tile-share .find-skills-link-button { margin-left: 0; }
 /* What the page says after a share or a take-back; it stays in view while the tiles scroll. */
-.rules-share-notice { position: sticky; top: 8px; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-10); background: var(--mem-card-surface); color: var(--mem-text); font-size: 14px; }
+/* After a share or stop: a plain line at the top of the list, as quiet as the page's other status lines. */
+.rules-share-notice { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 12px; padding: 8px 10px 8px 12px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-4); color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
 .rules-share-notice p { margin: 0; flex: 1 1 240px; }
+.rules-share-notice[data-refused] p { color: var(--mem-text); }
 .rules-share-notice .find-skills-link-button { margin-left: 0; }
+.rules-share-notice-close { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--mem-r-4); background: transparent; color: var(--mem-text-secondary); cursor: pointer; }
+.rules-share-notice-close:hover { background: var(--mem-hover); color: var(--mem-text); }

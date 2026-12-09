@@ -1580,9 +1580,15 @@ and wait for evidence that people need them.
   team" line). Until the owner's own rules are read, a team tile offers
   neither. After each, the page (not the tile, which may move or go) says
   what happened and offers Undo where it is safe: Undo of a share takes it
-  back at the version the share made, Undo of Stop sharing shares the same
-  text there again; a removed rule that is not the owner's gets the message
-  only. The dialog asks where: Everywhere (the team-wide Rules
+  back at the version of the team's page read right after the share, and is
+  offered only when that read shows the rule there once; Undo of Stop
+  sharing shares the same text there again; a removed rule that is not the
+  owner's gets the message only. The message sits at the top of the list,
+  not over it, has a close control, and goes when the person searches,
+  changes the filter, starts another share or stop, or the team's rules are
+  no longer shown. While a stop or an Undo runs, the page's other share,
+  stop and Undo controls wait. An Undo refused because the rule or the
+  team's page changed says so for the page and points to the rule's tile. The dialog asks where: Everywhere (the team-wide Rules
   page) or One project (one team Space). It goes into the team's Rules right
   away, with no review step: the owner's one yes proposes and accepts the change under the same locks
   and delivers it as an accepted proposal is delivered. What is shared is

@@ -3,6 +3,9 @@
 // what waits is one list whose pill counts its rows, the plan is one row whose
 // Apply takes its "Also does" steps, the twenty Spaces are one closed row, and
 // the skills and everything waiting on them stay off the page (they are on Skills).
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1158,6 +1161,88 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(await within(section).findByRole("button", { name: /^Delegation.*Fixture team/ })).toBeInTheDocument();
   });
 
+  /** Shares Delegation everywhere from its own tile and waits for the page to say so. */
+  const shareDelegation = async (section: HTMLElement) => {
+    await openTile(section, /^Delegation.*Every tool/);
+    await userEvent.click(within(section).getByRole("button", { name: "Share with team" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Share" }));
+    return screen.findByText("Shared “Delegation” with the team everywhere.");
+  };
+
+  it("UX-RULE-SHARE-1: the page's notice sits in the page, closes, and goes on a search, a filter or another tile action", async () => {
+    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "findSkills.css"), "utf8");
+    expect(/\.rules-share-notice\s*\{[^}]*sticky/.test(css)).toBe(false);
+    mount(false, living([{ space: "everyone", markdown: TEAM_TEXT }]));
+    const section = await rulesTileSection();
+    await shareDelegation(section);
+    await userEvent.type(within(section).getByRole("searchbox", { name: "Search your rules" }), "d");
+    expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
+    await userEvent.clear(within(section).getByRole("searchbox", { name: "Search your rules" }));
+    await openTile(section, /^Delegation.*Every tool/);
+    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing everywhere" }));
+    await screen.findByText("Stopped sharing “Delegation” everywhere.");
+    await userEvent.click(within(within(section).getByRole("group")).getAllByRole("button")[0]);
+    expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
+    await shareDelegation(section);
+    await userEvent.click(screen.getByRole("button", { name: "Close this message" }));
+    expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
+    await i18n.changeLanguage("zh-Hans");
+    expect(i18n.t("rulesSetup.store.teamShare.closeNotice")).toBe("关闭这条消息");
+    await i18n.changeLanguage("zh-Hant");
+    expect(i18n.t("rulesSetup.store.teamShare.closeNotice")).toBe("關閉這則訊息");
+  });
+
+  it("UX-RULE-SHARE-1: Undo of a share refused because the team's rules changed says so for the page", async () => {
+    const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mount(false, (command, args, clear) => command === "team_rules_unshare" ? refusal("changed", "English only.") : fixture(command, args, clear));
+    const section = await rulesTileSection();
+    await shareDelegation(section);
+    await userEvent.click(screen.getByRole("button", { name: "Undo sharing “Delegation”" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The team’s rules everywhere changed since you shared “Delegation”, so it was not taken back. Stop sharing it from its tile.");
+  });
+
+  it("UX-RULE-SHARE-1: no Undo after a share when the heading is there twice by then", async () => {
+    let shared = false;
+    const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT, head: "everyone-0" }]);
+    mount(false, (command, args, clear) => {
+      if (command === "team_rules_shared" && shared) return { team: "Fixture team", scopes: [{ space: "everyone", markdown: `${TEAM_TEXT}\n${DELEGATION}\n${DELEGATION}`, head: "everyone-1" }] };
+      if (command === "team_rules_share") shared = true;
+      return fixture(command, args, clear);
+    });
+    const section = await rulesTileSection();
+    await shareDelegation(section);
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: Undo of a stop refused because the rule changed says so for the page", async () => {
+    const fixture = living([{ space: "everyone", markdown: DELEGATION }]);
+    mount(false, (command, args, clear) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : fixture(command, args, clear));
+    const section = await rulesTileSection();
+    await openTile(section, /^Delegation.*Every tool/);
+    await userEvent.click(within(section).getByRole("button", { name: "Stop sharing everywhere" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo stopping sharing “Delegation”" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your rule “Delegation” changed since you stopped sharing it, so it was not shared again. Share it again from its tile.");
+    await i18n.changeLanguage("zh-Hant");
+    expect(i18n.t("rulesSetup.store.teamShare.pageRefused.undoStopRuleChanged", { name: "D" })).not.toMatch(/打開|關掉這裡/);
+  });
+
+  it("UX-RULE-SHARE-1: while an Undo runs, the page's other share and stop controls wait", async () => {
+    let release = () => {};
+    const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mount(false, (command, args, clear) => command === "team_rules_unshare"
+      ? new Promise((resolve) => { release = () => resolve(fixture(command, args, clear)); }) : fixture(command, args, clear));
+    const section = await rulesTileSection();
+    await shareDelegation(section);
+    await userEvent.click(screen.getByRole("button", { name: "Undo sharing “Delegation”" }));
+    await waitFor(() => expect(within(section).getByRole("button", { name: "Stop sharing everywhere" })).toBeDisabled());
+    expect(within(section).getByRole("button", { name: "Share with team" })).toBeDisabled();
+    release();
+    expect(await screen.findByText("Stopped sharing “Delegation” everywhere.")).toBeInTheDocument();
+    await waitFor(() => expect(within(section).getByRole("button", { name: "Share with team" })).toBeEnabled());
+  });
+
   it("UX-RULE-SHARE-2: after a rule changed since, the dialog does not send the old text again and the rules are read again", async () => {
     const answer = (command: string) => command === "team_rules_share" ? refusal("rule_changed", "English only.") : undefined;
     mount(false, hosting([{ space: "everyone", markdown: "" }], answer));
@@ -1207,5 +1292,21 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
     expect(screen.queryByText(/Fixture team/)).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-1: the page's notice goes once the store is not shown, and does not come back", async () => {
+    const fixture = living([{ space: "everyone", markdown: DELEGATION }]);
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const props = { spacePages: [], pages: [], openPage: vi.fn(), openMenu: vi.fn() };
+    const { rerender } = render(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole("button", { name: /^Delegation.*Every tool/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop sharing everywhere" }));
+    await screen.findByText("Stopped sharing “Delegation” everywhere.");
+    rerender(<QueryClientProvider client={client}><RulesStoreList showStore={false} {...props} /></QueryClientProvider>);
+    expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
+    rerender(<QueryClientProvider client={client}><RulesStoreList showStore {...props} /></QueryClientProvider>);
+    await screen.findByRole("button", { name: /^Delegation.*Every tool/ });
+    expect(screen.queryByText(/^Stopped sharing/)).toBeNull();
   });
 });
