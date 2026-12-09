@@ -2839,6 +2839,30 @@ async fn a_kept_preference_written_out_again_is_recorded_as_said_again() {
     );
 }
 
+/// A night that writes out an already-kept lesson again, from the other
+/// conversation, records that it happened again there, once.
+#[tokio::test]
+async fn a_kept_lesson_written_out_again_is_recorded_as_seen_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let (found, due) = one_thing_two_conversations(&db, "home", "home").await;
+    let keep = Keep(&db, Default::default());
+    night_with(&db, &due, &found, &[WORKING_NIGHT], &keep, &no_teams()).await;
+    let again = || async {
+        db.seen_again_count("mem_2", &ReadScope::Global)
+            .await
+            .unwrap()
+    };
+    assert_eq!(again().await, 0);
+    for _ in 0..2 {
+        night_with(&db, &due, &found, &[LESSON_AGAIN_NIGHT], &keep, &no_teams()).await;
+        assert_eq!(again().await, 1);
+    }
+}
+
+const LESSON_AGAIN_NIGHT: &str = r#"{"working": [{"text": "Caching failed on a customer's old laptop with little disk.",
+    "kind": "lesson", "from": "C1", "line": null}]}"#;
+
 /// A night that writes points too is the night: its Undo forgets the working
 /// memories of that night with the points, and a working-only night after it
 /// neither replaces it as "the night" nor hides its morning line.

@@ -1121,8 +1121,8 @@ fn dream_records_named_repeats_by_kind() {
         );
     }
 
-    // A tool problem or lesson is a repeat without a line, and from a
-    // conversation an assistant typed too; a preference is neither. A named
+    // A tool problem or lesson is a repeat without a line; a preference is
+    // not. None counts from a conversation an assistant typed. A named
     // line must belong to the conversation, for any kind.
     let kinds = [
         WorkingKind::Gotcha,
@@ -1142,10 +1142,13 @@ fn dream_records_named_repeats_by_kind() {
             line: None
         }]
     );
-    assert_eq!(
-        again(r#"{"again":[{"kept":"W1","from":"C1"}]}"#).len(),
-        1,
-        "a lesson from an assistant-typed conversation counts"
+    assert!(
+        again(r#"{"again":[{"kept":"W1","from":"C1"}]}"#).is_empty(),
+        "a lesson from an assistant-typed conversation never counts"
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W0","from":"C1","line":null}]}"#).is_empty(),
+        "a gotcha from an assistant-typed conversation never counts"
     );
     assert!(
         again(r#"{"again":[{"kept":"W2","from":"C1","line":"L1"}]}"#).is_empty(),

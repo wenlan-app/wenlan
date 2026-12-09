@@ -1720,9 +1720,19 @@ async fn seen_again_counts_distinct_other_conversations_only() {
     ] {
         remember(&db, id, text, kind, None).await;
     }
-    db.attach_dream_working("pref_repeat", &first.session_id, None)
-        .await
-        .unwrap();
+    remember(
+        &db,
+        "lesson_unknown",
+        "The cache needs clearing first.",
+        "lesson",
+        None,
+    )
+    .await;
+    for id in ["pref_repeat", "lesson_repeat", "gotcha_repeat"] {
+        db.attach_dream_working(id, &first.session_id, None)
+            .await
+            .unwrap();
+    }
     let second = conversation(&notes);
     assert_ne!(first.session_id, second.session_id);
     assert!(!db
@@ -1741,6 +1751,11 @@ async fn seen_again_counts_distinct_other_conversations_only() {
             "{id}"
         );
     }
+    // A lesson whose first conversation is unknown could be this very one.
+    assert!(!db
+        .record_seen_again("lesson_unknown", &second, now)
+        .await
+        .unwrap());
     for id in ["fact_repeat", "decision_repeat"] {
         assert!(
             !db.record_seen_again(id, &second, now).await.unwrap(),

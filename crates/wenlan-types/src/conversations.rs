@@ -119,8 +119,8 @@ pub struct MemorySaidResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thing_title: Option<String>,
     pub lines: Vec<SaidLine>,
-    /// In how many other conversations the person said it again, as the
-    /// nights recorded it. Only a preference has any; 0 from older daemons.
+    /// In how many other conversations a kept preference, gotcha or lesson
+    /// came up again, as the nights recorded it. Other items have none; 0 from older daemons.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub seen_again: usize,
 }

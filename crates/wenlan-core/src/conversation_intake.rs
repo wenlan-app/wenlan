@@ -1406,7 +1406,7 @@ pub struct Dream {
 }
 
 /// A kept item that happened again: a preference the person typed again, or
-/// a kept tool problem or lesson whose same problem or fix showed up again.
+/// a kept tool problem or lesson whose same problem showed up again on its own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaidAgain {
     /// Index of the kept item among the working items offered.
@@ -1590,8 +1590,10 @@ one in \"replaces\" (\"W0\"). At most {MAX_DREAM_WORKING}; none is a fine answer
 Separately, in \"again\", name each item already kept (only those listed above) that happened \
 again in these conversations: its id (\"W0\") and the conversation. A preference: the person \
 typed it again, with the one line they typed (required), never from what an assistant typed for \
-them. A gotcha or lesson: the same problem or the same fix happened again, not merely the same \
-topic; the line is optional. It still stays out of \"working\". At most {MAX_DREAM_AGAIN}; none \
+them. A gotcha or lesson: the same problem showed up again on its own, not merely the same \
+topic; an assistant applying, quoting or following a kept item or rule does not count, \
+and neither does anything an assistant typed for the person; the line is optional. \
+It still stays out of \"working\". At most {MAX_DREAM_AGAIN}; none \
 is a fine answer.\n\
 Answer with JSON only: {{\"points\": [{{\"text\": string, \"settled\": true|false, \
 \"from\": \"C0\", \"line\": \"L0\", \"replaces\": \"P0\" or null, \"map\": \"N0\" or null{topic_field}}}], \
@@ -1919,7 +1921,9 @@ pub fn parse_dream(
                 None if preference => return None,
                 None => None,
             };
-            if (preference && on_behalf[from])
+            // Nothing an assistant typed for the person counts, for any kind:
+            // it may only be applying the kept item, which is no new evidence.
+            if on_behalf[from]
                 || line.is_some_and(|l| line_owners[l] != from)
                 || !seen_again.insert((kept, from))
             {

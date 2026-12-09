@@ -203,7 +203,7 @@ impl MemoryDB {
         conn.execute("PRAGMA user_version = 173", ())
             .await
             .map_err(db_err("m173 bump"))?;
-        log::info!("[migration] Migration 173 applied: preferences said again");
+        log::info!("[migration] Migration 173 applied: kept items seen again");
         Ok(())
     }
 
@@ -211,7 +211,8 @@ impl MemoryDB {
     /// again in `conversation`. One row per item and conversation, however
     /// often it happens there. Nothing is written, and `false` returned, when
     /// the memory is none of those three kinds or this is the conversation it
-    /// first came from.
+    /// first came from. A gotcha or lesson with no known first conversation
+    /// records nothing, since it could be this very one.
     pub async fn record_seen_again(
         &self,
         memory_id: &str,
@@ -228,7 +229,10 @@ impl MemoryDB {
                                  WHERE source = 'memory' AND source_id = ?1
                                    AND memory_type IN ('preference', 'gotcha', 'lesson')
                                    AND COALESCE(supersede_mode, '') != 'evicted'
-                                   AND (session_id IS NULL OR session_id != ?2))",
+                                   AND (CASE WHEN memory_type = 'preference'
+                                             THEN session_id IS NULL OR session_id != ?2
+                                             ELSE session_id IS NOT NULL AND session_id != ?2
+                                        END))",
                 libsql::params![
                     memory_id,
                     conversation.session_id.as_str(),
