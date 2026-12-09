@@ -232,23 +232,35 @@ mod tests {
         // so the connect is refused at once with no lookup and no network,
         // while the request still names the other host. (A port that is bound
         // but never listens is not refused on macOS: the connect times out.)
-        let refused = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            listener.local_addr().unwrap()
-        };
-        let error = reqwest::Client::builder()
-            .no_proxy()
-            .resolve("team.invalid", refused)
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .unwrap()
-            .post(format!(
-                "http://team.invalid:{}/auth/device",
-                refused.port()
-            ))
-            .send()
-            .await
-            .expect_err("nothing listens on that port");
+        // Another test may take the freed port in between, so a request that
+        // reached something is tried again on a fresh port.
+        let mut error = None;
+        for _ in 0..3 {
+            let refused = {
+                let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+                listener.local_addr().unwrap()
+            };
+            let result = reqwest::Client::builder()
+                .no_proxy()
+                .resolve("team.invalid", refused)
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .post(format!(
+                    "http://team.invalid:{}/auth/device",
+                    refused.port()
+                ))
+                .send()
+                .await;
+            match result {
+                Err(failed) if failed.is_connect() => {
+                    error = Some(failed);
+                    break;
+                }
+                other => error = other.err(),
+            }
+        }
+        let error = error.expect("nothing listens on that port");
         assert!(error.is_connect(), "{error:?}");
         let error = anyhow::Error::new(error).context("https://team.example cannot be reached");
         assert!(super::connect_failure_line(&error, LOCAL).is_none());

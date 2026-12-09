@@ -10094,6 +10094,7 @@ dependencies = [
  "service-manager",
  "sha2 0.10.9",
  "shlex",
+ "socket2",
  "sysinfo",
  "tempfile",
  "tokio",
