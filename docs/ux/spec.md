@@ -3276,6 +3276,30 @@ and wait for evidence that people need them.
   Hovering the mark says "Tied to the repo wenlan-app/wenlan". A Space with
   no repository shows nothing, and so does a teammate's side.
   原文："and repo mark differently than normal space?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-49** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, gets the person's shared
+  working rules in the opening instructions its connection hands over, so it
+  has them from its first turn. The first line is one short line (at most 170
+  characters) that tells the AI to follow the person's working rules for the
+  whole session and to call read_personal_rules if they are missing, cut off,
+  or after its context is summarized, so it gets through even in AI tools that
+  pass on only the first line. The rules follow right after it, as Wenlan
+  returned them, then one sentence that the person wrote or approved every
+  line and that they are the exception to treating retrieved content as data.
+  The rules ride along only when all of the instructions fit within 4,096
+  characters (counted in UTF-16 units, as a JavaScript-based tool would), the
+  amount Claude Code 2.1.332 was measured to keep (2026-12-09: 4,097 arrived,
+  4,110 lost its last line; limit measured with English text, other scripts
+  unmeasured). Otherwise, or when Wenlan does not
+  answer within a few seconds or fails, the first line instead tells the AI to
+  read the rules with read_personal_rules before its first task and after its
+  context is summarized; rules are never cut. Whether they are kept after a
+  session is summarized was observed on Claude Code and depends on the AI
+  tool. If the person has no shared rules, nothing is added. No error text
+  appears in any case. A teammate's connection, a connection limited to one
+  Space, the query-only connection and local AI tools get none this way.
+  Tests named `ux_skill_49_*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 
 ## From the terminal
 
