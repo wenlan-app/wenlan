@@ -214,10 +214,7 @@ pub fn decide(
             let skip = match op {
                 AutoOp::Add => {
                     if undone.contains(&key)
-                        || line
-                            .memory_ids
-                            .iter()
-                            .any(|memory| undone.contains(memory))
+                        || line.memory_ids.iter().any(|memory| undone.contains(memory))
                     {
                         Some(Skip::Undone)
                     } else if matching(true) {
@@ -234,9 +231,9 @@ pub fn decide(
                 AutoOp::Remove => {
                     // A shared line Wenlan did not apply itself (the person's,
                     // or one whose record says nothing) is never taken out.
-                    let not_wenlans = current.iter().any(|(text, origin)| {
-                        text_of(text) == key && !is_wenlans(origin.as_ref())
-                    });
+                    let not_wenlans = current
+                        .iter()
+                        .any(|(text, origin)| text_of(text) == key && !is_wenlans(origin.as_ref()));
                     if line.person_made || not_wenlans {
                         Some(Skip::PersonsLine)
                     } else if !seen.insert(key) {
@@ -328,11 +325,18 @@ mod tests {
     #[test]
     fn a_line_the_persons_own_line_already_covers_adds_nothing() {
         let current = vec![
-            ("- Keep commits small.\n".to_owned(), origin(None, Some("person"))),
+            (
+                "- Keep commits small.\n".to_owned(),
+                origin(None, Some("person")),
+            ),
             ("- Use pnpm.\n".to_owned(), origin(None, Some("wenlan"))),
         ];
         let out = decide(
-            &[line("Keep commits small"), line("Use pnpm."), line("Use pnpm.")],
+            &[
+                line("Keep commits small"),
+                line("Use pnpm."),
+                line("Use pnpm."),
+            ],
             &current,
             &BTreeSet::new(),
             AutoOp::Add,

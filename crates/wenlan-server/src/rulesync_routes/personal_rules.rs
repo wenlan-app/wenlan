@@ -2526,7 +2526,10 @@ fn safe_page_origins(origin: &PersonalRuleOrigin) -> bool {
             && safe_origin_value(Some(&page.rule_id))
             && safe_origin_value(page.author.as_deref())
             && proposer_fits(page)
-            && matches!(page.confirmer.as_str(), "person" | wenlan_core::rule_auto::WENLAN)
+            && matches!(
+                page.confirmer.as_str(),
+                "person" | wenlan_core::rule_auto::WENLAN
+            )
     })
 }
 

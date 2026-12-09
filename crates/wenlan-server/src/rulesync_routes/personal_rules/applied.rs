@@ -176,12 +176,8 @@ impl Setup {
             self.load_if_present()?.unwrap_or_else(empty_manifest)
         };
         let merged = manifest.page_rules == PageRulesState::Merged;
-        let decisions = rule_auto::decide(
-            &lines,
-            &shared_lines(&manifest)?,
-            &manifest.auto_undone,
-            op,
-        );
+        let decisions =
+            rule_auto::decide(&lines, &shared_lines(&manifest)?, &manifest.auto_undone, op);
         let going = rule_auto::going(&decisions);
         if going.is_empty() {
             // Nothing to write; a waiting change that is moot just ends.
@@ -232,9 +228,9 @@ impl Setup {
         let mut snapshot = snapshot;
         let remove = match op {
             AutoOp::Add => {
-                snapshot.rules.retain(|rule| {
-                    kept.contains(&wenlan_core::skill_grow::normalized(&rule.text))
-                });
+                snapshot
+                    .rules
+                    .retain(|rule| kept.contains(&wenlan_core::skill_grow::normalized(&rule.text)));
                 BTreeSet::new()
             }
             AutoOp::Remove => {
@@ -477,7 +473,11 @@ pub(in crate::rulesync_routes) async fn list(
     require_local_reader(&headers)?;
     tokio::task::spawn_blocking(|| {
         let manifest = data_only_setup().load_if_present()?;
-        Ok::<_, anyhow::Error>(manifest.map(|manifest| changes_of(&manifest)).unwrap_or_default())
+        Ok::<_, anyhow::Error>(
+            manifest
+                .map(|manifest| changes_of(&manifest))
+                .unwrap_or_default(),
+        )
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?

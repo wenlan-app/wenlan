@@ -1409,7 +1409,11 @@ pub(crate) fn applied_changes_text(
     changes: &wenlan_types::rulesync::AppliedChanges,
 ) -> Option<String> {
     use wenlan_types::rulesync::AppliedChangeKind;
-    let done: Vec<_> = changes.changes.iter().filter(|line| !line.waiting).collect();
+    let done: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|line| !line.waiting)
+        .collect();
     if done.is_empty() {
         return None;
     }
@@ -1417,9 +1421,14 @@ pub(crate) fn applied_changes_text(
     for line in done {
         let rules = if line.count == 1 { "rule" } else { "rules" };
         let what = match line.kind {
-            AppliedChangeKind::Added => format!("{} {rules} added from the person's pages", line.count),
+            AppliedChangeKind::Added => {
+                format!("{} {rules} added from the person's pages", line.count)
+            }
             AppliedChangeKind::TakenOut => {
-                format!("{} {rules} taken out of the person's tools: no evidence", line.count)
+                format!(
+                    "{} {rules} taken out of the person's tools: no evidence",
+                    line.count
+                )
             }
         };
         out.push_str(&format!("\n- {what}"));

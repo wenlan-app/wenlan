@@ -11,11 +11,12 @@ use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use wenlan_core::{rulesync_personal, skill_registry::printable};
 use wenlan_types::rulesync::{
-    AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, PullbackAction,
-    PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
-    RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
-    RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
-    AppliedChangeKind, AppliedChangeLine, SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
+    AdoptPreviewRequest, AdoptRequest, AdoptionPlan, AdoptionSkillOutcome, AppliedChangeKind,
+    AppliedChangeLine, PullbackAction, PullbackCard, PullbackDecision, PullbackKind,
+    RulesReviewContent, RulesReviewItem, RulesReviewList, RulesSetupCode, RulesSetupStatus,
+    RulesSetupTool, RulesSyncReport, RulesToolState, SharePreviewRequest, ShareRequest,
+    SharingPlan, SkillUpdateStatus, SkillUpstream, UseSharedAgainPreviewRequest,
+    UseSharedAgainRequest, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
@@ -1303,14 +1304,10 @@ async fn run_inner(
                     format!(
                         "{}. They are back, and Wenlan will not do it again.\n",
                         match undone.kind {
-                            AppliedChangeKind::Added => format!(
-                                "Took {} out of your tools",
-                                plural(undone.count, "rule")
-                            ),
-                            AppliedChangeKind::TakenOut => format!(
-                                "Put {} back in your tools",
-                                plural(undone.count, "rule")
-                            ),
+                            AppliedChangeKind::Added =>
+                                format!("Took {} out of your tools", plural(undone.count, "rule")),
+                            AppliedChangeKind::TakenOut =>
+                                format!("Put {} back in your tools", plural(undone.count, "rule")),
                         }
                     )
                 });
@@ -1585,7 +1582,11 @@ async fn answer_spaces(
         format!(
             "{} answered{}.\n",
             plural(*done, "Space"),
-            if library { " for the whole library" } else { "" }
+            if library {
+                " for the whole library"
+            } else {
+                ""
+            }
         )
     })
 }
@@ -3605,8 +3606,14 @@ mod tests {
             line(AppliedChangeKind::Added, 3, false),
             line(AppliedChangeKind::TakenOut, 1, false),
         ]);
-        assert!(out.contains("3 rules added from your pages.  Undo:"), "{out}");
-        assert!(out.contains("1 rule taken out of your tools: no evidence."), "{out}");
+        assert!(
+            out.contains("3 rules added from your pages.  Undo:"),
+            "{out}"
+        );
+        assert!(
+            out.contains("1 rule taken out of your tools: no evidence."),
+            "{out}"
+        );
         assert!(out.contains("rules review abc123 undo"), "{out}");
         let review = RulesReviewList {
             applied: vec![line(AppliedChangeKind::Added, 2, false)],

@@ -145,7 +145,10 @@ fn person_written_or_confirmed_line_is_never_removed_or_reworded() {
             wenlan,
         ],
     );
-    assert!(matches!(outcome, AutoOutcome::Applied { count: 1, .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AutoOutcome::Applied { count: 1, .. }),
+        "{outcome:?}"
+    );
     let after = shared(&f);
     // Only Wenlan's own line went; the person's, word for word, stayed.
     assert!(!after.contains("Wenlan line."), "{after}");
@@ -186,7 +189,10 @@ fn apply_waits_while_every_tool_needs_review_then_retries() {
     std::fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
     std::fs::remove_file(f.setup.home.join(CODEX)).unwrap();
     let report = f.sync_with("");
-    let cards = [pullback_file(&report, CLAUDE), pullback_file(&report, CODEX)];
+    let cards = [
+        pullback_file(&report, CLAUDE),
+        pullback_file(&report, CODEX),
+    ];
     let before = shared(&f);
 
     let AutoOutcome::Waiting { id } = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], None)
@@ -205,7 +211,11 @@ fn apply_waits_while_every_tool_needs_review_then_retries() {
     assert!(listed.changes.iter().all(|line| line.waiting));
 
     // It tries again while the files still need review, and keeps waiting.
-    let again = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], Some(id.clone()));
+    let again = add(
+        &f,
+        vec![page_rule("Wenlan line.", "page-b", 2)],
+        Some(id.clone()),
+    );
     assert_eq!(again, AutoOutcome::Waiting { id: id.clone() });
     assert_eq!(manifest(&f).auto_changes.len(), 1);
 
@@ -213,10 +223,24 @@ fn apply_waits_while_every_tool_needs_review_then_retries() {
     for card in &cards {
         review_file(&f, card, PullbackAction::Revert, None).unwrap();
     }
-    let done = add(&f, vec![page_rule("Wenlan line.", "page-b", 2)], Some(id.clone()));
-    assert_eq!(done, AutoOutcome::Applied { id: id.clone(), count: 1 });
+    let done = add(
+        &f,
+        vec![page_rule("Wenlan line.", "page-b", 2)],
+        Some(id.clone()),
+    );
+    assert_eq!(
+        done,
+        AutoOutcome::Applied {
+            id: id.clone(),
+            count: 1
+        }
+    );
     let manifest = manifest(&f);
-    assert_eq!(manifest.auto_changes.len(), 1, "the waiting record was finished");
+    assert_eq!(
+        manifest.auto_changes.len(),
+        1,
+        "the waiting record was finished"
+    );
     assert_eq!(manifest.auto_changes[0].state, AutoState::Applied);
     assert!(f.text(CLAUDE).contains("Wenlan line."));
     assert!(f.text(CODEX).contains("Wenlan line."));
@@ -227,8 +251,7 @@ fn undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference() {
     let f = page_rules_moved_fixture();
     let first = page_rule("Wenlan line.", "page-b", 2);
     let second = preference_rule("Answer in short paragraphs.", "mem_short", 1);
-    let AutoOutcome::Applied { id, .. } = add(&f, vec![first.clone(), second.clone()], None)
-    else {
+    let AutoOutcome::Applied { id, .. } = add(&f, vec![first.clone(), second.clone()], None) else {
         panic!("not applied");
     };
     assert!(f.text(CLAUDE).contains("Answer in short paragraphs."));
@@ -257,16 +280,17 @@ fn undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference() {
     assert!(listed
         .undone
         .contains(&wenlan_core::skill_grow::normalized("Wenlan line.")));
-    assert_eq!(listed.undone_memories, vec!["preference:mem_short".to_string()]);
+    assert_eq!(
+        listed.undone_memories,
+        vec!["preference:mem_short".to_string()]
+    );
 
     // A later pass does not put them back, and a second Undo is refused.
     assert_eq!(add(&f, vec![first, second], None), AutoOutcome::Nothing);
     assert!(!shared(&f).contains("Wenlan line."));
-    let again = f.setup.undo_applied_blocking(
-        &id,
-        &crate::skill_grow::tfl(&[]),
-        &fixture_rule_renderer,
-    );
+    let again =
+        f.setup
+            .undo_applied_blocking(&id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer);
     assert!(again.unwrap_err().to_string().contains("already undone"));
 }
 
@@ -328,7 +352,9 @@ async fn nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record
     let scratch = Scratch::new(true).await;
     assert!(!wenlan_core::config::load_config().skills_answered);
     let f = adopted_fixture();
-    let generated: Vec<String> = (0..19).map(|space| format!("Rule of space {space}.")).collect();
+    let generated: Vec<String> = (0..19)
+        .map(|space| format!("Rule of space {space}."))
+        .collect();
     f.sync_generated(&generated);
     let rules: Vec<_> = generated
         .iter()
@@ -342,9 +368,20 @@ async fn nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record
     let tool_lines = crate::skill_grow::ToolFileLines::from_lines(generated.clone());
     let outcome = f
         .setup
-        .cleanup_blocking(&tool_lines, snapshot.clone(), &all_pass(&rules), &fixture_rule_renderer)
+        .cleanup_blocking(
+            &tool_lines,
+            snapshot.clone(),
+            &all_pass(&rules),
+            &fixture_rule_renderer,
+        )
         .unwrap();
-    assert_eq!(outcome, CleanupOutcome { moved: 19, taken_out: 0 });
+    assert_eq!(
+        outcome,
+        CleanupOutcome {
+            moved: 19,
+            taken_out: 0
+        }
+    );
     let after = manifest(&f);
     assert_eq!(after.page_rules, PageRulesState::Merged);
     for text in &generated {
@@ -358,12 +395,17 @@ async fn nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record
     // One cleanup: a second run finds nothing to do.
     assert_eq!(
         f.setup
-            .cleanup_blocking(&tool_lines, snapshot, &all_pass(&rules), &fixture_rule_renderer)
+            .cleanup_blocking(
+                &tool_lines,
+                snapshot,
+                &all_pass(&rules),
+                &fixture_rule_renderer
+            )
             .unwrap(),
         CleanupOutcome::default()
     );
     // The library's one yes is recorded with it.
-    applied::record_the_library_yes_after_cleanup(after.page_rules.clone()).unwrap();
+    applied::record_the_library_yes_after_cleanup(after.page_rules).unwrap();
     assert!(wenlan_core::config::load_config().skills_answered);
     drop(scratch);
 }
@@ -391,7 +433,13 @@ fn cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer() {
         .setup
         .cleanup_blocking(&tool_lines, snapshot, &evidence, &fixture_rule_renderer)
         .unwrap();
-    assert_eq!(outcome, CleanupOutcome { moved: 1, taken_out: 1 });
+    assert_eq!(
+        outcome,
+        CleanupOutcome {
+            moved: 1,
+            taken_out: 1
+        }
+    );
     assert!(super::pending_page_plans(&f.setup).unwrap().is_empty());
     assert!(super::find_plan(&f.setup, &offer.id, false).is_err());
     assert_eq!(manifest(&f).page_rules, PageRulesState::Merged);
@@ -422,12 +470,21 @@ fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
         .setup
         .cleanup_blocking(&tool_lines, snapshot, &evidence, &fixture_rule_renderer)
         .unwrap();
-    assert_eq!(outcome, CleanupOutcome { moved: 0, taken_out: 4 });
+    assert_eq!(
+        outcome,
+        CleanupOutcome {
+            moved: 0,
+            taken_out: 4
+        }
+    );
     let after = manifest(&f);
     assert_eq!(after.page_rules, PageRulesState::Merged);
     let shown = applied::result_lines(&after);
     assert_eq!(shown.len(), 1);
-    assert_eq!((shown[0].kind, shown[0].count), (AppliedChangeKind::TakenOut, 4));
+    assert_eq!(
+        (shown[0].kind, shown[0].count),
+        (AppliedChangeKind::TakenOut, 4)
+    );
     assert!(shown[0].texts.iter().all(|text| generated.contains(text)));
 
     let id = shown[0].id.clone();
@@ -435,7 +492,10 @@ fn ux_skill_52_what_is_taken_out_is_one_change_with_one_undo() {
         .setup
         .undo_applied_blocking(&id, &tool_lines, &fixture_rule_renderer)
         .unwrap();
-    assert_eq!((undone.kind, undone.count), (AppliedChangeKind::TakenOut, 4));
+    assert_eq!(
+        (undone.kind, undone.count),
+        (AppliedChangeKind::TakenOut, 4)
+    );
     let restored = manifest(&f);
     for text in &generated {
         assert!(restored.master.shared.contains(text), "{text}");
@@ -597,7 +657,9 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
         rules: rules.clone(),
         ..Default::default()
     };
-    let evidence = applied::rule_evidence(&scratch.db, &snapshot).await.unwrap();
+    let evidence = applied::rule_evidence(&scratch.db, &snapshot)
+        .await
+        .unwrap();
     let got: Vec<bool> = evidence.iter().map(Evidence::passes).collect();
     assert_eq!(got, want, "{evidence:#?}");
     assert_eq!(got.iter().filter(|pass| **pass).count(), 3);
@@ -615,7 +677,13 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
             &fixture_rule_renderer,
         )
         .unwrap();
-    assert_eq!(outcome, CleanupOutcome { moved: 3, taken_out: 34 });
+    assert_eq!(
+        outcome,
+        CleanupOutcome {
+            moved: 3,
+            taken_out: 34
+        }
+    );
     let manifest = manifest(&f);
     assert_eq!(manifest.page_rules, PageRulesState::Merged);
     assert_eq!(manifest.auto_changes.len(), 1, "ONE removed-line change");
@@ -629,7 +697,10 @@ async fn thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line() {
         assert!(manifest.master.shared.contains(&kept), "{kept}");
     }
     let shown = applied::result_lines(&manifest);
-    assert_eq!((shown[0].kind, shown[0].count), (AppliedChangeKind::TakenOut, 34));
+    assert_eq!(
+        (shown[0].kind, shown[0].count),
+        (AppliedChangeKind::TakenOut, 34)
+    );
 }
 
 /// UX-SKILL-19: a shared AI skill proposal waits on the Skills list; it does
@@ -659,6 +730,9 @@ fn a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_wh
         .iter()
         .find(|tool| tool.tool.id.contains("codex"))
         .unwrap();
-    assert_eq!(codex.state, wenlan_types::rulesync::RulesToolState::NeedsReview);
+    assert_eq!(
+        codex.state,
+        wenlan_types::rulesync::RulesToolState::NeedsReview
+    );
     assert!(codex.reason_code.is_some(), "{codex:?}");
 }
