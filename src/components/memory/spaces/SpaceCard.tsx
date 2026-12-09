@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Space } from "../../../lib/tauri";
 import { AssetCard } from "../assets/AssetCard";
 import { SpaceMark } from "../navigation/SpaceMark";
+import { RepoMark } from "./RepoMark";
 import { SpaceActionsMenu } from "./SpaceActionsMenu";
 import { SpaceEditor } from "./SpaceEditor";
 import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
@@ -53,6 +54,7 @@ export function SpaceCard(props: SpaceCardProps) {
         <>
           <span className="space-card-counts">
             <span data-testid="space-card-pages">{t("spaces.overview.card.pages", { count: props.pageCount })}</span>
+            <RepoMark space={props.space.name} named />
           </span>
         </>
       )}

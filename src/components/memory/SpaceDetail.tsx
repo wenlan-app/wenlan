@@ -26,6 +26,7 @@ import { SpaceRecentChanges } from "./space-detail/SpaceRecentChanges";
 import { spaceShare, useShares } from "./sharing/sharing";
 import { SpaceRulesAsk } from "./skills/SpaceRulesAsk";
 import { SpaceAppliesHere } from "./skills/SpaceAppliesHere";
+import { RepoMark } from "./spaces/RepoMark";
 import "./space-detail/space-detail-header.css";
 import "./space-detail/space-detail.css";
 import "./pages/pageActions.css";
@@ -168,7 +169,7 @@ export default function SpaceDetail({
         key={space.id}
         leadingAction={web ? undefined : <RepoWikiButton space={space.name} />}
         shared={!web && share !== undefined}
-        sharedLine={!web && share ? <SharedWithLine share={share} onOpen={() => setSharing(true)} /> : undefined}
+        sharedLine={<>{!web && share ? <SharedWithLine share={share} onOpen={() => setSharing(true)} /> : null}<span className="space-dossier-repo"><RepoMark space={space.name} named /></span></>}
         onRegisterFlush={registerIdentityFlush}
         actions={{
           onBack,

@@ -3228,6 +3228,14 @@ and wait for evidence that people need them.
   skills folder are not listed: Wenlan does not read them. A teammate's side
   shows no group until team rules have one.
   原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-48** `shipped` A Space tied to a code repository is the same
+  kind of Space as any other and carries one small repo mark: on its card in
+  the Spaces list and under its name on its own page, with the repository's
+  short name ("wenlan-app/wenlan", or the folder's name when it has no
+  remote), and before its name on the where chip of a rule or skill tile.
+  Hovering the mark says "Tied to the repo wenlan-app/wenlan". A Space with
+  no repository shows nothing, and so does a teammate's side.
+  原文："and repo mark differently than normal space?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
 
 ## From the terminal
 

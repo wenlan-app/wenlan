@@ -749,6 +749,7 @@ const en = {
     },
   },
   spaces: {
+    repoMark: "Tied to the repo {{repo}}",
     overview: {
       title: "Spaces",
       newSpace: "New",
@@ -4875,6 +4876,7 @@ const zhHans = {
     },
   },
   spaces: {
+    repoMark: "连着代码库 {{repo}}",
     overview: {
       title: "空间",
       newSpace: "新增",
@@ -8956,6 +8958,7 @@ const zhHant = {
     },
   },
   spaces: {
+    repoMark: "連著程式庫 {{repo}}",
     overview: {
       title: "空間",
       newSpace: "新增",
