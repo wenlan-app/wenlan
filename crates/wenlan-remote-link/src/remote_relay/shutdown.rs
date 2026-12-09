@@ -81,7 +81,7 @@ impl ProcessIdentity {
         let Some(process) = system.process(pid) else {
             return true;
         };
-        if !self.matches_process(process) {
+        if !self.matches_process(process) || is_zombie(process) {
             return true;
         }
         if !process.kill() {
@@ -92,7 +92,7 @@ impl ProcessIdentity {
             refresh_identity_process(&mut system, pid);
             if system
                 .process(pid)
-                .is_none_or(|current| !self.matches_process(current))
+                .is_none_or(|current| !self.matches_process(current) || is_zombie(current))
             {
                 return true;
             }
@@ -102,6 +102,12 @@ impl ProcessIdentity {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// A killed process whose parent has not reaped it yet stays in Linux `/proc`
+/// as a zombie with its old identity. It runs no code, so it counts as stopped.
+pub(crate) fn is_zombie(process: &sysinfo::Process) -> bool {
+    process.status() == sysinfo::ProcessStatus::Zombie
 }
 
 pub(crate) fn refresh_identity_process(system: &mut System, pid: Pid) {

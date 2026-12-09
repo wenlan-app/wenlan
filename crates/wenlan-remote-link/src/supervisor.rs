@@ -4,7 +4,7 @@
 use crate::remote_relay::reverse_peer::WriteRoute;
 use crate::remote_relay::reverse_runtime::{self, ActiveReverse};
 use crate::remote_relay::runtime::{self, McpKind, RenewalError};
-use crate::remote_relay::shutdown::{refresh_identity_process, ProcessIdentity};
+use crate::remote_relay::shutdown::{is_zombie, refresh_identity_process, ProcessIdentity};
 use crate::remote_relay::store::{Profile, Store, StoreError};
 use crate::remote_relay::{disconnect, orphan, startup, RelayClient, RelayError, RELAY_ORIGIN};
 use fs2::FileExt;
@@ -1235,6 +1235,7 @@ async fn cleanup_orphan(config: &RemoteLinkConfig, name: &str) -> Result<(), Ren
                     refresh_identity_process(&mut system, pid);
                     match system.process(pid) {
                         None => orphan::Observation::Gone,
+                        Some(process) if is_zombie(process) => orphan::Observation::Gone,
                         Some(process) => ProcessIdentity::from_process(pid.as_u32(), process)
                             .map(|observed| orphan::Observation::Identity(observed.identity_key()))
                             .unwrap_or(orphan::Observation::Unknown),
@@ -1546,7 +1547,7 @@ fn cleanup_legacy_sidecars(expected_origin: &str) -> std::io::Result<()> {
             system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
             if system
                 .process(pid)
-                .is_none_or(|current| current.start_time() != started_at)
+                .is_none_or(|current| current.start_time() != started_at || is_zombie(current))
             {
                 break;
             }
