@@ -147,7 +147,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
   const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
   await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
-  await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Every tool");
+  await expect(ruleTiles.getByRole("button", { name: /^Working together/ })).toContainText("Everywhere");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();
   await expect(rows).toHaveCount(3);
@@ -205,7 +205,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   for (const name of ["last30days", "remotion-best-practices"]) {
     await tiles.getByRole("button", { name: `Use ${name} in all tools` }).click();
     await expect(directory.getByText(`${name} is now in every AI tool.`)).toBeVisible();
-    await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Every tool");
+    await expect(tiles.getByRole("button", { name: `Open ${name}` })).toContainText("Everywhere");
   }
   await all.click();
   await expect(all).toHaveAttribute("aria-pressed", "true");

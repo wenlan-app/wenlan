@@ -803,6 +803,7 @@ const en = {
     empty: { docs: "No pages yet", skills: "No skills yet", rules: "No rules yet" },
   },
   rulesSetup: {
+    where: { everywhere: "Everywhere", everywhereHint: "Applies in every Space", spaceHint: "Applies only in {{space}}" },
     skillList: {
       otherUpdates: "Other updates", needsAnswer: "Needs your answer", needsAnswerNamed: "{{name}} needs your answer", updatedToday: "Updated today", updatedDays_one: "Updated {{count}} day ago", updatedDays_other: "Updated {{count}} days ago", updatedSummary_one: "Wenlan updated {{count}} skill today", updatedSummary_other: "Wenlan updated {{count}} skills today",
       all: "All · {{count}}",
@@ -814,8 +815,6 @@ const en = {
       tagOnly: "Only in {{name}}",
       tagSome: "In {{count}} tools",
       toolChip: "{{name}} · {{count}}",
-      tagEvery: "Every tool",
-      tagSpace: "Only in {{name}}",
       tagNone: "Not in any tool’s folder",
 
       everyTool: "Every AI tool · {{count}}",
@@ -847,9 +846,7 @@ const en = {
       moreFiles_other: "It has {{count}} more files.",
     },
     store: {
-      tileEvery: "Every tool",
       tileOnly: "Only in {{name}}",
-      tileSpace: "Space",
       tilePage: "Page",
       filterLabel: "Filter rules by tool",
       search: "Search your rules",
@@ -4932,6 +4929,7 @@ const zhHans = {
     empty: { docs: "还没有页面", skills: "还没有技能", rules: "还没有规则" },
   },
   rulesSetup: {
+    where: { everywhere: "所有地方", everywhereHint: "在每个空间都适用", spaceHint: "只在 {{space}} 适用" },
     skillList: {
       otherUpdates: "其他更新", needsAnswer: "需要你决定", needsAnswerNamed: "{{name}}需要你决定", updatedToday: "今天已更新", updatedDays_one: "{{count}} 天前更新", updatedDays_other: "{{count}} 天前更新", updatedSummary_one: "Wenlan 今天更新了 {{count}} 个技能", updatedSummary_other: "Wenlan 今天更新了 {{count}} 个技能",
       all: "全部 · {{count}}",
@@ -4941,10 +4939,8 @@ const zhHans = {
       tagTooLargeTool: "只在 {{name}} · 太大",
       tagTooLarge: "Wenlan 收不下",
       tagOnly: "只在 {{name}}",
-      tagEvery: "每个工具",
       tagSome: "{{count}} 个工具都有",
       toolChip: "{{name}} · {{count}}",
-      tagSpace: "只在 {{name}}",
       tagNone: "不在任何工具的文件夹里",
 
       everyTool: "每个 AI 工具 · {{count}}",
@@ -4976,9 +4972,7 @@ const zhHans = {
       moreFiles_other: "还有 {{count}} 个文件。",
     },
     store: {
-      tileEvery: "每个工具",
       tileOnly: "只在 {{name}}",
-      tileSpace: "空间",
       tilePage: "页面",
       filterLabel: "按工具筛选规则",
       search: "搜索你的规则",
@@ -9016,6 +9010,7 @@ const zhHant = {
     empty: { docs: "還沒有頁面", skills: "還沒有技能", rules: "還沒有規則" },
   },
   rulesSetup: {
+    where: { everywhere: "所有地方", everywhereHint: "在每個空間都適用", spaceHint: "只在 {{space}} 適用" },
     skillList: {
       otherUpdates: "其他更新", needsAnswer: "需要你決定", needsAnswerNamed: "{{name}}需要你決定", updatedToday: "今天已更新", updatedDays_one: "{{count}} 天前更新", updatedDays_other: "{{count}} 天前更新", updatedSummary_one: "Wenlan 今天更新了 {{count}} 個技能", updatedSummary_other: "Wenlan 今天更新了 {{count}} 個技能",
       all: "全部 · {{count}}",
@@ -9025,10 +9020,8 @@ const zhHant = {
       tagTooLargeTool: "只在 {{name}} · 太大",
       tagTooLarge: "Wenlan 收不下",
       tagOnly: "只在 {{name}}",
-      tagEvery: "每個工具",
       tagSome: "{{count}} 個工具都有",
       toolChip: "{{name}} · {{count}}",
-      tagSpace: "只在 {{name}}",
       tagNone: "不在任何工具的資料夾裡",
 
       everyTool: "每個 AI 工具 · {{count}}",
@@ -9060,9 +9053,7 @@ const zhHant = {
       moreFiles_other: "還有 {{count}} 個檔案。",
     },
     store: {
-      tileEvery: "每個工具",
       tileOnly: "只在 {{name}}",
-      tileSpace: "空間",
       tilePage: "頁面",
       filterLabel: "依工具篩選規則",
       search: "搜尋你的規則",

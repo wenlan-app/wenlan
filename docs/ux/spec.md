@@ -2178,8 +2178,12 @@ and wait for evidence that people need them.
   never shows it; its own row says what to do. Under the list, one tile grid
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
-  a plain-text preview, rule count when nonzero, and a tag identifying Every
-  tool, Only in a tool, Read when needed, Space or Page. Filter chips show All
+  a plain-text preview, rule count when nonzero, and a chip saying where the
+  rules apply: "Everywhere", or the Space's name for a rules page of one
+  Space (the Space the page list reads from the page). A rules page with no
+  Space carries the tag Page and no chip. A tile whose rules not every tool
+  gets also carries one tag: Only in a tool, or Read when needed (choice card "All, then build", 2026-12-09).
+  Filter chips show All
   and each managed tool with tile counts. A search box above the chips
   narrows the tiles as the person types, by a tile's title, its tag and the
   rules inside it, the same way as on the Skills page (UX-SKILL-42); when
@@ -3070,9 +3074,14 @@ and wait for evidence that people need them.
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
-  each with its name, a description of up to two lines, and one tag showing
-  where it is: "Every tool", "Only in Claude Code", the tool names for several
-  tools, "Only in <Space>", or "Not in any tool's folder". Filter chips above
+  each with its name, a description of up to two lines, and a chip saying
+  where it applies: "Everywhere", or the Space's name for a skill kept for
+  one Space. A skill Wenlan does not hold yet, and one no tool's folder
+  has, carry no such chip. A skill that not every tool has also carries one tag saying
+  which: "Only in Claude Code", the tool names for several tools, or "Not in
+  any tool's folder"; a skill every tool has carries no tag (choice card
+  "All, then build", 2026-12-09, on the brief "Where each rule applies").
+  Filter chips above
   it show "All · N" and one chip with its logo for each tool that has skills.
   A tool's chip shows the skills it has, including every-tool skills. A
   search box above the chips narrows the tiles as the person types, by a

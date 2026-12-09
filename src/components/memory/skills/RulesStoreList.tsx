@@ -14,6 +14,7 @@ import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
 import { ToolFilterChips } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
+import { WhereChip, type Where } from "./WhereChip";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
@@ -156,10 +157,12 @@ export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): s
   return rulePreview(first ? first.text : page.content ?? "");
 }
 
-type RuleTile = { key: string; title: string; body: string; tag: string; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
+type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
 export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
-  readonly showStore: boolean; readonly spacePages: readonly { page: Page; label: string }[];
+  readonly showStore: boolean;
+  /** A Space's rules page, with the Space it is for (read from the page, as the page list does). */
+  readonly spacePages: readonly { page: Page; label: string; space: string }[];
   readonly pages: readonly { page: Page; label: string }[]; readonly toolIds?: readonly string[];
   readonly waitingReviewKeys?: ReadonlyMap<string, string>;
   readonly waitingSpaceIds?: ReadonlyMap<string, string>;
@@ -203,30 +206,31 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   if (data) {
     const shared = ruleGroups(data.shared);
     const sharedKeys = sharedRuleKeys(shared);
-    for (const [index, group] of shared.entries()) entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, tag: t("rulesSetup.store.tileEvery"), tools: null, rules: group.rules });
+    for (const [index, group] of shared.entries()) entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null, tag: null, tools: null, rules: group.rules });
     for (const tool of data.tools) {
       const name = toolDisplayName(tool.tool);
       const groups = ruleGroups(tool.text);
       if (!groups.length) continue;
       const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: null, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
     }
     for (const item of data.read_when_needed ?? []) {
       const names = item.only.map(targetDisplayName);
-      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
+      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, rules: 1 });
     }
   }
-  for (const { page, label } of spacePages) {
+  for (const { page, label, space } of spacePages) {
     const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
-    entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tileSpace"), tools: [], page, waitingSpaceId });
+    entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId });
   }
-  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, tag: t("rulesSetup.store.tilePage"), tools: [], page });
+  for (const { page, label } of pages) entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: page.space || undefined, tag: page.space ? null : t("rulesSetup.store.tilePage"), tools: [], page });
+  // A rules page with no Space is only known to be a page: it carries no where chip.
   const matches = (entry: RuleTile, name: string) => entry.tools === null || entry.tools.includes(name);
   // Chips count rules, as the title and the sidebar do; a rules page counts as one.
   const ruleTotal = (list: readonly RuleTile[]) => list.reduce((sum, entry) => sum + (entry.rules ?? 1), 0);
   // The search reads a tile's title, its tag and every rule in it.
   const visible = (filter ? entries.filter((entry) => matches(entry, filter)) : entries)
-    .filter((entry) => matchesQuery(query, entry.title, entry.tag, entry.body));
+    .filter((entry) => matchesQuery(query, entry.title, entry.where ?? t("rulesSetup.where.everywhere"), entry.tag, entry.body));
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
@@ -269,7 +273,7 @@ function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openM
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
           {entry.rules !== undefined && entry.rules > 0 && <span className="rules-tile-count">{t("rulesSetup.store.count", { count: entry.rules })}</span>}</span>
         {preview && <span className="skills-tile-description">{preview}</span>}
-        <span className="skills-tile-tag">{entry.tag}</span>
+        <span className="skills-tile-tags">{entry.where !== undefined && <WhereChip where={entry.where} />}{entry.tag && <span className="skills-tile-tag">{entry.tag}</span>}</span>
       </button>
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}

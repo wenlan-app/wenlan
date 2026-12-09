@@ -78,7 +78,8 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("listitem")).toHaveLength(39);
     expect(skillTiles().queryByRole("heading", { name: /Every AI tool|Only in one tool|In some tools/ })).toBeNull();
     // The tags reflect where the skills reached on disk.
-    expect(openSkill("acpx")).toHaveTextContent("Every tool");
+    expect(openSkill("acpx").querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(openSkill("acpx").querySelector(".skills-tile-tag")).toBeNull();
     expect(openSkill("harness-retro")).toHaveTextContent("Only in Claude Code");
     expect(openSkill("orca-cli")).toHaveTextContent("Claude Code and Codex");
     expect(openSkill("orchestration")).toHaveTextContent("Only in Codex");
@@ -505,6 +506,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
   it("UX-SKILL-42: a local skill names its tool, asks nothing, and one press gives it to every tool", async () => {
     mount();
     const row = await localLine("last30days");
+    // Wenlan does not hold it yet, so its tile does not say where it applies.
+    expect(row.querySelector(".skills-tile-where")).toBeNull();
     expect(row).toHaveTextContent("Only in Claude Code");
     expect(screen.queryByText(/aren’t in Wenlan/)).toBeNull();
     await userEvent.click(within(row).getByRole("button", { name: "Use last30days in all tools" }));
@@ -513,7 +516,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await screen.findByText("last30days is now in every AI tool.")).toBeInTheDocument();
     expect(document.querySelector('li[data-local][data-skill="last30days"]')).toBeNull();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");
-    expect(openSkill("last30days")).toHaveTextContent("Every tool");
+    expect(openSkill("last30days").querySelector(".skills-tile-tag")).toBeNull();
     expect(skillTiles().getByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
   });
 
@@ -530,7 +533,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(tile("codex-review")).getByRole("button", { name: "Use codex-review in all tools" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("skills_import_local", { names: ["codex-review"] }));
     expect(await screen.findByText("codex-review is now in every AI tool.")).toBeInTheDocument();
-    await waitFor(() => expect(openSkill("codex-review")).toHaveTextContent("Every tool"));
+    await waitFor(() => expect(openSkill("codex-review").querySelector(".skills-tile-tag")).toBeNull());
     expect(within(tile("codex-review")).queryByRole("button", { name: "Use codex-review in all tools" })).toBeNull();
     // Still one tile, still counted once.
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Skills · 39");

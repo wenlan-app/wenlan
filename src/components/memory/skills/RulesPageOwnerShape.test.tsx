@@ -13,6 +13,8 @@ import Sidebar from "../Sidebar";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
+import { RulesStoreList } from "./RulesStoreList";
+import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
 
@@ -79,6 +81,14 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () => {
+  it("UX-SKILL-19: a Space's rules tile names the Space the page is for, also when the page stores none", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = { id: "p1", title: "How I work — research", content: "- Cite the source.", space: null } as unknown as Page;
+    render(<QueryClientProvider client={client}><RulesStoreList showStore={false} spacePages={[{ page, label: "research", space: "research" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const chip = document.querySelector('[data-page-id="p1"] .skills-tile-where');
+    expect(chip).toHaveTextContent(/^research$/);
+    expect(chip).toHaveAttribute("data-where", "space");
+  });
   it("UX-SKILL-19: the search narrows the rule tiles by title and by the rules inside, and says when nothing matches", async () => {
     mount();
     const section = await rulesTileSection();
@@ -326,7 +336,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("6 rules");
-    expect(working).toHaveTextContent("Every tool");
+    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
     await userEvent.click(working);
     expect(working).toHaveAttribute("aria-expanded", "true");
@@ -346,7 +357,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tileRuleSum(store)).toBe(allCount);
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
-    expect(research).toHaveTextContent("Space");
+    expect(research.querySelector(".skills-tile-where")).toHaveTextContent(/^research$/);
     await userEvent.click(within(research).getByRole("button", { name: /How I work — research/ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
@@ -360,7 +371,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
     const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Every tool"));
+      .filter((tile) => !tile.dataset.pageId && !tile.querySelector(".skills-tile-tag"));
     const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(sharedRules).toBe(55);
     const toolTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
@@ -368,7 +379,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const toolRules = toolTiles.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(toolRules).toBe(32);
     const pageTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile[data-page-id]")];
-    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-tag")?.textContent === "Space").length;
+    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-where")?.getAttribute("data-where") === "space").length;
     const pageTileCount = pageTiles.length;
     const tileRuleTotal = sharedRules + toolRules + pageTileCount;
     const sidebarRules = screen.getByRole("button", { name: /^Rules/ });

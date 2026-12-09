@@ -99,8 +99,11 @@
 .skills-tile-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--mem-text-secondary); font-size: 13px; line-height: 1.5; }
 .skills-tile-tag { padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-local .skills-list-use { margin: 0; }
-/* The tag sits at the tile's foot, so tags line up across a row. */
-.skills-tile-tag { margin-top: auto; }
+/* The chips sit at the tile's foot, so they line up across a row. */
+.skills-tile-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; max-width: 100%; }
+.skills-tile-where { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
+/* Everywhere is the usual case and stays quiet; one Space stands out. */
+.skills-tile-where[data-where="space"] { background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-tile-state { align-self: flex-start; margin: 0 16px 16px; padding: 3px 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font: 12px/1.4 var(--mem-font-body); }
 button.skills-tile-state { cursor: pointer; }
 .skills-tile-attention { color: var(--mem-status-warning-text); }

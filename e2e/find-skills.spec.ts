@@ -53,8 +53,7 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const skills = await openSection(page, "skills");
     // Installed into one Space, it is a tile whose tag names that Space.
     const tile = skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" });
-    await expect(tile).toBeVisible();
-    await expect(tile).toContainText(zh ? "只在 Wenlan" : "Only in Wenlan");
+    await expect(tile.locator(".skills-tile-where")).toHaveText("Wenlan");
     await tile.click();
     await expect(skills.getByRole("region", { name: "meeting-notes" })).toContainText("Follow the house style.");
     await tile.click();

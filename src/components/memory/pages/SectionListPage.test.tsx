@@ -341,7 +341,8 @@ describe("personal rules setup in the section lists", () => {
     // More than two tools would wrap the tag: it says how many, and names them on hover.
     expect(tiles.getByRole("button", { name: "Open three-tools" })).toHaveTextContent("In 3 tools");
     expect(tiles.getByText("In 3 tools")).toHaveAttribute("title", "Claude Code, Codex, and Cursor");
-    expect(tiles.getByRole("button", { name: "Open draft-guide" })).toHaveTextContent("Only in Writing");
+    expect(tiles.getByRole("button", { name: "Open draft-guide" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Writing$/);
+    expect(tiles.getByRole("button", { name: "Open three-tools" }).querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
     expect(tiles.getByRole("button", { name: "Open undelivered" })).toHaveTextContent(/Not in any tool['’]s folder/);
     expect(tiles.getByText("deploy-notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
     expect(screen.getAllByText("warned-skill")).toHaveLength(1);
@@ -397,7 +398,8 @@ describe("section list page", () => {
     setup({ section: "rules" });
     expect(await screen.findByRole("heading", { level: 1, name: "Rules" })).toBeInTheDocument();
     const rules = await rulesTileSection('[data-page-id="How I work — Wenlan"]');
-    expect(rules.querySelector('[data-page-id="How I work — Wenlan"]')).toHaveTextContent("Space");
+    expect(rules.querySelector('[data-page-id="How I work — Wenlan"] .skills-tile-where')).toHaveTextContent(/^Wenlan$/);
+    expect(rules.querySelector('[data-page-id="Git rules"] .skills-tile-where')).toBeNull();
     expect(rules.querySelector('[data-page-id="Git rules"]')).toHaveTextContent("Page");
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
@@ -667,7 +669,8 @@ describe("rules every tool gets on the Rules page", () => {
     expect(all).toHaveTextContent(`All · ${tileRuleSum(store)}`);
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("2 rules");
-    expect(working).toHaveTextContent("Every tool");
+    expect(working.querySelector(".skills-tile-where")).toHaveTextContent(/^Everywhere$/);
+    expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Act on a clear request.");
     expect(store).not.toHaveTextContent(/Generated|AGENTS\.md|Cursor|https:\/\/example\.com/);
     await userEvent.click(working);
@@ -833,10 +836,12 @@ describe("rules every tool gets on the Rules page", () => {
     const store = await rulesTileSection();
     // Accepted Space and ordinary Rules pages are tiles with their source tag.
     const wenlan = store.querySelector<HTMLElement>('[data-page-id="How I work — Wenlan"]')!;
-    expect(wenlan).toHaveTextContent("Space");
+    expect(wenlan.querySelector(".skills-tile-where")).toHaveTextContent(/^Wenlan$/);
     await userEvent.click(within(wenlan).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "How I work — Wenlan" }));
     const git = store.querySelector<HTMLElement>('[data-page-id="Git rules"]')!;
+    // A rules page with no Space says only that it is a page.
+    expect(git.querySelector(".skills-tile-where")).toBeNull();
     expect(git).toHaveTextContent("Page");
     await userEvent.click(within(git).getByRole("button"));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ title: "Git rules" }));
