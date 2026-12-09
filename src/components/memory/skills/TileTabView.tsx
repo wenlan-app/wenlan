@@ -102,8 +102,11 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   // The same condition as the Rules list: a setup read, with saved rules
   // that can be read. Until the setup is read, a team tile is still opening.
   const rulesRead = useRulesSetupRead(shown);
-  const storeKnown = rulesRead.hasData || !rulesRead.loading;
-  const showStore = shown && rulesStoreReadable(useRulesSetup(shown));
+  const setup = useRulesSetup(shown);
+  // A setup read that failed is not "gone": the tab says it could not load.
+  const setupFailed = shown && !rulesRead.hasData && !rulesRead.loading;
+  const storeKnown = rulesRead.hasData;
+  const showStore = shown && rulesStoreReadable(setup);
   const share = useTeamRuleShare(showStore);
   const teamTile = tileKey.startsWith("team-");
   const entry = teamTile
@@ -114,7 +117,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle }: { readonl
   const gone = teamTile
     ? !shown || (storeKnown && (!showStore || (share.settled && !share.failed && !entry)))
     : (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
-  const failed = teamTile ? share.failed : overview.isError;
+  const failed = teamTile ? share.failed || setupFailed : overview.isError;
   const heading = entry ? rulePreview(entry.title) : title;
   const liveTitle = entry ? rulePreview(entry.title) : undefined;
   useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps

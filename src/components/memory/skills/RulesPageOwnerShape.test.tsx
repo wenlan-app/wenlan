@@ -1451,6 +1451,18 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     expect(screen.queryByRole("button", { name: /^Stop sharing/ })).toBeNull();
   });
 
+  it("UX-RULE-SHARE-1: a team rule's tab whose rules setup cannot be read says it could not load, not that the rule is gone", async () => {
+    const fixture = living([{ space: "everyone", markdown: TEAM_TEXT }]);
+    mock.mockImplementation(async (command, args) => {
+      if (command === "rules_setup_status") throw new Error("daemon unreachable");
+      return fixture(command, args as Record<string, unknown> | undefined, false);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="team-everyone-h:Shared practice" title="Shared practice" onBackToList={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rules every tool gets.");
+    expect(screen.queryByText("This rule is no longer here.")).toBeNull();
+  });
+
   it("UX-RULE-SHARE-1: a host with team rules and none of its own shows the team tiles with no empty filter chips", async () => {
     const fixture = hosting([{ space: "everyone", markdown: TEAM_TEXT }]);
     mount(false, (command, args, clear) => command === "rules_setup_personal_overview" ? { shared: "", tools: [] }
