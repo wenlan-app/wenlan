@@ -1,18 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { View } from "../navigation/viewState";
 export type NoteView = Extract<View, { kind: "page" | "page-draft" }>;
-export type NoteTab = { readonly key: string; readonly view: NoteView; readonly title: string };
+/** A skill or a Rules tile opened as a tab: not a page, so it has no editor, no save and no second group. */
+export type TileView = Extract<View, { kind: "skill-tile" | "rule-tile" }>;
+/** What a tab can hold: a page or draft, or a skill or Rules tile. */
+export type TabView = NoteView | TileView;
+export type NoteTab<V extends TabView = TabView> = { readonly key: string; readonly view: V; readonly title: string };
+/** A tab of a page or draft: the only kind the second group can hold. */
+export type PageTab = NoteTab<NoteView>;
+export function isTileView(view: View): view is TileView { return view.kind === "skill-tile" || view.kind === "rule-tile"; }
+/** Any view a tab can show. */
+export function isTabView(view: View): view is TabView { return isNoteView(view) || isTileView(view); }
+export function tileTabKey(view: TileView): string { return view.kind === "skill-tile" ? `skill:${view.name}` : `rule:${view.key}`; }
+export function tileTitle(view: TileView): string { return view.kind === "skill-tile" ? view.name : view.title; }
 export function isNoteView(view: View): view is NoteView { return view.kind === "page" || view.kind === "page-draft"; }
-export function noteId(view: NoteView): string | undefined { return view.kind === "page" ? view.pageId : view.draftId; }
-export function matchesNote(tab: NoteTab, view: NoteView): boolean {
+export function noteId(view: TabView): string | undefined { return view.kind === "page" ? view.pageId : view.kind === "page-draft" ? view.draftId : undefined; }
+export function matchesNote(tab: NoteTab, view: TabView): boolean {
+  if (isTileView(view)) return isTileView(tab.view) && tileTabKey(tab.view) === tileTabKey(view);
+  if (isTileView(tab.view)) return false;
   const id = noteId(view);
   if (id && noteId(tab.view) === id) return true;
   return tab.view.kind === "page-draft" && view.kind === "page-draft"
     && tab.view.sessionKey === view.sessionKey && (view.sessionKey != null || (!id && !noteId(tab.view)));
 }
-export function upsertNoteTab(tabs: readonly NoteTab[], view: NoteView): NoteTab[] {
+export function upsertNoteTab(tabs: readonly NoteTab[], view: TabView): NoteTab[] {
   const existing = tabs.find(tab => matchesNote(tab, view));
   if (existing) return tabs.map(tab => tab === existing ? { ...tab, view } : tab);
+  if (isTileView(view)) return [...tabs, { key: tileTabKey(view), view, title: tileTitle(view) }];
   return [...tabs, { key: noteId(view) ? `note:${noteId(view)}` : `draft:${view.kind === "page-draft" ? view.sessionKey ?? "initial" : "initial"}`, view, title: "" }];
 }
 // Publish promotes the current draft in place, including before its first
@@ -25,7 +39,7 @@ export function promoteNoteTab(tabs: readonly NoteTab[], source: NoteView, next:
 }
 
 /** A drop inserts before a stable tab identity, never a stale numeric index. */
-export function reorderNoteTab(tabs: readonly NoteTab[], key: string, beforeKey: string | null): NoteTab[] {
+export function reorderNoteTab<T extends NoteTab>(tabs: readonly T[], key: string, beforeKey: string | null): T[] {
   const moving = tabs.find(tab => tab.key === key);
   if (!moving || beforeKey === key || (beforeKey !== null && !tabs.some(tab => tab.key === beforeKey))) return [...tabs];
   const remaining = tabs.filter(tab => tab.key !== key);

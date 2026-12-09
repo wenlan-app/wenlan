@@ -14,6 +14,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
 import { RulesStoreList } from "./RulesStoreList";
+import { RuleTabView } from "./TileTabView";
 import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
@@ -34,13 +35,22 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
-  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}>
     {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
       onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
+}
+
+/** A Rules tile opened as a tab, on the same setup. */
+function mountRuleTab(key: string, title: string, fixture: Fixture = createOwnerRulesFixture()) {
+  mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onBackToList = vi.fn();
+  render(<QueryClientProvider client={client}><RuleTabView tileKey={key} title={title} onBackToList={onBackToList} /></QueryClientProvider>);
+  return { onBackToList };
 }
 
 const BUSY = 'HTTP POST /api/rules/personal/apply returned 409 Conflict: {"error":"Wenlan is busy and could not prepare this in time. Try again in a minute; nothing changed."}';
@@ -84,7 +94,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-19: a Space's rules tile names the Space the page is for, also when the page stores none", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const page = { id: "p1", title: "How I work — research", content: "- Cite the source.", space: null } as unknown as Page;
-    render(<QueryClientProvider client={client}><RulesStoreList showStore={false} spacePages={[{ page, label: "research", space: "research" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} spacePages={[{ page, label: "research", space: "research" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
     const chip = document.querySelector('[data-page-id="p1"] .skills-tile-where');
     expect(chip).toHaveTextContent(/^research$/);
     expect(chip).toHaveAttribute("data-where", "space");
@@ -92,7 +102,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-19: a chosen Space that no longer has a rules page falls back to All", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const page = (id: string, title: string) => ({ id, title, content: "- Cite the source.", space: null }) as unknown as Page;
-    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
+    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
       spacePages={spaces.map((space) => ({ page: page(space, `How I work — ${space}`), label: space, space }))} /></QueryClientProvider>;
     const view = render(list(["research", "writing"]));
     await userEvent.click(screen.getByRole("button", { name: "research · 1" }));
@@ -323,6 +333,26 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
   });
 
+  it("UX-SKILL-19: a shared rules tile opened as a tab shows its name, where it applies and its rules read as Markdown, laid out as a doc page", async () => {
+    mountRuleTab("shared-h:Working together", "Working together");
+    const title = await screen.findByRole("heading", { level: 1, name: "Working together" });
+    const tab = title.closest(".tile-tab") as HTMLElement;
+    expect(title).toHaveClass("page-detail-title");
+    expect(tab.querySelector(".reading-document-frame")).not.toBeNull();
+    expect(tab).toHaveTextContent("Shared");
+    expect(tab).toHaveTextContent("Working together: rule 2.");
+    expect(within(tab).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(tab).not.toHaveTextContent(/\*\*/u);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("UX-SKILL-19: a rules tile opened as a tab that is no longer there says so once and offers the way back to the list", async () => {
+    const { onBackToList } = mountRuleTab("shared-h:Removed long ago", "Removed long ago");
+    expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+    expect(onBackToList).toHaveBeenCalledOnce();
+  });
+
   it("UX-SKILL-1: Accept all that stops partway says how many Spaces were accepted", async () => {
     const owner = createOwnerRulesFixture();
     let accepted = 0;
@@ -353,31 +383,12 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
     expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
+    // Pressing it asks to open it as a tab; nothing opens beside or inside the list.
     await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    const panel = within(store).getByRole("region", { name: "Working together" });
-    expect(panel).toHaveTextContent("Working together: rule 2.");
-    // The rules open in a side panel: the name as its heading, where they apply, the text read as Markdown.
-    expect(within(panel).getByRole("heading", { level: 2, name: "Working together" })).toHaveFocus();
-    expect(panel).toHaveTextContent("Shared");
-    expect(within(panel).getAllByRole("listitem").length).toBeGreaterThan(0);
-    expect(panel).not.toHaveTextContent(/\*\*/u);
-    expect(working.closest("li")).toHaveAttribute("data-open");
-    expect(store.querySelector(".skills-list-expanded")).toBeNull();
-    // Another tile swaps the panel; Escape and Close shut it and the tile gets the focus back.
-    const other = within(store).getAllByRole("button").find((button) => button.classList.contains("skills-tile-button") && button !== working && button.hasAttribute("aria-expanded"))!;
-    await userEvent.click(other);
-    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
-    expect(within(store).getAllByRole("region")).toHaveLength(1);
-    await userEvent.keyboard("{Escape}");
-    expect(within(store).queryByRole("region")).toBeNull();
-    expect(other).toHaveFocus();
-    await userEvent.click(working);
-    await userEvent.click(within(within(store).getByRole("region", { name: "Working together" })).getByRole("button", { name: "Close" }));
-    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
-    await userEvent.click(working);
-    await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Working together", "Working together");
+    expect(working).not.toHaveAttribute("aria-expanded");
+    expect(working.closest("li")).not.toHaveAttribute("data-open");
+    expect(store.querySelector(".skills-list-expanded, .tile-panel")).toBeNull();
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
     await userEvent.click(within(store).getByRole("button", { name: "Tools" }));

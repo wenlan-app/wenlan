@@ -8,7 +8,6 @@ import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
-import { requestOpenRecentPlace } from "../../../lib/recentPlaces";
 import { listHeldSkills, type Page } from "../../../lib/tauri";
 import { isTeamMemberMode } from "../../../web/team";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
@@ -17,13 +16,15 @@ import { pageRulePreview, storeRuleCount, useRulesOverview } from "./RulesStoreL
 import { skillWhere } from "./SkillsList";
 import "./findSkills.css";
 
-export function SpaceAppliesHere({ space, pages, onOpenPage, onOpenSection }: {
+export function SpaceAppliesHere({ space, pages, onOpenPage, onOpenSection, onOpenSkill }: {
   readonly space: string;
   /** The Space's pages, as its page list reads them. */
   readonly pages: readonly Page[];
   readonly onOpenPage: (pageId: string) => void;
   /** Opens the Rules or the Skills page. */
   readonly onOpenSection: (section: "rules" | "skills") => void;
+  /** Opens one of the Space's skills as a tab. */
+  readonly onOpenSkill: (name: string) => void;
 }) {
   const { t } = useTranslation();
   const headingId = useId();
@@ -60,7 +61,7 @@ export function SpaceAppliesHere({ space, pages, onOpenPage, onOpenSection }: {
           </li>;
         })}
         {skills.map((skill) => <li key={skill.name} className="skills-list-tile" data-skill={skill.name}>
-          <button type="button" className="skills-tile-button" onClick={() => { requestOpenRecentPlace({ kind: "skill", id: skill.name }); onOpenSection("skills"); }}>
+          <button type="button" className="skills-tile-button" onClick={() => onOpenSkill(skill.name)}>
             <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
             {skill.description && <span className="skills-tile-description" title={skill.description}>{skill.description}</span>}
             <span className="skills-tile-tags"><span className="skills-tile-tag">{t("rulesSetup.where.skillTag")}</span></span>

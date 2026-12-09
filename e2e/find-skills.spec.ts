@@ -55,9 +55,14 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const tile = skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" });
     await expect(tile.locator(".skills-tile-where")).toHaveText("Wenlan");
     await tile.click();
-    await expect(skills.getByRole("region", { name: "meeting-notes" })).toContainText("Follow the house style.");
-    await page.keyboard.press("Escape");
-    await expect(skills.getByRole("region", { name: "meeting-notes" })).toHaveCount(0);
+    // It opens as a tab, the way a doc does; Back returns to the list.
+    const opened = page.locator(".tile-tab");
+    await expect(opened.getByRole("heading", { level: 1, name: "meeting-notes" })).toBeVisible();
+    await expect(opened).toContainText("Follow the house style.");
+    await expect(page.getByRole("tab", { name: "meeting-notes" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".tile-panel")).toHaveCount(0);
+    await page.locator(".workspace-history-navigation").getByRole("button").first().click();
+    await expect(skills.getByRole("button", { name: zh ? "打開 meeting-notes" : "Open meeting-notes" })).toBeVisible();
     await shot(page, `4-your-skills-${locale}`);
     expect(errors.pageErrors).toEqual([]);
   });
@@ -82,7 +87,7 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const call = controller.calls().find((c) => c.command === "skills_import_local");
     expect((call?.args as { names: string[] }).names).toEqual(["sql-style"]);
     await directory.getByRole("button", { name: zh ? "打開 sql-style" : "Open sql-style" }).click();
-    await expect(directory.getByRole("region", { name: "sql-style" })).toContainText(zh ? "從這台電腦收進來的。" : "Taken in from this computer.");
+    await expect(page.locator(".tile-tab")).toContainText(zh ? "從這台電腦收進來的。" : "Taken in from this computer.");
     await shot(page, `6-local-taken-in-${locale}`);
     expect(errors.pageErrors).toEqual([]);
   });

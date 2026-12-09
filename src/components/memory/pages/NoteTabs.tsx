@@ -3,17 +3,17 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { House, Plus, X } from "@phosphor-icons/react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { NoteTab } from "./noteTabState";
+import { isTileView, type NoteTab } from "./noteTabState";
 import "./noteTabs.css";
-type NoteTabsProps = {
-  readonly tabs: readonly NoteTab[];
+type NoteTabsProps<T extends NoteTab> = {
+  readonly tabs: readonly T[];
   readonly activeKey?: string;
-  readonly onSelect: (tab: NoteTab) => void;
-  readonly onClose: (tab: NoteTab) => void;
+  readonly onSelect: (tab: T) => void;
+  readonly onClose: (tab: T) => void;
   /** Omitted where no page can be created, such as the read-only example wiki. */
   readonly onCreate?: () => void;
   readonly contentId?: string;
-  readonly onMoveToOtherGroup?: (tab: NoteTab) => void;
+  readonly onMoveToOtherGroup?: (tab: T) => void;
   readonly moveLabel?: string;
   readonly groupId?: "primary" | "secondary";
   readonly tabListLabel?: string;
@@ -22,9 +22,9 @@ type NoteTabsProps = {
   readonly homeActive?: boolean;
 };
 
-type TabContextMenu = { readonly tab: NoteTab; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
+type TabContextMenu<T extends NoteTab> = { readonly tab: T; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
 
-export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps) {
+export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
   const { t } = useTranslation();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -32,7 +32,7 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
   const closing = useRef<{ key: string; index: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
-  const [contextMenu, setContextMenu] = useState<TabContextMenu | null>(null);
+  const [contextMenu, setContextMenu] = useState<TabContextMenu<T> | null>(null);
   const canMove = Boolean(onMoveToOtherGroup && moveLabel);
   useEffect(() => {
     const pending = closing.current;
@@ -92,8 +92,9 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
       window.removeEventListener("scroll", onViewportChange, true);
     };
   }, [contextMenu]);
-  const openContextMenu = (tab: NoteTab, invoker: HTMLButtonElement, x: number, y: number) => {
-    if (!canMove) return;
+  // A skill or Rules tab is not a page: only pages go to the other group.
+  const openContextMenu = (tab: T, invoker: HTMLButtonElement, x: number, y: number) => {
+    if (!canMove || isTileView(tab.view)) return;
     setContextMenu({ tab, invoker, x, y });
   };
   const dismissContextMenu = (restoreFocus: boolean) => {
@@ -124,7 +125,7 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
               }
               onSelect(tab);
             }} onKeyDown={event => {
-              if (canMove && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
+              if (canMove && !isTileView(tab.view) && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
                 event.preventDefault();
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
@@ -138,7 +139,7 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
                 list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
               }
             }} onContextMenu={event => {
-              if (!canMove) return;
+              if (!canMove || isTileView(tab.view)) return;
               event.preventDefault();
               openContextMenu(tab, event.currentTarget, event.clientX, event.clientY);
             }}><span>{title}</span></button>

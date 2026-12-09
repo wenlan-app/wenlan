@@ -56,6 +56,10 @@ export interface SectionListPageProps {
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   /** Rules only: opens Skills, where a skill answer that holds back a rules change waits. */
   readonly onOpenSkills?: () => void;
+  /** Skills only: opens a held skill as a tab, the way a doc opens. */
+  readonly onOpenSkill?: (name: string) => void;
+  /** Rules only: opens a rules tile that is not a page as a tab. */
+  readonly onOpenRule?: (key: string, title: string) => void;
   /** Opens the archived pages. Docs holds the way back to them (UX-HOME-8). */
   readonly onBrowseArchived?: () => void;
 }
@@ -84,6 +88,8 @@ export function SectionListPage({
   onCreationFolderPathChange,
   onOpenTeamPage,
   onOpenSkills,
+  onOpenSkill,
+  onOpenRule,
   onBrowseArchived,
 }: SectionListPageProps) {
   const { t, i18n } = useTranslation();
@@ -448,12 +454,12 @@ export function SectionListPage({
         </div>
       ) : (
         <>
-          {section === "rules" && <RulesStoreList showStore={showStore}
+          {section === "rules" && <RulesStoreList showStore={showStore} onOpen={(key, title) => onOpenRule?.(key, title)}
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space, space }; })}
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
+          {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

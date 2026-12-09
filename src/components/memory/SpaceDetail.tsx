@@ -49,6 +49,7 @@ export type SpaceDetailProps = {
   readonly onOpenSettings?: (section?: SettingsSection) => void;
   /** Opens the Rules or the Skills page; without it the Space page leaves "Applies here" out. */
   readonly onOpenSection?: (section: "rules" | "skills") => void;
+  readonly onOpenSkill?: (name: string) => void;
   readonly spaceName: string;
 };
 
@@ -70,6 +71,7 @@ export default function SpaceDetail({
   onRegisterFlush,
   onOpenSettings,
   onOpenSection,
+  onOpenSkill,
   spaceName,
 }: SpaceDetailProps) {
   const web = isWebBuild();
@@ -192,7 +194,7 @@ export default function SpaceDetail({
 
       <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />
       <SpaceBrief spaceName={space.name} />
-      {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} />}
+      {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} onOpenSkill={onOpenSkill ?? (() => onOpenSection("skills"))} />}
       {((!web && share) || isTeamMemberMode()) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
       <SpaceProjectContent
         key={`${space.id}:${space.name}`}

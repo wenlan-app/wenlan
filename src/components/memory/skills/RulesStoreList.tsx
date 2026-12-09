@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "../../../lib/recentPlaces";
+import type { TFunction } from "i18next";
 import { getPersonalRulesOverview, type PersonalRulesOverview, type Page } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
@@ -10,11 +9,11 @@ import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsH
 import { toolList } from "./rulesSetupText";
 import { isHowIWorkPage, parseHowIWorkLines } from "./howIWorkModel";
 import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetup";
-import { ALL_PLACES, inPlace, reachOf, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
+import { ALL_PLACES, inPlace, reachOf, ToolFilterChips } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
-import { focusTile, PanelMarkdown, TileDetailPanel } from "./TileDetailPanel";
+import { useTileListState } from "./tileListMemory";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
@@ -157,9 +156,31 @@ export function pageRulePreview(page: Pick<Page, "id" | "title" | "content">): s
   return rulePreview(first ? first.text : page.content ?? "");
 }
 
-type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
+export type RuleTile = { key: string; title: string; body: string; where: Where | undefined; tag: string | null; tools: string[] | null; toolIds?: string[]; rules?: number; page?: Page; waitingReviewKey?: string; waitingSpaceId?: string };
 
-export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), openPage, openMenu }: {
+/** The tiles the shared rules store makes: the shared groups, each tool's own lines and what is read when needed. */
+export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, language: string | undefined, waitingReviewKeys: ReadonlyMap<string, string> = new Map()): RuleTile[] {
+  const entries: RuleTile[] = [];
+  const shared = ruleGroups(data.shared);
+  const sharedKeys = sharedRuleKeys(shared);
+  for (const [index, group] of shared.entries()) entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null, tag: null, tools: null, rules: group.rules });
+  for (const tool of data.tools) {
+    const name = toolDisplayName(tool.tool);
+    const groups = ruleGroups(tool.text);
+    if (!groups.length) continue;
+    const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
+    entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
+  }
+  for (const item of data.read_when_needed ?? []) {
+    const names = item.only.map(targetDisplayName);
+    entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(language, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
+  }
+  return entries;
+}
+
+export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], waitingReviewKeys = new Map(), waitingSpaceIds = new Map(), onOpen, openPage, openMenu }: {
+  /** Open a rules tile that is not a page as a tab. */
+  readonly onOpen: (key: string, title: string) => void;
   readonly showStore: boolean;
   /** A Space's rules page, with the Space it is for (read from the page, as the page list does). */
   readonly spacePages: readonly { page: Page; label: string; space: string }[];
@@ -171,57 +192,12 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
 }) {
   const { t, i18n } = useTranslation();
   const overview = useRulesOverview(showStore);
-  const [filter, setFilter] = useState<string | null>(null);
-  const [place, setPlace] = useState<WhereFilter>(ALL_PLACES);
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
-  const panelId = useId();
+  const { filter, setFilter, place, setPlace, query, setQuery } = useTileListState("rules");
   const health = readHealth(overview);
-  const [scrollTo, setScrollTo] = useState<string | null>(null);
-  // Once the tile is drawn (the rules may still be loading when Recent asks),
-  // bring it to the top so the rules it opens show below it.
-  useEffect(() => {
-    if (!scrollTo) return;
-    const tile = document.querySelector(`.rules-tiles [data-rule-key="${CSS.escape(scrollTo)}"]`);
-    if (!tile) return;
-    tile.scrollIntoView?.({ block: "start" });
-    setScrollTo(null);
-  });
-  // Recent opens the rule it lists, here or on the next visit.
-  useEffect(() => {
-    const take = () => {
-      const key = takeRequestedPlace("rule");
-      if (!key) return;
-      setFilter(null);
-      setPlace(ALL_PLACES);
-      setQuery("");
-      setOpen(key);
-      setScrollTo(key);
-    };
-    take();
-    window.addEventListener(OPEN_RECENT_PLACE_EVENT, take);
-    return () => window.removeEventListener(OPEN_RECENT_PLACE_EVENT, take);
-  }, []);
   const data = showStore && health !== "failed" ? overview.data : undefined;
-  const entries: RuleTile[] = [];
+  const entries: RuleTile[] = data ? storeRuleEntries(data, t, i18n.resolvedLanguage, waitingReviewKeys) : [];
   const tools = new Map<string, string>();
   for (const id of toolIds) tools.set(targetDisplayName(id), id);
-  if (data) {
-    const shared = ruleGroups(data.shared);
-    const sharedKeys = sharedRuleKeys(shared);
-    for (const [index, group] of shared.entries()) entries.push({ key: sharedKeys[index], title: group.heading ?? t("rulesSetup.store.general"), body: group.body, where: null, tag: null, tools: null, rules: group.rules });
-    for (const tool of data.tools) {
-      const name = toolDisplayName(tool.tool);
-      const groups = ruleGroups(tool.text);
-      if (!groups.length) continue;
-      const waitingReviewKey = waitingReviewKeys.get(targetAgentId(tool.tool));
-      entries.push({ key: `tool-${tool.tool}`, title: name, body: groups.map((group) => group.heading ? `### ${group.heading}\n\n${group.body}` : group.body).join("\n\n"), where: undefined, tag: t("rulesSetup.store.tileOnly", { name }), tools: [name], toolIds: [tool.tool], rules: groups.reduce((sum, group) => sum + group.rules, 0), waitingReviewKey });
-    }
-    for (const item of data.read_when_needed ?? []) {
-      const names = item.only.map(targetDisplayName);
-      entries.push({ key: `read-${item.name}`, title: item.when, body: item.body, where: names.length ? undefined : null, tag: names.length ? `${t("rulesSetup.store.readWhenNeeded")} · ${toolList(i18n.resolvedLanguage, names)}` : t("rulesSetup.store.readWhenNeeded"), tools: names.length ? names : null, toolIds: names.length ? [...item.only] : undefined, rules: 1 });
-    }
-  }
   for (const { page, label, space } of spacePages) {
     const waitingSpaceId = page.space ? waitingSpaceIds.get(page.space) : undefined;
     entries.push({ key: `page-${page.id}`, title: label, body: page.content, where: space, tag: null, tools: [], page, waitingSpaceId });
@@ -242,7 +218,6 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, entry.where, isSome(entry)))
     .filter((entry) => matchesQuery(query, entry.title, entry.where === null ? t("rulesSetup.where.everywhere") : entry.where, entry.tag, entry.body));
-  const openEntry = visible.find((entry) => !entry.page && entry.key === open);
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
@@ -250,29 +225,19 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   return <>
     {status}
     {entries.length > 0 && <section className="skills-list rules-tiles" aria-label={t("sidebar.rules")}>
-      <TileSearch value={query} onChange={(value) => { setQuery(value); setOpen(null); }} label={t("rulesSetup.store.search")} />
-      <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={(value) => { setFilter(value); setOpen(null); }} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
-        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={(value) => { setPlace(value); setOpen(null); }}
+      <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
+      <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
+        everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
-      <div className="skills-list-split"><div className="skills-list-main">
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
-          const expanded = open === entry.key;
           const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
-          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded} panelId={panelId}
-            toggle={() => {
-              if (!expanded) recordRecentPlace({ kind: "rule", id: entry.key, title });
-              setOpen(expanded ? null : entry.key);
-            }} openPage={openPage} openMenu={openMenu} />;
+          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview}
+            open={() => onOpen(entry.key, title)} openPage={openPage} openMenu={openMenu} />;
         })}
-      </ul></div>
-      {openEntry && <TileDetailPanel id={panelId} name={rulePreview(openEntry.title)} onClose={() => { setOpen(null); focusTile(`.skills-list-tile[data-rule-key="${CSS.escape(openEntry.key)}"]`); }}
-        chips={<>{openEntry.where !== undefined && <WhereChip where={openEntry.where} panel />}{openEntry.tag && <span className="skills-tile-tag">{openEntry.tag}</span>}</>}>
-        <PanelMarkdown text={openEntry.body} />
-      </TileDetailPanel>}
-      </div>
+      </ul>
       {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
     </section>}
   </>;
@@ -281,7 +246,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
 const isSomeTools = (entry: RuleTile) => entry.tools !== null && entry.tools.length > 0;
 
 /** A tile's tag. Where tools hold it the logos say so; a read-when-needed
- *  tile keeps its words and shows them beside it. The panel says it all in words. */
+ *  tile keeps its words and shows them beside it. The tab says it all in words. */
 function RuleTileTag({ entry }: { readonly entry: RuleTile }) {
   const { t } = useTranslation();
   const marks = entry.toolIds && entry.tools ? <ToolMarks tools={entry.toolIds.map((id, index) => ({ id, name: entry.tools![index] }))} /> : null;
@@ -289,15 +254,15 @@ function RuleTileTag({ entry }: { readonly entry: RuleTile }) {
   return entry.key.startsWith("read-") ? <><span className="skills-tile-tag">{t("rulesSetup.store.readWhenNeeded")}</span>{marks}</> : marks;
 }
 
-function FragmentTile({ entry, title, preview, expanded, panelId, toggle, openPage, openMenu }: {
-  entry: RuleTile; title: string; preview: string; expanded: boolean; panelId: string; toggle: () => void;
+function FragmentTile({ entry, title, preview, open, openPage, openMenu }: {
+  entry: RuleTile; title: string; preview: string; open: () => void;
   openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
   const { t } = useTranslation();
   return <>
-    <li className="skills-list-tile" data-open={expanded || undefined} data-reach={reachOf(entry.where, isSomeTools(entry))} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
-      <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page && expanded ? panelId : undefined}
-        onClick={() => entry.page ? openPage(entry.page) : toggle()}
+    <li className="skills-list-tile" data-reach={reachOf(entry.where, isSomeTools(entry))} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
+      <button type="button" className="skills-tile-button"
+        onClick={() => entry.page ? openPage(entry.page) : open()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}
         onKeyDown={(event) => { if (!entry.page || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return; event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); openMenu(entry.page, event.currentTarget, bounds.left, bounds.bottom); }}>
         <span className="rules-tile-heading"><span className="skills-tile-title">{title}</span>
