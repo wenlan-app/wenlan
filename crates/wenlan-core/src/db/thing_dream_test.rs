@@ -1676,7 +1676,7 @@ async fn the_standing_preferences_include_confirmed_ones_the_person_saved() {
 }
 
 #[tokio::test]
-async fn preference_seen_again_counts_distinct_other_conversations_only() {
+async fn seen_again_counts_distinct_other_conversations_only() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     let (site, notes) = two_things(&db, now).await;
@@ -1705,19 +1705,63 @@ async fn preference_seen_again_counts_distinct_other_conversations_only() {
         None,
     )
     .await;
-    db.attach_dream_working("pref_repeat", &first.session_id, None)
-        .await
-        .unwrap();
+    for (id, text, kind) in [
+        (
+            "gotcha_repeat",
+            "The proxy needs the registry setting.",
+            "gotcha",
+        ),
+        ("fact_repeat", "The notes ship weekly on Friday.", "fact"),
+        (
+            "decision_repeat",
+            "The notes go out on Fridays.",
+            "decision",
+        ),
+    ] {
+        remember(&db, id, text, kind, None).await;
+    }
+    remember(
+        &db,
+        "lesson_unknown",
+        "The cache needs clearing first.",
+        "lesson",
+        None,
+    )
+    .await;
+    for id in ["pref_repeat", "lesson_repeat", "gotcha_repeat"] {
+        db.attach_dream_working(id, &first.session_id, None)
+            .await
+            .unwrap();
+    }
     let second = conversation(&notes);
     assert_ne!(first.session_id, second.session_id);
     assert!(!db
         .record_seen_again("pref_repeat", &first, now)
         .await
         .unwrap());
+    // A tool problem and a lesson count like a preference; a fact or a
+    // decision never does.
+    for id in ["lesson_repeat", "gotcha_repeat"] {
+        assert!(
+            db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+        assert!(
+            !db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
+    // A lesson whose first conversation is unknown could be this very one.
     assert!(!db
-        .record_seen_again("lesson_repeat", &second, now)
+        .record_seen_again("lesson_unknown", &second, now)
         .await
         .unwrap());
+    for id in ["fact_repeat", "decision_repeat"] {
+        assert!(
+            !db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
     assert!(db
         .record_seen_again("pref_repeat", &second, now)
         .await

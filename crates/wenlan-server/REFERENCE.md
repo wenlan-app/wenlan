@@ -21,6 +21,7 @@ The modules whose job is not evident from the name:
 | `memory_routes.rs` | Memory CRUD/search/enrichment, classification, statistics, scheduler-handoff, rerank, attribution, update, revision, contradiction tests |
 | `ingest_batcher.rs` | Request-level coalescer for concurrent `/api/memory/store` — folds QualityGate in-line, async classify/extract, passes enrichment + hint through in the response |
 | `scheduler.rs` | Background periodic tasks (distill cycles, distillation, the reconcile/backfill sweeps gated by the `WENLAN_ENABLE_*` flags) |
+| `large_library_fixture.rs` | Test only. A made-up long-used library (338 ordinary pages, 60 hand-written rules on 12 pages, English and Chinese, tagged and over-long sentences, and skill names). `write_large_library` in `skill_grow_test.rs` writes it into a scratch daemon; list tests read it to check every item comes back once |
 
 ## Manual RB-01 profiling flags
 

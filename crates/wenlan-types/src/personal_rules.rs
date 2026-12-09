@@ -17,6 +17,17 @@ pub enum PersonalRuleLayer {
     },
 }
 
+/// The comparison key for an AI tool's name: lowercase letters and digits
+/// only, so `claude-code`, `claude_code`, `Claude Code` and `claudecode` are
+/// one tool. Every place a tool name arrives from an AI tool compares by this
+/// key (the daemon's layer lookup, the AI tool server).
+pub fn tool_name_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 /// A line's origin, when the evidence for that line is still available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalRuleOrigin {

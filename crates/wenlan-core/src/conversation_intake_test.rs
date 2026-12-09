@@ -1074,7 +1074,7 @@ fn a_replacement_is_of_the_same_kind_and_a_long_lesson_is_dropped_not_cut() {
 }
 
 #[test]
-fn dream_records_named_preference_repeats_only_from_person() {
+fn dream_records_named_repeats_by_kind() {
     let answer = r#"{"again":[{"kept":"W0","from":"C0","line":"L0"},{"kept":"W0","from":"C0","line":"L0"},{"kept":"W0","from":"C1","line":"L1"},{"kept":"W1","from":"C0","line":"L0"}]}"#;
     let dream = parse_dream(
         answer,
@@ -1088,11 +1088,20 @@ fn dream_records_named_preference_repeats_only_from_person() {
     .unwrap();
     assert_eq!(
         dream.again,
-        vec![SaidAgain {
-            kept: 0,
-            from: 0,
-            line: 0
-        }]
+        // The preference from the assistant-typed C1 is refused; the lesson
+        // W1 is a repeat of another kind and counts.
+        vec![
+            SaidAgain {
+                kept: 0,
+                from: 0,
+                line: Some(0)
+            },
+            SaidAgain {
+                kept: 1,
+                from: 0,
+                line: Some(0)
+            }
+        ]
     );
     assert!(parse_dream(r#"{}"#, &[], 0, &[], &[], 0, 0)
         .unwrap()
@@ -1111,6 +1120,48 @@ fn dream_records_named_preference_repeats_only_from_person() {
             usize::from(!answer.contains("\"again\":null"))
         );
     }
+
+    // A tool problem or lesson is a repeat without a line; a preference is
+    // not. None counts from a conversation an assistant typed. A named
+    // line must belong to the conversation, for any kind.
+    let kinds = [
+        WorkingKind::Gotcha,
+        WorkingKind::Lesson,
+        WorkingKind::Preference,
+    ];
+    let again = |answer: &str| {
+        parse_dream(answer, &[false, true], 0, &kinds, &[0, 1], 0, 0)
+            .unwrap()
+            .again
+    };
+    assert_eq!(
+        again(r#"{"again":[{"kept":"W0","from":"C0","line":null}]}"#),
+        vec![SaidAgain {
+            kept: 0,
+            from: 0,
+            line: None
+        }]
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W1","from":"C1"}]}"#).is_empty(),
+        "a lesson from an assistant-typed conversation never counts"
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W0","from":"C1","line":null}]}"#).is_empty(),
+        "a gotcha from an assistant-typed conversation never counts"
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W2","from":"C1","line":"L1"}]}"#).is_empty(),
+        "a preference never counts from an assistant-typed conversation"
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W2","from":"C0","line":null}]}"#).is_empty(),
+        "a preference needs its line"
+    );
+    assert!(
+        again(r#"{"again":[{"kept":"W0","from":"C0","line":"L1"}]}"#).is_empty(),
+        "a line of another conversation is refused"
+    );
 
     // More repeats than a night may name: the rest are left out, so the
     // answer cannot grow with every kept preference.

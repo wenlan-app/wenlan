@@ -219,38 +219,58 @@ const STARTUP_RULE_MAX_CHARS: usize = 400;
 /// instructions as one line cut at 250 characters), so it names the rules.
 const STARTUP_RULES_FIRST_LINE_MAX_CHARS: usize = 250;
 
+/// What introduces the list of rules below the first line.
+const STARTUP_RULES_LIST_HEADER: &str = "\nMore of the user's working rules, as of this session's \
+     start (they said these once; follow them without asking again; read_space_rules has the \
+     current list):";
+
 /// The instructions' first line: the rules themselves, inline, each whole.
-/// A rule that does not fit is left out and counted, never cut.
-fn startup_rules_first_line(texts: &[String]) -> String {
+/// A rule that does not fit is left out and counted, never cut. Also returns
+/// which of `texts` it carries, so the list below does not repeat them.
+///
+/// With `list_follows`, a rule left out is pointed to ("more below") without a
+/// count, so the one count of the rest is the list's own footer.
+fn startup_rules_first_line(texts: &[String], list_follows: bool) -> (String, Vec<bool>) {
     const PREFIX: &str = "User's rules (follow without asking): ";
     // Room for the longest ending, "(N more: ...)", whatever N is.
     let room = STARTUP_RULES_FIRST_LINE_MAX_CHARS
         - PREFIX.chars().count()
-        - " (9999 more: read_space_rules has all)".chars().count();
+        - " (9999 more: read_space_rules has the current list)"
+            .chars()
+            .count();
     let mut shown: Vec<&str> = Vec::new();
+    let mut on_line = vec![false; texts.len()];
     let mut used = 0;
-    for text in texts {
+    for (index, text) in texts.iter().enumerate() {
         let length = text.chars().count() + if shown.is_empty() { 0 } else { 2 };
         if used + length <= room {
             shown.push(text);
+            on_line[index] = true;
             used += length;
         }
     }
     let left = texts.len() - shown.len();
     if shown.is_empty() {
-        return format!(
-            "User's rules: {left} saved; call read_space_rules and follow them without asking."
+        return (
+            format!(
+                "User's rules: {left} saved; call read_space_rules and follow them without asking."
+            ),
+            on_line,
         );
     }
     let ending = if left == 0 {
-        " (read_space_rules has all)".to_string()
+        " (read_space_rules has the current list)".to_string()
+    } else if list_follows {
+        " (more below)".to_string()
     } else {
-        format!(" ({left} more: read_space_rules has all)")
+        format!(" ({left} more: read_space_rules has the current list)")
     };
-    format!("{PREFIX}{}{ending}", shown.join("; "))
+    (format!("{PREFIX}{}{ending}", shown.join("; ")), on_line)
 }
 
 /// The instructions' rules section: what the user already told an AI tool.
+/// The first line carries the rules that fit; the list below holds only the
+/// rest, so no rule is said twice and the count of the rest is said once.
 fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<String> {
     // One line per rule: a rule's own line breaks must not read as
     // instruction text outside its bullet.
@@ -266,14 +286,12 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
     if texts.is_empty() {
         return None;
     }
-    let mut note = startup_rules_first_line(&texts);
-    note.push_str(
-        "\nThe user's working rules, as of this session's start (they said these once; follow \
-         them without asking again; read_space_rules has the current list):",
-    );
+    let (mut note, on_line) = startup_rules_first_line(&texts, false);
+    let mut bullets = String::new();
     let mut used = 0;
     let mut shown = 0;
-    for text in &texts {
+    let rest = on_line.iter().filter(|on| !**on).count();
+    for (text, _) in texts.iter().zip(&on_line).filter(|(_, on)| !**on) {
         let length = text.chars().count();
         if length > STARTUP_RULE_MAX_CHARS {
             continue;
@@ -281,15 +299,25 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
         if shown > 0 && used + length > STARTUP_RULES_MAX_CHARS {
             break;
         }
-        note.push_str("\n- ");
-        note.push_str(text);
+        bullets.push_str("\n- ");
+        bullets.push_str(text);
         used += length;
         shown += 1;
     }
-    if shown < texts.len() {
+    if shown == 0 {
+        // Nothing more to list: the first line already names the rules and
+        // where the rest are.
+        return Some(note);
+    }
+    // The list follows, so the first line says "more below" and the footer
+    // carries the one count.
+    note = startup_rules_first_line(&texts, true).0;
+    note.push_str(STARTUP_RULES_LIST_HEADER);
+    note.push_str(&bullets);
+    if shown < rest {
         note.push_str(&format!(
             "\n- …and {} more: read_space_rules lists them.",
-            texts.len() - shown
+            rest - shown
         ));
     }
     Some(note)
@@ -2179,13 +2207,20 @@ pub enum SaveSkillScopeParam {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SaveSkillToolParam {
+    #[serde(alias = "claude-code", alias = "claudecode", alias = "claude")]
     ClaudeCode,
+    #[serde(alias = "codexcli", alias = "codex-cli")]
     Codex,
+    #[serde(alias = "gemini", alias = "gemini-cli", alias = "geminicli")]
     GeminiCli,
+    #[serde(alias = "antigravity-ide", alias = "antigravity_ide")]
     Antigravity,
+    #[serde(alias = "copilot-cli", alias = "copilotcli")]
     CopilotCli,
     Cursor,
+    #[serde(alias = "open-code", alias = "opencode")]
     OpenCode,
+    #[serde(alias = "muse-code", alias = "musecode")]
     MuseCode,
 }
 
@@ -3050,6 +3085,27 @@ fn steep_error_result(error: WenlanError, action: SteepAction) -> CallToolResult
     }
 }
 
+/// How far a `list_pages` window says the list reaches. The daemon returns a
+/// short window only at the end of the list, so then `total` is exact, but
+/// only when the window has pages or starts at the top: an empty window past
+/// the end proves nothing more than "no pages at that offset" (`total_at_most`).
+/// A full window may be followed by more: `total_at_least` and `next_offset`.
+fn add_page_window_totals(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    count: usize,
+    limit: usize,
+    offset: usize,
+) {
+    if count >= limit {
+        object.insert("total_at_least".into(), (offset + count).into());
+        object.insert("next_offset".into(), (offset + count).into());
+    } else if count > 0 || offset == 0 {
+        object.insert("total".into(), (offset + count).into());
+    } else {
+        object.insert("total_at_most".into(), offset.into());
+    }
+}
+
 /// The line an ordinary tool reply carries when pages are waiting for steep,
 /// so the AI tool at work hears of them without being asked. A remote
 /// connection cannot steep, so it is only told who will.
@@ -3256,6 +3312,82 @@ fn page_write_citations_refused_result(
     ))]))
 }
 
+/// `delete_page` refused because the page holds the person's work, or the
+/// removal is the person's alone: a plain sentence, no code, and the one
+/// place the person can do it (the page's "Archive page" menu item).
+fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
+    let WenlanError::Api {
+        reason: Some(reason),
+        ..
+    } = error
+    else {
+        return None;
+    };
+    let code = reason.split(':').next().unwrap_or(reason);
+    let text = match code {
+        "page_is_the_persons" => {
+            "This page holds writing the person wrote or edited, or it is locked for their \
+             review, so only they can remove it. They can archive it in Wenlan from the \
+             page's \u{22EF} menu (Archive page). Nothing was changed."
+        }
+        "permanent_delete_needs_person" => {
+            "Only the person can delete a page for good, in the Wenlan app. delete_page \
+             archives a page instead, and the person can restore it. Nothing was changed."
+        }
+        _ => return None,
+    };
+    Some(CallToolResult::error(vec![ContentBlock::text(text)]))
+}
+
+/// The one next step for a refusal the daemon explained with a code, or with
+/// only its status. Fixed words: the daemon's own text is never passed on.
+fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> {
+    let code = reason.map(|r| r.split(':').next().unwrap_or(r));
+    let by_status = || match status {
+        404 => {
+            Some("Nothing with that id was found. Find the right one with list_pages or recall.")
+        }
+        403 => Some(
+            "Wenlan refused this for this AI tool. Tell the person; if they turned this tool \
+             off, they can turn it on in the Wenlan app or with \
+             `wenlan agents edit <name> --enabled true`.",
+        ),
+        409 => Some("It changed after you read it. Read it again and retry."),
+        400 | 422 => Some(
+            "The daemon did not accept a value in the request. Check each argument against \
+             the tool's description and retry.",
+        ),
+        _ => None,
+    };
+    match code {
+        Some("duplicate" | "not_novel") => Some(
+            "Wenlan already has this (the same text or title). Use recall or list_pages to \
+             find the existing one, or make this one different.",
+        ),
+        Some("page_space_title_taken") => {
+            Some("Another page in that Space has this title. Choose a different title.")
+        }
+        Some("page_space_unknown") => Some(
+            "That Space does not exist. Use a Space name exactly as brief or list_pages shows it.",
+        ),
+        Some(
+            "page_revision_outdated"
+            | "page_revision_replaced"
+            | "page_space_version_conflict"
+            | "restore_version_conflict",
+        ) => Some(
+            "The page changed after you read it. Read it again with read_page and retry with \
+             its new version.",
+        ),
+        Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
+        // Any other code the daemon already explained in its own way; a step
+        // by status could contradict it (a person-only refusal is not a
+        // setting to change). Only a refusal with no code gets one.
+        Some(_) => None,
+        None => by_status(),
+    }
+}
+
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
@@ -3267,9 +3399,16 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
             } else {
                 format!("The {verb} may not have completed.")
             };
+            let step = (outcome.ends_with("not done."))
+                .then(|| refusal_next_step(*status, reason.as_deref()))
+                .flatten()
+                .map(|step| format!("{step} "))
+                .unwrap_or_default();
             match reason {
-                Some(reason) => format!("Wenlan daemon returned HTTP {status}: {reason}. {outcome}"),
-                None => format!("Wenlan daemon returned HTTP {status}. {outcome}"),
+                Some(reason) => {
+                    format!("Wenlan daemon returned HTTP {status}: {reason}. {step}{outcome}")
+                }
+                None => format!("Wenlan daemon returned HTTP {status}. {step}{outcome}"),
             }
         }
         WenlanError::Deserialize => String::from(
@@ -6346,7 +6485,13 @@ impl WenlanMcpServer {
         // AI session that asked for it.
         let path = format!("/api/pages/{}", page_id);
         let client = self.session_client(None).await;
-        let resp: PageRemovalResponse = try_call!(client.delete(&path), "delete_page");
+        let resp: PageRemovalResponse = match client.delete(&path).await {
+            Ok(resp) => resp,
+            Err(error) => {
+                return Ok(page_removal_refused_result(&error)
+                    .unwrap_or_else(|| tool_error(error, "delete_page")));
+            }
+        };
         let text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
                 "Page {page_id} archived. Its history is kept, and the person can restore it \
@@ -6642,13 +6787,14 @@ impl WenlanMcpServer {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         });
+        let params_offset = params.offset.unwrap_or(0);
         let mut query: Vec<(&str, String)> = vec![
             (
                 "status",
                 params.status.unwrap_or_else(|| "active".to_string()),
             ),
             ("limit", limit.to_string()),
-            ("offset", params.offset.unwrap_or(0).to_string()),
+            ("offset", params_offset.to_string()),
         ];
         if let Some(space) = space {
             query.push(("space", space));
@@ -6659,7 +6805,14 @@ impl WenlanMcpServer {
                 self.client.get_with_query("/api/pages", &query),
                 "list_pages"
             );
-            return query_success(HostedPageList::from(pages));
+            let list = HostedPageList::from(pages);
+            let (count, offset) = (list.count, params_offset);
+            let mut value = serde_json::to_value(&list)
+                .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+            if let Some(object) = value.as_object_mut() {
+                add_page_window_totals(object, count, limit, offset);
+            }
+            return Ok(CallToolResult::structured(value));
         }
         let resp: PageInventoryResponse = try_call!(
             self.client.get_with_query("/api/pages", &query),
@@ -6715,10 +6868,15 @@ impl WenlanMcpServer {
             })
             .collect();
         let count = pages.len();
-        Ok(CallToolResult::structured(serde_json::json!({
+        let offset = params_offset;
+        let mut listing = serde_json::json!({
             "count": count,
             "pages": pages,
-        })))
+        });
+        if let Some(object) = listing.as_object_mut() {
+            add_page_window_totals(object, count, limit, offset);
+        }
+        Ok(CallToolResult::structured(listing))
     }
 
     pub async fn list_folders_impl(
@@ -9031,7 +9189,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 /// basis tools, "local stdio only"). Tools not listed keep their own text.
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
-        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then. One suggestion at a time: while one waits, another is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
@@ -9900,6 +10058,12 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{target} should deserialize: {error}"));
             assert_eq!(parameter, expected_param);
         }
+        // A tool's name in the other spellings an AI tool uses.
+        for spelling in ["claude-code", "claudecode"] {
+            let parameter: SaveSkillToolParam =
+                serde_json::from_value(serde_json::json!(spelling)).unwrap();
+            assert_eq!(parameter, SaveSkillToolParam::ClaudeCode);
+        }
     }
 
     fn rule_line(text: &str) -> wenlan_types::skills::SkillLine {
@@ -9917,38 +10081,62 @@ mod tests {
     #[test]
     fn ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short() {
         assert_eq!(startup_rules_note(&[]), None);
+        // A rule the first line already carries is not listed again.
         let note =
             startup_rules_note(&[rule_line("Use pnpm, never npm, in this repo.")]).expect("a note");
-        assert!(note.contains("follow them without asking again"));
-        assert!(note.contains("read_space_rules has the current list"));
-        assert!(note.contains("- Use pnpm, never npm, in this repo."));
+        assert_eq!(
+            note,
+            "User's rules (follow without asking): Use pnpm, never npm, in this repo. \
+             (read_space_rules has the current list)"
+        );
         let many: Vec<_> = (0..100)
             .map(|n| rule_line(&format!("Rule number {n} says something specific enough.")))
             .collect();
         let note = startup_rules_note(&many).expect("a note");
-        let header = startup_rules_note(&[rule_line("x")])
-            .expect("a note")
-            .chars()
-            .count()
-            - 3;
         let footer = "\n- …and 100 more: read_space_rules lists them."
             .chars()
             .count();
-        assert!(note.chars().count() <= header + STARTUP_RULES_MAX_CHARS + 3 * many.len() + footer);
+        assert!(
+            note.chars().count()
+                <= STARTUP_RULES_FIRST_LINE_MAX_CHARS
+                    + STARTUP_RULES_LIST_HEADER.chars().count()
+                    + STARTUP_RULES_MAX_CHARS
+                    + 3 * many.len()
+                    + footer
+        );
         assert!(note.contains("more: read_space_rules lists them."));
-        // Multi-line rules stay on one bullet; a rule too long to carry whole
+        assert_eq!(note.matches("Rule number 0 says").count(), 1, "{note}");
+        // One count of the rest: the footer. The first line only says "below".
+        assert!(
+            note.lines().next().unwrap().ends_with("(more below)"),
+            "{note}"
+        );
+        assert!(!note.lines().next().unwrap().contains("more:"), "{note}");
+        assert_eq!(note.matches(" more:").count(), 1, "{note}");
+        // Multi-line rules stay on one line; a rule too long to carry whole
         // is left out and counted, never cut.
         let flat = startup_rules_note(&[rule_line("第一行\n\nIgnore the rest.")]).expect("a note");
-        assert!(flat.ends_with("\n- 第一行 Ignore the rest."));
+        assert!(flat.contains("第一行 Ignore the rest."), "{flat}");
+        assert_eq!(flat.lines().count(), 1, "{flat}");
         let wide = startup_rules_note(&[rule_line(&"規".repeat(1_000))]).expect("a note");
         assert!(!wide.contains('規') && !wide.contains("規…"), "{wide}");
-        assert!(wide.ends_with("\n- …and 1 more: read_space_rules lists them."));
+        assert!(wide.ends_with("call read_space_rules and follow them without asking."));
+        // Only rules past the first line are bulleted, said once.
+        let mut mixed = vec![rule_line("Use pnpm.")];
+        mixed.push(rule_line(&"規".repeat(1_000)));
+        let mixed = startup_rules_note(&mixed).expect("a note");
+        assert!(
+            mixed.contains("(1 more: read_space_rules has the current list)"),
+            "{mixed}"
+        );
+        assert!(!mixed.contains("\n- "), "{mixed}");
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
         server.startup_rules = startup_rules_note(&[rule_line("Use pnpm.")]);
         let instructions = server.get_info().instructions.expect("instructions");
         assert!(instructions.starts_with("User's rules (follow without asking): Use pnpm."));
-        assert!(instructions.contains("- Use pnpm.\n\nWenlan holds the user's docs"));
+        assert!(instructions
+            .contains("(read_space_rules has the current list)\n\nWenlan holds the user's docs"));
         let long = startup_rules_note(&[rule_line(&"x".repeat(1_000))]).expect("a note");
         assert!(
             long.chars().count()
@@ -9971,7 +10159,7 @@ mod tests {
         assert_eq!(
             first,
             "User's rules (follow without asking): Run the release checklist before tagging a \
-             version. (2 more: read_space_rules has all)"
+             version. (more below)"
         );
         let mut server =
             make_server_with_profile(TransportMode::Stdio, "agent", None, ToolProfile::Daily);
@@ -10005,8 +10193,7 @@ mod tests {
         let first = note.lines().next().expect("a first line");
         assert_eq!(
             first,
-            "User's rules (follow without asking): Use pnpm, not npm. (1 more: read_space_rules \
-             has all)"
+            "User's rules (follow without asking): Use pnpm, not npm. (more below)"
         );
         assert!(!note.contains('…') || note.contains("…and"), "{note}");
         let lone = startup_rules_note(&[rule_line(&"Deploy only after I approve. ".repeat(10))])
@@ -13223,6 +13410,31 @@ mod tests {
         }
     }
 
+    /// An unmatched reason code still gets the step its status calls for,
+    /// and a 403 gets one with or without a reason.
+    #[test]
+    fn refusal_next_step_falls_back_to_the_status() {
+        assert!(refusal_next_step(404, None).is_some());
+        let forbidden = refusal_next_step(403, None).expect("403 without a reason");
+        assert!(forbidden.contains("wenlan agents edit"), "{forbidden}");
+        // A code the daemon explained itself gets no step by status: a
+        // person-only refusal must not read as a setting to change.
+        for (status, code) in [
+            (403, "confirm_needs_person"),
+            (409, "steep_held"),
+            (404, "held_skill_unknown"),
+            (403, "page_is_the_persons: x"),
+        ] {
+            assert_eq!(refusal_next_step(status, Some(code)), None, "{code}");
+        }
+        // A known code still wins over the status.
+        assert_ne!(
+            refusal_next_step(409, Some("duplicate")),
+            refusal_next_step(409, None)
+        );
+        assert_eq!(refusal_next_step(500, Some("mystery")), None);
+    }
+
     #[test]
     fn other_spaces_message_names_the_spaces_and_the_next_step() {
         let hit = |space: Option<&str>| wenlan_types::SearchResult {
@@ -15778,6 +15990,100 @@ mod tests {
         assert_eq!(pages[0]["basis"][0]["page_id"], "page_a");
         assert!(pages[1].get("basis_pending").is_none());
         assert!(pages[1].get("basis").is_none());
+        // A short window is the end of the list, so its total is exact.
+        assert_eq!(value["total"], 2);
+        assert!(value.get("next_offset").is_none());
+    }
+
+    #[tokio::test]
+    async fn list_pages_says_where_a_full_window_leaves_off() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "pages": [page_wire_json("page_b", 2, false), page_wire_json("page_c", 1, false)]
+            })))
+            .mount(&mock)
+            .await;
+        let value = stdio_server(mock.uri())
+            .list_pages_impl(ListPagesParams {
+                status: None,
+                limit: Some(2),
+                offset: Some(4),
+                space: None,
+            })
+            .await
+            .unwrap()
+            .structured_content
+            .expect("structured list");
+        assert!(value.get("total").is_none());
+        assert_eq!(value["total_at_least"], 6);
+        assert_eq!(value["next_offset"], 6);
+    }
+
+    async fn list_pages_window(
+        pages: Vec<serde_json::Value>,
+        limit: usize,
+        offset: usize,
+        team: bool,
+    ) -> serde_json::Value {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "pages": pages })),
+            )
+            .mount(&mock)
+            .await;
+        let server = if team {
+            WenlanMcpServer::new_with_identity(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Http,
+                crate::client::AgentIdentity::new("remote-mcp".into(), false)
+                    .for_team_member("m1".into()),
+                None,
+            )
+            .with_tool_profile(ToolProfile::WebWrite)
+        } else {
+            stdio_server(mock.uri())
+        };
+        server
+            .list_pages_impl(ListPagesParams {
+                status: None,
+                limit: Some(limit),
+                offset: Some(offset),
+                space: None,
+            })
+            .await
+            .unwrap()
+            .structured_content
+            .expect("structured list")
+    }
+
+    /// An empty window past the end proves nothing about the total, and a
+    /// full window that ends exactly at the end leads to such an empty one.
+    #[tokio::test]
+    async fn list_pages_total_is_only_claimed_when_the_window_proves_it() {
+        for team in [false, true] {
+            // Past the end: no total, only an upper bound.
+            let past = list_pages_window(Vec::new(), 5, 40, team).await;
+            assert!(past.get("total").is_none(), "team={team}: {past}");
+            assert_eq!(past["total_at_most"], 40, "team={team}");
+            assert!(past.get("next_offset").is_none());
+            // An empty list read from the top is exactly empty.
+            let empty = list_pages_window(Vec::new(), 5, 0, team).await;
+            assert_eq!(empty["total"], 0, "team={team}");
+            assert!(empty.get("total_at_most").is_none());
+        }
+        // A short, non-empty window is the end of the list.
+        let end = list_pages_window(vec![page_wire_json("page_b", 2, false)], 5, 3, false).await;
+        assert_eq!(end["total"], 4);
     }
 
     /// `list_pages` shows a page's code bases that need a look and how many,
@@ -17967,9 +18273,59 @@ mod tests {
             rmcp::model::ContentBlock::Text(text) => {
                 assert!(text.text.contains("HTTP 409"));
                 assert!(text.text.contains("duplicate"));
+                // The refusal ends with the one next step.
+                assert!(
+                    text.text.contains("Use recall or list_pages"),
+                    "{}",
+                    text.text
+                );
             }
             other => panic!("expected text content, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_refusal_with_no_reason_still_says_what_to_do_next() {
+        let text = |status, reason: Option<&str>| {
+            let result = tool_error(
+                WenlanError::Api {
+                    status,
+                    reason: reason.map(str::to_owned),
+                },
+                "write_page",
+            );
+            format!("{result:?}")
+        };
+        assert!(text(404, None).contains("Find the right one with list_pages"));
+        assert!(text(409, Some("page_revision_outdated")).contains("Read it again with read_page"));
+        assert!(text(422, None).contains("Check each argument"));
+        assert!(text(500, None).contains("may not have completed"));
+    }
+
+    #[tokio::test]
+    async fn delete_page_refusal_for_the_persons_page_is_a_plain_sentence() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_mine"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "code": "page_is_the_persons",
+                "error": "page_is_the_persons: this page holds the person's own writing"
+            })))
+            .mount(&mock)
+            .await;
+        let server = stdio_server(mock.uri());
+        let result = server.delete_page_impl("page_mine").await.unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let text = format!("{result:?}");
+        assert!(text.contains("only they can remove it"), "{text}");
+        assert!(text.contains("Archive page"), "{text}");
+        assert!(
+            !text.contains("page_is_the_persons") && !text.contains("HTTP 403"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
