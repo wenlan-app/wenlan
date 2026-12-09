@@ -2234,7 +2234,7 @@ export default function Main({
           conceptResults={pageResultsOnSide}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
-          conversationsLoading={conversationSearchLoading}
+          conversationsLoading={!onTeamSide && conversationSearchLoading}
           sourceResults={sourceResults}
           entityResults={onTeamSide ? [] : entityResults}
           loading={searchLoading}
