@@ -1645,6 +1645,116 @@ fn texts(response: &SpaceRulesResponse) -> Vec<&str> {
         .collect()
 }
 
+/// Writes the made-up long-used library into a scratch daemon: every rule
+/// page and every ordinary page, as the person's own.
+async fn write_large_library(scratch: &Scratch) -> Vec<crate::large_library_fixture::RulePage> {
+    use crate::large_library_fixture as library;
+    scratch
+        .db
+        .create_space(library::SPACE, None, false)
+        .await
+        .unwrap();
+    let pages = library::rule_pages();
+    let mut number = 1;
+    for page in &pages {
+        write_page_in_folder(
+            scratch,
+            number,
+            page.space,
+            page.folder,
+            &page.title,
+            &page.content(),
+            "publish",
+        )
+        .await;
+        number += 1;
+    }
+    for ordinary in 0..library::ORDINARY_PAGES {
+        let (folder, title, content) = library::ordinary_page(ordinary);
+        let space = (ordinary % 3 == 0).then_some(library::SPACE);
+        if ordinary < 20 {
+            // On disk too, so the rules folder check sees ordinary files.
+            write_page_in_folder(scratch, number, space, folder, &title, &content, "publish").await;
+        } else {
+            // The rest only in the database: writing 300 more files adds
+            // twenty seconds and no page-list behaviour.
+            let id = format!("page_00000000-0000-4000-8000-{number:012x}");
+            let draft = scratch
+                .db
+                .create_page_draft_with_id_in_registered_space_and_folder(
+                    &id, &title, &content, space, folder,
+                )
+                .await
+                .unwrap();
+            scratch
+                .db
+                .publish_page_draft_by(&id, draft.version, "publish")
+                .await
+                .unwrap();
+        }
+        number += 1;
+    }
+    pages
+}
+
+#[tokio::test]
+async fn a_large_library_lists_every_hand_written_rule_once() {
+    use crate::large_library_fixture as library;
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(true).await;
+    let pages = write_large_library(&scratch).await;
+    refresh_without_model(&scratch.shared, scratch.skill_dirs())
+        .await
+        .unwrap();
+
+    // The Space sees its own rules and the ones used everywhere; no Space
+    // sees only the latter. Thirty rules pass the size where a short list
+    // used to stop, and one sentence is longer than the 500 characters a
+    // rule line keeps.
+    for (space, count) in [(Some(library::SPACE), 60), (None, 30)] {
+        let response = handle_read_rules(
+            axum::extract::State(scratch.shared.clone()),
+            person_headers(),
+            Query(RulesQuery {
+                space: space.map(str::to_string),
+            }),
+        )
+        .await
+        .unwrap()
+        .into_test_json()
+        .0;
+        let listed = texts(&response);
+        let expected: Vec<String> = pages
+            .iter()
+            .filter(|page| page.space.is_none() || page.space == space)
+            .flat_map(|page| page.bullets.iter())
+            .map(|bullet| library::shown(bullet).chars().take(500).collect())
+            .collect();
+        assert_eq!(expected.len(), count);
+        for rule in &expected {
+            let found = listed.iter().filter(|text| *text == rule).count();
+            assert_eq!(found, 1, "{space:?}: listed {found} times: {rule}");
+        }
+        assert_eq!(listed.len(), count, "{space:?}: nothing else is a rule");
+        let tagged = pages
+            .iter()
+            .filter(|page| page.space.is_none() || page.space == space)
+            .flat_map(|page| page.bullets.iter())
+            .filter(|bullet| bullet.starts_with("[decision]") || bullet.starts_with("[pitfall]"))
+            .count();
+        let kept = response
+            .lines
+            .iter()
+            .filter(|line| line.kind != wenlan_types::SkillLineKind::Rule)
+            .count();
+        assert!(tagged > 0);
+        assert_eq!(kept, tagged, "a tagged sentence keeps its kind");
+    }
+}
+
 fn approve_project_master(scratch: &Scratch, space: &str, versions: &[&str]) {
     approve_project_master_for(
         scratch,

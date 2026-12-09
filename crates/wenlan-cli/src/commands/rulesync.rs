@@ -1205,7 +1205,10 @@ async fn run_inner(
         RulesSetupCmd::Review { id, answer, file } => {
             let review = client.rules_setup_review().await?;
             let Some(id) = id else {
-                return show(format, quiet, &review, review_for_a_person);
+                let size = review_list_size(agent_name.is_some() || session.session.is_some());
+                return show(format, quiet, &review, |review| {
+                    review_list_for_a_person(review, size)
+                });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
                 if !confirm(&format!(
@@ -1246,6 +1249,20 @@ async fn run_inner(
             }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
+            if shows_item_without_answer(
+                &item.content,
+                !item_answers(&item).is_empty(),
+                answer.is_some(),
+                file.is_some(),
+            ) {
+                let selected = RulesReviewList {
+                    items: vec![item],
+                    ..RulesReviewList::default()
+                };
+                return show(format, quiet, &selected, |list| {
+                    review_items_with_limit(list, None)
+                });
+            }
             return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
                 ReviewStep::Plan(plan) => {
                     print!("{}", personal_rule_plan(&plan));
@@ -1446,6 +1463,28 @@ enum ReviewStep {
     Update(String),
     /// Any other item, answered with the person's answer.
     Answer(RulesReviewItem, PullbackAction),
+}
+
+/// Whether `wenlan rules review <id>` with nothing after it shows the item
+/// whole. A plan asks its yes or no, an updatable skill asks to update, and
+/// an item nobody can answer yet says so, as before.
+fn shows_item_without_answer(
+    content: &RulesReviewContent,
+    can_be_answered: bool,
+    has_answer: bool,
+    has_file: bool,
+) -> bool {
+    can_be_answered
+        && !has_answer
+        && !has_file
+        && !matches!(
+            content,
+            RulesReviewContent::PersonalPlan { .. }
+                | RulesReviewContent::SkillUpdate {
+                    can_update: true,
+                    ..
+                }
+        )
 }
 
 fn review_step(
@@ -2711,34 +2750,148 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
 }
 
 fn review_for_a_person(review: &RulesReviewList) -> String {
-    let mut out = review_items_for_a_person(review);
+    review_list_for_a_person(review, None)
+}
+
+fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSize>) -> String {
+    let mut out = review_items_with_limit(review, size);
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
     out
 }
 
-fn review_items_for_a_person(review: &RulesReviewList) -> String {
+// Keep review lists readable while the individual view remains complete.
+#[derive(Clone, Copy, Debug)]
+struct ReviewListSize {
+    columns: usize,
+    rows: usize,
+}
+
+/// The terminal size the review list is cut to, read when the command runs.
+fn review_list_size(ai_identity: bool) -> Option<ReviewListSize> {
+    review_list_cut_size(
+        io::stdout().is_terminal(),
+        ai_identity,
+        console::Term::stdout().size_checked(),
+    )
+}
+
+/// Cut only for a person looking at a terminal whose size is known: the
+/// command that shows an item whole is theirs alone to run.
+fn review_list_cut_size(
+    stdout_is_terminal: bool,
+    ai_identity: bool,
+    rows_and_columns: Option<(u16, u16)>,
+) -> Option<ReviewListSize> {
+    if !stdout_is_terminal || ai_identity {
+        return None;
+    }
+    let (rows, columns) = rows_and_columns?;
+    if rows == 0 || columns == 0 {
+        return None;
+    }
+    Some(ReviewListSize {
+        columns: usize::from(columns),
+        rows: usize::from(rows),
+    })
+}
+
+fn bounded_review_line(line: &str, size: ReviewListSize) -> String {
+    let max = size.columns.saturating_mul(2).max(1);
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    format!("{}…", line.chars().take(max - 1).collect::<String>())
+}
+
+/// How many lines of one item's change fit one screen: the terminal's rows
+/// minus the rows its heading, its answers line and the "more lines" note
+/// take, never below one.
+fn change_budget(
+    size: ReviewListSize,
+    heading: &str,
+    answers: &str,
+    id: &str,
+    total: usize,
+) -> usize {
+    let width = size.columns.max(1);
+    let rows = |line: &str| line.chars().count().max(1).div_ceil(width);
+    let note = more_lines_note(total, id);
+    let own = rows(&bounded_review_line(heading, size)) + rows(answers) + rows(&note);
+    size.rows.saturating_sub(own).max(1)
+}
+
+fn more_lines_note(hidden: usize, id: &str) -> String {
+    format!("  … {hidden} more lines. `{TO_REVIEW_COMMAND} {id}` shows all of it.")
+}
+
+fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListSize>) -> String {
     if review.items.is_empty() {
         return "Nothing to review.\n".into();
     }
     let mut out = String::from("To review\n");
     for item in &review.items {
+        let answers = item
+            .answers
+            .iter()
+            .map(|&answer| answer_label(item, answer))
+            .collect::<Vec<_>>()
+            .join(" | ");
         match &item.content {
             RulesReviewContent::ToolEdit { card } => {
-                writeln!(out, "\n{}  {}", one_line(&item.id), one_line(&card.reason)).unwrap();
-                append_diff(&mut out, &card.diff);
+                let id = one_line(&item.id);
+                let line = format!("{}  {}", id, one_line(&card.reason));
+                writeln!(
+                    out,
+                    "\n{}",
+                    if let Some(size) = limited {
+                        bounded_review_line(&line, size)
+                    } else {
+                        line.clone()
+                    }
+                )
+                .unwrap();
+                if let Some(size) = limited {
+                    let diff = printable(&card.diff);
+                    let lines: Vec<_> = diff.lines().collect();
+                    let max = change_budget(size, &line, &answers, &id, lines.len());
+                    if lines.len() > max {
+                        for line in &lines[..max] {
+                            writeln!(out, "{line}").unwrap();
+                        }
+                        writeln!(out, "{}", more_lines_note(lines.len() - max, &id)).unwrap();
+                    } else {
+                        append_diff(&mut out, &card.diff);
+                    }
+                } else {
+                    append_diff(&mut out, &card.diff);
+                }
             }
             RulesReviewContent::SkillProposal { proposal } => {
-                out.push_str(&format!("\n{}", skill_proposal_summary(proposal)))
+                let summary = skill_proposal_summary(proposal);
+                if let Some(size) = limited {
+                    let (first, rest) = summary.split_once('\n').unwrap_or((&summary, ""));
+                    out.push_str(&format!("\n{}\n{}", bounded_review_line(first, size), rest));
+                } else {
+                    out.push_str(&format!("\n{summary}"));
+                }
             }
             RulesReviewContent::SkillUpdate { update, can_update } => {
                 if let SkillUpdateStatus::Available { revision, .. } = &update.status {
-                    writeln!(
-                        out,
-                        "\n{}  New version of {} ({})",
+                    let line = format!(
+                        "{}  New version of {} ({})",
                         one_line(&item.id),
                         one_line(&update.name),
                         one_line(&short_version(revision))
+                    );
+                    writeln!(
+                        out,
+                        "\n{}",
+                        if let Some(size) = limited {
+                            bounded_review_line(&line, size)
+                        } else {
+                            line
+                        }
                     )
                     .unwrap();
                     if *can_update {
@@ -2766,7 +2919,42 @@ fn review_items_for_a_person(review: &RulesReviewList) -> String {
             }
             RulesReviewContent::PersonalPlan { plan } => {
                 out.push('\n');
-                out.push_str(&personal_rule_plan(plan));
+                if let Some(size) = limited {
+                    let mut shortened = plan.clone();
+                    let rendered = personal_rule_plan(plan);
+                    let first = rendered.lines().next().unwrap_or("");
+                    let total = plan
+                        .changes
+                        .iter()
+                        .map(|change| printable(&change.diff).lines().count())
+                        .sum();
+                    let command = format!("  {TO_REVIEW_COMMAND} {}", one_line(&item.id));
+                    let mut remaining =
+                        change_budget(size, first, &command, &one_line(&item.id), total);
+                    for change in &mut shortened.changes {
+                        let diff = printable(&change.diff);
+                        let lines: Vec<_> = diff.lines().collect();
+                        let shown = remaining.min(lines.len());
+                        remaining -= shown;
+                        if shown < lines.len() {
+                            change.diff = lines[..shown].join("\n");
+                            if shown > 0 {
+                                change.diff.push('\n');
+                            }
+                            change.diff.push_str(&more_lines_note(
+                                lines.len() - shown,
+                                &one_line(&item.id),
+                            ));
+                            change.diff.push('\n');
+                        }
+                    }
+                    let rendered = personal_rule_plan(&shortened);
+                    let (first, rest) = rendered.split_once('\n').unwrap_or((&rendered, ""));
+                    writeln!(out, "{}", bounded_review_line(first, size)).unwrap();
+                    out.push_str(rest);
+                } else {
+                    out.push_str(&personal_rule_plan(plan));
+                }
                 writeln!(out, "  {TO_REVIEW_COMMAND} {}", one_line(&item.id)).unwrap();
             }
         }
@@ -3079,6 +3267,219 @@ pub(super) fn file_label(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn bounded_review(reason: String, diff: String) -> super::RulesReviewList {
+        use super::*;
+        RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "c1".into(),
+                answers: vec![PullbackAction::ToolOnly, PullbackAction::Revert],
+                content: RulesReviewContent::ToolEdit {
+                    card: wenlan_types::rulesync::PullbackCard {
+                        id: "c1".into(),
+                        files: vec![],
+                        diff,
+                        reason,
+                        reason_code: Some(RulesSetupCode::RuleFileRemoved),
+                        diff_codes: vec![],
+                        kind: PullbackKind::Conflict,
+                        leaves_shared: vec![],
+                        empties_shared: vec![],
+                        changes_own_lines: vec![],
+                        only_in_its_tool: vec![],
+                        removed: vec![],
+                    },
+                },
+            }],
+            ..RulesReviewList::default()
+        }
+    }
+
+    #[test]
+    fn ux_cli_11_review_list_is_cut_only_for_a_person_at_a_sized_terminal() {
+        let size = Some((24, 80));
+        let cut = super::review_list_cut_size(true, false, size).unwrap();
+        assert_eq!((cut.rows, cut.columns), (24, 80));
+        assert!(super::review_list_cut_size(true, true, size).is_none());
+        assert!(super::review_list_cut_size(false, false, size).is_none());
+        assert!(super::review_list_cut_size(false, true, size).is_none());
+        assert!(super::review_list_cut_size(true, false, None).is_none());
+        assert!(super::review_list_cut_size(true, false, Some((0, 80))).is_none());
+    }
+
+    #[test]
+    fn ux_cli_11_review_of_an_id_alone_shows_the_item_or_asks() {
+        use super::*;
+        use wenlan_types::rulesync::{AdoptedSkillUpdate, SkillUpstream};
+        let tool_edit = bounded_review("example".into(), String::new())
+            .items
+            .remove(0)
+            .content;
+        let plan = RulesReviewContent::PersonalPlan {
+            plan: wenlan_types::personal_rules::PersonalRulePlan {
+                id: "p1".into(),
+                expires_at: 0,
+                proposer: None,
+                changes: Vec::new(),
+                blocked_tools: Vec::new(),
+                skipped_tools: Vec::new(),
+                unmanaged_tools: Vec::new(),
+                also_does: Vec::new(),
+                needs_steps: false,
+                kept_tools: Vec::new(),
+                page_merge: None,
+                removes_heading: false,
+                base_changed: false,
+                base_conflict: false,
+            },
+        };
+        let skill = |can_update| RulesReviewContent::SkillUpdate {
+            update: AdoptedSkillUpdate {
+                name: "notes".into(),
+                upstream: SkillUpstream::GitHub {
+                    repository: "someone/skills".into(),
+                    directory: "notes".into(),
+                    revision: None,
+                    checkout: None,
+                },
+                status: SkillUpdateStatus::Available {
+                    revision: "89abcdef0123456789abcdef0123456789abcdef".into(),
+                    content: None,
+                },
+            },
+            can_update,
+        };
+        // (content, shown whole when only the id is given)
+        let kinds = [
+            (tool_edit, true),
+            (skill(false), true),
+            (skill(true), false),
+            (plan, false),
+        ];
+        for (content, shown) in &kinds {
+            for answer in [false, true] {
+                for file in [false, true] {
+                    assert_eq!(
+                        shows_item_without_answer(content, true, answer, file),
+                        *shown && !answer && !file
+                    );
+                    // Nothing to answer yet: the old sentence, never the item.
+                    assert!(!shows_item_without_answer(content, false, answer, file));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ux_cli_11_review_list_uses_two_rows_and_one_screen() {
+        for size in [
+            super::ReviewListSize {
+                columns: 80,
+                rows: 24,
+            },
+            super::ReviewListSize {
+                columns: 200,
+                rows: 60,
+            },
+        ] {
+            let reason = "long rule ".repeat(100);
+            let diff = (0..160).map(|i| format!("change {i}\n")).collect();
+            let text = super::review_items_with_limit(&bounded_review(reason, diff), Some(size));
+            let line = text.lines().find(|line| line.starts_with("c1  ")).unwrap();
+            assert_eq!(line.chars().count(), size.columns * 2);
+            let shown = size.rows - 4;
+            assert_eq!(
+                text.lines()
+                    .filter(|line| line.starts_with("change "))
+                    .count(),
+                shown
+            );
+            assert!(
+                text.contains(&format!("… {} more lines.", 160 - shown)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn ux_cli_11_plan_cut_notes_follow_each_change() {
+        use super::*;
+        use wenlan_types::personal_rules::{
+            PersonalRuleLayer, PersonalRulePlan, PersonalRulePlanChange,
+        };
+        let change = |diff: String| PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: String::new(),
+            after: String::new(),
+            diff,
+            affected_tools: vec![],
+        };
+        let plan = PersonalRulePlan {
+            id: "p1".into(),
+            expires_at: 0,
+            proposer: None,
+            changes: vec![
+                change((0..60).map(|i| format!("first {i}\n")).collect()),
+                change("second line\n".into()),
+            ],
+            blocked_tools: vec![],
+            skipped_tools: vec![],
+            unmanaged_tools: vec![],
+            also_does: vec![],
+            needs_steps: false,
+            kept_tools: vec![],
+            page_merge: None,
+            removes_heading: false,
+            base_changed: false,
+            base_conflict: false,
+        };
+        let review = RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "p1".into(),
+                answers: vec![],
+                content: RulesReviewContent::PersonalPlan { plan },
+            }],
+            ..RulesReviewList::default()
+        };
+        let text = review_items_with_limit(
+            &review,
+            Some(ReviewListSize {
+                columns: 80,
+                rows: 24,
+            }),
+        );
+        let notes: Vec<_> = text
+            .match_indices("more lines.")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(notes.len(), 2, "{text}");
+        let second_header = text.match_indices("Affected tools:").nth(1).unwrap().0;
+        assert!(
+            notes[0] < second_header && second_header < notes[1],
+            "{text}"
+        );
+        assert!(text.contains("… 1 more lines."), "{text}");
+    }
+
+    #[test]
+    fn ux_cli_11_review_of_one_item_is_never_cut() {
+        let reason = "規則很長 long rule ".repeat(50);
+        let diff = (0..160).map(|i| format!("change {i}\n")).collect();
+        let text = super::review_items_with_limit(&bounded_review(reason.clone(), diff), None);
+        assert!(text.contains(reason.trim_end()), "{text}");
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("change "))
+                .count(),
+            160
+        );
+    }
+
+    #[test]
+    fn ux_cli_11_a_short_review_list_is_unchanged() {
+        let text = super::review_for_a_person(&bounded_review("Removed".into(), "- old\n".into()));
+        assert_eq!(text, "To review\n\nc1  Removed\n- old\n  keep-removed | put-back\n\nAnswer with `wenlan rules review <id> <answer>`.\n");
+    }
+
     /// UX-SKILL-39: a reason that opens with the tool's rule file is printed
     /// as it is; any other gets the tool's name, whatever the separator.
     #[test]

@@ -2181,3 +2181,122 @@ fn ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive
     assert!(output.stdout.is_empty());
     assert_eq!(String::from_utf8(output.stderr).unwrap(), not_yet);
 }
+
+#[test]
+fn ux_cli_11_piped_and_ai_review_lists_keep_long_items_whole() {
+    use wenlan_types::rulesync::{
+        PullbackAction, PullbackCard, PullbackKind, RulesReviewContent, RulesReviewItem,
+        RulesReviewList,
+    };
+    for ai in [false, true] {
+        let state = tempfile::tempdir().unwrap();
+        let data = state.path().join("unused-data-root");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("person.key"), "a".repeat(64)).unwrap();
+        let reason = "A long rule ".repeat(50);
+        let review = RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "item1".into(),
+                answers: vec![PullbackAction::ToolOnly],
+                content: RulesReviewContent::ToolEdit {
+                    card: PullbackCard {
+                        id: "item1".into(),
+                        files: vec![],
+                        diff: (0..60).map(|i| format!("line {i}\n")).collect(),
+                        reason: reason.clone(),
+                        reason_code: None,
+                        diff_codes: vec![],
+                        kind: PullbackKind::Conflict,
+                        leaves_shared: vec![],
+                        empties_shared: vec![],
+                        changes_own_lines: vec![],
+                        only_in_its_tool: vec![],
+                        removed: vec![],
+                    },
+                },
+            }],
+            ..RulesReviewList::default()
+        };
+        let (base, _) = spawn_stub(vec![
+            ("GET /api/health", "{}".into()),
+            (
+                "GET /api/rules/setup/review?with_also=true",
+                serde_json::to_string(&review).unwrap(),
+            ),
+        ]);
+        let mut cmd = personal_rules_cli(state.path());
+        cmd.env("WENLAN_HOST", base)
+            .env("WENLAN_RULESYNC", "1")
+            // Piped output is JSON unless asked; ask for the text a person reads.
+            .args(["--format", "table", "rules", "review"]);
+        if ai {
+            cmd.env("WENLAN_SESSION", "codex:fixture");
+        }
+        cmd.assert()
+            .success()
+            .stdout(predicate::str::contains(reason.trim_end()))
+            .stdout(predicate::str::contains("line 59"))
+            .stdout(predicate::str::contains("more lines").not());
+    }
+}
+
+#[test]
+fn ux_cli_11_one_item_view_is_for_the_persons_own_terminal() {
+    use wenlan_types::rulesync::{
+        PullbackAction, PullbackCard, PullbackKind, RulesReviewContent, RulesReviewItem,
+        RulesReviewList,
+    };
+    for (ai, refusal) in [
+        (false, "Run this command from your own terminal"),
+        (
+            true,
+            "Run this from your own terminal outside an AI session",
+        ),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let data = state.path().join("unused-data-root");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("person.key"), "a".repeat(64)).unwrap();
+        let review = RulesReviewList {
+            items: vec![RulesReviewItem {
+                id: "item1".into(),
+                answers: vec![PullbackAction::ToolOnly],
+                content: RulesReviewContent::ToolEdit {
+                    card: PullbackCard {
+                        id: "item1".into(),
+                        files: vec![],
+                        diff: "- old\n".into(),
+                        reason: "Removed".into(),
+                        reason_code: None,
+                        diff_codes: vec![],
+                        kind: PullbackKind::Conflict,
+                        leaves_shared: vec![],
+                        empties_shared: vec![],
+                        changes_own_lines: vec![],
+                        only_in_its_tool: vec![],
+                        removed: vec![],
+                    },
+                },
+            }],
+            ..RulesReviewList::default()
+        };
+        let (base, _) = spawn_stub(vec![
+            ("GET /api/health", "{}".into()),
+            (
+                "GET /api/rules/setup/review?with_also=true",
+                serde_json::to_string(&review).unwrap(),
+            ),
+        ]);
+        let mut cmd = personal_rules_cli(state.path());
+        cmd.env("WENLAN_HOST", base)
+            .env("WENLAN_RULESYNC", "1")
+            .args(["rules", "review", "item1"]);
+        if ai {
+            cmd.env("WENLAN_SESSION", "codex:fixture");
+        }
+        cmd.assert()
+            .failure()
+            .stdout(predicate::str::is_empty())
+            .stderr(predicate::str::contains(refusal));
+    }
+}
