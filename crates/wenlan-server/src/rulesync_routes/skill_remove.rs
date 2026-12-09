@@ -51,7 +51,8 @@ const KEPT_FOR_SECS: u64 = 14 * 24 * 60 * 60;
 /// only removals an earlier Wenlan copied in can make it large. Wenlan reads
 /// no private file over 32 MiB back, so it never writes one.
 const MOST_RECORD_BYTES: usize = 24 * 1024 * 1024;
-const NOT_UNDOABLE: &str = "This removal can no longer be undone";
+const NOT_UNDOABLE: &str =
+    "This removal can no longer be undone. Reinstall or import the skill again.";
 
 fn validate_adopted_skill_locations(skill: &AdoptedSkill) -> Result<()> {
     ensure!(
@@ -245,9 +246,10 @@ struct Records {
 impl Records {
     fn retain_from(&mut self, oldest: u64, home: &FileRoot, root: &FileRoot) {
         self.removed.retain(|removed| {
-            removed.residual
-                || removed.at >= oldest
-                || !removal_has_terminal_layout(home, root, removed)
+            !removal_has_no_restorable_data(home, root, removed)
+                && (removed.residual
+                    || removed.at >= oldest
+                    || !removal_has_terminal_layout(home, root, removed))
         });
         self.copied
             .retain(|removed| removed.at >= oldest || removed.complete == Some(false));
@@ -319,6 +321,46 @@ fn removal_has_terminal_layout(
     (all_set_aside && removed.complete != Some(false))
         || (all_returned && matches!(removed.held, Held::Local { .. }))
         || (all_absent && held_bytes_absent(root, &area, &removed.held))
+}
+
+/// A removal with no source, set-aside, held, displaced, or quarantined bytes
+/// has no Undo action. Unknown area entries deliberately fail this check.
+fn removal_has_no_restorable_data(
+    home: &FileRoot,
+    root: &FileRoot,
+    removed: &SetAsideRemoval,
+) -> bool {
+    let Ok(area) = area(&removed.id) else {
+        return false;
+    };
+    let Ok(children) = root.children(&area) else {
+        return false;
+    };
+    if children.iter().any(|path| {
+        !(removed.copies.iter().any(|copy| copy.aside == *path)
+            || matches!(removed.held, Held::Adopted { .. }) && *path == area.join(HELD))
+    }) {
+        return false;
+    }
+    if !held_bytes_absent(root, &area, &removed.held) {
+        return false;
+    }
+    removed.copies.iter().all(|copy| {
+        matches!(home.read(&copy.folder, true), Ok(Snapshot::Absent))
+            && matches!(root.read(&copy.aside, true), Ok(Snapshot::Absent))
+            && !has_partial_recovery_quarantine(home, copy).unwrap_or(true)
+            && matches!(
+                home.read(&partial_recovery_path(copy), true),
+                Ok(Snapshot::Absent)
+            )
+            && matches!(
+                home.read(
+                    &partial_recovery_path(copy).with_extension("recovery-live"),
+                    true
+                ),
+                Ok(Snapshot::Absent)
+            )
+    })
 }
 
 fn held_bytes_absent(root: &FileRoot, area: &Path, held: &Held<Hash>) -> bool {
@@ -521,15 +563,16 @@ fn check_expected_folders(
     expected: Option<&[String]>,
     paths: &[PathBuf],
     include_shared: bool,
+    name: &str,
 ) -> Result<()> {
     let has_shared = paths.iter().any(|path| shared_folder(path));
     if has_shared && !include_shared {
         return refuse("Confirm the shared skills folder before removing it.".into());
     }
     let expected = expected.ok_or_else(|| {
-        RemoveRefused(
-            "Open the skill to check its folders, then rerun `wenlan skills remove <name>`.".into(),
-        )
+        RemoveRefused(format!(
+            "Open {name} to check its folders, then rerun `wenlan skills remove {name}`."
+        ))
     })?;
     let actual = candidate_folders(paths.iter().cloned());
     let mut expected = expected.to_vec();
@@ -549,7 +592,12 @@ pub(crate) fn validate_expected_skill_folders(
     paths: &[PathBuf],
     include_shared: bool,
 ) -> Result<()> {
-    check_expected_folders(expected, paths, include_shared)
+    let name = paths
+        .first()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "this skill".to_owned());
+    check_expected_folders(expected, paths, include_shared, &name)
 }
 
 fn line<Content, Copies: Place>(
@@ -879,14 +927,34 @@ fn partial_recovery_quarantine(copy: &SetAside) -> PathBuf {
     prefix.with_file_name(format!("{name}{}", uuid::Uuid::new_v4().simple()))
 }
 
-fn has_partial_recovery_quarantine(home: &FileRoot, copy: &SetAside) -> Result<bool> {
+fn partial_recovery_quarantines(home: &FileRoot, copy: &SetAside) -> Result<Vec<PathBuf>> {
     let prefix = partial_recovery_quarantine_prefix(copy);
     let prefix_name = prefix.file_name().unwrap_or_default().to_string_lossy();
     let parent = copy.folder.parent().unwrap_or_else(|| Path::new(""));
-    Ok(home.children(parent)?.iter().any(|path| {
-        path.file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with(prefix_name.as_ref()))
-    }))
+    Ok(home
+        .children(parent)?
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(prefix_name.as_ref()))
+        })
+        .collect())
+}
+
+fn partial_recovery_artifacts(home: &FileRoot, copy: &SetAside) -> Result<Vec<PathBuf>> {
+    let mut paths = vec![
+        partial_recovery_path(copy),
+        partial_recovery_path(copy).with_extension("recovery-live"),
+    ];
+    paths.extend(partial_recovery_quarantines(home, copy)?);
+    paths.sort();
+    paths.dedup();
+    paths.retain(|path| !matches!(home.read(path, true), Ok(Snapshot::Absent)));
+    Ok(paths)
+}
+
+fn has_partial_recovery_quarantine(home: &FileRoot, copy: &SetAside) -> Result<bool> {
+    Ok(!partial_recovery_quarantines(home, copy)?.is_empty())
 }
 
 fn has_partial_recovery_residual(root: &FileRoot, copy: &SetAside) -> Result<bool> {
@@ -1218,7 +1286,7 @@ fn put_back(home: &FileRoot, copy: &Copy) -> Result<()> {
             ),
             _ if now == *want => {}
             _ => bail!(
-                "Something is already at {}, so this can no longer be undone",
+                "Something is already at {}. Move or rename that folder, then try Undo again.",
                 at(path).display()
             ),
         }
@@ -1247,7 +1315,7 @@ fn put_back(home: &FileRoot, copy: &Copy) -> Result<()> {
 fn check_place(home: &FileRoot, copy: &Copy) -> Result<()> {
     let taken = || {
         refuse(format!(
-            "Something is already at {}, so this can no longer be undone",
+            "Something is already at {}. Move or rename that folder, then try Undo again.",
             copy.location.display()
         ))
     };
@@ -1323,7 +1391,7 @@ impl Setup {
     fn read_removed(&self, root: &FileRoot) -> Result<(Snapshot, Records)> {
         let seen = root.read(Path::new(RECORD), false).map_err(|_| {
             RemoveRefused(
-                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+                "Remove and Undo are paused so nothing set aside is lost: Wenlan cannot read its list of removed skills. Restart Wenlan and try again. If this keeps happening, report it to Wenlan and do not delete the list, because the set-aside copies depend on it.".into(),
             )
         })?;
         let mut records = Records {
@@ -1333,13 +1401,13 @@ impl Setup {
         let Snapshot::File { bytes, .. } = &seen else {
             ensure!(
                 seen == Snapshot::Absent,
-                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again."
+                "Remove and Undo are paused so nothing set aside is lost: Wenlan cannot read its list of removed skills. Restart Wenlan and try again. If this keeps happening, report it to Wenlan and do not delete the list, because the set-aside copies depend on it."
             );
             return Ok((seen, records));
         };
         let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
             RemoveRefused(
-                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+                "Remove and Undo are paused so nothing set aside is lost: Wenlan cannot read its list of removed skills. Restart Wenlan and try again. If this keeps happening, report it to Wenlan and do not delete the list, because the set-aside copies depend on it.".into(),
             )
         })?;
         let format = document
@@ -1347,7 +1415,7 @@ impl Setup {
             .and_then(serde_json::Value::as_u64)
             .ok_or_else(|| {
                 RemoveRefused(
-                    "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+                    "Remove and Undo are paused so nothing set aside is lost: Wenlan cannot read its list of removed skills. Restart Wenlan and try again. If this keeps happening, report it to Wenlan and do not delete the list, because the set-aside copies depend on it.".into(),
                 )
             })?;
         ensure!(
@@ -1356,7 +1424,7 @@ impl Setup {
         );
         let format = u32::try_from(format).map_err(|_| {
             RemoveRefused(
-                "Wenlan cannot read its skill-removal recovery list. Leave it in place and try again.".into(),
+                "Remove and Undo are paused so nothing set aside is lost: Wenlan cannot read its list of removed skills. Restart Wenlan and try again. If this keeps happening, report it to Wenlan and do not delete the list, because the set-aside copies depend on it.".into(),
             )
         })?;
         if let Some(invalid) = document.get("invalid") {
@@ -1563,7 +1631,11 @@ impl Setup {
         let home = self.home_files()?;
         let oldest = now().saturating_sub(KEPT_FOR_SECS);
         let expired = records.removed.iter().any(|removed| removed.at < oldest)
-            || records.copied.iter().any(|removed| removed.at < oldest);
+            || records.copied.iter().any(|removed| removed.at < oldest)
+            || records
+                .removed
+                .iter()
+                .any(|removed| removal_has_no_restorable_data(&home, &root, removed));
         if expired {
             if let Ok(_lock) = self.lock_for(std::time::Duration::ZERO) {
                 match self
@@ -1748,6 +1820,7 @@ impl Setup {
                 .map(|found| self.home.join(&found.folder))
                 .collect::<Vec<_>>(),
             include_shared,
+            name,
         )?;
         let id = new_id();
         let area = area(&id)?;
@@ -1886,7 +1959,7 @@ impl Setup {
                 .iter()
                 .any(|skill| skill.name == name),
             RemoveRefused(format!(
-                "{name} is in Wenlan again, so this can no longer be undone"
+                "Wenlan already has {name} again. Remove that newer copy, then try Undo again."
             ))
         );
         Ok(Some(manifest))
@@ -2080,6 +2153,7 @@ impl Setup {
                 .map(|copy| copy.location.clone())
                 .collect::<Vec<_>>(),
             include_shared,
+            name,
         )?;
         let paths: BTreeSet<PathBuf> = folders.keys().cloned().collect();
         let belongs = |path: &Path| paths.iter().any(|folder| path.starts_with(folder));
@@ -2165,17 +2239,32 @@ impl Setup {
         let (_, records) = self.read_removed(&root)?;
         let oldest = now().saturating_sub(KEPT_FOR_SECS);
         let home = self.home_files()?;
-        let (undone, to, retained_residual) = if let Some(removed) =
+        if let Some(removed) = records.removed.iter().find(|removed| {
+            removed.id == id && removal_has_no_restorable_data(&home, &root, removed)
+        }) {
+            let name = removed.name.clone();
+            let missing = removed
+                .copies
+                .first()
+                .map(|copy| copy.location.display().to_string())
+                .unwrap_or_else(|| name.clone());
+            self.drop_removed(&root, id)?;
+            return refuse(format!(
+                "{name} can no longer be undone because its tool folder and recovery copy are missing at {missing}. Refresh the skills list."
+            ));
+        }
+        let (undone, to, retained_residual, warning) = if let Some(removed) =
             records.removed.iter().find(|removed| {
                 removed.id == id
                     && !removed.residual
                     && (removed.at >= oldest || !removal_has_terminal_layout(&home, &root, removed))
             }) {
-            let retained = self.undo_set_aside(&root, &home, removed)?;
+            let (retained, warning) = self.undo_set_aside(&root, &home, removed)?;
             (
                 line(removed, removed.complete != Some(true)),
                 holder(&removed.held),
                 retained,
+                warning,
             )
         } else if let Some(removed) = records.copied.iter().find(|removed| {
             removed.id == id && (removed.at >= oldest || removed.complete == Some(false))
@@ -2185,6 +2274,7 @@ impl Setup {
                 line(removed, removed.complete == Some(false)),
                 holder(&removed.held),
                 false,
+                None,
             )
         } else if let Some(removed) = records
             .removed
@@ -2193,6 +2283,24 @@ impl Setup {
         {
             let recovery = self.data.join(area(id)?);
             let prefix = "residual-";
+            let missing: Vec<String> = removed
+                .copies
+                .iter()
+                .filter(|copy| {
+                    !matches!(
+                        home.read(&copy.folder, true),
+                        Ok(Snapshot::Directory { .. })
+                    )
+                })
+                .map(|copy| copy.location.display().to_string())
+                .collect();
+            if !missing.is_empty() {
+                return refuse(format!(
+                    "The restored skill {} is still missing from {}. Restore that folder, then try Undo again.",
+                    removed.name,
+                    missing.join(", ")
+                ));
+            }
             let still_pending = root.children(&area(id)?)?.iter().any(|path| {
                 path.file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
@@ -2219,6 +2327,9 @@ impl Setup {
         } else {
             self.drop_removed(&root, id)?;
         }
+        if let Some(warning) = warning {
+            return refuse(warning);
+        }
         Ok(SkillUpdateTaken {
             name: undone.name,
             to,
@@ -2231,28 +2342,42 @@ impl Setup {
         root: &FileRoot,
         home: &FileRoot,
         removed: &SetAsideRemoval,
-    ) -> Result<bool> {
+    ) -> Result<(bool, Option<String>)> {
         let mut back = Vec::new();
+        let mut missing_folders = Vec::new();
+        let mut retained = false;
         for copy in &removed.copies {
             let aside = match root.read(&copy.aside, true)? {
                 Snapshot::Absent => false,
                 Snapshot::Directory { .. } => true,
                 _ => bail!("{} is not a folder", copy.aside.display()),
             };
-            let there = !matches!(home.read(&copy.folder, true), Ok(Snapshot::Absent));
+            let there = match home.read(&copy.folder, true) {
+                Ok(Snapshot::Absent) => false,
+                Ok(_) => true,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Cannot check the tool folder {} before Undo",
+                            copy.location.display()
+                        )
+                    });
+                }
+            };
+            let artifacts = partial_recovery_artifacts(home, copy)?;
             match (aside, there) {
                 (true, false) => {
                     let displaced = partial_recovery_path(copy);
-                    if has_partial_recovery_quarantine(home, copy)?
+                    if !artifacts.is_empty()
                         || (removed.complete != Some(true)
                             && matches!(
                                 home.read(&displaced, true),
                                 Ok(Snapshot::Directory { .. })
                             ))
                     {
-                        back.push((copy, true));
+                        back.push((copy, Some(true), None));
                     } else {
-                        back.push((copy, false));
+                        back.push((copy, Some(false), None));
                     }
                 }
                 (true, true) => {
@@ -2263,27 +2388,102 @@ impl Setup {
                             || !root.contains_unchanged_tree(&copy.aside, home, &copy.folder)?)
                     {
                         return refuse(format!(
-                            "Something is already at {}, so this can no longer be undone",
+                            "Something is already at {}. Move or rename that folder, then try Undo again.",
                             copy.location.display()
                         ));
                     }
-                    back.push((copy, true));
+                    back.push((copy, Some(true), None));
                 }
-                // An Undo that stopped part way already brought it back.
-                (false, true) => {}
-                (false, false) => return refuse(NOT_UNDOABLE.into()),
+                // An earlier Undo already restored the folder. If it left a
+                // quarantine, keep that item visible and ask for a retry.
+                (false, true) if artifacts.is_empty() => {
+                    back.push((copy, None, None));
+                }
+                (false, true) => {
+                    return refuse(format!(
+                        "The recovery copy for {} is missing at {}, while the tool folder is already occupied. Move or rename {} and the interrupted folder at {}, then try Undo again.",
+                        removed.name,
+                        copy.location.display(),
+                        copy.location.display(),
+                        self.home.join(&artifacts[0]).display()
+                    ));
+                }
+                (false, false) if artifacts.len() == 1 => {
+                    let quarantine = artifacts[0].clone();
+                    ensure!(
+                        matches!(home.read(&quarantine, true)?, Snapshot::Directory { .. }),
+                        "The recovery copy for {} is missing at {}; the remaining interrupted folder at {} is not a folder. Leave it in place and inspect it before retrying.",
+                        removed.name,
+                        copy.location.display(),
+                        self.home.join(&quarantine).display()
+                    );
+                    back.push((copy, None, Some(quarantine)));
+                }
+                (false, false) if !artifacts.is_empty() => {
+                    let paths = artifacts
+                        .iter()
+                        .map(|path| self.home.join(path).display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return refuse(format!(
+                        "The recovery copy for {} is missing at {}, and multiple interrupted folders remain at {paths}. Move or combine those folders, then try Undo again.",
+                        removed.name,
+                        copy.location.display()
+                    ));
+                }
+                (false, false) => {
+                    missing_folders.push(copy.location.display().to_string());
+                    back.push((copy, None, None));
+                    retained = true;
+                }
             }
         }
         let held = read_held(root, &area(&removed.id)?, &removed.held)?;
         let manifest = self.manifest_to_hold(&removed.name, &held)?;
-        for (n, (copy, partial)) in back.iter().enumerate() {
+        let mut warnings = Vec::new();
+        if let Some(path) = missing_folders.first() {
+            warnings.push(format!(
+                "Recovery copy missing for {}. Tool folder: `{path}`. {} tool folder(s) could not be restored; restore the missing skill manually, then retry Undo to clear this item.",
+                removed.name,
+                missing_folders.len()
+            ));
+        }
+        for (n, (copy, partial, quarantine)) in back.iter().enumerate() {
+            if let Some(quarantine) = quarantine {
+                ensure!(
+                    matches!(home.read(&copy.folder, true)?, Snapshot::Absent),
+                    "Something is already at {}. Move or rename that folder, then try Undo again.",
+                    copy.location.display()
+                );
+                home.move_entry(quarantine, home, &copy.folder)
+                    .with_context(|| {
+                        format!(
+                            "Cannot restore the interrupted files for {} from {}",
+                            removed.name,
+                            quarantine.display()
+                        )
+                    })?;
+                retained = true;
+                warnings.push(format!(
+                    "Recovery copy missing for {}. Tool folder: `{}`. Partial files restored there; inspect it, then try Undo again.",
+                    removed.name,
+                    copy.location.display()
+                ));
+                continue;
+            }
+            let Some(partial) = partial else {
+                continue;
+            };
             let restored = if *partial {
                 bring_back_partial(home, root, copy)
             } else {
                 bring_back(home, root, copy)
             };
             if let Err(error) = restored {
-                for (copy, _partial) in back[..n].iter().rev() {
+                for (copy, partial, quarantine) in back[..n].iter().rev() {
+                    if quarantine.is_some() || partial.is_none() {
+                        continue;
+                    }
                     let again = set_aside(home, root, copy);
                     if let Err(again) = again {
                         tracing::warn!(error = %format!("{again:#}"), "An undone skill folder stays back");
@@ -2292,9 +2492,8 @@ impl Setup {
                 return Err(error);
             }
         }
-        let mut retained = false;
-        for (copy, partial) in &back {
-            if *partial {
+        for (copy, partial, quarantine) in &back {
+            if partial == &Some(true) && quarantine.is_none() {
                 retained |= finish_partial_recovery(home, root, copy)?;
                 let area = area(&removed.id)?;
                 let prefix = format!(
@@ -2308,7 +2507,12 @@ impl Setup {
             }
         }
         self.hold_again(manifest, &held)?;
-        Ok(retained)
+        let warning = if warnings.is_empty() {
+            None
+        } else {
+            Some(warnings.join("\n"))
+        };
+        Ok((retained, warning))
     }
 
     fn undo_copied(&self, home: &FileRoot, removed: &CopiedRemoval) -> Result<()> {
@@ -2326,18 +2530,28 @@ impl Setup {
 /// Deletes every set-aside folder no record points to: a removal past its
 /// time, undone, or refused. One that won't go is tried again next time.
 fn sweep(root: &FileRoot, records: &Records) {
-    if !records.invalid.is_empty() {
-        tracing::warn!(
-            count = records.invalid.len(),
-            "Malformed removed skill records are preserved; recovery folders are not swept"
-        );
-        return;
-    }
-    let live: BTreeSet<PathBuf> = records
+    let mut live: BTreeSet<PathBuf> = records
         .removed
         .iter()
         .filter_map(|removed| area(&removed.id).ok())
         .collect();
+    let mut all_invalid_areas_named = true;
+    for invalid in &records.invalid {
+        all_invalid_areas_named &= collect_invalid_areas(invalid, &mut live);
+    }
+    if !all_invalid_areas_named {
+        tracing::warn!(
+            count = records.invalid.len(),
+            "Malformed removed skill record has no safe recovery-area id; recovery folders are not swept"
+        );
+        return;
+    }
+    if !records.invalid.is_empty() {
+        tracing::warn!(
+            count = records.invalid.len(),
+            "Malformed removed skill records are isolated; only their named recovery folders are preserved"
+        );
+    }
     let folders = match root.children(Path::new(AREA)) {
         Ok(folders) => folders,
         Err(error) => {
@@ -2349,6 +2563,70 @@ fn sweep(root: &FileRoot, records: &Records) {
         if let Err(error) = root.remove_tree(folder, true) {
             tracing::warn!(%error, folder = %folder.display(), "A removed skill stays until next time");
         }
+    }
+}
+
+fn collect_invalid_areas(value: &serde_json::Value, live: &mut BTreeSet<PathBuf>) -> bool {
+    collect_invalid_areas_from(value, live, false)
+}
+
+fn collect_invalid_areas_from(
+    value: &serde_json::Value,
+    live: &mut BTreeSet<PathBuf>,
+    known_area: bool,
+) -> bool {
+    match value {
+        serde_json::Value::Object(fields) => {
+            let mut has_area = known_area;
+            if let Some(id) = fields.get("id").and_then(serde_json::Value::as_str) {
+                if let Ok(area) = area(id) {
+                    live.insert(area);
+                    has_area = true;
+                }
+            }
+            if let Some(aside) = fields
+                .get("aside")
+                .and_then(serde_json::Value::as_str)
+                .map(Path::new)
+            {
+                let mut parts = aside.components();
+                let root = parts.next();
+                let key = parts.next();
+                let index = parts.next();
+                if matches!(root, Some(Component::Normal(part)) if part == AREA)
+                    && matches!(index, Some(Component::Normal(part)) if part.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit()))
+                    && parts.next().is_none()
+                {
+                    if let Some(Component::Normal(key)) = key {
+                        let id = format!("{ID}{}", key.to_string_lossy());
+                        if let Ok(area) = area(&id) {
+                            live.insert(area);
+                            has_area = true;
+                        }
+                    }
+                }
+            }
+            let mut complete = true;
+            let mut had_children = false;
+            for key in ["removed", "copied", "copies", "invalid"] {
+                if let Some(child) = fields.get(key) {
+                    had_children = true;
+                    complete &= collect_invalid_areas_from(child, live, has_area);
+                }
+            }
+            has_area || (had_children && complete)
+        }
+        serde_json::Value::Array(values) => {
+            if values.is_empty() {
+                return known_area;
+            }
+            let mut complete = true;
+            for child in values {
+                complete &= collect_invalid_areas_from(child, live, known_area);
+            }
+            complete
+        }
+        _ => known_area,
     }
 }
 
@@ -2433,10 +2711,10 @@ mod tests {
             None,
         ));
         assert!(
-            words.contains("Open the skill to check its folders"),
+            words.contains("Open forget to check its folders"),
             "{words}"
         );
-        assert!(words.contains("wenlan skills remove <name>"), "{words}");
+        assert!(words.contains("wenlan skills remove forget"), "{words}");
         assert_eq!(f.entries(""), before);
         assert!(f.setup.removed_lines().unwrap().is_empty());
     }
@@ -2660,6 +2938,9 @@ mod tests {
             }
             let invalid_entry = record["removed"][0].clone();
             fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+            let orphan = f.setup.data.join(AREA).join("unowned-scratch");
+            fs::create_dir_all(&orphan).unwrap();
+            fs::write(orphan.join("keep-unless-swept"), "scratch\n").unwrap();
             let aside = f
                 .setup
                 .data
@@ -2670,6 +2951,7 @@ mod tests {
             assert_eq!(lines[0].id, valid_id);
 
             f.setup.undo_removed_skill(&valid_id).unwrap();
+            assert!(!orphan.exists(), "unreferenced recovery area was not swept");
             skill(&f, ".claude/skills/forget");
             let next = remove(&f, Some("claudecode")).unwrap().unwrap();
             assert!(next.undo_id.is_some(), "valid removal blocked by {field}");
@@ -2680,6 +2962,55 @@ mod tests {
             assert!(
                 aside.is_dir(),
                 "invalid recovery area was swept: {field}={value}"
+            );
+        }
+    }
+
+    #[test]
+    fn ux_skill_42_unattributed_invalid_records_disable_recovery_sweep() {
+        for malformed_top_level in [false, true] {
+            let f = Fixture::plain();
+            skill(&f, MUSE);
+            let removed = remove(&f, None).unwrap().unwrap();
+            let recovery = f
+                .setup
+                .data
+                .join(area(removed.undo_id.as_deref().unwrap()).unwrap());
+            let record_path = f.setup.data.join(RECORD);
+            let mut record: serde_json::Value =
+                serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+            if malformed_top_level {
+                record["removed"] = serde_json::json!({"unrecognized": true});
+            } else {
+                record["removed"][0]["id"] = "removed:../../outside".into();
+                record["removed"][0]["copies"][0]["aside"] = "../../outside".into();
+            }
+            fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+            let orphan = f.setup.data.join(AREA).join("unattributed-orphan");
+            fs::create_dir_all(&orphan).unwrap();
+            fs::write(orphan.join("keep"), "keep\n").unwrap();
+
+            skill(&f, ".claude/skills/other");
+            let folders = f
+                .setup
+                .preview_remove_skill(&f.setup.data.join("registry"), "other", None)
+                .unwrap()
+                .unwrap();
+            f.setup
+                .remove_local_skill(
+                    &f.setup.data.join("registry"),
+                    "other",
+                    None,
+                    false,
+                    Some(&folders),
+                )
+                .unwrap()
+                .unwrap();
+
+            assert!(recovery.is_dir(), "unattributed record area was swept");
+            assert!(
+                orphan.is_dir(),
+                "unattributed invalid data must fail closed"
             );
         }
     }
@@ -3292,7 +3623,7 @@ mod tests {
         assert_eq!(
             words,
             format!(
-                "Something is already at {}, so this can no longer be undone",
+                "Something is already at {}. Move or rename that folder, then try Undo again.",
                 f.setup.home.join(MUSE).display()
             )
         );
@@ -3335,11 +3666,15 @@ mod tests {
         fs::remove_dir_all(areas[1].join("0")).unwrap();
 
         age(&f, 13);
-        assert_eq!(f.setup.removed_lines().unwrap().len(), 2, "still undoable");
+        assert_eq!(
+            f.setup.removed_lines().unwrap().len(),
+            1,
+            "the empty recovery entry is removed immediately"
+        );
         assert_eq!(
             set_aside(&f).len(),
-            2,
-            "both recovery areas remain before expiry"
+            1,
+            "only the complete recovery area remains before expiry"
         );
         age(&f, 15);
         assert!(f.setup.removed_lines().unwrap().is_empty());
@@ -3382,7 +3717,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_42_an_expired_record_expires_when_both_skill_copies_are_missing() {
+    fn ux_skill_42_an_empty_record_is_dropped_before_expiry() {
         let f = Fixture::plain();
         skill(&f, MUSE);
         let removed = remove(&f, None).unwrap().expect("removed");
@@ -3392,11 +3727,108 @@ mod tests {
             .join(area(removed.undo_id.as_deref().unwrap()).unwrap());
         let recovery = set_aside(&f).pop().unwrap();
         fs::remove_dir_all(recovery.join("0")).unwrap();
-        age(&f, 15);
+        age(&f, 1);
 
         assert!(f.setup.removed_lines().unwrap().is_empty());
         assert!(!f.setup.data.join(RECORD).exists());
         assert!(!recovery_path.exists());
+    }
+
+    #[test]
+    fn ux_skill_42_undo_race_with_no_remaining_bytes_names_the_skill_and_missing_folder() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let removed = remove(&f, None).unwrap().expect("removed");
+        let id = removed.undo_id.unwrap();
+        let area = area(&id).unwrap();
+        fs::remove_dir_all(f.setup.data.join(&area).join("0")).unwrap();
+
+        let words = refused(f.setup.undo_removed_skill(&id).map(|_| None));
+        assert!(words.contains("forget can no longer be undone"), "{words}");
+        assert!(
+            words.contains(&f.setup.home.join(MUSE).display().to_string()),
+            "{words}"
+        );
+        assert!(!f.setup.data.join(RECORD).exists());
+        assert!(!f.setup.data.join(area).exists());
+    }
+
+    #[test]
+    fn ux_skill_42_undo_restores_a_lone_quarantine_and_reports_the_missing_folder() {
+        let f = Fixture::plain();
+        skill(&f, MUSE);
+        let removed = remove(&f, None).unwrap().expect("removed");
+        let id = removed.undo_id.unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
+        let copy: SetAside =
+            serde_json::from_value(record["removed"][0]["copies"][0].clone()).unwrap();
+        let recovery = f.setup.data.join(area(&id).unwrap());
+        fs::remove_dir_all(recovery.join("0")).unwrap();
+        let quarantine = partial_recovery_quarantine(&copy);
+        fs::create_dir_all(f.setup.home.join(&quarantine)).unwrap();
+        fs::write(
+            f.setup.home.join(&quarantine).join("remaining.md"),
+            "only remaining bytes\n",
+        )
+        .unwrap();
+
+        let words = refused(f.setup.undo_removed_skill(&id).map(|_| None));
+        assert!(
+            words.contains("Recovery copy missing for forget"),
+            "{words}"
+        );
+        assert!(
+            words.contains(&f.setup.home.join(MUSE).display().to_string()),
+            "{words}"
+        );
+        assert_eq!(
+            fs::read(f.setup.home.join(MUSE).join("remaining.md")).unwrap(),
+            b"only remaining bytes\n"
+        );
+        let lines = f.setup.removed_lines().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].recovery_pending);
+    }
+
+    #[test]
+    fn ux_skill_42_undo_restores_remaining_tools_when_one_folder_copy_is_missing() {
+        let f = adopted();
+        let removed = remove_adopted(&f, "forget").unwrap().expect("removed");
+        let id = removed.undo_id.unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join(RECORD)).unwrap()).unwrap();
+        let copies: Vec<SetAside> =
+            serde_json::from_value(record["removed"][0]["copies"].clone()).unwrap();
+        assert_eq!(copies.len(), 2);
+        let missing = &copies[0];
+        let restored = &copies[1];
+        fs::remove_dir_all(f.setup.data.join(&missing.aside)).unwrap();
+
+        let words = refused(f.setup.undo_removed_skill(&id).map(|_| None));
+        assert!(
+            words.contains("Recovery copy missing for forget"),
+            "{words}"
+        );
+        assert!(
+            words.contains(&f.setup.home.join(&missing.folder).display().to_string()),
+            "{words}"
+        );
+        assert!(!f.setup.home.join(&missing.folder).exists());
+        assert_eq!(
+            fs::read_to_string(f.setup.home.join(&restored.folder).join("SKILL.md")).unwrap(),
+            SKILL
+        );
+        assert!(f.setup.adopted_skill_names().unwrap().contains("forget"));
+        assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
+
+        let retry = refused(f.setup.undo_removed_skill(&id).map(|_| None));
+        assert!(retry.contains("still missing from"), "{retry}");
+        assert!(
+            retry.contains(&f.setup.home.join(&missing.folder).display().to_string()),
+            "{retry}"
+        );
+        assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
     }
 
     #[test]
@@ -3447,6 +3879,15 @@ mod tests {
         assert!(lines[0].recovery_pending);
         assert!(recovery.is_dir());
         assert!(fs::read_dir(&held).unwrap().next().is_some());
+
+        let words = refused(f.setup.undo_removed_skill(&id).map(|_| None));
+        assert!(
+            words.contains("Recovery copy missing for forget"),
+            "{words}"
+        );
+        assert!(f.setup.adopted_skill_names().unwrap().contains("forget"));
+        assert!(fs::read_dir(&held).unwrap().next().is_some());
+        assert_eq!(f.setup.removed_lines().unwrap().len(), 1);
     }
 
     #[test]

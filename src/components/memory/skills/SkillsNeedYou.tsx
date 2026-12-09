@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   daemonErrorMessage, dismissRulesSkillUpdate, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
-  type RulesReviewItem, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
+  type RulesReviewItem, type RulesReviewList, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
   type HeldSkill, type LocalSkill,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
@@ -375,12 +375,25 @@ export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPen
       await Promise.all([refreshRulesSetup(client, true, true), client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY })]);
     } catch (error) {
       const message = isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : error instanceof Error ? error.message : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed");
-      if (message.includes("can no longer be undone")) {
+      const occupiedFolder = message.match(/^Something is already at (.+?)\. Move or rename that folder, then try Undo again\.$/u)?.[1];
+      const recoveryFolder = message.match(/Recovery copy missing for .+?\. Tool folder: `([^`]+)`\. Partial files restored there; inspect it, then try Undo again\./u)?.[1];
+      const partialCopies = message.match(/Recovery copy missing for .+?\. Tool folder: `([^`]+)`\. (\d+) tool folder\(s\) could not be restored; restore the missing skill manually, then retry Undo to clear this item\./u);
+      if (occupiedFolder) {
+        onNote({ failed: true, message: t("rulesSetup.skillList.undoCollision", { path: occupiedFolder }) });
+      } else if (recoveryFolder) {
+        onNote({ failed: true, message: t("rulesSetup.skillList.undoPartialRestore", { path: recoveryFolder }) });
+        void refreshRulesSetup(client, true, true).catch(() => undefined);
+        void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }).catch(() => undefined);
+      } else if (partialCopies) {
+        onNote({ failed: true, message: t("rulesSetup.skillList.undoPartialRestoreMany", { path: partialCopies[1], count: Number(partialCopies[2]) }) });
+        void refreshRulesSetup(client, true, true).catch(() => undefined);
+        void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }).catch(() => undefined);
+      } else if (message.includes("can no longer be undone because its tool folder and recovery copy are missing at")) {
         client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [
           ...(old ?? []).filter((note) => note.undoId !== undoId),
           { name, undoId, kept, folders, undoUnavailable: true },
         ]);
-        onNote({ failed: true, message: t("rulesSetup.skillList.undoCannotRestore", { name, message }) });
+        onNote({ failed: true, message: t("rulesSetup.skillList.undoCannotRestore", { name }) });
       } else {
         onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name, message }) });
       }
@@ -393,7 +406,12 @@ export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPen
     : kept.length > 0
       ? t("rulesSetup.skillList.removedKeptLine", { name, tools: toolList(i18n.resolvedLanguage, kept) })
       : t("rulesSetup.skillList.removedLine", { name });
+  function clearLine() {
+    client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => (old ?? []).filter((item) => item.undoId !== undoId));
+    client.setQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY, (old) => old && { ...old, removed: old.removed?.filter((line) => line.id !== undoId) });
+  }
   return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}{folders.length > 0 && <> · {t("rulesSetup.skillList.removedFolders", { folders: folders.join(", ") })}</>}
     {undoId && !undoUnavailable && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></>}
+    {undoUnavailable && <> · <button type="button" className="rules-need-link" aria-label={t("rulesSetup.skillList.clearRemovedNamed", { name })} onClick={clearLine}>{t("rulesSetup.skillList.clearRemoved")}</button></>}
   </p>;
 }

@@ -543,14 +543,84 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
     await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
     cleanup();
     mountList((command, args, clear) => {
-      if (command === "rules_setup_undo_update") throw new Error("This removal can no longer be undone");
+      if (command === "rules_setup_undo_update") throw new Error("last30days can no longer be undone because its tool folder and recovery copy are missing at ~/.claude/skills/last30days. Refresh the skills list.");
       return answer(command, args, clear);
     }, client);
     await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Undo can't restore last30days: This removal can no longer be undone.");
-    expect(alert).not.toHaveTextContent("outside Undo");
-    expect(removedLine("last30days")).not.toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing left to restore for last30days.");
+    expect(removedLine("last30days")).toHaveTextContent("Removed last30days");
     expect(screen.queryByRole("button", { name: "Undo removing last30days" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Clear the removed last30days line" }));
+    expect(removedLine("last30days")).toBeNull();
+  });
+
+  it("UX-SKILL-42: a folder collision explains how to retry and keeps Undo available", async () => {
+    const { answer } = world();
+    let collision = true;
+    const collisionAnswer: Answer = (command, args, clear) => {
+      if (command === "rules_setup_undo_update" && collision) {
+        collision = false;
+        return Promise.reject(new Error("Something is already at ~/.claude/skills/last30days. Move or rename that folder, then try Undo again."));
+      }
+      return answer(command, args, clear);
+    };
+    const { onBackToList } = mountTab("last30days", collisionAnswer);
+    await userEvent.click(within(await tabOf("last30days")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    cleanup();
+    mountList(collisionAnswer, newClient());
+    await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something is already at ~/.claude/skills/last30days. Move or rename that folder, then try Undo again.");
+    expect(screen.getByRole("button", { name: "Undo removing last30days" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Undo removing last30days" }));
+    await waitFor(() => expect(removedLine("last30days")).toBeNull());
+  });
+
+  it("UX-SKILL-42: a partial restore explains where files went and refreshes the skill lists", async () => {
+    const { answer } = world();
+    const partialAnswer: Answer = (command, args, clear) => {
+      if (command === "rules_setup_undo_update") {
+        return Promise.reject(new Error("Recovery copy missing for last30days. Tool folder: `~/.claude/skills/last30days`. Partial files restored there; inspect it, then try Undo again."));
+      }
+      return answer(command, args, clear);
+    };
+    const client = newClient();
+    const { onBackToList } = mountTab("last30days", partialAnswer, client);
+    await userEvent.click(within(await tabOf("last30days")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    cleanup();
+    mountList(partialAnswer, client);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some files were restored to ~/.claude/skills/last30days. Inspect that folder, then try Undo again.");
+    expect(screen.getByRole("button", { name: "Undo removing last30days" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(calls("rules_setup_review_list").length).toBeGreaterThan(1);
+      expect(calls("rules_setup_held_skills").length).toBeGreaterThan(1);
+      expect(calls("skills_scan_local").length).toBeGreaterThan(1);
+    });
+  });
+
+  it("UX-SKILL-42: a multi-copy partial restore explains the missing folders and refreshes the skill lists", async () => {
+    const { answer } = world({ alsoInCodex: true });
+    const partialAnswer: Answer = (command, args, clear) => {
+      if (command === "rules_setup_undo_update") {
+        return Promise.reject(new Error("Recovery copy missing for last30days. Tool folder: `~/.claude/skills/last30days`. 2 tool folder(s) could not be restored; restore the missing skill manually, then retry Undo to clear this item."));
+      }
+      return answer(command, args, clear);
+    };
+    const client = newClient();
+    const { onBackToList } = mountTab("last30days", partialAnswer, client);
+    await userEvent.click(within(await tabOf("last30days")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    cleanup();
+    mountList(partialAnswer, client);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("2 tool folders could not be restored. Restore the missing skill manually, then press Undo again to clear this line. Folder: ~/.claude/skills/last30days.");
+    expect(screen.getByRole("button", { name: "Undo removing last30days" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(calls("rules_setup_review_list").length).toBeGreaterThan(1);
+      expect(calls("rules_setup_held_skills").length).toBeGreaterThan(1);
+      expect(calls("skills_scan_local").length).toBeGreaterThan(1);
+    });
   });
 });
