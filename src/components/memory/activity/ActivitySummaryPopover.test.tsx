@@ -28,6 +28,17 @@ function setup(data: ActivityResponse | Error = response) {
 }
 beforeEach(()=>getActivityMock.mockReset());
 describe("restored activity summary",()=>{
+ it("says no model once, with the commands as code, and not when on demand",async()=>{
+  setup({...response,state:"up_to_date"});await userEvent.click(screen.getByTestId("activity-status"));
+  const line=await screen.findByTestId("activity-summary-no-model");
+  expect(line.querySelectorAll("code")).toHaveLength(2);
+  expect(line).not.toHaveTextContent("`");
+ });
+ it("has no no-model line on demand",async()=>{
+  setup({...response,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
+  await screen.findByTestId("activity-summary-on-demand");
+  expect(screen.queryByTestId("activity-summary-no-model")).toBeNull();
+ });
  it("shows Pages only, and no settings action",async()=>{
   setup();await userEvent.click(screen.getByTestId("activity-status"));
   await screen.findByTestId("activity-asset-count-pages");

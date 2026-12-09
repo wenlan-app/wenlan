@@ -71,7 +71,10 @@ try:
 except Exception:
     raise SystemExit(0)
 brief = body.get("brief") or {}
-items = list(brief.get("active") or []) + list(brief.get("backlog") or [])
+def newest(group):
+    # Last change first (added time for an older daemon), so the cut below drops old lines.
+    return sorted(group or [], key=lambda i: max(i.get("updated_at") or 0, i.get("added_at") or 0), reverse=True)
+items = newest(brief.get("active")) + newest(brief.get("backlog"))
 note = os.environ.get("WENLAN_IMPORT_NOTE")
 if not items and not note:
     raise SystemExit(0)

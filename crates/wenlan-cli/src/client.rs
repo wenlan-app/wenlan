@@ -816,8 +816,18 @@ impl WenlanClient {
     /// Used by `wenlan curate` to fetch the ORIGINAL a revision would replace, so the
     /// card can show an original->revision diff.
     pub async fn get_memory_detail(&self, source_id: &str) -> Result<MemoryDetailResponse> {
-        self.get_json(&format!("/api/memory/{}/detail", source_id), true)
+        // The id is one path segment: a "/" or "?" in it must not reshape the URL.
+        let url = self.team_url(&["api", "memory", source_id, "detail"], &[])?;
+        let resp = self
+            .send(
+                self.http.get(&url),
+                &format!("GET {url} failed (is the daemon running?)"),
+            )
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json()
             .await
+            .context("parsing /api/memory/{id}/detail response")
     }
 
     /// POST /api/memory/confirm/{id} as the person. Their typed yes in a
@@ -1289,6 +1299,20 @@ impl WenlanClient {
         &self,
     ) -> Result<wenlan_types::skill_registry::InstalledSkillsResponse> {
         self.get_json("/api/skills/registry/installed", true).await
+    }
+
+    /// POST /api/rules/personal/skills/read — the copy of a held skill that
+    /// Wenlan holds (what an AI tool gets from `read_skill`).
+    pub async fn read_held_skill(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::held_skills::HeldSkillRead> {
+        let request = wenlan_types::held_skills::HeldSkillReadRequest {
+            name: name.to_owned(),
+            file: None,
+        };
+        self.post_json("/api/rules/personal/skills/read", &request)
+            .await
     }
 
     /// GET /api/skills/registry/search — skills.sh results with their checks.

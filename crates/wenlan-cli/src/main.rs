@@ -171,7 +171,8 @@ enum Commands {
     Pages {
         #[command(subcommand)]
         action: Option<commands::pages::PagesAction>,
-        /// Title/filename substring. Omit to list pages newest-first.
+        /// Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page
+        /// titled "list", add --print or --resolve-id.
         query: Option<String>,
         /// Max pages to list (newest-first). 0 = all. Ignored when a query opens a page.
         #[arg(short, long, default_value_t = 20)]
@@ -257,7 +258,6 @@ enum Commands {
         command: commands::export::ExportCommand,
     },
     /// Put this Space's code pages into its git repository as a pull request.
-    /// `wenlan wiki` is the earlier name and still works.
     #[command(name = "repo", alias = "wiki")]
     Wiki {
         #[command(subcommand)]
@@ -375,6 +375,27 @@ fn grouped_help_template(cmd: &clap::Command, all: bool) -> String {
     template
 }
 
+/// The "did you mean" tip never names a command that `--help` does not list.
+fn without_hidden_tips(mut error: clap::Error, hidden: &[String]) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand) {
+        let shown: Vec<String> = names
+            .iter()
+            .filter(|name| !hidden.contains(name))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            error.remove(ContextKind::SuggestedSubcommand);
+        } else {
+            error.insert(
+                ContextKind::SuggestedSubcommand,
+                ContextValue::Strings(shown),
+            );
+        }
+    }
+    error
+}
+
 // Keep Clap parsing off the stack frame used to poll command dispatch.
 fn parse_cli() -> anyhow::Result<Option<Cli>> {
     let cmd = Cli::command();
@@ -388,7 +409,16 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
         return Ok(None);
     }
     let template = grouped_help_template(&cmd, false);
-    let matches = cmd.help_template(template).get_matches();
+    let hidden: Vec<String> = cmd
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set())
+        .flat_map(|sub| std::iter::once(sub.get_name()).chain(sub.get_all_aliases()))
+        .map(str::to_owned)
+        .collect();
+    let matches = cmd
+        .help_template(template)
+        .try_get_matches()
+        .unwrap_or_else(|error| without_hidden_tips(error, &hidden).exit());
     Ok(Some(
         Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
     ))
@@ -537,6 +567,23 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 });
             }
             confirm_found_no_terminal = true;
+        }
+    }
+    // Forgetting a memory the daemon does not know is said before any question.
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Forget { id, .. }),
+        ..
+    } = &cli.command
+    {
+        let has_ai_identity = agent_name.is_some();
+        if let Some(client) = client::WenlanClient::for_local_rules_with_identity(None, None)
+            .ok()
+            .filter(|_| !has_ai_identity)
+        {
+            if !commands::page_tools::memory_is_known(&client, id).await {
+                eprintln!("Memory {id} not found. `wenlan memories` lists the ids.");
+                return Ok(ExitCode::FAILURE);
+            }
         }
     }
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
@@ -1246,9 +1293,8 @@ mod catalog_tests {
             assert!(rules.find_subcommand(alias).unwrap().is_hide_set());
         }
         let skills = command.find_subcommand("skills").unwrap();
-        for alias in ["pending", "review"] {
-            assert!(skills.find_subcommand(alias).unwrap().is_hide_set());
-        }
+        assert!(skills.find_subcommand("pending").unwrap().is_hide_set());
+        assert!(!skills.find_subcommand("review").unwrap().is_hide_set());
     }
 
     #[test]
@@ -1441,6 +1487,22 @@ mod catalog_tests {
 
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn a_typo_tip_never_names_a_hidden_command() {
+        let hidden: Vec<String> = Cli::command()
+            .get_subcommands()
+            .filter(|sub| sub.is_hide_set())
+            .map(|sub| sub.get_name().to_owned())
+            .collect();
+        assert!(hidden.iter().any(|name| name == "agents"));
+        let error = Cli::command()
+            .try_get_matches_from(["wenlan", "agent"])
+            .unwrap_err();
+        let text = super::without_hidden_tips(error, &hidden).to_string();
+        assert!(text.contains("'pages'"), "{text}");
+        assert!(!text.contains("'agents'"), "{text}");
+    }
+
     #[test]
     fn pages_lock_unlock_and_query_parse() {
         use super::commands::pages::PagesAction;

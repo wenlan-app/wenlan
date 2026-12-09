@@ -246,6 +246,20 @@ describe("DiagnosticsSection", () => {
       expect(onOpenActivity).toHaveBeenCalledTimes(1);
     });
 
+    it("says waiting, not blocked, when no model is set up at all", async () => {
+      vi.mocked(getActivity).mockResolvedValue(activity({
+        state: "blocked",
+        everyday: { ...activity().everyday, mode: "unconfigured", lane: "none", model: null, available: false },
+      }));
+      renderDiagnosticsOverview();
+      fireEvent.click(screen.getByTestId("diagnostics-details-toggle"));
+
+      const summary = await screen.findByTestId("diagnostics-activity-summary");
+      expect(summary).toHaveTextContent("Waiting");
+      expect(summary).not.toHaveTextContent("Blocked");
+      expect(summary).not.toHaveTextContent("Some background work is blocked.");
+    });
+
     it("reports On demand as a mode, not as blocked or off", async () => {
       vi.mocked(getActivity).mockResolvedValue(activity({
         state: "off",

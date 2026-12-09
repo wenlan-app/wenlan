@@ -51,7 +51,8 @@ pub enum SkillsCmd {
     /// Show everything in one skill and its safety checks, before installing.
     #[command(alias = "preview")]
     Show {
-        /// The skill as search prints it: owner/repo/skill.
+        /// A name from `wenlan skills list` (the copy Wenlan holds), or
+        /// owner/repo/skill as search prints it (the latest on skills.sh).
         skill: String,
     },
     /// List skills already in your AI tools' folders that Wenlan does not hold.
@@ -83,18 +84,18 @@ pub enum SkillsCmd {
     /// List personal skill proposals waiting for your review.
     #[command(hide = true)]
     Pending,
-    /// Show a skill proposal and ask whether to accept or dismiss it.
-    #[command(hide = true)]
+    /// List the skills your AI tools proposed, or accept or dismiss one.
     Review {
-        /// A proposal ID printed by `wenlan rules review`.
-        id: String,
-        #[arg(value_enum)]
-        action: SkillReviewChoice,
+        /// A proposal from the list. Omit to see what is waiting.
+        id: Option<String>,
+        /// What to do with it: accept it into Wenlan, or dismiss it.
+        #[arg(value_enum, requires = "id")]
+        action: Option<SkillReviewChoice>,
         /// Keep an accepted skill for one tool.
-        #[arg(long, value_enum, conflicts_with = "shared")]
+        #[arg(long, value_enum, conflicts_with = "shared", requires = "id")]
         tool: Option<SavedSkillToolArg>,
         /// Share an accepted skill across tools.
-        #[arg(long)]
+        #[arg(long, requires = "id")]
         shared: bool,
     },
 }
@@ -172,9 +173,37 @@ pub async fn run_skills(
             })
         }
         SkillsCmd::Show { skill } => {
-            let (source, skill_id) = skill_address(&skill)?;
+            let (source, skill_id) = if skill.contains('/') {
+                skill_address(&skill)?
+            } else {
+                let held = client.list_skills().await?;
+                let address = held_skill_address(&held, &skill)?;
+                // What Wenlan holds is what the person's tools get: show that
+                // copy, like `read_skill` does, not a fresh upstream fetch.
+                if let Ok(copy) = client.read_held_skill(skill.trim()).await {
+                    return show(format, quiet, &copy, held_copy_for_a_person);
+                }
+                match address {
+                    Some(address) => address,
+                    None => {
+                        let only = InstalledSkillsResponse {
+                            skills: held
+                                .skills
+                                .into_iter()
+                                .filter(|row| row.skill.name == skill.trim())
+                                .collect(),
+                        };
+                        return show(format, quiet, &only, held_for_a_person);
+                    }
+                }
+            };
             let preview = client.preview_skill(&source, &skill_id).await?;
-            show(format, quiet, &preview, preview_for_a_person)
+            show(format, quiet, &preview, |preview| {
+                format!(
+                    "Latest on skills.sh, not necessarily the copy Wenlan holds\n\n{}",
+                    preview_for_a_person(preview)
+                )
+            })
         }
         SkillsCmd::Scan => {
             let found = client.scan_local_skills().await?;
@@ -200,7 +229,12 @@ pub async fn run_skills(
             );
             show(format, quiet, &saved, saved_skill_result_for_a_person)
         }
-        SkillsCmd::Pending => {
+        SkillsCmd::Pending
+        | SkillsCmd::Review {
+            id: None,
+            action: None,
+            ..
+        } => {
             let pending = personal_skill_client(client)?
                 .pending_saved_skills()
                 .await
@@ -213,6 +247,9 @@ pub async fn run_skills(
             tool,
             shared,
         } => {
+            let (Some(id), Some(action)) = (id, action) else {
+                bail!("Say what to do with it: `wenlan skills review <id> accept` or `dismiss`.");
+            };
             let scope = tool
                 .map(Into::into)
                 .or(shared.then_some(SavedSkillScope::Shared));
@@ -784,6 +821,24 @@ fn skill_address(skill: &str) -> Result<(String, String)> {
     }
 }
 
+/// The skills.sh address of a held skill, `None` for one taken from this
+/// computer (it has nothing to fetch), and an error naming the way to see
+/// the names for a name Wenlan does not hold.
+fn held_skill_address(
+    held: &InstalledSkillsResponse,
+    name: &str,
+) -> Result<Option<(String, String)>> {
+    let name = name.trim();
+    let Some(row) = held.skills.iter().find(|row| row.skill.name == name) else {
+        bail!(
+            "Wenlan holds no skill named {}. `wenlan skills list` prints the names.",
+            one_line(name)
+        );
+    };
+    Ok((row.skill.source != "local")
+        .then(|| (row.skill.source.clone(), row.skill.skill_id.clone())))
+}
+
 /// One line of such text: line breaks become spaces too.
 pub(super) fn one_line(text: &str) -> String {
     printable(text)
@@ -887,6 +942,28 @@ fn found_for_a_person(query: &str, found: &SkillSearchResponse, warnings: bool) 
     if !shown.is_empty() {
         out.push_str("\nLook at one before installing: wenlan skills show <owner/repo/skill>\n");
     }
+    out
+}
+
+fn held_copy_for_a_person(copy: &wenlan_types::held_skills::HeldSkillRead) -> String {
+    let mut out = format!("Wenlan's copy of {}\n", one_line(&copy.name));
+    if let Some(description) = copy.description.as_deref().filter(|d| !d.trim().is_empty()) {
+        out.push_str(&format!("{}\n", one_line(description)));
+    }
+    out.push_str(&format!("\n{}\n", printable(&copy.text).trim_end()));
+    let others: Vec<_> = copy
+        .files
+        .iter()
+        .filter(|file| file.path != copy.file)
+        .map(|file| one_line(&file.path))
+        .collect();
+    if !others.is_empty() {
+        out.push_str(&format!(
+            "\nOther files in this skill, kept with it by Wenlan: {}\n",
+            others.join(", ")
+        ));
+    }
+    out.push_str("Wenlan copies this skill into your AI tools' skill folders.\n");
     out
 }
 

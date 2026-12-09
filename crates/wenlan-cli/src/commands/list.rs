@@ -15,25 +15,39 @@ pub async fn run(
     memory_type: Option<String>,
     pending: bool,
 ) -> Result<()> {
-    let resp = client
-        .list(Some(limit), memory_type, pending.then_some(false))
+    anyhow::ensure!(
+        limit > 0,
+        "--limit must be at least 1. Leave it out to see the latest 20."
+    );
+    // Ask for one more than shown, to know whether the list was cut short.
+    let mut resp = client
+        .list(
+            Some(limit.saturating_add(1)),
+            memory_type,
+            pending.then_some(false),
+        )
         .await?;
+    let more = resp.memories.len() > limit;
+    resp.memories.truncate(limit);
     if quiet {
         return Ok(());
     }
     match format {
         ResolvedFormat::Json => print_json(&resp)?,
-        ResolvedFormat::Table => print_table(&resp),
+        ResolvedFormat::Table => print!("{}", table_text(&resp, more)),
     }
     Ok(())
 }
 
-fn print_table(resp: &ListMemoriesResponse) {
+/// What the table prints; `more` says the daemon holds more than shown.
+fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
     if resp.memories.is_empty() {
-        println!("(no memories)");
-        return;
+        return "(no memories)\n".into();
     }
-    println!(
+    let _ = writeln!(
+        out,
         "{} memor{}",
         resp.memories.len(),
         if resp.memories.len() == 1 { "y" } else { "ies" }
@@ -50,6 +64,49 @@ fn print_table(resp: &ListMemoriesResponse) {
             title.to_string()
         };
         let mtype = m.memory_type.as_deref().unwrap_or("-");
-        println!("  {} [{}] {}", m.source_id, mtype, title_disp);
+        let _ = writeln!(out, "  {} [{}] {}", m.source_id, mtype, title_disp);
+    }
+    if more {
+        out.push_str("There are more. Add --limit <number> to see more of them.\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{run, table_text};
+    use wenlan_types::responses::ListMemoriesResponse;
+
+    #[tokio::test]
+    async fn a_zero_limit_is_refused_before_asking_the_daemon() {
+        let client = crate::client::WenlanClient::for_test("http://127.0.0.1:1");
+        let error = run(
+            &client,
+            crate::output::ResolvedFormat::Json,
+            false,
+            0,
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("at least 1"), "{error}");
+    }
+
+    #[test]
+    fn a_cut_short_list_says_there_is_more_and_how_to_see_it() {
+        let one: ListMemoriesResponse = serde_json::from_value(serde_json::json!({"memories": [{
+            "source_id": "mem_1", "title": "Use pnpm", "source": "memory", "url": null,
+            "chunk_count": 1, "last_modified": 0, "summary": null, "memory_type": "fact",
+            "source_agent": null, "confidence": null, "confirmed": true, "stability": null,
+            "pinned": false
+        }]}))
+        .unwrap();
+        let text = table_text(&one, true);
+        assert!(
+            text.ends_with("There are more. Add --limit <number> to see more of them.\n"),
+            "{text}"
+        );
+        assert!(!table_text(&one, false).contains("--limit"));
     }
 }

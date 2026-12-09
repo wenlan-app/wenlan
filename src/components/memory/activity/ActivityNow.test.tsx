@@ -45,10 +45,43 @@ describe("ActivityNow", () => {
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
     }));
 
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/no model is set up/i)).toBeInTheDocument();
-    expect(screen.getByText(/no writing model is set up/i)).toBeInTheDocument();
+    const line = await screen.findByTestId("activity-now-blocked");
+    expect(line).toHaveTextContent(/Pages wait for an AI model/);
+    expect(line).toHaveTextContent(/Settings → Intelligence/);
+    expect(line).toHaveTextContent("wenlan models install");
+    expect(line).not.toHaveTextContent("`");
+    expect([...line.querySelectorAll("code")].map((node) => node.textContent)).toEqual(["wenlan models install", "wenlan keys set anthropic"]);
+    expect(screen.queryByText(/no model is set up|no writing model/i)).toBeNull();
+    expect(screen.queryByText("Blocked")).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
+  });
+
+  it("says no model quietly when steeping is waiting or up to date, and not when on demand", async () => {
+    const { unmount } = renderNow(activity({ state: "up_to_date" }));
+    const line = await screen.findByTestId("activity-now-no-model");
+    expect(line.querySelectorAll("code")).toHaveLength(2);
+    unmount();
+    const waiting = renderNow(activity({ state: "waiting_for_idle" }));
+    expect(await screen.findByTestId("activity-now-no-model")).toBeInTheDocument();
+    waiting.unmount();
+    renderNow(activity({ state: "off" }));
+    await screen.findByTestId("activity-now-off");
+    expect(screen.queryByTestId("activity-now-no-model")).toBeNull();
+  });
+
+  it("shows no no-model line when a model works", async () => {
+    renderNow(activity({ state: "up_to_date", everyday: { job: "everyday", lane: "on_device", model: "m", mode: "default", available: true } }));
+    await screen.findByTestId("activity-now-idle");
+    expect(screen.queryByTestId("activity-now-no-model")).toBeNull();
+  });
+
+  it("renders the commands as code in every language", () => {
+    for (const lng of ["zh-Hans", "zh-Hant"] as const) {
+      const copy = i18n.getFixedT(lng)("activityStatus.nowNoModel");
+      expect(copy).toContain("<cmd>wenlan models install</cmd>");
+      expect(copy).toContain("<key>wenlan keys set anthropic</key>");
+      expect(copy).not.toContain("`");
+    }
   });
 
   it("shows only real running steps", async () => {
@@ -161,8 +194,8 @@ describe("ActivityNow", () => {
       state: "blocked",
       everyday: { job: "everyday", lane: "external", model: "chosen", mode: "pinned_unavailable", available: false },
     }));
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/its model is unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/the AI model you chose is available again/i);
+    expect(screen.queryByText(/its model is unavailable/i)).toBeNull();
     expect(screen.queryByText(/no .* model|choose a model|turn on/i)).toBeNull();
   });
 

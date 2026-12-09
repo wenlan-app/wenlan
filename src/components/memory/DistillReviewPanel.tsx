@@ -36,6 +36,7 @@ import {
   pageCandidateItems,
 } from "./pages/pageReviewSignals";
 import { isActionableReviewItem } from "./reviewDisposition";
+import { displayTitle } from "../../lib/displayTitle";
 
 interface DistillReviewPanelProps {
   currentSpace?: string;
@@ -572,7 +573,7 @@ export default function DistillReviewPanel({
       (page): ReviewItem => ({
         kind: "stale_page",
         id: page.page_id,
-        title: page.title,
+        title: displayTitle(page.title),
         summary: page.summary ?? null,
         sourcesUpdated: page.sources_updated_count ?? null,
         timestampMs: null,
@@ -715,7 +716,7 @@ export default function DistillReviewPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
-          {actionableItems.length > 0 && (
+          {allCount > 0 && (
             <span
               style={{
                 fontFamily: "var(--mem-font-mono)",
@@ -729,9 +730,7 @@ export default function DistillReviewPanel({
               }}
             >
               {t("review.pendingCount", {
-                count: queue.decisionsTruncated
-                  ? `${actionableItems.length}+`
-                  : actionableItems.length,
+                count: queue.decisionsTruncated || lastResult?.stale_truncated ? `${allCount}+` : allCount,
               })}
             </span>
           )}

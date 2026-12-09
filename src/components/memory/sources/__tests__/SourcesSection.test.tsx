@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SourcesSection from "../SourcesSection";
 import * as tauri from "../../../../lib/tauri";
+import { i18n } from "../../../../i18n";
 
 vi.mock("../../../../lib/tauri");
 
@@ -18,6 +19,35 @@ describe("SourcesSection", () => {
     vi.mocked(tauri.getKnowledgePath).mockResolvedValue(
       "/Users/test/Wenlan/knowledge",
     );
+  });
+
+  it("shows a single-file source as File with a singular count", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
+      { id: "f1", source_type: "directory", path: "/docs/Plan.md", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 },
+      { id: "d1", source_type: "directory", path: "/docs/notes", status: "Active", last_sync: 1712700000, file_count: 1, memory_count: 2 },
+    ]);
+    vi.mocked(tauri.listIndexedFiles).mockResolvedValue([
+      { source: "file", source_agent: "directory", source_id: "f1::/docs/Plan.md", title: "Plan", chunk_count: 1, last_modified: 1 },
+    ]);
+    render(<SourcesSection />, { wrapper });
+    expect(await screen.findByText(/^File · 1 file · 2 memories/)).toBeInTheDocument();
+    expect(screen.getByText(/^Folder · 1 file · 2 memories/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 files/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the whole row in the chosen language", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
+      { id: "v1", source_type: "obsidian", path: "/notes/Vault", status: "Active", last_sync: 1712700000, file_count: 3, memory_count: 2 },
+    ]);
+    vi.mocked(tauri.listIndexedFiles).mockResolvedValue([]);
+    await i18n.changeLanguage("zh-Hant");
+    try {
+      render(<SourcesSection />, { wrapper });
+      const row = await screen.findByText(/^Obsidian 庫 · 3 個檔案 · 2 則記憶/);
+      expect(row.textContent).not.toMatch(/memories|files|Syncing/);
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("renders empty state when no obsidian sources", async () => {

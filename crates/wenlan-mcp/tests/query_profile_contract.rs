@@ -76,6 +76,7 @@ fn recall_params() -> RecallParams {
 
 fn brief_params() -> BriefParams {
     BriefParams {
+        offset: None,
         session: None,
         topic: Some("evidence".into()),
         item: None,
@@ -125,7 +126,9 @@ async fn query_recall_projects_hits_and_supplemental_pages() {
         };
         assert!(text.text.starts_with("1 results (2.5ms)\n"));
         assert!(text.text.contains("Compiled pages:"));
-        assert!(text.text.contains("SECRET_SENTINEL_hash"));
+        // Pages come as excerpts with their id, not as the daemon's raw row.
+        assert!(text.text.contains("page_fixture") && text.text.contains("A grounded decision"));
+        assert!(!text.text.contains("SECRET_SENTINEL_hash"));
     }
 }
 
