@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Tests scripts/cargo-low-disk-linker.sh: it refuses below the free-space floor
 # without running the linker, and otherwise passes every argument to cc.
 set -euo pipefail

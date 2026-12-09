@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Committed Cargo settings for every checkout of this repository.
 #
 # Builds on macOS and Linux link through scripts/cargo-low-disk-linker.sh, which

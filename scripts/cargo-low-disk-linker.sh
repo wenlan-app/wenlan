@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
 # Linker for this repository's macOS and Linux builds, set in .cargo/config.toml.
 # It stops a build while the disk holding the output has less than
 # WENLAN_BUILD_MIN_FREE_GB (default 10) GB free, so parallel builds cannot fill
