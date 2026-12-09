@@ -51,7 +51,7 @@ describe("A Space's page", () => {
     workspace();
     const brief = await screen.findByRole("region", { name: "Where this stands" });
     expect(within(brief).getByText("Worked in wenlan.")).toBeInTheDocument();
-    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs"]);
+    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs."]);
   });
 
   it("UX-SPACE-1 a Space with no Brief is its pages alone", async () => {

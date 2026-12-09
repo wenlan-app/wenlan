@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-const SENTENCE_END = /(?<=[.!?。！？])\s+|\n/;
+// A sentence ends at . ! ? followed by space, except after "e.g." and "i.e.".
+const SENTENCE_END = /(?<!\b(?:e\.g\.|i\.e\.))(?<=[.!?。！？])\s+|\n/i;
 
 /** A path to its last folder or file name: /Users/me/Repos/wenlan -> wenlan. */
 function shortPath(path: string): string {
@@ -18,8 +19,13 @@ function shortPath(path: string): string {
 export function readableBriefText(text: string, firstSentenceOnly = false): string {
   const first = firstSentenceOnly ? (text.trim().split(SENTENCE_END)[0] ?? text) : text;
   return first
-    .replace(/\s*[(\[]?\b(?:on\s+)?(?:branch|worktree|session)[:\s]+[`'"]?[\w./@#-]+[`'"]?[)\]]?/gi, "")
-    .replace(/(?:~|[A-Za-z]:)?(?:[\\/][^\s\\/,;:)\]]+){2,}[\\/]?/g, (match) => shortPath(match))
+    // Only names that look like ids: joined by / - # (or _ .), in backticks, or in a (session name-42) note.
+    .replace(/\s*\((?:on\s+)?(?:branch|worktree|session)[:\s]+[^)\s]+\)/gi, "")
+    .replace(/\s*\b(?:on\s+)?(?:branch|worktree|session)[:\s]+`[^`]+`/gi, "")
+    .replace(/\s*\b(?:on\s+)?(?:branch|worktree|session)[:\s]+(?=[\w.@-]*[/#-])[\w./@#-]*[\w/@#-]/gi, "")
+    // Only absolute paths shorten; URLs and relative paths stay as written.
+    .replace(/(^|[\s(])((?:~|[A-Za-z]:)?(?:[\\/][^\s\\/,;:)\]]+){2,}[\\/]?)/g, (all, lead: string, path: string) =>
+      /^(?:~|[A-Za-z]:[\\/]|\/)/.test(path) && !path.includes("://") ? lead + shortPath(path) : all)
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([,.;:])/g, "$1")
     .trim();

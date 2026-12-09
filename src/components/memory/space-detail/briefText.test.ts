@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { readableBriefText as r } from "./briefText";
+
+describe("readableBriefText", () => {
+  it.each([
+    "Planned the next session with the team.",
+    "We should branch out into mobile.",
+    "Fix the session timeout bug.",
+    "Branch protection is on for main.",
+    "The worktree is clean now.",
+    "See https://github.com/acme/app/pull/12 for it.",
+    "Edit src/components/memory/Main.tsx next.",
+    "Done 3/4/5 of the steps.",
+  ])("leaves normal text alone: %s", (text) => expect(r(text)).toBe(text));
+
+  it("removes names that look like ids", () => {
+    expect(r("Work on branch fix/space-page is done.")).toBe("Work is done.");
+    expect(r("Pushed on branch claude/project-thread-x today.")).toBe("Pushed today.");
+    expect(r("Merged branch `my branch` today.")).toBe("Merged today.");
+    expect(r("Started (session name-42) today.")).toBe("Started today.");
+  });
+
+  it("shortens only absolute paths", () => {
+    expect(r("Opened /Users/me/Repos/wenlan today.")).toBe("Opened wenlan today.");
+    expect(r("Opened ~/Repos/wenlan today.")).toBe("Opened wenlan today.");
+    expect(r("Opened C:\\Users\\me\\wenlan and C:/Users/me/app.")).toBe("Opened wenlan and app.");
+    expect(r("(/Users/me/wenlan)")).toBe("(wenlan)");
+  });
+
+  it("does not split the first sentence at e.g. or i.e.", () => {
+    expect(r("Use a tool, e.g. Cursor, for it. Then rest.", true)).toBe("Use a tool, e.g. Cursor, for it.");
+    expect(r("Ship it, i.e. today. Then rest.", true)).toBe("Ship it, i.e. today.");
+    expect(r("One thing. Two things.", true)).toBe("One thing.");
+  });
+});

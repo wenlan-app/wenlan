@@ -514,7 +514,7 @@ export function SectionListPage({
           )}
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
-          {empty && section === "docs" && folder === null && onAddSource && (
+          {empty && section === "docs" && folder === null && onAddSource && !hasArchived && (
             <p className="section-list-state section-list-first-step">
               {t("sections.firstStep")}
               <button type="button" onClick={onAddSource}>{t("sections.firstStepAction")}</button>

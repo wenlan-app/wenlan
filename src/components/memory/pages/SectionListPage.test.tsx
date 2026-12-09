@@ -14,6 +14,7 @@ import { RuleTabView } from "../skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "../skills/tileListMemory";
 import { storeRuleTiles } from "../skills/RulesStoreList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
+import { listAllArchivedPagesExplicitBrowse } from "./listAllPages";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
@@ -135,12 +136,21 @@ describe("personal rules setup in the section lists", () => {
     const onAddSource = vi.fn();
     setup({ onAddSource });
     expect(await screen.findByText("No pages yet")).toBeInTheDocument();
-    expect(screen.getByText(/Start by adding files or past AI chats/)).toBeInTheDocument();
+    expect(screen.getByText(/Add files or past AI chats/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Add files or chats" }));
     expect(onAddSource).toHaveBeenCalledTimes(1);
-    for (const [lng, line] of [["zh-Hans", "先添加文件"], ["zh-Hant", "先新增檔案"]] as const) {
+    for (const [lng, line] of [["zh-Hans", "添加文件"], ["zh-Hant", "新增檔案"]] as const) {
       expect(i18n.getFixedT(lng)("sections.firstStep")).toContain(line);
     }
+  });
+
+  it("shows no first step when the only pages are archived", async () => {
+    active.mockResolvedValue([]);
+    vi.mocked(knowledgeFoldersList).mockResolvedValue({ folders: [], truncated: false });
+    vi.mocked(listAllArchivedPagesExplicitBrowse).mockResolvedValueOnce([page("Old", { status: "archived" })]);
+    setup({ onAddSource: vi.fn(), onBrowseArchived: vi.fn() });
+    expect(await screen.findByRole("button", { name: "Archived pages" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add files or chats" })).toBeNull();
   });
 
   it("never says every tool is up to date while shared rules wait for a sync", async () => {
