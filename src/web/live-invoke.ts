@@ -2162,7 +2162,7 @@ const TEAM_LOCAL_ANSWERS: Record<string, () => unknown> = {
 };
 
 export async function liveInvoke(cmd: string, args?: Args): Promise<unknown> {
-  if (isWebBuild() && cmd in TRAY_HOST_HANDLERS) {
+  if (isWebBuild() && Object.prototype.hasOwnProperty.call(TRAY_HOST_HANDLERS, cmd)) {
     if (!isTrayHost()) throw unsupportedWebCommand(cmd);
     return TRAY_HOST_HANDLERS[cmd](args);
   }
