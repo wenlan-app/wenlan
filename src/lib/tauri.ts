@@ -1422,6 +1422,18 @@ export interface RulesReviewList {
   updated?: SkillUpdatedLine[];
   /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
   sent?: ToolChangeSentLine[];
+  /** Skills the person removed lately: each can be undone. */
+  removed?: SkillRemovedLine[];
+}
+/** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
+export interface SkillRemovedLine {
+  id: string;
+  name: string;
+  /** The tools whose copy was taken away, by display name. */
+  tools: string[];
+  at: number;
+  /** The removal stopped before Wenlan could prove recovery is complete. */
+  recovery_pending?: boolean;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -7031,8 +7043,18 @@ export async function setSkillScope(name: string, scope: SkillScope): Promise<Sk
   return invoke("skills_set_scope", { name, scope });
 }
 
-export async function removeSkill(name: string): Promise<void> {
-  return invoke("skills_remove", { name });
+/** What removing a skill did (UX-SKILL-42). */
+export interface SkillRemoveResult {
+  removed: string;
+  /** Names the Undo; a skill Wenlan keeps no copy of has none. */
+  undoId?: string;
+  /** The tools whose changed copy stayed, by display name. */
+  kept?: string[];
+}
+
+/** `tool`: a skill only that tool has, so only its folder goes. */
+export async function removeSkill(name: string, tool?: string): Promise<SkillRemoveResult> {
+  return invoke("skills_remove", tool ? { name, tool } : { name });
 }
 
 export async function refreshInstalledSkills(): Promise<SkillUpdateOutcome[]> {

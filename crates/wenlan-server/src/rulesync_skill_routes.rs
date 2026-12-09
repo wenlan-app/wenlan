@@ -1945,6 +1945,51 @@ pub(crate) fn remove_saved_source_in(setup: &Setup, name: &str) -> Result<bool> 
     Ok(true)
 }
 
+/// A skill the person removed from Wenlan left these folders, each changed
+/// in its tool: they stay there as they are now and are not offered for
+/// take-in again, until they are edited. Called under the setup lock.
+pub(crate) fn leave_kept_copies(
+    home: &Path,
+    data: &Path,
+    name: &str,
+    folders: &[(PathBuf, SavedSkillTool)],
+) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    ensure!(
+        !store.state.review_holds.contains_key(name),
+        "Finish the interrupted skill review before removing this skill."
+    );
+    let home = SkillHome::open(home)?;
+    for (folder, tool) in folders {
+        // One Wenlan cannot read is not offered either.
+        if let Ok(Some(current)) = home.package(folder, *tool) {
+            store
+                .state
+                .ignored
+                .insert(folder.clone(), fingerprint(&current)?);
+        }
+    }
+    // A waiting change to the removed skill would bring it back.
+    store
+        .state
+        .proposals
+        .retain(|_, draft| draft.name != name || matches!(draft.source, Candidate::Agent { .. }));
+    store.save()?;
+    Ok(())
+}
+
+/// Undo of [`leave_kept_copies`]: the folders are the skill's again.
+pub(crate) fn take_back_kept_copies(data: &Path, folders: &[PathBuf]) -> Result<()> {
+    let mut store = SkillStore::open(data)?;
+    if folders
+        .iter()
+        .any(|folder| store.state.ignored.remove(folder).is_some())
+    {
+        store.save()?;
+    }
+    Ok(())
+}
+
 /// Folders a removed skill was written in. Removing the skill takes the
 /// copies away and leaves these as the person wrote them.
 pub(crate) fn released_skill_folders(data: &Path) -> Result<BTreeSet<PathBuf>> {

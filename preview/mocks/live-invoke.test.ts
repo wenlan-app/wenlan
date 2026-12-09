@@ -1700,6 +1700,8 @@ describe("liveInvoke skills and saved rules over the daemon (UX-SKILL-12, UX-SKI
         { source: "o/r", skillId: "n", commit: "c", repoPath: "skills/n", scope }],
       ["skills_import_local", { names: ["a", "b"] }, "/daemon/api/skills/registry/import", { names: ["a", "b"] }],
       ["skills_remove", { name: "n" }, "/daemon/api/skills/registry/remove", { name: "n" }],
+      // A skill only one tool has: that tool's folder is the one that goes.
+      ["skills_remove", { name: "n", tool: "claudecode" }, "/daemon/api/skills/registry/remove", { name: "n", tool: "claudecode" }],
       ["remove_saved_rule", { id: "own:3:abc" }, "/daemon/api/skills/rules/own%3A3%3Aabc/remove", { person_asked: "" }],
     ];
     for (const [command, args, url, body] of calls) {

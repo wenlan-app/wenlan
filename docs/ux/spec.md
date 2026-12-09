@@ -3175,8 +3175,8 @@ and wait for evidence that people need them.
   all tools, and one press gives it to the other tools while the original
   stays. From then on an edit made in the original's folder reaches the
   other tools the same way as an edit of any shared skill (UX-SKILL-45), not
-  as a new skill, and removing the skill or Restore leaves that folder as
-  the person wrote it. The page then says what the press did: "last30days is now in every
+  as a new skill, and Restore leaves that folder as the person wrote it;
+  Remove is its own question, below. The page then says what the press did: "last30days is now in every
   AI tool.", or which tools have it when not every tool got it, or only
   "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
   Wenlan yet, the tile has no button. A skill Wenlan already holds that sits
@@ -3245,14 +3245,39 @@ and wait for evidence that people need them.
   a doc page: its name as the title, where it
   applies (the same chip and tool tag as the tile), what it says it does,
   where it came from, Use in all tools when the tile offers it, and for a skill
-  Wenlan installed or took in, the person's additions and Remove, which asks
-  first; then its text read as Markdown (headings, lists, code), never as
-  source. There is no panel beside the list and no row that opens inside it
+  Wenlan installed, the person's additions; and Remove, for every skill, which
+  asks first; then its text read as Markdown (headings, lists, code), never as
+  source. A skill only one tool has, which Wenlan does not hold, is a tile that
+  presses like any other and opens the same tab, showing what the scan knows:
+  its name, what it says it does, the tool ("Only in Muse Code") and its
+  folder, with Use in all tools and Remove. There is no panel beside the list and no row that opens inside it
   ("no panel at all", 2026-12-09, after "I want not just a dropdown when click
   in..."). Back returns to the list with its filter, search and place as they
   were, and its scroll position, as a doc's list does; closing the tab
   behaves as closing a doc's tab (the neighbour tab, or Home when it was the
   last).
+  Remove is in the opened tab for every kind of skill ("I can't delete this,
+  since it's outdating...", Qi-Xuan 2026-12-09, on the tile "forget" tagged
+  "Only in Muse Code"). It always asks first, in the words of the kind: for a
+  skill only one tool has, "Remove forget from Muse Code? Its folder is
+  deleted. You can undo this."; for a skill Wenlan took in, which is in every
+  tool, "Remove forget from Wenlan and from every tool Wenlan copied it to? You
+  can undo this."; for one Wenlan installed or saved, the question it has
+  always asked ("Remove forget from Wenlan and your AI tools?"), with no undo.
+  A skill only one tool has is removed from that tool only, and the question
+  names the tool: when two tools have it, the tile shows one of them, and the
+  other's copy is the tile once this one is gone, so the person never removes
+  two folders in one press. A skill with no known tool (an older setup) has no
+  Remove. A skill of any size can be removed: Wenlan moves each folder,
+  unchanged, into its own private data folder, and Undo moves it back. Once
+  removed, the tab closes the way a doc's tab does and its Back entry goes,
+  the tile leaves the list at once, Recent no longer lists it, and the list
+  says "Removed forget · Undo" ("Removed forget. A changed copy stays in Muse
+  Code." when a tool's copy the person had changed was left where it is).
+  Undo puts back what Wenlan took away and the tile returns when the list is
+  read again; the line stays for 14 days, then Wenlan deletes the folders it
+  set aside, and a skill Wenlan installed or saved has no Undo. A refused removal says
+  "Couldn't remove: …" in the tab and the skill stays.
   A tab whose skill is no longer held (removed, renamed) says so in one line
   with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter

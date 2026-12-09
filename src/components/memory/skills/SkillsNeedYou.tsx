@@ -2,19 +2,22 @@
 // The Skills page's rows of what waits for the person (UX-SKILL-42): the new
 // versions of adopted skills as one row with one line per skill.
 import { useId, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   daemonErrorMessage, dismissRulesSkillUpdate, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
   type RulesReviewItem, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
+  type HeldSkill, type LocalSkill,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
 import { ReviewToggle, Row } from "./NeedRow";
 import type { ReviewNote } from "./RulesSetupReviews";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel } from "./RulesSetupDiff";
-import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
+import { toolList } from "./rulesSetupText";
+import { dropAnswered, isRulesBusy, refreshRulesSetup, RULES_REVIEW_QUERY_KEY } from "./useRulesSetup";
 
 export type SkillUpdateItem = RulesReviewItem & { kind: "skill_update" };
 
@@ -326,4 +329,60 @@ export function TileUpdate({ line, onNote }: { readonly line: DoneLine; readonly
       <span>{days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days })} · </span>
       <button type="button" className="rules-need-link" disabled={busy} aria-label={t(line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed", { name: line.name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button>
     </div>;
+}
+
+/** The removal just made, kept for the Skills page the tab closes onto: the
+ *  tools whose changed copy stayed come only with the answer to Remove. */
+export const REMOVED_NOTE_KEY = ["skills", "removed-note"] as const;
+export interface RemovedNote {
+  readonly name: string; readonly undoId?: string; readonly createdAt?: number; readonly kept: readonly string[]; readonly tool?: string;
+  readonly held?: HeldSkill; readonly local?: readonly LocalSkill[];
+}
+
+/** The removal just made, while the Skills page still shows it. */
+export function useRemovedNote(): readonly RemovedNote[] {
+  const note = useQuery<RemovedNote[]>({ queryKey: REMOVED_NOTE_KEY, queryFn: () => [], enabled: false, staleTime: Infinity });
+  return note.data ?? [];
+}
+
+/** "Removed forget · Undo" (UX-SKILL-42): Undo is there while Wenlan still holds what it took away. */
+export function TileRemoved({ name, undoId, kept = [], recoveryPending = false, onNote }: {
+  readonly name: string; readonly undoId?: string; readonly kept?: readonly string[]; readonly recoveryPending?: boolean; readonly onNote: (note: ReviewNote) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  async function undo() {
+    if (!undoId) return;
+    setBusy(true);
+    try {
+      await undoRulesSkillUpdate(undoId);
+      const removed = client.getQueryData<RemovedNote[]>(REMOVED_NOTE_KEY)?.find((item) => item.undoId === undoId);
+      if (removed?.name === name && removed.undoId === undoId) {
+        if (removed.held) client.setQueryData<HeldSkill[]>(HELD_SKILLS_KEY, (old) => [...(old ?? []).filter((skill) => skill.name !== name), removed.held!]);
+        if (removed.local?.length) client.setQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY, (old) => {
+          const restored = removed.local!;
+          const retained = (old ?? []).filter((skill) => !restored.some((item) => item.name === skill.name
+            && item.tool === skill.tool && item.path === skill.path));
+          return [...retained, ...restored];
+        });
+      }
+      client.setQueryData<{ removed?: { id: string }[] }>(RULES_REVIEW_QUERY_KEY, (old) => old && { ...old, removed: old.removed?.filter((line) => line.id !== undoId) });
+      client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => (old ?? []).filter((item) => item.undoId !== undoId));
+      onNote({ failed: false, message: t("rulesSetup.skillList.undoneRemove", { name }) });
+      await Promise.all([refreshRulesSetup(client, true, true), client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY })]);
+    } catch (error) {
+      onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const said = recoveryPending
+    ? t("rulesSetup.skillList.recoveryPendingLine", { name })
+    : kept.length > 0
+      ? t("rulesSetup.skillList.removedKeptLine", { name, tools: toolList(i18n.resolvedLanguage, kept) })
+      : t("rulesSetup.skillList.removedLine", { name });
+  return <p className="find-skills-muted skills-list-used" role={recoveryPending ? "alert" : "status"} data-removed={name} data-recovery-pending={recoveryPending || undefined}>{said}
+    {undoId && <> · <button type="button" className="rules-need-link" disabled={busy} aria-label={t("rulesSetup.skillList.undoRemoveNamed", { name })} onClick={() => void undo()}>{t("rulesSetup.need.undoUpdate")}</button></>}
+  </p>;
 }

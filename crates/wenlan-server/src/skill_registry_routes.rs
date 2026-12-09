@@ -445,12 +445,28 @@ async fn remove_in(
 ) -> Result<SkillRemoveResponse, ServerError> {
     require_person(world, headers)?;
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
-    let name = request.name;
+    let (name, tool) = (request.name, request.tool);
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
     on_disk(move || {
         match delivery {
+            Delivery::Legacy(_) if tool.is_some() => {
+                return Err(ServerError::Conflict(
+                    "Removing a skill from one tool needs Wenlan's personal rules.".into(),
+                ));
+            }
             Delivery::Legacy(tools) => {
                 registry::remove(&root, &name, &tools).map_err(remove_error)?
+            }
+            // One tool's copy: only a skill that tool alone has.
+            Delivery::Rulesync(Some(_)) if tool.is_some() => {
+                let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
+                return setup
+                    .remove_local_skill(&root, &name, tool.as_deref())
+                    .map_err(removal_error)?
+                    .ok_or_else(|| remove_error(RegistryError::NotFound));
+            }
+            Delivery::Rulesync(None) if tool.is_some() => {
+                return Err(remove_error(RegistryError::NotFound));
             }
             Delivery::Rulesync(home) => {
                 let legacy_removed = match rulesync_registry::with_sources_lock(|| {
@@ -482,6 +498,22 @@ async fn remove_in(
                         }
                     })?;
                 if !legacy_removed && !authored_removed {
+                    // Then a skill Wenlan took in, then one only the
+                    // person's tools have (UX-SKILL-42).
+                    if home.is_some() {
+                        let setup = crate::rulesync_routes::Setup::system().map_err(internal)?;
+                        if let Some(removed) =
+                            setup.remove_adopted_skill(&name).map_err(removal_error)?
+                        {
+                            return Ok(removed);
+                        }
+                        if let Some(removed) = setup
+                            .remove_local_skill(&root, &name, None)
+                            .map_err(removal_error)?
+                        {
+                            return Ok(removed);
+                        }
+                    }
                     return Err(remove_error(RegistryError::NotFound));
                 }
                 if home.is_some() {
@@ -498,9 +530,28 @@ async fn remove_in(
                 }
             }
         }
-        Ok(SkillRemoveResponse { removed: name })
+        Ok(SkillRemoveResponse {
+            removed: name,
+            undo_id: None,
+            kept: Vec::new(),
+        })
     })
     .await?
+}
+
+/// A refusal or a busy setup is the person's to read; anything else failed.
+fn removal_error(error: anyhow::Error) -> ServerError {
+    if let Some(refused) = error.downcast_ref::<crate::rulesync_routes::RemoveRefused>() {
+        return ServerError::Conflict(refused.to_string());
+    }
+    if error.chain().count() == 1
+        && error
+            .downcast_ref::<crate::rulesync_routes::RulesBusy>()
+            .is_some()
+    {
+        return ServerError::Conflict(wenlan_types::personal_rules::refusal::RULES_BUSY.to_owned());
+    }
+    internal(error)
 }
 
 fn removed_skill_error(name: &str, detail: &str) -> ServerError {

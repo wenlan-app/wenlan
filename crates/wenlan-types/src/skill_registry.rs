@@ -220,6 +220,10 @@ pub struct SkillImportResult {
 #[serde(rename_all = "camelCase")]
 pub struct SkillRemoveResponse {
     pub removed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
 }
 
 // ── Requests ────────────────────────────────────────────────────────────
@@ -246,11 +250,33 @@ pub struct SkillImportRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkillRemoveRequest {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_remove_wire_fields_are_backward_compatible() {
+        let request: SkillRemoveRequest = serde_json::from_str(r#"{"name":"a"}"#).unwrap();
+        assert_eq!(request.tool, None);
+        let selected: SkillRemoveRequest =
+            serde_json::from_str(r#"{"name":"a","tool":"claude"}"#).unwrap();
+        assert_eq!(selected.tool.as_deref(), Some("claude"));
+        let response: SkillRemoveResponse = serde_json::from_str(r#"{"removed":"a"}"#).unwrap();
+        assert_eq!(response.undo_id, None);
+        assert!(response.kept.is_empty());
+        let value = serde_json::to_value(SkillRemoveResponse {
+            removed: "a".into(),
+            undo_id: Some("remove:1".into()),
+            kept: vec!["Claude".into()],
+        })
+        .unwrap();
+        assert_eq!(value["undoId"], "remove:1");
+        assert_eq!(value["kept"][0], "Claude");
+    }
 
     /// The app's screens read these exact field names.
     #[test]

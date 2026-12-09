@@ -139,7 +139,7 @@ export class SkillsFixture {
         this.installed = this.installed.map((s) => s.name === args?.name ? { ...s, additions: args?.text } : s);
         return { skill: this.installed.find((s) => s.name === args?.name), tools: [], skipped: [] };
       }
-      case "skills_remove": this.installed = this.installed.filter((s) => s.name !== args?.name); return null;
+      case "skills_remove": this.installed = this.installed.filter((s) => s.name !== args?.name); return { removed: args?.name };
       default: return null;
     }
   }

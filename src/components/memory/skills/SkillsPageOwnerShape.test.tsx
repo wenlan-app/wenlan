@@ -666,7 +666,9 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
       if (!found) throw new Error("no line");
       return found;
     });
-    expect(within(quiet).queryByRole("button")).toBeNull();
+    // The tile still opens as a tab; only the press is not offered.
+    expect(within(quiet).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
+    expect(within(quiet).getByRole("button", { name: "Open remotion-best-practices" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-42: when Wenlan cannot see the tools' folders, the press says only that the skill is in Wenlan", async () => {
@@ -689,8 +691,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     });
     const row = await localLine("last30days");
     expect(row).toHaveTextContent(/Only in Claude Code · too large|Too large for Wenlan/);
-    expect(within(row).queryByRole("button")).toBeNull();
-    expect(within(await localLine("remotion-best-practices")).getByRole("button")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
+    expect(within(await localLine("remotion-best-practices")).getByRole("button", { name: "Use remotion-best-practices in all tools" })).toBeInTheDocument();
   });
 
   it("UX-SKILL-12, UX-SKILL-42: a skill refused for size says why and is not offered again; another refusal is named", async () => {
@@ -704,7 +706,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     await userEvent.click(within(large).getByRole("button", { name: "Use last30days in all tools" }));
     expect(await within(large).findByText("last30days is too large for Wenlan, so it stays only in this tool.")).toBeInTheDocument();
     expect(large).not.toHaveTextContent("65536");
-    expect(within(large).queryByRole("button")).toBeNull();
+    expect(within(large).queryByRole("button", { name: /^Use .* in all tools$/ })).toBeNull();
     const other = await localLine("remotion-best-practices");
     await userEvent.click(within(other).getByRole("button", { name: "Use remotion-best-practices in all tools" }));
     expect(await within(other).findByText("Couldn’t add remotion-best-practices to your other tools.")).toBeInTheDocument();
@@ -752,8 +754,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(tab.querySelector("pre")).toBeNull();
     expect(tab).not.toHaveTextContent(/^---|name: orca-cli|# orca-cli|\*\*/m);
     expect(tab).toHaveTextContent("It has 1 more file.");
-    // A skill from the tools has no Remove here; nothing was downloaded to show it.
-    expect(within(tab).queryByRole("button", { name: "Remove" })).toBeNull();
+    // A skill taken in from the tools has Remove too (UX-SKILL-42); nothing was downloaded to show it.
+    expect(within(tab).getByRole("button", { name: "Remove" })).toBeInTheDocument();
     expect(calls("rules_setup_read_held_skill")).toEqual([["rules_setup_read_held_skill", { name: "orca-cli" }]]);
     // No panel: nothing to close. Opening it puts it under Recent (UX-FIND-4).
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();

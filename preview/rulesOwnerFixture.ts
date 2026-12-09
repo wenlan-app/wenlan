@@ -323,7 +323,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "skills_installed": return [...OWNER_INSTALLED, ...takenIn].filter((skill) => !removedSkills.has(skill.name));
       case "skills_remove":
         removedSkills.add(String(args?.name));
-        return null;
+        return { removed: String(args?.name) };
       case "skills_scan_local": return [...OWNER_LOCAL, ...HELD_IN_ONE_TOOL];
       case "skills_import_local": {
         const names = (args?.names as string[] | undefined) ?? [];

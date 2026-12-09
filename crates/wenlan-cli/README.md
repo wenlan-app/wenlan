@@ -1560,7 +1560,7 @@ Options:
 
 #### `wenlan skills remove`
 
-Remove a skill from Wenlan and from the AI tools it was copied to. Asks you first.
+Remove a skill Wenlan holds, took in, or only an AI tool has. Asks you first.
 
 ```text
 wenlan skills remove [OPTIONS] <NAME>
@@ -1568,7 +1568,11 @@ wenlan skills remove [OPTIONS] <NAME>
 
 Arguments:
 
-- `<NAME>`: The skill's name as `wenlan skills list` prints it.
+- `<NAME>`: The skill's name as `wenlan skills list` or `wenlan skills scan` prints it.
+
+Options:
+
+- `--tool <TOOL>`: Delete a skill only one AI tool has from this tool only, for example `codex` or `muse-code`. Needed when more than one tool has it.
 
 #### `wenlan skills save`
 

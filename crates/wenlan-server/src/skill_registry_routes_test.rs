@@ -189,6 +189,7 @@ async fn rulesync_registry_keeps_checked_sources_without_the_legacy_writer() {
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
         },
     )
     .await
@@ -329,6 +330,7 @@ async fn install_then_list_then_remove() {
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
         },
     )
     .await
@@ -346,7 +348,8 @@ async fn install_then_list_then_remove() {
             &scratch.world,
             &person(),
             SkillRemoveRequest {
-                name: "meeting-notes".into()
+                name: "meeting-notes".into(),
+                tool: None,
             },
         )
         .await,
@@ -461,6 +464,7 @@ async fn ux_skill_13_an_ai_tool_cannot_install_take_in_or_remove_a_skill() {
             &headers,
             SkillRemoveRequest {
                 name: "meeting-notes".into(),
+                tool: None,
             },
         )
         .await;
@@ -631,6 +635,7 @@ async fn ux_skill_13_no_change_is_accepted_while_wenlan_listens_beyond_this_comp
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
         },
     )
     .await;
@@ -765,4 +770,36 @@ fn registry_refusals_keep_their_meaning_over_http() {
         }),
         ServerError::Internal(_)
     ));
+}
+
+/// Removing a skill from one tool, or from Wenlan, is the person's: an AI
+/// tool is refused before anything is read or taken away (UX-SKILL-42).
+#[tokio::test]
+async fn ux_skill_42_an_ai_tool_cannot_remove_a_skill_from_a_tool() {
+    let scratch = Scratch::new();
+    let home = scratch.temp.path().join("home");
+    let folder = home.join(".config/muse/skills/forget");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: forget\n---\nBody.\n").unwrap();
+    let mut world = scratch.world.clone();
+    world.delivery = Delivery::Rulesync(Some(home));
+    let before = scratch.files();
+    for headers in ai_tools() {
+        for tool in [Some("musecode".to_owned()), None] {
+            let remove = remove_in(
+                &world,
+                &headers,
+                SkillRemoveRequest {
+                    name: "forget".into(),
+                    tool,
+                },
+            )
+            .await;
+            assert!(
+                refused(remove.unwrap_err()).starts_with("skills_need_the_person"),
+                "{headers:?}"
+            );
+        }
+    }
+    assert_eq!(scratch.files(), before, "a refusal changes no file");
 }

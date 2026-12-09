@@ -3,16 +3,22 @@
 // (UX-SKILL-42, UX-SKILL-19): its name as the title, where it applies, what it
 // says, where it came from, its actions, then its text read as Markdown.
 import { useEffect, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { listHeldSkills, readHeldSkill, listInstalledSkills, scanLocalSkills, type HeldSkill } from "../../../lib/tauri";
-import { recordRecentPlace } from "../../../lib/recentPlaces";
+import {
+  LOCAL_SKILL_SOURCE, listHeldSkills, readHeldSkill, listInstalledSkills, removeSkill, scanLocalSkills,
+  type HeldSkill, type LocalSkill,
+} from "../../../lib/tauri";
+import { confirmAction } from "../../../lib/confirmAction";
+import { forgetRecentPlace, recordRecentPlace } from "../../../lib/recentPlaces";
 import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { InstalledParts, SkillTags, skillOrigin, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
 import { rulesStoreReadable, storeRuleEntries, teamRuleEntries, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, sharedWithTeamText } from "./RulesStoreList";
-import { useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth } from "./useRulesSetup";
+import { targetDisplayName } from "./RulesToolsHeader";
+import { REMOVED_NOTE_KEY, type RemovedNote } from "./SkillsNeedYou";
+import { RULES_REVIEW_QUERY_KEY, useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth, refreshRulesSetup } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
 import { WhereChip } from "./WhereChip";
 import "./findSkills.css";
@@ -40,19 +46,64 @@ function TileGone({ message, back, onBack }: { readonly message: string; readonl
   </DetailReadingFrame></div>;
 }
 
-/** A held skill, opened as a tab: what it says it does, where it came from,
- *  Use in all tools, the person's additions and Remove (for a skill Wenlan
- *  installed or took in), then its text. */
+/** Remove, for every kind of skill (UX-SKILL-42): it asks first, then the tab
+ *  closes and the Skills page says what went, with Undo while Wenlan holds what
+ *  it took away. `tool`: a skill only that tool has, so only its folder goes. */
+function RemoveSkill({ name, ask, tool, undoable, onRemoved }: {
+  readonly name: string; readonly ask: string; readonly tool?: string; readonly undoable: boolean; readonly onRemoved: () => void;
+}) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => removeSkill(name, tool),
+    onSuccess: async (result) => {
+      await client.cancelQueries({ queryKey: RULES_REVIEW_QUERY_KEY });
+      forgetRecentPlace({ kind: "skill", id: name });
+      const restoredHeld = client.getQueryData<HeldSkill[]>(HELD_SKILLS_KEY)?.find((item) => item.name === name);
+      const restoredLocal = client.getQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY)?.filter((item) => item.name === name && (!tool || item.tool === tool));
+      // The tile leaves the list at once; the lists are read again behind it.
+      client.setQueryData<HeldSkill[]>(HELD_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name));
+      client.setQueryData<LocalSkill[]>(LOCAL_SKILLS_KEY, (old) => old?.filter((item) => item.name !== name || (!!tool && item.tool !== tool)));
+      client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [...(old ?? []).filter((note) => result.undoId ? note.undoId !== result.undoId : !!note.undoId || note.name !== name || note.tool !== tool), {
+        name, undoId: result.undoId, createdAt: Date.now(), kept: result.kept ?? [], ...(tool ? { tool } : {}),
+        ...(result.undoId && restoredHeld ? { held: restoredHeld } : {}), ...(result.undoId && restoredLocal?.length ? { local: restoredLocal } : {}),
+      }]);
+      if (result.undoId) client.setQueryData<import("../../../lib/tauri").RulesReviewList>(RULES_REVIEW_QUERY_KEY, (old) => old && ({
+        ...old,
+        removed: [...(old.removed ?? []).filter((line) => line.id !== result.undoId), {
+          id: result.undoId!, name, tools: tool ? [targetDisplayName(tool)] : [], at: Math.floor(Date.now() / 1000),
+        }],
+      }));
+      void refreshRulesSetup(client, true, true);
+      void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY });
+      onRemoved();
+    },
+  });
+  const askRemove = async () => {
+    // What can be undone asks plainly; what cannot keeps the red button.
+    if (await confirmAction(ask, { confirm: t("findSkills.remove"), cancel: t("common.cancel"), ...(undoable ? { tone: "neutral" as const } : {}) })) remove.mutate();
+  };
+  return <>
+    <button type="button" className="find-skills-link-button" disabled={remove.isPending} onClick={() => void askRemove()}>{t("findSkills.remove")}</button>
+    {remove.isError && <p role="alert" className="find-skills-note">{t("findSkills.removeFailed", { message: refusalText(remove.error, t) })}</p>}
+  </>;
+}
+
+/** A skill, opened as a tab: what it says it does, where it came from, Use in
+ *  all tools, the person's additions and Remove, then its text. A skill only
+ *  one tool has shows what the scan knows of it, with Use in all tools and Remove. */
 export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
-  const client = useQueryClient();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
   const skill: HeldSkill | undefined = held.data?.find((item) => item.name === name);
-  const gone = held.isSuccess && !skill;
   const rulesSetup = useRulesSetup(true);
   const rulesRead = useRulesSetupRead(true);
   const review = useRulesSetupReview(!!rulesSetup);
   const local = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, retry: false });
+  // A skill Wenlan does not hold, that one tool has: the scan is all that is known of it.
+  // The scan also lists a held skill's own folders, so it is read as this only once Wenlan's list is in.
+  const localSkill: LocalSkill | undefined = held.isSuccess && !skill ? local.data?.find((item) => item.name === name) : undefined;
+  const gone = held.isSuccess && !skill && !localSkill && !local.isPending;
   const canUse = rulesRead.hasData && (!rulesSetup || rulesSetup.adopted);
   const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
   const waiting = !!waitingReview(readHealth(review) === "failed" ? undefined : review.data, name);
@@ -65,18 +116,44 @@ export function SkillTabView({ name, onBackToList, onTitle }: { readonly name: s
   const liveName = skill?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
   if (gone) return <TileGone message={t("rulesSetup.tile.skillGone")} back={t("rulesSetup.tile.backToSkills")} onBack={onBackToList} />;
+  if (!skill && localSkill) {
+    const tool = localSkill.tool ?? undefined;
+    const tooLarge = localSkill.tooLarge === true || use.refusedForSize;
+    const canShareLocal = !!source && !waiting && !use.refusedForKey && !use.refusedForSize;
+    const tag = tooLarge ? (tool ? t("rulesSetup.skillList.tagTooLargeTool", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagTooLarge"))
+      : tool ? t("rulesSetup.skillList.tagOnly", { name: targetDisplayName(tool) }) : t("rulesSetup.skillList.tagNone");
+    return (
+      <TileFrame title={name} chips={<span className="skills-tile-tag">{tag}</span>} description={localSkill.description ?? undefined}
+        origin={t("rulesSetup.skillList.localFolder", { path: localSkill.path })} actions={<>
+          {canShareLocal && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
+            aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
+            {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
+          {/* Any size: Wenlan sets the folder aside unchanged, and Undo moves it back. */}
+          {tool && <RemoveSkill name={name} tool={tool} undoable onRemoved={onBackToList}
+            ask={t("rulesSetup.skillList.removeLocal", { name, tool: targetDisplayName(tool) })} />}
+          {use.refused && <p className="find-skills-note" role="alert">{t(use.refusedForKey ? "rulesSetup.skillList.useHoldsKey" : use.refusedForSize ? "rulesSetup.skillList.useTooLarge" : "rulesSetup.skillList.useFailed", { name })}</p>}
+          {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
+        </>}>{null}</TileFrame>
+    );
+  }
   if (!skill) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     {held.isError ? <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p> : <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
   const canShare = !!source && !waiting && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1 && !use.refusedForKey && !use.refusedForSize;
-  const actions = canShare || use.isError || installed ? <>
+  // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.
+  const taken = skill.store === "personal";
+  const removeKnown = taken || skill.store === "saved" || installedList.isSuccess || installedList.isError;
+  const ask = taken ? t("rulesSetup.skillList.removeTaken", { name })
+    : installed?.source === LOCAL_SKILL_SOURCE ? t("findSkills.removeLocalConfirm", { name }) : t("findSkills.removeConfirm", { name });
+  const actions = canShare || use.isError || installed || removeKnown ? <>
     {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
       aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name })} onClick={() => use.mutate()}>
       {t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
     {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
-    {installed && <InstalledParts key={name} skill={installed} onRemoved={() => void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY })} />}
+    {installed && <InstalledParts key={name} skill={installed} />}
+    {removeKnown && <RemoveSkill key={name} name={name} ask={ask} undoable={taken} onRemoved={onBackToList} />}
   </> : undefined;
   return (
     <TileFrame title={name} chips={<SkillTags skill={skill} />} description={description ?? undefined} origin={skillOrigin(t, skill, installed)} actions={actions}>
