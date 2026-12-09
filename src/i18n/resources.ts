@@ -803,7 +803,7 @@ const en = {
     noFolder: "Couldn’t make the {{section}} folder.",
     pages: "Pages",
     empty: { docs: "No pages yet", skills: "No skills yet", rules: "No rules yet" },
-    firstStep: "No pages yet. Add files or past AI chats, and your pages are written from them.",
+    firstStep: "Add files or past AI chats, and your pages are written from them.",
     firstStepAction: "Add files or chats",
   },
   rulesSetup: {
@@ -4934,7 +4934,7 @@ const zhHans = {
     noFolder: "无法创建“{{section}}”文件夹。",
     pages: "页面",
     empty: { docs: "还没有页面", skills: "还没有技能", rules: "还没有规则" },
-    firstStep: "还没有页面。添加文件或过去的 AI 对话，页面会由它们写出来。",
+    firstStep: "添加文件或过去的 AI 对话，页面会由它们写出来。",
     firstStepAction: "添加文件或对话",
   },
   rulesSetup: {
@@ -9020,7 +9020,7 @@ const zhHant = {
     noFolder: "無法建立「{{section}}」資料夾。",
     pages: "頁面",
     empty: { docs: "還沒有頁面", skills: "還沒有技能", rules: "還沒有規則" },
-    firstStep: "還沒有頁面。新增檔案或過去的 AI 對話，頁面會由它們寫出來。",
+    firstStep: "新增檔案或過去的 AI 對話，頁面會由它們寫出來。",
     firstStepAction: "新增檔案或對話",
   },
   rulesSetup: {

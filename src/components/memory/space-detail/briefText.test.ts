@@ -12,6 +12,10 @@ describe("readableBriefText", () => {
     "See https://github.com/acme/app/pull/12 for it.",
     "Edit src/components/memory/Main.tsx next.",
     "Done 3/4/5 of the steps.",
+    "Keep the branch up-to-date.",
+    "Fix the session time-out bug.",
+    "The worktree re-sync works.",
+    "Check session #3 notes.",
   ])("leaves normal text alone: %s", (text) => expect(r(text)).toBe(text));
 
   it("removes names that look like ids", () => {
@@ -32,5 +36,6 @@ describe("readableBriefText", () => {
     expect(r("Use a tool, e.g. Cursor, for it. Then rest.", true)).toBe("Use a tool, e.g. Cursor, for it.");
     expect(r("Ship it, i.e. today. Then rest.", true)).toBe("Ship it, i.e. today.");
     expect(r("One thing. Two things.", true)).toBe("One thing.");
+    expect(r("在 wenlan 里修好了。下一步合并。", true)).toBe("在 wenlan 里修好了。");
   });
 });
