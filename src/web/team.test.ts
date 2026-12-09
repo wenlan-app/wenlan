@@ -51,6 +51,22 @@ describe("team-member mode", () => {
     expect(isTeamMemberMode()).toBe(false);
   });
 
+  it("reads every member page when the gate caps batches at 200", async () => {
+    at("/app");
+    const pages = Array.from({ length: 201 }, (_, index) => ({ id: `page_${index}`, space: index === 200 ? "Design" : "Roadmap" }));
+    const fetch = vi.fn(async (url: string) => {
+      const query = new URL(url, "http://localhost").searchParams;
+      const offset = Number(query.get("offset") ?? 0);
+      const limit = Math.min(Number(query.get("limit") ?? 50), 200);
+      return new Response(JSON.stringify({ pages: pages.slice(offset, offset + limit) }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await liveInvoke("list_pages_explicit_browse", { status: "active", limit: 500, offset: 0 });
+    expect(result).toHaveLength(201);
+    expect(result).toContainEqual({ id: "page_200", space: "Design" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("allows exactly the gate's rows", () => {
     expect(teamCallAllowed("GET", "/api/spaces")).toBe(true);
     expect(teamCallAllowed("GET", "/api/pages?space=Field%20Notes")).toBe(true);

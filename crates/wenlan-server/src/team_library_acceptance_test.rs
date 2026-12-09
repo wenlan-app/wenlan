@@ -716,7 +716,7 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
     f.state.library = Some(host);
     let (owner, _) = team::owner_key(&f.state.team_path, "Owner").unwrap();
     let owner_session = f.state.sessions.create_fresh(&owner.id).unwrap();
-    let (status, _) = browser(
+    let (status, roadmap) = browser(
         &f,
         &owner_session,
         Method::POST,
@@ -725,6 +725,12 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    publish(
+        &f,
+        &owner_session,
+        page("Roadmap page", roadmap["id"].as_str()),
+    )
+    .await;
     let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
     assert_eq!(status, StatusCode::OK);
     let spaces: Value = serde_json::from_str(&spaces).unwrap();
@@ -892,6 +898,23 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
         .0,
         StatusCode::NOT_FOUND
     );
+    let (_, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
+    let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert!(
+        !spaces
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["name"] == "Design"),
+        "withdrawn last page: {spaces}"
+    );
+    let published = publish(
+        &f,
+        &cookie,
+        page("Separately published Design page", Some("design")),
+    )
+    .await;
+    let published_id = published["item_id"].as_str().unwrap();
     shared_space::update_share(
         &f.state.settings_path,
         &Scope::Space("Design".into()),
@@ -901,13 +924,23 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
     let (status, spaces) = read(&f, &f.writer.1, "/team/v1/app/api/spaces").await;
     assert_eq!(status, StatusCode::OK);
     let spaces: Value = serde_json::from_str(&spaces).unwrap();
+    assert_eq!(
+        read(
+            &f,
+            &f.writer.1,
+            &format!("/team/v1/app/api/pages/{published_id}")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
     assert!(
-        !spaces
+        spaces
             .as_array()
             .unwrap()
             .iter()
             .any(|space| space["name"] == "Design"),
-        "stopped hosting: {spaces}"
+        "published page survives stopped hosting: {spaces}"
     );
     assert!(
         spaces
@@ -917,6 +950,36 @@ async fn step4_legacy_migration_keeps_only_member_heads_and_refuses_uploads() {
             .any(|space| space["name"] == "Roadmap"),
         "team-only group: {spaces}"
     );
+    // Ungrouped pages do not appear in this app and must not count toward offsets.
+    // Publish pairs until an ungrouped id sorts before a grouped id.
+    let mut ungrouped_before_grouped = false;
+    for _ in 0..100 {
+        let ungrouped = publish(&f, &cookie, page("Whole team page", None)).await;
+        let grouped = publish(&f, &cookie, page("More Roadmap", roadmap["id"].as_str())).await;
+        if ungrouped["item_id"].as_str().unwrap() < grouped["item_id"].as_str().unwrap() {
+            ungrouped_before_grouped = true;
+            break;
+        }
+    }
+    assert!(
+        ungrouped_before_grouped,
+        "could not arrange the pagination fixture"
+    );
+    let (_, before) = read(&f, &f.reader.1, "/team/v1/app/api/pages?limit=200").await;
+    let before: Value = serde_json::from_str(&before).unwrap();
+    for (offset, page) in before["pages"].as_array().unwrap().iter().enumerate() {
+        let (_, result) = read(
+            &f,
+            &f.reader.1,
+            &format!("/team/v1/app/api/pages?limit=1&offset={offset}"),
+        )
+        .await;
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            result["pages"][0]["id"], page["id"],
+            "pagination must skip ungrouped pages before applying limit and offset: {result}"
+        );
+    }
 }
 
 #[tokio::test]

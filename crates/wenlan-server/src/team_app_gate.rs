@@ -1038,17 +1038,14 @@ async fn library_app(
     // records are available through the new team API and MCP.
     let spaces = reader.info().spaces;
     if matches!(call.output, View::Spaces) {
-        let settings = state.settings_path.clone();
-        let hosted = match tokio::task::spawn_blocking(move || team::hosted_spaces(&settings)).await
-        {
-            Ok(Ok(hosted)) => hosted,
-            _ => return MemberResponse::status(StatusCode::SERVICE_UNAVAILABLE),
-        };
-        let spaces: Vec<_> = spaces.iter().filter(|space| {
-            reader.migrated_space(&space.id).is_none() || hosted.iter().any(|(_, folder)| team::hosted_space_id(folder).as_deref() == Some(space.id.as_str()))
-        }).enumerate().map(|(sort_order, space)| {
-            serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
-        }).collect();
+        let spaces: Vec<_> = spaces
+            .iter()
+            .filter(|space| !reader.pages(Some(&space.id), 1, 0).pages.is_empty())
+            .enumerate()
+            .map(|(sort_order, space)| {
+                serde_json::json!({"id": space.id, "name": space.name, "sort_order": sort_order, "memory_count": 0, "entity_count": 0})
+            })
+            .collect();
         return View::Spaces.project(Value::Array(spaces));
     }
     let entry = |item: wenlan_types::team_library::TeamItem| -> Option<view::MemberPageEntry> {
@@ -1138,15 +1135,28 @@ async fn library_app(
     let offset = from_query("offset")
         .and_then(|text| text.parse().ok())
         .unwrap_or(0);
-    let pages = if status == "active" {
-        reader
-            .pages(scope.as_deref(), limit, offset)
-            .pages
-            .into_iter()
-            .filter_map(entry)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let mut pages = Vec::new();
+    if status == "active" && limit > 0 {
+        let mut reader_offset = 0;
+        let mut skipped = 0;
+        loop {
+            let batch = reader.pages(scope.as_deref(), 200, reader_offset).pages;
+            let count = batch.len();
+            for page in batch.into_iter().filter_map(entry) {
+                if skipped < offset {
+                    skipped += 1;
+                } else {
+                    pages.push(page);
+                    if pages.len() == limit {
+                        break;
+                    }
+                }
+            }
+            if pages.len() == limit || count < 200 {
+                break;
+            }
+            reader_offset += count;
+        }
+    }
     MemberResponse::json(StatusCode::OK, view::MemberPages { pages })
 }

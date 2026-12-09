@@ -232,7 +232,7 @@ export function PagesOverview({
           <PageIcon className="wiki-reading-start-icon" size={32} />
           <h1>{t("pages.overview.readingStartTitle")}</h1>
           {/* A member who writes in no Space of the team has no "+" to point at; the owner writes in all of them. */}
-          <p>{t((example || (teamAccess.member && teamAccess.writable.length === 0)) ? "pages.overview.readingStartReadOnlyDescription" : "pages.overview.readingStartDescription")}</p>
+          <p>{t((example || (team && !team.hosted && scope.teamWritable.length === 0) || (teamAccess.member && teamAccess.writable.length === 0)) ? "pages.overview.readingStartReadOnlyDescription" : "pages.overview.readingStartDescription")}</p>
         </div>
       )}
       {daemonPhase === "failed" && (
