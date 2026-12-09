@@ -34,10 +34,10 @@ pub enum SourcesCommand {
         #[arg(long = "type", value_enum, default_value_t = SourceKind::Directory)]
         source_type: SourceKind,
     },
-    /// Stop reading a folder or file source. What it already brought in stays.
-    /// Asks first.
+    /// Stop reading a folder or file source (what it already brought in stays),
+    /// or delete Wenlan's saved copy of a link. Asks first.
     Remove {
-        /// The source's folder or file path, or its name.
+        /// The source's folder or file path, or its name; or a saved link.
         source: String,
         /// Do not ask.
         #[arg(short = 'y', long)]
@@ -127,14 +127,49 @@ fn find_source<'a>(sources: &'a [Source], wanted: &str) -> Result<&'a Source, St
     }
 }
 
+/// The saved copy of a link: a saved link is a `webpage` keyed by its link.
+async fn remove_saved_link(
+    client: &WenlanClient,
+    quiet: bool,
+    wanted: &str,
+    yes: bool,
+) -> Result<()> {
+    let files = client.list_indexed_files().await?;
+    let same = |link: &str| link.trim_end_matches('/') == wanted.trim_end_matches('/');
+    let Some(saved) = files.iter().find(|file| {
+        file.source == "webpage" && (same(&file.source_id) || file.url.as_deref().is_some_and(same))
+    }) else {
+        anyhow::bail!(
+            "No saved link matches '{wanted}'. Give the link as it was saved (`wenlan sources save` saves one)."
+        );
+    };
+    let question = format!(
+        "Delete Wenlan's saved copy of {wanted}? The link itself is not touched, and the copy cannot be brought back."
+    );
+    if !super::page_tools::confirm(&question, yes, "delete")? {
+        if !quiet {
+            println!("Nothing deleted.");
+        }
+        return Ok(());
+    }
+    client.delete_document("webpage", &saved.source_id).await?;
+    if !quiet {
+        println!("Deleted Wenlan's saved copy of {wanted}.");
+    }
+    Ok(())
+}
+
 async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bool) -> Result<()> {
+    if wanted.starts_with("http://") || wanted.starts_with("https://") {
+        return remove_saved_link(client, quiet, wanted, yes).await;
+    }
     let sources = client.list_sources().await?;
     let source = find_source(&sources, wanted).map_err(anyhow::Error::msg)?;
     let shown = source.path.display();
     let question = format!(
         "Stop reading {shown}? Files already taken in stay in Wenlan; this source stops syncing."
     );
-    if !super::space::confirm_remove(&question, yes)? {
+    if !super::page_tools::confirm(&question, yes, "remove")? {
         if !quiet {
             println!("Nothing removed.");
         }

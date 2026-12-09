@@ -374,3 +374,56 @@ fn sources_remove_refuses_a_name_no_source_has_and_lists_the_ones_there_are() {
         .iter()
         .all(|r| r.method != "DELETE"));
 }
+
+#[test]
+fn sources_remove_a_saved_link_deletes_its_saved_copy_behind_the_same_confirm() {
+    let link = "https://example.com/post?a=1";
+    let files = serde_json::json!({"files": [
+        {"source_id": link, "title": "A post", "source": "webpage", "url": link,
+         "chunk_count": 1, "last_modified": 1, "pinned": false},
+        {"source_id": "/tmp/notes/a.md", "title": "a", "source": "file", "url": null,
+         "chunk_count": 1, "last_modified": 1, "pinned": false}
+    ]})
+    .to_string();
+    // Without a terminal or --yes nothing is deleted and the refusal says how to go ahead.
+    let (base, recorded) = spawn_stub(vec![files.clone()]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", link])
+        .write_stdin("")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "Pass --yes to delete without being asked.",
+        ));
+    assert!(recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| r.method != "DELETE"));
+
+    let (base, recorded) = spawn_stub(vec![files.clone(), "{}".to_string()]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", link, "--yes"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Deleted Wenlan's saved copy of https://example.com/post?a=1.",
+        ));
+    let reqs = recorded.lock().unwrap().clone();
+    assert!(
+        reqs.iter().any(|r| r.method == "DELETE"
+            && r.path == "/api/documents/webpage/https:%2F%2Fexample.com%2Fpost%3Fa=1"),
+        "{reqs:?}"
+    );
+
+    // A link nothing saved says so and what to do.
+    let (base, _) = spawn_stub(vec![files]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "https://example.com/other", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("No saved link matches"));
+}

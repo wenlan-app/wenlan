@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   reorderSpace: vi.fn(),
   toggleSpaceStarred: vi.fn(),
   teamJoinedLibrary: vi.fn(),
+  listShares: vi.fn(),
 }));
 
 vi.mock("../../../lib/tauri", () => api);
@@ -37,6 +38,7 @@ describe("SpacesOverview management", () => {
     api.updateSpace.mockResolvedValue(work);
     api.confirmSpace.mockResolvedValue(undefined);
     api.deleteSpace.mockResolvedValue(undefined);
+    api.listShares.mockResolvedValue([]);
     api.reorderSpace.mockResolvedValue(undefined);
     api.toggleSpaceStarred.mockResolvedValue(true);
   });
@@ -157,6 +159,22 @@ describe("SpacesOverview management", () => {
       expect(within(row).queryByTestId("space-mobile-updated")).not.toBeInTheDocument();
     },
   );
+
+  it("says teammates lose access when the Space is hosted for a team", async () => {
+    api.listShares.mockResolvedValue([{ kind: "space", target: "Work", folder: "/tmp/f", hosted: true, member_id: "m", member_name: "Me", members: [] }]);
+    renderOverview({}, undefined, { lens: "rows" });
+    await screen.findByRole("button", { name: labels.actionsFor("Work") });
+    await waitFor(() => expect(api.listShares).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fireEvent.click(screen.getByRole("button", { name: labels.actionsFor("Work") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.delete }));
+    expect(await within(screen.getByRole("alertdialog")).findByText(`${labels.deleteQuestion("Work")} ${labels.deleteHostedNote}`)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: labels.cancel }));
+    // A Space nobody else uses keeps the short question.
+    fireEvent.click(await screen.findByRole("button", { name: labels.actionsFor("Personal") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.delete }));
+    expect(within(screen.getByRole("alertdialog")).getByText(labels.deleteQuestion("Personal"))).toBeInTheDocument();
+  });
 
   it("supports star, rename Enter/Escape, and explicit confirmed delete", async () => {
     // Given a confirmed row menu

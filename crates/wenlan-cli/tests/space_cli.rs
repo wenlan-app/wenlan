@@ -128,6 +128,7 @@ fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
     // "wenlan" and "Wenlan" are two Spaces; only the one named goes.
     let (base, requests) = common::spawn_stub(vec![
         ("GET /api/spaces", spaces_json(&["wenlan", "Wenlan"])),
+        ("GET /api/shared", r#"{"shares":[]}"#.to_string()),
         ("DELETE /api/spaces/Wenlan", "{}".to_string()),
     ]);
     cli()
@@ -136,7 +137,7 @@ fn spaces_remove_deletes_only_the_exact_name_and_says_what_stays() {
         .assert()
         .success()
         .stdout(predicates::str::contains(
-            "Removed the Space 'Wenlan'. Its pages and memories stay.",
+            "Removed the Space 'Wenlan'. The pages in it stay.",
         ));
     let sent: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
     assert!(
@@ -159,7 +160,10 @@ fn spaces_remove_refuses_an_unknown_name_and_names_the_ones_there_are() {
 
 #[test]
 fn spaces_remove_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ahead() {
-    let (base, requests) = common::spawn_stub(vec![("GET /api/spaces", spaces_json(&["wenlan"]))]);
+    let (base, requests) = common::spawn_stub(vec![
+        ("GET /api/spaces", spaces_json(&["wenlan"])),
+        ("GET /api/shared", r#"{"shares":[]}"#.to_string()),
+    ]);
     cli()
         .env("WENLAN_HOST", &base)
         .args(["spaces", "remove", "wenlan"])
@@ -168,6 +172,30 @@ fn spaces_remove_without_a_terminal_or_yes_removes_nothing_and_says_how_to_go_ah
         .failure()
         .stderr(predicates::str::contains(
             "Pass --yes to remove without being asked.",
+        ));
+    assert!(requests
+        .try_iter()
+        .all(|(line, _)| !line.starts_with("DELETE")));
+}
+
+#[test]
+fn spaces_remove_says_teammates_lose_access_when_this_computer_hosts_the_space() {
+    let shared = serde_json::json!({"shares": [{
+        "kind": "space", "target": "wenlan", "folder": "/tmp/f", "hosted": true,
+        "member_id": "m1", "member_name": "Me", "members": [], "last": null
+    }]});
+    let (base, requests) = common::spawn_stub(vec![
+        ("GET /api/spaces", spaces_json(&["wenlan"])),
+        ("GET /api/shared", shared.to_string()),
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["spaces", "remove", "wenlan"])
+        .write_stdin("")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "Remove the Space 'wenlan'? The pages in it stay. Your teammates lose access to the Space.",
         ));
     assert!(requests
         .try_iter()

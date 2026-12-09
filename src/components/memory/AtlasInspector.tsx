@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { invalidateTopicLists } from "./invalidateTopics";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -59,12 +60,6 @@ export interface AtlasInspectorProps {
   onOpenMindMap?: () => void;
 }
 
-/** Every list a topic shows in; they read again once a topic is archived or put back. */
-const TOPIC_QUERY_KEYS = [
-  "knowledge-graph", "entities", "space-entities", "constellation-entities",
-  "constellation-relations", "connections-entities", "searchEntities", "entityDetail",
-] as const;
-
 function AtlasInspectorContents({
   node,
   neighbors,
@@ -77,7 +72,7 @@ function AtlasInspectorContents({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [archiving, setArchiving] = useState(false);
-  const refreshTopics = () => Promise.all(TOPIC_QUERY_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  const refreshTopics = () => invalidateTopicLists(queryClient);
   /** Archiving keeps the topic and its links; Undo puts it back. */
   const archiveTopic = async () => {
     setArchiving(true);

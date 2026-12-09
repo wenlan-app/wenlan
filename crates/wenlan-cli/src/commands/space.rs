@@ -4,6 +4,8 @@
 use anyhow::Result;
 use clap::Subcommand;
 
+use wenlan_types::shared_space::SharedKind;
+
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
 
@@ -28,7 +30,7 @@ pub enum SpaceCmd {
         #[arg(long)]
         clear: bool,
     },
-    /// Remove a Space. Its pages and memories stay, no longer in any Space.
+    /// Remove a Space. The pages in it stay.
     /// Asks first.
     Remove {
         /// Space name, as `wenlan spaces list` prints it.
@@ -162,6 +164,15 @@ async fn add(
     }
     Ok(())
 }
+/// The question before a Space goes: what stays, and who loses access.
+fn remove_question(name: &str, hosted: bool) -> String {
+    let mut question = format!("Remove the Space '{name}'? The pages in it stay.");
+    if hosted {
+        question.push_str(" Your teammates lose access to the Space.");
+    }
+    question
+}
+
 async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
     // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces.
     let spaces = client.list_spaces().await?;
@@ -176,11 +187,18 @@ async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Re
             }
         );
     };
-    let question = format!(
-        "Remove the Space '{}'? Its pages and memories stay, no longer in any Space.",
-        space.name
-    );
-    if !confirm_remove(&question, yes)? {
+    // A Space this computer hosts for a team: removing it ends the team's access.
+    let hosted = client.shared_list().await.map_err(|error| {
+        anyhow::anyhow!(
+            "Could not check whether teammates use the Space '{}': {error:#} Nothing removed. Try again.",
+            space.name
+        )
+    })?;
+    let hosted = hosted
+        .iter()
+        .any(|share| share.kind == SharedKind::Space && share.target == space.name && share.hosted);
+    let question = remove_question(&space.name, hosted);
+    if !super::page_tools::confirm(&question, yes, "remove")? {
         if !quiet {
             println!("Nothing removed.");
         }
@@ -188,29 +206,9 @@ async fn remove(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Re
     }
     client.delete_space(&space.name).await?;
     if !quiet {
-        println!(
-            "Removed the Space '{}'. Its pages and memories stay.",
-            space.name
-        );
+        println!("Removed the Space '{}'. The pages in it stay.", space.name);
     }
     Ok(())
-}
-
-/// The person's yes, typed. Without a terminal there is nobody to ask, so the
-/// refusal says how to go ahead.
-pub(crate) fn confirm_remove(question: &str, yes: bool) -> Result<bool> {
-    use std::io::{IsTerminal, Write};
-    if yes {
-        return Ok(true);
-    }
-    if !std::io::stdin().is_terminal() {
-        anyhow::bail!("{question} Pass --yes to remove without being asked.");
-    }
-    eprint!("{question} [y/N] ");
-    std::io::stderr().flush().ok();
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 async fn default_cmd(

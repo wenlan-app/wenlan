@@ -26,6 +26,7 @@ export function createSpacesOverviewLabels(t: TFunction): SpacesOverviewLabels {
     rename: t("spaces.overview.rename"),
     delete: t("spaces.overview.delete"),
     deleteQuestion: (name) => t("spaces.overview.deleteQuestion", { name }),
+    deleteHostedNote: t("spaces.overview.deleteHostedNote"),
     actionsFor: (name) => t("spaces.overview.actionsFor", { name }),
     dragSpace: (name) => t("spaces.overview.dragSpace", { name }),
     loading: t("spaces.overview.loading"),

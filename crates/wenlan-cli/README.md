@@ -1697,7 +1697,7 @@ Options:
 
 #### `wenlan sources remove`
 
-Stop reading a folder or file source. What it already brought in stays. Asks first.
+Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
 
 ```text
 wenlan sources remove [OPTIONS] <SOURCE>
@@ -1705,7 +1705,7 @@ wenlan sources remove [OPTIONS] <SOURCE>
 
 Arguments:
 
-- `<SOURCE>`: The source's folder or file path, or its name.
+- `<SOURCE>`: The source's folder or file path, or its name; or a saved link.
 
 Options:
 
@@ -1815,7 +1815,7 @@ Options:
 
 #### `wenlan spaces remove`
 
-Remove a Space. Its pages and memories stay, no longer in any Space. Asks first.
+Remove a Space. The pages in it stay. Asks first.
 
 ```text
 wenlan spaces remove [OPTIONS] <NAME>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { invalidateTopicLists } from "./invalidateTopics";
 import { InfoToggle } from "./page/InfoToggle";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -109,16 +110,7 @@ function EntityDetailContent({
     queryClient.invalidateQueries({ queryKey: ["entityDetail", entityId] });
     queryClient.invalidateQueries({ queryKey: ["entities"] });
   };
-  const invalidateEntityIndexes = () => Promise.all([
-    "entities", "space-entities", "constellation-entities", "constellation-relations",
-    "connections-entities", "searchEntities", "knowledge-graph", "constellation-cartography",
-    "pages", "searchPages", "recent-concepts", "spaces-page-counts", "sidebar-space-page-counts",
-  ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
-  const invalidateEntityLifecycle = () => Promise.all([
-    // Other topic dossiers can still contain an edge to this topic.
-    queryClient.invalidateQueries({ queryKey: ["entityDetail"] }),
-    invalidateEntityIndexes(),
-  ]);
+  const invalidateEntityLifecycle = () => invalidateTopicLists(queryClient);
   const confirmMutation = useMutation({
     mutationFn: (confirmed: boolean) => confirmEntity(entityId, confirmed),
     onSuccess: invalidateEntityLifecycle,

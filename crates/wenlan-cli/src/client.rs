@@ -735,6 +735,21 @@ impl WenlanClient {
         self.delete_segments(&["api", "sources", id]).await
     }
 
+    /// GET /api/indexed-files — everything Wenlan has taken in, saved links
+    /// included.
+    pub async fn list_indexed_files(&self) -> Result<Vec<wenlan_types::IndexedFileInfo>> {
+        let response: wenlan_types::responses::IndexedFilesResponse =
+            self.get_json("/api/indexed-files", true).await?;
+        Ok(response.files)
+    }
+
+    /// DELETE /api/documents/{source}/{source_id} — delete Wenlan's saved copy
+    /// of one document (a saved link is `webpage`, keyed by its link).
+    pub async fn delete_document(&self, source: &str, source_id: &str) -> Result<()> {
+        self.delete_segments(&["api", "documents", source, source_id])
+            .await
+    }
+
     /// DELETE the URL made of `segments` (each one escaped), treating any 2xx as success.
     async fn delete_segments(&self, segments: &[&str]) -> Result<()> {
         let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;

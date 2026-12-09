@@ -6,7 +6,7 @@ const TEST_COPY: Readonly<Record<string, string>> = {
   "spaceDetail.cancel": "Cancel",
   "spaceDetail.confirmDeleteSpace": "Confirm delete space",
   "spaceDetail.deleteSpace": "Delete space",
-  "spaceDetail.deleteWarning": "Memories keep their current space tag after this daemon removes the space.",
+  "spaceDetail.deleteWarning": "The pages in it stay.",
   "spaceDetail.descriptionPlaceholder": "Add a description...",
   "spaceDetail.discard": "Discard",
   "spaceDetail.editDescription": "Edit description",

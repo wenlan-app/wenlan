@@ -55,6 +55,24 @@ describe("AtlasInspector", () => {
     await vi.waitFor(() => expect(restoreEntities).toHaveBeenCalledWith({ ids: ["entity-selected"], dry_run: false }));
   });
 
+  it("reads every list a topic shows in again after Archive and after Undo, as the topic page does", async () => {
+    vi.mocked(archiveEntities).mockResolvedValue({ affected: 1 } as never);
+    vi.mocked(restoreEntities).mockResolvedValue({ affected: 1 } as never);
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={client}><AtlasInspector node={selected} neighbors={neighbors} edges={edges} onSelect={vi.fn()} onClose={vi.fn()} /></QueryClientProvider>);
+    const keys = () => invalidate.mock.calls.map(([filter]) => (filter?.queryKey as string[])[0]);
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    await vi.waitFor(() => expect(toastMock).toHaveBeenCalled());
+    for (const key of ["pages", "recent-concepts", "spaces-page-counts", "entityDetail", "knowledge-graph"]) expect(keys()).toContain(key);
+    invalidate.mockClear();
+    toastMock.mock.calls[0][1].action.onClick();
+    await vi.waitFor(() => expect(restoreEntities).toHaveBeenCalled());
+    await vi.waitFor(() => expect(keys()).toContain("pages"));
+    for (const key of ["recent-concepts", "spaces-page-counts", "entityDetail", "knowledge-graph"]) expect(keys()).toContain(key);
+  });
+
   it("offers no Archive on a page or a memory", () => {
     renderInspector({ node: node("page:p1", "page", "A page") });
     expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();

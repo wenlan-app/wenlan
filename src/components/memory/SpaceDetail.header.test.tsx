@@ -13,6 +13,8 @@ vi.mock("../../lib/tauri", () => ({
   setStability: vi.fn(),
   updateSpace: vi.fn(),
   deleteSpace: vi.fn(),
+  listShares: vi.fn().mockResolvedValue([]),
+  teamStatus: vi.fn().mockResolvedValue({ on: false }),
   confirmSpace: vi.fn(),
   updateMemory: vi.fn(),
   deleteFileChunks: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock("../../lib/tauri", () => ({
 }));
 
 import {
+  listShares,
   deleteSpace,
   getSpace,
   listMemoriesRich,
@@ -196,7 +199,7 @@ describe("SpaceDetail context header", () => {
     expect(screen.queryByText("Delete")).not.toBeInTheDocument();
     expect(screen.queryByText(/Keep 47 memories/)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/Memories keep their current space tag/),
+      screen.getByText(/The pages in it stay\./),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete space" }));
@@ -205,6 +208,17 @@ describe("SpaceDetail context header", () => {
       const calls = mockDeleteSpace.mock.calls;
       expect(calls[calls.length - 1]).toEqual(["Origin"]);
     });
+  });
+
+  it("says teammates lose access when this computer hosts the Space", async () => {
+    mockGetSpace.mockResolvedValue(baseSpace);
+    vi.mocked(listShares).mockResolvedValue([
+      { kind: "space", target: "Origin", folder: "/tmp/f", hosted: true, member_id: "m1", member_name: "Me", members: [] },
+    ] as never);
+    renderWithQuery(<SpaceDetail spaceName="Origin" onBack={() => {}} onSelectPage={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Origin" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete space" }));
+    expect(await screen.findByText("The pages in it stay. Your teammates lose access to the Space.")).toBeInTheDocument();
   });
 
   it("discards a suggested space without unsupported memoryAction arguments", async () => {
