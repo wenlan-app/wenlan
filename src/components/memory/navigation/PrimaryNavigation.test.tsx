@@ -183,6 +183,22 @@ describe("PrimaryNavigation", () => {
     expect(openRecent).toHaveBeenCalledTimes(1);
   });
 
+  it("UX-SKILL-42: a Recent skill or rule reads as open while its tab is the open view", () => {
+    const recent = [
+      { id: "release", title: "release", section: "skills", kind: "skill" }, { id: "shared-Git", title: "Git", section: "rules", kind: "rule" },
+    ] as const;
+    const nav = (activeRecentTile: { kind: "skill" | "rule"; id: string } | null) => <PrimaryNavigation active={null} labels={{ ...labels, recent: "Recent" }} {...SECTIONS} onNavigateSpaces={vi.fn()}
+      recentPages={recent} onOpenPinnedPage={vi.fn()} onOpenRecent={vi.fn()} activeRecentTile={activeRecentTile} />;
+    const { rerender } = render(nav({ kind: "skill", id: "release" }));
+    expect(screen.getByRole("button", { name: "release" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Git" })).not.toHaveAttribute("aria-current");
+    rerender(nav({ kind: "rule", id: "shared-Git" }));
+    expect(screen.getByRole("button", { name: "Git" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "release" })).not.toHaveAttribute("aria-current");
+    rerender(nav(null));
+    expect(screen.queryByRole("button", { current: "page" })).toBeNull();
+  });
+
   it("UX-HOME-8 has no Home row where there is no home", () => {
     render(<PrimaryNavigation active={null} labels={labels} {...SECTIONS} onNavigateSpaces={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();

@@ -61,6 +61,8 @@ type PrimaryNavigationProps = {
   /** Pages the person pinned, in their order (UX-FIND-6). */
   readonly pinnedPages?: readonly PinnedPage[];
   readonly activePinnedPageId?: string | null;
+  /** The skill or rule whose tab is the open view, so its Recent row reads as open. */
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
   readonly onOpenPinnedPage?: (id: string) => void;
   readonly onUnpinPage?: (id: string) => void;
   readonly onMovePinnedPage?: (id: string, beforeId: string | null) => void;
@@ -120,6 +122,7 @@ export function PrimaryNavigation({
   onOpenRecent,
   pinnedPages = [],
   activePinnedPageId = null,
+  activeRecentTile = null,
   onOpenPinnedPage,
   onUnpinPage,
   onMovePinnedPage,
@@ -204,7 +207,7 @@ export function PrimaryNavigation({
           {labels.recent && <p aria-hidden="true" className="notes-rail-heading">{labels.recent}</p>}
           {recent.map((page) => {
             const isPage = (page.kind ?? "page") === "page";
-            const current = isPage && activePinnedPageId === page.id;
+            const current = isPage ? activePinnedPageId === page.id : !!activeRecentTile && activeRecentTile.kind === page.kind && activeRecentTile.id === page.id;
             return <button
               aria-current={current ? "page" : undefined}
               aria-label={page.title}

@@ -963,7 +963,11 @@ pub async fn run(
 }
 
 pub(super) fn terminal_error(error: anyhow::Error) -> anyhow::Error {
-    anyhow::Error::msg(printable(&format!("{error:#}")))
+    if crate::client::recovery::is_connect_failure(&error) {
+        error
+    } else {
+        anyhow::Error::msg(printable(&format!("{error:#}")))
+    }
 }
 
 async fn run_inner(
@@ -1017,8 +1021,10 @@ async fn run_inner(
                     Err(error) if client.health().await.is_ok() => return Err(error),
                     Err(error) => {
                         let mut plan = adoption_plan()?;
-                        plan.notes
-                            .push(format!("Rendered preview unavailable ({error:#})."));
+                        plan.notes.push(format!(
+                            "Rendered preview unavailable ({}).",
+                            crate::client::recovery::display_error(&error)
+                        ));
                         return show(format, quiet, &plan, plan_for_a_person);
                     }
                 }
@@ -2291,6 +2297,28 @@ fn setup_sync_line(sync: &SetupSync) -> String {
     line
 }
 
+/// The one line setup prints when bringing the tool setup in failed.
+fn setup_adopt_error_text(error: &anyhow::Error, base_url: &str) -> String {
+    let detail = one_line(&printable(&crate::client::recovery::display_error_at(
+        error, base_url,
+    )));
+    format!(
+        "Your tool setup could not be fully set up: {}.\nSee `wenlan rules adopt --dry-run`.\n",
+        detail.trim_end_matches('.')
+    )
+}
+
+/// The one line setup prints when sharing failed.
+fn setup_share_error_text(error: &anyhow::Error, base_url: &str) -> String {
+    let detail = one_line(&printable(&crate::client::recovery::display_error_at(
+        error, base_url,
+    )));
+    format!(
+        "\nCould not share: {}.\nRun `wenlan rules share` to try again.\n",
+        detail.trim_end_matches('.')
+    )
+}
+
 /// Running setup is the person's consent: turn tool sync on, bring the setup
 /// in and sync once, with no question and no terminal needed. A plan that
 /// cannot be adopted safely is left alone with one line saying so; setup
@@ -2299,10 +2327,7 @@ pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> bool {
     match try_adopt_during_setup(format).await {
         Ok(adopted) => adopted,
         Err(error) => {
-            let message = format!(
-            "Your tool setup could not be fully set up: {}.\nSee `wenlan rules adopt --dry-run`.\n",
-            one_line(&printable(&format!("{error:#}"))).trim_end_matches('.')
-        );
+            let message = setup_adopt_error_text(&error, &crate::client::origin_host_from_env());
             print!("{}", wrap_setup_text(&message).unwrap_or_else(|_| {
             "Your tool setup could not be fully set up.\nSee `wenlan rules adopt --dry-run`.\n".to_string()
         }));
@@ -2345,10 +2370,7 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
             }
         }
         Err(error) => {
-            let message = format!(
-                "\nCould not share: {}.\nRun `wenlan rules share` to try again.\n",
-                one_line(&printable(&format!("{error:#}"))).trim_end_matches('.')
-            );
+            let message = setup_share_error_text(&error, &crate::client::origin_host_from_env());
             print!(
                 "{}",
                 wrap_setup_text(&message).unwrap_or_else(|_| {
@@ -4687,5 +4709,26 @@ mod tests {
         let json = terminal_json(&plan).unwrap();
         assert_eq!(json, printable(&json));
         assert_eq!(serde_json::from_str::<AdoptionPlan>(&json).unwrap(), plan);
+    }
+}
+
+#[cfg(test)]
+mod setup_error_line_tests {
+    #[tokio::test]
+    async fn setup_one_liners_say_wenlan_is_not_running_without_the_transport_error() {
+        let error = anyhow::Error::new(reqwest::get("http://127.0.0.1:1").await.unwrap_err());
+        let local = "http://127.0.0.1:1";
+        for text in [
+            super::setup_adopt_error_text(&error, local),
+            super::setup_share_error_text(&error, local),
+        ] {
+            assert!(text.contains("Wenlan is not running"), "{text}");
+            for forbidden in ["os error", "error sending request", "/api/"] {
+                assert!(!text.contains(forbidden), "{text}");
+            }
+        }
+        // Another host keeps its cause and is never called "not running".
+        let remote = super::setup_adopt_error_text(&error, "https://example.invalid");
+        assert!(!remote.contains("Wenlan is not running"), "{remote}");
     }
 }

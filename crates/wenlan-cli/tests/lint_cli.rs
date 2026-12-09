@@ -372,9 +372,14 @@ fn lint_transport_and_schema_failures_exit_two_on_stderr_only() {
         .assert()
         .code(2)
         .stdout("")
-        .stderr(predicates::str::contains(format!(
-            "GET {host}/api/lint failed"
-        )));
+        // One plain line saying what to do, not the request or the socket error.
+        .stderr(
+            predicates::str::contains(format!("Wenlan is not running at {host}"))
+                .and(predicates::str::contains("os error").not())
+                .and(predicates::function::function(|text: &str| {
+                    text.lines().count() == 1
+                })),
+        );
 
     let mut unsupported = serde_json::to_value(report(&[(
         "memories.lifecycle_integrity",
