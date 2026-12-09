@@ -226,16 +226,13 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
 
 #[tokio::test]
 async fn ux_chat_17_declining_or_cancelling_the_host_prompt_leaves_it_waiting() {
+    use crate::tools::rule_answer_tool as copy;
     for action in ["decline", "cancel"] {
         let daemon = daemon_with_waiting_plan().await;
         expect_answer(&daemon, 0).await;
         let (reply, _) = ask_with_host_prompt(&daemon, Some(action)).await;
         assert!(!is_error(&reply), "{action}: {reply}");
-        assert_eq!(
-            text_of(&reply),
-            "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.",
-            "{action}"
-        );
+        assert_eq!(text_of(&reply), copy::LEFT_WAITING_HERE, "{action}");
         daemon.verify().await;
     }
 }
@@ -251,7 +248,9 @@ async fn ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer()
     assert_eq!(
         text,
         "Send your 3 rules to Claude Code and Codex and keep them in sync? \
-         Only you can answer this. Please answer it in Wenlan."
+         Only you can answer this. Nobody has been asked yet. It is waiting for the \
+         person's yes on the Rules screen in the Wenlan app, or in a terminal with \
+         `wenlan rules review`."
     );
     // The card gets the question and the button's target, and nothing else.
     let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
@@ -309,7 +308,9 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     assert_eq!(
         text_of(&reply),
         "Send your 3 rules to Claude Code and Codex and keep them in sync? \
-         Only you can answer this. Please answer it in Wenlan."
+         Only you can answer this. Nobody has been asked yet. It is waiting for the \
+         person's yes on the Rules screen in the Wenlan app, or in a terminal with \
+         `wenlan rules review`."
     );
     let card = &reply["result"]["_meta"]["wenlan/updated"]["waiting_plan"];
     assert_eq!(
@@ -389,6 +390,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::ANSWER_IN_WENLAN.to_string(),
         copy::NOTHING_WAITING.to_string(),
         copy::LEFT_WAITING.to_string(),
+        copy::NOT_ASKED_YET.to_string(),
+        copy::LEFT_WAITING_HERE.to_string(),
         copy::NO_ANSWER.to_string(),
         copy::TURNED_ON.to_string(),
         copy::ONLY_THE_PERSON.to_string(),

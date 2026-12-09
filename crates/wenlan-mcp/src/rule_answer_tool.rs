@@ -42,8 +42,23 @@ const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) const ONLY_YOU: &str = "Only you can answer this.";
+/// The card says this itself; the tool says `NOT_ASKED_YET`. Kept so a test
+/// holds the card to the same words.
+#[cfg(test)]
 pub(crate) const ANSWER_IN_WENLAN: &str = "Please answer it in Wenlan.";
+/// Said to the AI tool when nothing was put in front of the person: it must
+/// not tell them "it asked you in the app". The Rules screen and
+/// `wenlan rules review` are where a waiting change shows.
+pub(crate) const NOT_ASKED_YET: &str = "Nobody has been asked yet. It is waiting for the \
+     person's yes on the Rules screen in the Wenlan app, or in a terminal with \
+     `wenlan rules review`.";
+/// The person closed the AI tool's own question without answering.
+pub(crate) const LEFT_WAITING_HERE: &str =
+    "Left waiting. Nothing changed. It is still waiting for \
+     the person's yes on the Rules screen in the Wenlan app, or in a terminal with \
+     `wenlan rules review`.";
 pub(crate) const NOTHING_WAITING: &str = "No rule change is waiting for your answer.";
+#[cfg(test)]
 pub(crate) const LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.";
 pub(crate) const NO_ANSWER: &str =
@@ -430,7 +445,7 @@ impl WenlanMcpServer {
         };
         let question = question(&plan, &self.this_tool_name(peer));
         if !self.host_prompt_reaches_the_person(peer) {
-            let mut result = text(&format!("{question} {ONLY_YOU} {ANSWER_IN_WENLAN}"));
+            let mut result = text(&format!("{question} {ONLY_YOU} {NOT_ASKED_YET}"));
             crate::updated::attach_waiting_plan(
                 &mut result,
                 WaitingPlanQuestion {
@@ -447,7 +462,7 @@ impl WenlanMcpServer {
         };
         match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
             Ok(source) => Ok(self.answered(source, plan.id, plan.fingerprint).await),
-            Err(_) => Ok(text(LEFT_WAITING)),
+            Err(_) => Ok(text(LEFT_WAITING_HERE)),
         }
     }
 

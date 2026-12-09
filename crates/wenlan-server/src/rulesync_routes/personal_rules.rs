@@ -177,18 +177,18 @@ fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
         }
         PersonalRuleLayer::Tool { tool } => tool,
     };
-    let alias = match tool.to_ascii_lowercase().as_str() {
+    let key = wenlan_types::personal_rules::tool_name_key(&tool);
+    let alias = match key.as_str() {
         "claude" => "claudecode",
         "codex" => "codexcli",
         "gemini" => "geminicli",
-        _ => tool.as_str(),
+        other => other,
     };
     let target = PERSONAL_TARGETS
         .iter()
         .find(|target| {
-            target.id.eq_ignore_ascii_case(alias)
-                || target.agent.eq_ignore_ascii_case(alias)
-                || target.tool.display_name().eq_ignore_ascii_case(alias)
+            let is = |name: &str| wenlan_types::personal_rules::tool_name_key(name) == alias;
+            is(target.id) || is(target.agent) || is(target.tool.display_name())
         })
         .context("Unknown AI tool.")?;
     Ok(PersonalRuleLayer::Tool {

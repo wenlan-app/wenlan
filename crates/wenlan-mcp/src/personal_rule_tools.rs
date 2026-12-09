@@ -15,7 +15,11 @@ use wenlan_types::personal_rules::{
     WebSuggestRequest, WebSuggestResponse,
 };
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+/// A layer is `{"kind":"shared"}`, `{"kind":"tool","tool":NAME}` or
+/// `{"kind":"read_when_needed","name":NAME}`. A bare string also works: the
+/// layer name `shared` or `read_when_needed`, or a tool's name in any
+/// spelling (`claude-code`, `claude_code`, `claudecode`).
+#[derive(Debug, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PersonalRuleLayerParam {
     Shared,
@@ -30,6 +34,46 @@ pub enum PersonalRuleLayerParam {
         #[serde(default)]
         name: Option<String>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum TaggedLayer {
+    Shared,
+    Tool {
+        tool: String,
+    },
+    ReadWhenNeeded {
+        #[serde(default)]
+        name: Option<String>,
+    },
+}
+
+impl<'de> Deserialize<'de> for PersonalRuleLayerParam {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Input {
+            Name(String),
+            Tagged(serde_json::Value),
+        }
+        match Input::deserialize(deserializer)? {
+            Input::Name(name) => {
+                let key = wenlan_types::personal_rules::tool_name_key(&name);
+                Ok(match key.as_str() {
+                    "shared" => Self::Shared,
+                    "readwhenneeded" => Self::ReadWhenNeeded { name: None },
+                    _ => Self::Tool { tool: name },
+                })
+            }
+            Input::Tagged(value) => match serde_json::from_value::<TaggedLayer>(value) {
+                Ok(TaggedLayer::Shared) => Ok(Self::Shared),
+                Ok(TaggedLayer::Tool { tool }) => Ok(Self::Tool { tool }),
+                Ok(TaggedLayer::ReadWhenNeeded { name }) => Ok(Self::ReadWhenNeeded { name }),
+                Err(error) => Err(serde::de::Error::custom(error)),
+            },
+        }
+    }
 }
 
 impl PersonalRuleLayerParam {
@@ -54,7 +98,9 @@ pub struct ReadWhenNeededList {
 #[serde(deny_unknown_fields)]
 pub struct ReadPersonalRulesParams {
     /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
-    /// layer. `read_when_needed` without a name lists those rules.
+    /// layer. Send `{"kind":"shared"}` or just `"shared"`; for one tool,
+    /// `{"kind":"tool","tool":"claude-code"}` or just `"claude-code"`.
+    /// `read_when_needed` without a name lists those rules.
     pub layer: PersonalRuleLayerParam,
 }
 
@@ -90,6 +136,63 @@ pub struct ProposePersonalRulesParams {
     /// read_personal_rules of the shared layer.
     #[serde(default)]
     pub base_version: Option<String>,
+}
+
+/// A plan with a note for the AI tool when the plan removes lines.
+#[derive(serde::Serialize)]
+struct ProposedPlan<'a> {
+    #[serde(flatten)]
+    plan: &'a PersonalRulePlan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
+}
+
+/// How many existing lines the plan's new text drops. An edit sends a layer's
+/// whole text, so a one-line proposal replaces every other line.
+fn removed_line_count(plan: &PersonalRulePlan) -> usize {
+    plan.changes
+        .iter()
+        .map(|change| {
+            let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
+            for line in change
+                .after
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+            {
+                *kept.entry(line).or_default() += 1;
+            }
+            change
+                .before
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .filter(|line| match kept.get_mut(line) {
+                    Some(count) if *count > 0 => {
+                        *count -= 1;
+                        false
+                    }
+                    _ => true,
+                })
+                .count()
+        })
+        .sum()
+}
+
+fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
+    let removed = removed_line_count(plan);
+    (removed > 0).then(|| {
+        let lines = if removed == 1 {
+            "1 existing line".to_string()
+        } else {
+            format!("{removed} existing lines")
+        };
+        format!(
+            "This text would remove {lines}. If you meant to add a rule, send it again as the \
+             whole text from read_personal_rules with your new line added; the person sees every \
+             removed line before they answer."
+        )
+    })
 }
 
 fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
@@ -382,7 +485,13 @@ impl WenlanMcpServer {
         )
         .await
         {
-            Ok(value) => query_success(value),
+            Ok(plan) => {
+                let warning = removed_lines_warning(&plan);
+                query_success(ProposedPlan {
+                    plan: &plan,
+                    warning,
+                })
+            }
             // Never echo the submitted text or arbitrary daemon errors. The
             // daemon validates proposals, including credential-shaped lines.
             Err(error) => Ok(CallToolResult::error(vec![rmcp::model::ContentBlock::text(
@@ -452,6 +561,52 @@ mod tests {
         matchers::{body_json, header, method, path},
         Mock, MockServer, ResponseTemplate,
     };
+
+    #[test]
+    fn a_proposal_that_drops_existing_lines_says_how_many() {
+        let plan = |before: &str, after: &str| -> PersonalRulePlan {
+            serde_json::from_value(serde_json::json!({
+                "id": "p", "expires_at": 1, "proposer": "codex", "blocked_tools": [],
+                "changes": [{"layer": {"kind": "shared"}, "before": before,
+                    "after": after, "diff": "", "affected_tools": []}]
+            }))
+            .unwrap()
+        };
+        let one_line = plan("a\nb\nc", "d");
+        let warning = removed_lines_warning(&one_line).expect("a warning");
+        assert!(warning.contains("remove 3 existing lines"), "{warning}");
+        // Adding a line to the whole text removes nothing.
+        assert_eq!(removed_lines_warning(&plan("a\nb", "a\nb\nc")), None);
+        assert!(removed_lines_warning(&plan("a\nb", "a"))
+            .unwrap()
+            .contains("remove 1 existing line."));
+    }
+
+    #[test]
+    fn a_layer_may_be_a_bare_name_and_a_tool_in_any_spelling() {
+        let layer = |text: &str| -> Option<PersonalRuleLayer> {
+            serde_json::from_str::<ReadPersonalRulesParams>(&format!(r#"{{"layer":{text}}}"#))
+                .ok()?
+                .layer
+                .into_layer()
+        };
+        assert_eq!(layer(r#""shared""#), Some(PersonalRuleLayer::Shared));
+        assert_eq!(
+            layer(r#"{"kind":"shared"}"#),
+            Some(PersonalRuleLayer::Shared)
+        );
+        for spelling in ["claude-code", "claude_code", "claudecode"] {
+            let tool = PersonalRuleLayer::Tool {
+                tool: spelling.into(),
+            };
+            assert_eq!(layer(&format!(r#""{spelling}""#)), Some(tool.clone()));
+            assert_eq!(
+                layer(&format!(r#"{{"kind":"tool","tool":"{spelling}"}}"#)),
+                Some(tool)
+            );
+        }
+        assert!(layer(r#"{"kind":"nonsense"}"#).is_none());
+    }
 
     /// A plan call the daemon never answers ends at the deadline with a
     /// clear sentence, instead of waiting on with nothing shown.
