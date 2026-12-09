@@ -432,6 +432,28 @@ fn legacy_or_foreign_registration_refuses_control_even_without_a_listener() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_refused_start_leaves_the_icon_choice_as_it_was() {
+    for already_hidden in [false, true] {
+        let runtime = IsolatedRuntime::new();
+        let other = tempfile::tempdir().unwrap();
+        write_owned_launch_agent(&runtime, other.path());
+        let marker = runtime.data.path().join("icon.off");
+        if already_hidden {
+            fs::write(&marker, "").unwrap();
+        }
+        for arguments in [vec!["start", "--no-menubar"], vec!["start"]] {
+            cli_with_isolated_runtime(&runtime)
+                .args(&arguments)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("Refusing lifecycle control"));
+            assert_eq!(marker.exists(), already_hidden, "{arguments:?}");
+        }
+    }
+}
+
 /// A daemon that answers every health probe for `root`, for as long as the
 /// test runs. Returns its base URL.
 #[cfg(target_os = "macos")]

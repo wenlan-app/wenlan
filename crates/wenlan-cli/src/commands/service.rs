@@ -121,8 +121,17 @@ pub(crate) enum Started {
 /// `--no-menubar` hides it until the next plain start.
 pub async fn start(no_menubar: bool) -> Result<()> {
     let root = wenlan_core::config::data_root();
+    // The choice is saved first so the icon the daemon starts follows it,
+    // and put back if Wenlan does not start: a refused start changes nothing.
+    let was_enabled = !icon::icon_off(&root);
     icon::set_icon_enabled(&root, !no_menubar)?;
-    let started = start_background().await?;
+    let started = match start_background().await {
+        Ok(started) => started,
+        Err(error) => {
+            let _ = icon::set_icon_enabled(&root, was_enabled);
+            return Err(error);
+        }
+    };
     match &started {
         Started::Running { base_url } => println!("Wenlan is running at {base_url}"),
         Started::Registered => println!("Wenlan was started."),
