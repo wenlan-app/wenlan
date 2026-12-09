@@ -259,7 +259,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if wenlan_tray::should_exit(&root) {
         return Ok(());
     }
-    let event_loop = EventLoopBuilder::<Message>::with_user_event().build();
+    #[allow(unused_mut)]
+    let mut event_loop = EventLoopBuilder::<Message>::with_user_event().build();
+    // A menu-bar-only helper: no Dock icon and no app menu on macOS.
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    }
     let proxy = event_loop.create_proxy();
     MenuEvent::set_event_handler(Some(move |event| {
         let _ = proxy.send_event(Message::Menu(event));

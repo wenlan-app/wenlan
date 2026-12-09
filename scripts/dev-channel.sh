@@ -86,7 +86,7 @@ STABLE="$DEV_ROOT/stable"
 LOG="$DEV_ROOT/dev-channel.log"
 LOCK="$DEV_ROOT/.lock"
 PREVIEW_KEY="$DEV_ROOT/preview-person.key"
-BINS="wenlan wenlan-server wenlan-mcp"
+BINS="wenlan wenlan-server wenlan-mcp wenlan-tray"
 
 say() {
   mkdir -p "$DEV_ROOT"
@@ -233,7 +233,7 @@ build_tree() {
     export WENLAN_NO_AUTOSTART=1 CI=1
     pnpm install --frozen-lockfile --silent >>"$LOG" 2>&1
     pnpm build:web >>"$LOG" 2>&1
-    cargo build --release -p wenlan-server -p wenlan-mcp -p wenlan >>"$LOG" 2>&1
+    cargo build --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray >>"$LOG" 2>&1
   ) || return 1
   rm -rf "$out.partial"
   mkdir -p "$out.partial"
