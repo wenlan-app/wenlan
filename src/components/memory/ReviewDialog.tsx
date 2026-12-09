@@ -1417,7 +1417,7 @@ export default function ReviewDialog({
                       void queryClient.invalidateQueries({ queryKey: [key] });
                     }
                   }} technicalDetails={<>
-                  <p>{plainIssue(t, item.payload.issue)}</p>
+                  <p>{item.payload.issue}</p>
                   <ul>{item.payload.choices.map((choice, index) => <li key={index}>{choice}</li>)}</ul>
                   {item.payload.suggested_research_queries.length > 0 && <>
                     <p style={paneLabelStyle}>{t("review.repairResearchQueries")}</p>

@@ -716,7 +716,7 @@ export default function DistillReviewPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
-          {actionableItems.length > 0 && (
+          {allCount > 0 && (
             <span
               style={{
                 fontFamily: "var(--mem-font-mono)",
@@ -730,7 +730,7 @@ export default function DistillReviewPanel({
               }}
             >
               {t("review.pendingCount", {
-                count: queue.decisionsTruncated ? `${allCount}+` : allCount,
+                count: queue.decisionsTruncated || lastResult?.stale_truncated ? `${allCount}+` : allCount,
               })}
             </span>
           )}

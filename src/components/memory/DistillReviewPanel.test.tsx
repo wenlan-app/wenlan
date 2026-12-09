@@ -376,6 +376,18 @@ describe("DistillReviewPanel review queue", () => {
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
   });
 
+  it("marks the pending count with + when stale pages are truncated", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: true });
+    renderPanel();
+    expect(await screen.findByText(/^\d+\+ to decide$/)).toBeInTheDocument();
+  });
+
+  it("shows the plain pending count when nothing is truncated", async () => {
+    vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_truncated: false });
+    renderPanel();
+    expect(await screen.findByText(/^\d+ to decide$/)).toBeInTheDocument();
+  });
+
   it("shows no decisions waiting when only background discoveries remain", async () => {
     vi.mocked(distillReview).mockResolvedValue({ ...reviewPayload, stale_pages: [], stale_truncated: false });
     renderPanel();
@@ -476,7 +488,7 @@ describe("DistillReviewPanel review queue", () => {
     renderPanel();
 
     expect(await screen.findByRole("heading", { name: "Memory revisions" })).toBeInTheDocument();
-    expect(screen.getByText("2 to decide")).toBeInTheDocument();
+    expect(screen.getByText("2+ to decide")).toBeInTheDocument();
     // The card titles itself with the target memory's real name once fetched.
     expect(await screen.findByRole("button", { name: /Review Target memory/ })).toBeInTheDocument();
   });

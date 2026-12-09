@@ -137,17 +137,40 @@ describe("Sources containers", () => {
   it("opens a single file added as a source as a file, with Remove and no folder error", async () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
+    vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::/docs/Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
     vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
     vi.mocked(removeSource).mockResolvedValue(undefined);
     renderLibrary();
-    fireEvent.click(await screen.findByRole("button", { name: /Plan/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: /Plan/ }))[0]);
 
     expect(await screen.findByText("Body.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
     expect(screen.getByText("File")).toBeInTheDocument();
-    expect(screen.queryByText("Keep in sync")).not.toBeInTheDocument();
+    expect(screen.getByText("Keep in sync")).toBeInTheDocument();
     expect(readSourceText).toHaveBeenCalledWith("/docs/Plan.md");
     expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+  });
+
+  it("keeps a dotted folder whose read fails as a folder with its error, Retry and Remove", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "dir-1", source_type: "directory", path: "/work/notes.v2" }]);
+    vi.mocked(readSourceDir).mockRejectedValue(new Error("native only"));
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /notes\.v2/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not read this folder|folderReadError/);
+    expect(screen.getByRole("button", { name: /Try again|retryFolder/ })).toBeInTheDocument();
+    expect(readSourceText).not.toHaveBeenCalled();
+  });
+
+  it("offers Remove on the source root only, not for a file inside a folder", async () => {
+    vi.mocked(readSourceDir).mockResolvedValue([{ name: "notes.md", isDirectory: false }]);
+    vi.mocked(readSourceText).mockResolvedValue("Body text");
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: /Vault|vault-1/i }));
+    await screen.findByRole("button", { name: /notes\.md/ });
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+    expect(await screen.findByText("Body text")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
   it("reads the complete local Markdown file through the shared document layout", async () => {
