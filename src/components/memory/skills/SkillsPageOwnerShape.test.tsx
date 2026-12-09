@@ -196,6 +196,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     await waitFor(() => expect(allTitles()).toEqual(["New skill: Ship"]));
     // A new skill has no tile yet, so its card is the match: no "No skill matches" line.
     expect(skillTiles().queryByText(/No skill matches/)).toBeNull();
+    // A tile the search keeps keeps its card, so "Needs your answer" still opens it.
+    await userEvent.clear(box);
+    await userEvent.type(box, "harness-retro");
+    await waitFor(() => expect(allTitles()).toEqual(["Claude Code changed the skill Harness retro"]));
+    expect(openSkill("harness-retro")).toBeVisible();
     // The pill still counts everything that waits.
     expect(screen.getByText(/\d+ needs? you$/).textContent).toBe(pill);
     await userEvent.clear(box);

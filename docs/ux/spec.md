@@ -3129,7 +3129,9 @@ and wait for evidence that people need them.
   that have no tile, and when nothing fits the page says "No skill matches
   “<words>”." with a Clear search button beside it. The same words also
   narrow the cards that need the person above the tiles, by each card's
-  title, so one search reads the whole page.
+  title and by the name and description of the skill it is about, so a tile
+  the search keeps keeps its card and one search reads the whole page. The
+  "needs you" count stays the full count.
   It searches only the skills the person has; Find skills stays the way to
   look for new ones ("We also need a search in the skill/rule page",
   Qi-Xuan 2026-12-09). The tag
