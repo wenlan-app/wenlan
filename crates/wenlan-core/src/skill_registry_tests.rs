@@ -1598,6 +1598,11 @@ fn a_test_run_never_reads_skills_from_the_real_home() {
         let home = dirs::home_dir().expect("a home folder");
         let root = default_wenlan_root();
         assert_eq!(root, crate::config::wenlan_home());
-        assert!(!root.starts_with(&home), "{}", root.display());
+        assert_ne!(root, home.join(".wenlan"), "{}", root.display());
+        assert!(
+            root.starts_with(crate::config::scratch_root()),
+            "{}",
+            root.display()
+        );
     });
 }

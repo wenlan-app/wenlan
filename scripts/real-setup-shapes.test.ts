@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, chmodSync, lstatSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,7 @@ const script = resolve(__dirname, "real-setup-shapes.py");
 
 describe("real-setup-shapes", () => {
   it("reports structural facts without exposing names or bodies, and leaves the home unchanged", () => {
-    const root = mkdtempSync(resolve("zzsecret-test-"));
+    const root = mkdtempSync(join(tmpdir(), "zzsecret-test-"));
     const home = join(root, "zzsecret-home");
     const put = (relative: string, body: string | Buffer) => {
       const path = join(home, relative);
@@ -36,6 +37,8 @@ describe("real-setup-shapes", () => {
       chmodSync(join(home, ".claude/skills/zzsecret-deep/zzsecret-script.sh"), 0o755);
       symlinkSync("zzsecret-missing", join(home, ".claude/skills/zzsecret-dead"));
       symlinkSync("zzsecret-no-skill/zzsecret-file.txt", join(home, ".claude/skills/zzsecret-link"));
+      put("../zzsecret-elsewhere/SKILL.md", "---\ndescription: BODYSECRET\n---\nBODYSECRET");
+      symlinkSync(join(root, "zzsecret-elsewhere"), join(home, ".claude/skills/zzsecret-outside"));
       const before = snapshot(home);
       const run = spawnSync("python3", [script, home], { encoding: "utf8", env: { ...process.env, HOME: root } });
       expect(run.status, run.stderr).toBe(0);
@@ -46,7 +49,7 @@ describe("real-setup-shapes", () => {
       expect(run.stdout).toContain("kind=link-file");
       expect(run.stdout).toContain("longest-line=610");
       expect(run.stdout).toContain("cross-tool names=1 identical=0 different=1 unavailable=0");
-      expect(run.stdout).toContain("names printed: 0");
+      expect(run.stdout).toContain("kind=link-outside dot=0 files=0");
       expect(run.stdout + run.stderr).not.toMatch(/zzsecret|BODYSECRET/);
       expect(snapshot(home)).toEqual(before);
       const refused = spawnSync("python3", [script, home], { encoding: "utf8", env: { ...process.env, HOME: home } });

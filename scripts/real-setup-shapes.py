@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Report only allowlisted structural facts about an AI-tool home."""
+"""Report only allowlisted structural facts about an AI-tool home.
+
+A path whose real location is outside the given home (a link that points
+elsewhere) is reported as `link-outside` and never opened or walked.
+"""
 import argparse
 import os
 from pathlib import Path
@@ -29,7 +33,13 @@ def emit(template, *values):
             raise ValueError('unsafe output value')
     print(template.format(*values))
 
-SAFE = KEYS | EXTS | {t[0] for t in TOOLS} | set('plain link dead-link missing unreadable dir file link-dir link-file yes no inline block-folded block-literal quoted empty other truncated complete'.split())
+SAFE = KEYS | EXTS | {t[0] for t in TOOLS} | set('plain link dead-link missing unreadable dir file link-dir link-file link-outside yes no inline block-folded block-literal quoted empty other truncated complete'.split())
+
+HOME_REAL = None
+
+def outside(path):
+    real = os.path.realpath(path)
+    return HOME_REAL is not None and real != HOME_REAL and not real.startswith(HOME_REAL + os.sep)
 
 def kind(path):
     try:
@@ -39,7 +49,13 @@ def kind(path):
                 target = path.stat().st_mode
             except FileNotFoundError:
                 return 'dead-link'
-            return 'link-dir' if stat.S_ISDIR(target) else 'link-file'
+            if outside(path):
+                return 'link-outside'
+            if stat.S_ISDIR(target):
+                return 'link-dir'
+            return 'link-file' if stat.S_ISREG(target) else 'unreadable'
+        if outside(path):
+            return 'link-outside'
         if stat.S_ISDIR(mode):
             return 'dir'
         if stat.S_ISREG(mode):
@@ -67,7 +83,7 @@ def rule(path):
                     int(b'\r\n' in data), sum(ord(c) > 127 for c in text), text.count('<!--'), int(data.endswith(b'\n')))
         except OSError:
             k = 'unreadable'
-    return (k if k in ('missing', 'dead-link', 'unreadable') else 'unreadable',) + (0,) * 15
+    return (k if k in ('missing', 'dead-link', 'link-outside', 'unreadable') else 'unreadable',) + (0,) * 15
 
 def front(data):
     text = data.decode('utf-8', errors='replace')
@@ -208,9 +224,15 @@ def main():
             return 2
     else:
         home = Path(args.home)
-    if not args.allow_real_home and home.resolve() == Path.home().resolve():
+    try:
+        real_home = os.path.samefile(home, Path.home())
+    except OSError:
+        real_home = False
+    if not args.allow_real_home and real_home:
         print('Refusing real HOME; use --allow-real-home to override.', file=sys.stderr)
         return 2
+    global HOME_REAL
+    HOME_REAL = os.path.realpath(home)
     duplicates = defaultdict(list)
     for tool, rule_path, folders in TOOLS:
         emit('tool {}', tool)
@@ -237,7 +259,6 @@ def main():
     for group in sorted((sorted(len(data) for _, data in g if data is not None) for g in groups)):
         for size in group:
             emit('cross-tool skill-bytes={}', size)
-    emit('names printed: {}', 0)
     return 0
 
 if __name__ == '__main__':
