@@ -13,6 +13,7 @@ import "./devTools";
 import "./index.css";
 import { isWebBuild } from "./web/runtime";
 import { initializeWebI18n } from "./web/language";
+import { isTrayHost } from "./web/trayHost";
 
 // Apply theme before first render to prevent flash
 applyTheme();
@@ -29,7 +30,7 @@ async function bootstrap() {
 
   const isToast = !isWebBuild() && window.location.hash === "#toast";
   const isQuickCapture = !isWebBuild() && window.location.hash === "#quick-capture";
-  const isTrayPanel = !isWebBuild() && window.location.hash === "#tray-panel";
+  const isTrayPanel = window.location.hash === "#tray-panel" && (!isWebBuild() || isTrayHost());
 
   if (isToast) {
     // No StrictMode for the toast overlay — its double-mount behavior causes
