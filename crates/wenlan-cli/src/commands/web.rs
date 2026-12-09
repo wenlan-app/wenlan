@@ -147,49 +147,79 @@ async fn listens(base_url: &str) -> bool {
     let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
         return false;
     };
-    let host = host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
-    matches!(
-        tokio::time::timeout(
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addresses) = tokio::net::lookup_host((host, port)).await else {
+        return false;
+    };
+    // Each address gets its own short wait: on Windows `localhost` can try a
+    // closed ::1 first, and that must not use up the time for 127.0.0.1.
+    for address in addresses {
+        let connected = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            tokio::net::TcpStream::connect((host.as_str(), port)),
+            tokio::net::TcpStream::connect(address),
         )
-        .await,
-        Ok(Ok(_))
-    )
+        .await;
+        if matches!(connected, Ok(Ok(_))) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Bring the daemon up if it is off, so the page that opens has a Wenlan
 /// behind it. Honors `icon.off`: this starts the daemon, never the icon choice.
 async fn ensure_running(client: &WenlanClient) -> anyhow::Result<()> {
     let base_url = client.base_url();
-    match daemon_step(
+    let health = format!("{base_url}/api/health");
+    let step = daemon_step(
         probe(base_url).await,
         super::service::is_service_url(base_url),
         autostart_allowed_from_env(true),
-    ) {
+    );
+    follow_step(
+        step,
+        base_url,
+        || async {
+            let started = super::service::start_background().await?;
+            Ok(matches!(started, super::service::Started::Running { .. }))
+        },
+        |wait| {
+            let health = health.clone();
+            async move { poll_health(&health, wait).await.map(|_| ()) }
+        },
+    )
+    .await
+}
+
+/// Carry out `step`. `start` starts Wenlan and says whether it already
+/// answers; `wait_healthy` waits up to the given time for a health answer.
+async fn follow_step<S, SF, W, WF>(
+    step: DaemonStep,
+    base_url: &str,
+    start: S,
+    wait_healthy: W,
+) -> anyhow::Result<()>
+where
+    S: FnOnce() -> SF,
+    SF: std::future::Future<Output = anyhow::Result<bool>>,
+    W: Fn(std::time::Duration) -> WF,
+    WF: std::future::Future<Output = anyhow::Result<()>>,
+{
+    match step {
         DaemonStep::Open => Ok(()),
         DaemonStep::Refuse => anyhow::bail!(connect_failure_hint(base_url)),
-        DaemonStep::Wait => poll_health(
-            &format!("{base_url}/api/health"),
-            std::time::Duration::from_secs(10),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!(busy_line(base_url))),
+        DaemonStep::Wait => wait_healthy(std::time::Duration::from_secs(10))
+            .await
+            .map_err(|_| anyhow::anyhow!(busy_line(base_url))),
         DaemonStep::Start => {
             println!("Starting Wenlan…");
-            let started = super::service::start_background()
+            let running = start()
                 .await
                 .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
-            if !matches!(started, super::service::Started::Running { .. }) {
-                poll_health(
-                    &format!("{base_url}/api/health"),
-                    std::time::Duration::from_secs(30),
-                )
-                .await
-                .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
+            if !running {
+                wait_healthy(std::time::Duration::from_secs(30))
+                    .await
+                    .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
             }
             Ok(())
         }
@@ -273,7 +303,49 @@ fn can_open_a_browser(has_var: impl Fn(&str) -> bool, version_text: &str) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::{daemon_step, probe, DaemonStep, OpenInTarget, Probe};
+    use super::{busy_line, daemon_step, follow_step, probe, DaemonStep, OpenInTarget, Probe};
+
+    #[tokio::test]
+    async fn a_busy_wenlan_that_stays_busy_says_so_and_is_never_started() {
+        let base = "http://127.0.0.1:17999";
+        let error = follow_step(
+            daemon_step(Probe::Busy, true, true),
+            base,
+            || async { panic!("a busy Wenlan must never be started again") },
+            |_| async { anyhow::bail!("still busy") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), busy_line(base));
+    }
+
+    #[tokio::test]
+    async fn a_busy_wenlan_that_answers_in_time_opens() {
+        follow_step(
+            DaemonStep::Wait,
+            "http://127.0.0.1:17999",
+            || async { panic!("a busy Wenlan must never be started again") },
+            |_| async { Ok(()) },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn localhost_finds_a_listener_on_127_0_0_1() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _keep = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                held.push(stream);
+            }
+        });
+        assert_eq!(
+            probe(&format!("http://localhost:{port}")).await,
+            Probe::Busy
+        );
+    }
 
     #[test]
     fn open_starts_wenlan_only_when_it_is_off_here_and_starting_is_allowed() {
