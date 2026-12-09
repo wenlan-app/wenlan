@@ -192,6 +192,73 @@ fn validate_item_text(label: &str, value: &str, max: usize) -> Result<(), Wenlan
     Ok(())
 }
 
+/// One Brief item per piece of work: the same line handed off from two AI
+/// tools differs only in case and spacing, so compare on those terms.
+fn normalize_item_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+async fn brief_item_exists(
+    tx: &libsql::Transaction,
+    space_id: &str,
+    text: &str,
+) -> Result<bool, WenlanError> {
+    let wanted = normalize_item_text(text);
+    let mut rows = tx
+        .query(
+            "SELECT text FROM brief_items WHERE space_id=?1",
+            libsql::params![space_id],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief duplicate lookup: {error}")))?;
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief duplicate row: {error}")))?
+    {
+        if normalize_item_text(&row.get::<String>(0).unwrap_or_default()) == wanted {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A hand-off writes this session's summary. Text that equals an older
+/// summary this Space already replaced is old work coming back, so refuse it
+/// and say what to do instead of overwriting the current summary.
+async fn reject_resurrected_summary(
+    tx: &libsql::Transaction,
+    space_id: &str,
+    space: &str,
+    text: &str,
+) -> Result<(), WenlanError> {
+    let mut rows = tx
+        .query(
+            "SELECT 1 FROM brief_history h
+              WHERE h.space_id=?1 AND h.summary=?2
+                AND ?2 <> (SELECT last_session_summary FROM briefs WHERE space_id=?1)
+              LIMIT 1",
+            libsql::params![space_id, text],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief summary history: {error}")))?;
+    if rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief summary history row: {error}")))?
+        .is_some()
+    {
+        return Err(WenlanError::Validation(format!(
+            "This summary matches an older one for Space '{}' that a newer summary already replaced, so it was not saved and the current summary is unchanged. Read the Brief, then hand off a summary of this session's work only.",
+            space.trim()
+        )));
+    }
+    Ok(())
+}
+
 fn validate_update_request(request: &wenlan_types::BriefUpdateRequest) -> Result<(), WenlanError> {
     if request.space.trim().is_empty() {
         return Err(WenlanError::Validation(
@@ -586,9 +653,14 @@ impl MemoryDB {
 
         let mut applied = Vec::new();
         let mut conflicts = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut changed = created_brief;
 
         if let Some(summary) = &request.summary {
+            if !created_brief {
+                reject_resurrected_summary(&tx, &space_id, &request.space, summary.text.trim())
+                    .await?;
+            }
             let version_matches = if created_brief {
                 summary.expected_version == 0
             } else {
@@ -642,6 +714,13 @@ impl MemoryDB {
                     added_at,
                     gate,
                 } => {
+                    if brief_item_exists(&tx, &space_id, text).await? {
+                        warnings.push(format!(
+                            "Already on this Brief, so it was not added again: {}",
+                            text.trim()
+                        ));
+                        continue;
+                    }
                     let item_id = format!("brief_item_{}", uuid::Uuid::new_v4().simple());
                     let gate = gate
                         .as_deref()
@@ -895,7 +974,7 @@ impl MemoryDB {
             applied,
             conflicts,
             projection_path: None,
-            warnings: Vec::new(),
+            warnings,
         };
         if !receipt.applied.is_empty() {
             let snapshot = read_brief(&tx, request.space.trim())

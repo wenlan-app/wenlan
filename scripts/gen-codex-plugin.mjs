@@ -283,6 +283,9 @@ function renderOpenai(skill, openai) {
     "interface:",
     `  display_name: ${yamlString(openai.display_name)}`,
     `  short_description: ${yamlString(openai.short_description)}`,
+    // Codex starts a skill by itself when its description fits the task;
+    // `implicit: false` keeps it to the person's own `$skill` request.
+    ...(openai.implicit === false ? ["policy:", "  allow_implicit_invocation: false"] : []),
     "",
   ].join("\n");
 }

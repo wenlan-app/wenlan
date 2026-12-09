@@ -1416,3 +1416,75 @@ async fn brief_history_migration_creates_table_and_stamps_136() {
         136
     );
 }
+
+fn summary_request(space: &str, op: &str, text: &str, version: i64) -> BriefUpdateRequest {
+    BriefUpdateRequest {
+        space: space.into(),
+        caller_id: "brief-test".into(),
+        operation_id: op.into(),
+        summary: Some(BriefSummaryUpdate {
+            text: text.into(),
+            expected_version: version,
+        }),
+        mutations: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn handoff_refuses_a_summary_that_brings_back_replaced_text() {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request("revive", "create", Vec::new()))
+        .await
+        .unwrap();
+    db.apply_brief_update(&summary_request("revive", "s1", "old summary", 1))
+        .await
+        .unwrap();
+    db.apply_brief_update(&summary_request("revive", "s2", "new summary", 2))
+        .await
+        .unwrap();
+
+    let error = db
+        .apply_brief_update(&summary_request("revive", "s3", "old summary", 3))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("older one"), "{error}");
+    assert!(error.contains("Read the Brief"), "{error}");
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    assert_eq!(brief.last_session_summary, "new summary");
+    assert_eq!(brief.version, 3);
+
+    // Re-sending the current summary is not a revival.
+    db.apply_brief_update(&summary_request("revive", "s4", "new summary", 3))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn handoff_of_the_same_item_from_two_tools_keeps_one() {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request(
+        "twice",
+        "tool-a",
+        vec![add("Ship the invoice fix", BriefItemState::Active)],
+    ))
+    .await
+    .unwrap();
+    let receipt = db
+        .apply_brief_update(&update_request(
+            "twice",
+            "tool-b",
+            vec![
+                add("  ship the   INVOICE fix ", BriefItemState::Backlog),
+                add("Write release notes", BriefItemState::Backlog),
+                add("write release notes", BriefItemState::Backlog),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.applied.len(), 1);
+    assert_eq!(receipt.warnings.len(), 2, "{:?}", receipt.warnings);
+    let brief = db.get_brief_by_space_name("twice").await.unwrap().unwrap();
+    assert_eq!(brief.active.len(), 1);
+    assert_eq!(brief.backlog.len(), 1);
+}
