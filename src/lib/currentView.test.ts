@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { CURRENT_VIEW_STORAGE_KEY, readCurrentView, rememberCurrentView } from "./currentView";
+import { CURRENT_VIEW_STORAGE_KEY, forgetCurrentView, readCurrentView, rememberCurrentView } from "./currentView";
 
 function memoryStore() {
   const data = new Map<string, string>();
@@ -49,5 +49,12 @@ describe("UX-HOME-8: a refresh opens the screen the tab showed", () => {
       store.setItem(CURRENT_VIEW_STORAGE_KEY, raw);
       expect(readCurrentView(store)).toBeNull();
     }
+  });
+
+  it("UX-HOME-8: signing out forgets the screen, so the next person does not open on it", () => {
+    const store = memoryStore();
+    rememberCurrentView({ kind: "rule-tile", key: "tool-codex", title: "Codex" }, store);
+    forgetCurrentView(store);
+    expect(readCurrentView(store)).toBeNull();
   });
 });

@@ -3,7 +3,12 @@ import type { View } from "../components/memory/navigation/viewState";
 import { PAGE_SECTIONS, type PageSection } from "../components/memory/pages/pageSections";
 import type { SettingsSection } from "../components/memory/settings/SettingsSidebar";
 
-const SETTINGS_SECTIONS: readonly SettingsSection[] = ["sources", "agents", "intelligence", "diagnostics", "general", "appearance", "sync", "team", "experiments"];
+// A Record, so a new Settings section that is not listed here fails the type check.
+const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
+  sources: true, agents: true, intelligence: true, diagnostics: true, general: true,
+  appearance: true, sync: true, team: true, experiments: true,
+};
+const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[];
 
 /** The screen this browser tab shows, so a refresh opens it again instead of
  *  Docs ("refresh, taking me back to docs page, which is wrong", 2026-12-09).
@@ -100,5 +105,14 @@ export function readCurrentView(store: Store | null = sessionStore()): View | nu
     return raw ? parse(JSON.parse(raw)) : null;
   } catch {
     return null;
+  }
+}
+
+/** Forgets the kept screen, e.g. when the person in this tab signs out. */
+export function forgetCurrentView(store: Store | null = sessionStore()): void {
+  try {
+    store?.removeItem(CURRENT_VIEW_STORAGE_KEY);
+  } catch {
+    // Nothing kept.
   }
 }
