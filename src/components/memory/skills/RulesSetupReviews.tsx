@@ -788,7 +788,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
         const others = proposal.other_versions?.map((other, index, all) => (
           <div key={other.id} className="rules-setup-other-version">
             <p className="rules-setup-files">{t("rulesSetup.need.otherVersion")}</p>
-            {other.hold && other.hold !== "other_version" && other.hold !== all[index - 1]?.hold && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
+            {other.hold && other.hold !== "other_version" && other.hold !== (index === 0 ? proposal.hold : all[index - 1]?.hold) && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
             {shown(other.files, true)}
           </div>
         ));

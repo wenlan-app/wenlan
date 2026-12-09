@@ -833,15 +833,13 @@ pub(super) fn save_hold(
         if !skill.tools.is_empty() {
             return Ok(Some(SkillHold::ToolHasOwnVersion));
         }
-        {
-            let enrolled = setup.enrolled_target_ids()?;
-            let given = rulesync_personal::PERSONAL_TARGETS
-                .iter()
-                .filter(|target| enrolled.contains(target.id))
-                .all(|target| skill.shared_reviewed.contains(&target.tool));
-            if !given {
-                return Ok(Some(SkillHold::ToolNeverHadIt));
-            }
+        let enrolled = setup.enrolled_target_ids()?;
+        let given = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id))
+            .all(|target| skill.shared_reviewed.contains(&target.tool));
+        if !given {
+            return Ok(Some(SkillHold::ToolNeverHadIt));
         }
     }
     let note = state.saved.get(id);
