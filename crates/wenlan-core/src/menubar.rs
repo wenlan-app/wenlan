@@ -20,6 +20,11 @@ pub const VISIBLE_LOCK: &str = "tray-visible.lock";
 /// Held by the desktop app while it shows the icon itself.
 pub const APP_LOCK: &str = "tray-app.lock";
 
+/// The daemon sets this (to `1`) in the environment of the helper it runs as
+/// its own child; such a helper exits when the daemon stays away. Same name as
+/// `wenlan_tray::OWNED_BY_DAEMON_ENV`.
+pub const OWNED_BY_DAEMON_ENV: &str = "WENLAN_TRAY_OWNED_BY_DAEMON";
+
 /// A helper that ends sooner than this after its start did not work.
 pub const QUICK_EXIT: Duration = Duration::from_secs(30);
 /// After this many failures in a row the daemon stops trying.
@@ -321,6 +326,250 @@ pub fn icon_status(
     }
 }
 
+/// Whether a start takes down a helper an older version left running. Always
+/// when the daemon is off (no helper of this version can be on screen), and
+/// when the daemon is up only after an old login item was removed: the helper
+/// on screen is otherwise the daemon's own, and stopping it would make the
+/// icon blink for nothing.
+pub fn should_stop_old_icon(daemon_up: bool, removed_old_login_item: bool) -> bool {
+    !daemon_up || removed_old_login_item
+}
+
+/// What is true of the icon once `wenlan stop` is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopIcon {
+    /// A helper's icon is still on screen; it is closing.
+    Closing,
+    /// The desktop app shows its own icon for as long as it is open.
+    ShownByApp,
+    /// This session cannot show an icon.
+    NoDesktopSession,
+    /// This copy of Wenlan has no helper to show one.
+    NotInstalled,
+    /// The helper's icon is gone.
+    Removed,
+}
+
+/// An icon still on screen or the app's own is said first, whatever the
+/// session; only then is an icon that never could be there told apart from
+/// one that was taken down.
+pub fn stop_icon(
+    desktop_session: bool,
+    helper_found: bool,
+    app_lock_held: bool,
+    visible_lock_held: bool,
+) -> StopIcon {
+    if visible_lock_held {
+        StopIcon::Closing
+    } else if app_lock_held {
+        StopIcon::ShownByApp
+    } else if !desktop_session {
+        StopIcon::NoDesktopSession
+    } else if !helper_found {
+        StopIcon::NotInstalled
+    } else {
+        StopIcon::Removed
+    }
+}
+
+/// Written by 0.23.x next to its login registration: the first line is the
+/// SHA-256 of the registration as that version wrote it.
+pub const LEGACY_RECEIPT: &str = "tray-registration.sha256";
+const LEGACY_PENDING_RECEIPT: &str = "tray-registration.pending";
+
+/// 0.23.x started the helper at login through one registration per data root,
+/// named from a hash of the root so two stores never replaced each other's.
+/// Newer versions run the helper from the daemon and only take these down.
+pub fn legacy_login_item_name(root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "wenlan-tray-{:x}",
+        Sha256::digest(root.to_string_lossy().as_bytes())
+    )
+}
+
+/// The macOS LaunchAgent label of that registration.
+pub fn legacy_launchd_label(root: &Path) -> String {
+    format!("com.wenlan.{}", legacy_login_item_name(root))
+}
+
+/// The Windows scheduled task of that registration.
+pub fn legacy_task_name(root: &Path) -> String {
+    format!(
+        "WenlanTray-{}",
+        legacy_login_item_name(root).trim_start_matches("wenlan-tray-")
+    )
+}
+
+/// Where that registration lives as a file: the LaunchAgent plist under
+/// `home` on macOS, the autostart entry under `config` on Linux, and nothing
+/// on Windows, where it is a scheduled task.
+pub fn legacy_login_item_file(root: &Path, home: &Path, config: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        Some(
+            home.join("Library/LaunchAgents")
+                .join(format!("{}.plist", legacy_launchd_label(root))),
+        )
+    } else if cfg!(windows) {
+        None
+    } else {
+        Some(
+            config
+                .join("autostart")
+                .join(format!("{}.desktop", legacy_login_item_name(root))),
+        )
+    }
+}
+
+pub fn registration_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Whether `registration` is still exactly what the receipt was written for.
+pub fn legacy_receipt_matches(receipt: &str, registration: &[u8]) -> bool {
+    receipt.lines().next() == Some(registration_digest(registration).as_str())
+}
+
+fn remove_if_there(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Take down the login item of 0.23.x for `root`, but only while it is still
+/// what that version wrote (its receipt). No receipt means it is not ours: it
+/// stays. `unload` is told the LaunchAgent label after the files are gone, to
+/// stop a job launchd still holds. True when a registration was removed.
+#[cfg(unix)]
+pub fn remove_legacy_login_item(
+    root: &Path,
+    home: &Path,
+    config: &Path,
+    unload: impl FnOnce(&str) -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
+    let Some(file) = legacy_login_item_file(root, home, config) else {
+        return Ok(false);
+    };
+    let receipt_path = root.join(LEGACY_RECEIPT);
+    let pending_path = root.join(LEGACY_PENDING_RECEIPT);
+    let receipt = match std::fs::read_to_string(&receipt_path) {
+        Ok(receipt) => receipt,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let registration = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            remove_if_there(&receipt_path)?;
+            remove_if_there(&pending_path)?;
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(
+        legacy_receipt_matches(&receipt, &registration),
+        "the old {} login item at {} was changed since Wenlan wrote it; leaving it alone",
+        icon_noun(false),
+        file.display()
+    );
+    std::fs::remove_file(&file)?;
+    remove_if_there(&receipt_path)?;
+    remove_if_there(&pending_path)?;
+    unload(&legacy_launchd_label(root))?;
+    Ok(true)
+}
+
+/// Stop the LaunchAgent job `label` if launchd has it loaded.
+#[cfg(target_os = "macos")]
+pub fn unload_legacy_launch_agent(label: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let uid = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .context("read the user id before unloading the old icon login item")?;
+    anyhow::ensure!(uid.status.success(), "id -u failed");
+    let target = format!(
+        "gui/{}/{label}",
+        String::from_utf8_lossy(&uid.stdout).trim()
+    );
+    let loaded = std::process::Command::new("launchctl")
+        .args(["print", &target])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !loaded {
+        return Ok(());
+    }
+    let unloaded = std::process::Command::new("launchctl")
+        .args(["bootout", &target])
+        .output()
+        .context("unload the old icon login item")?;
+    anyhow::ensure!(
+        unloaded.status.success(),
+        "launchctl bootout failed for {target}"
+    );
+    Ok(())
+}
+
+/// Windows: delete the scheduled task of 0.23.x, only while it is what that
+/// version wrote. A task that cannot be read is treated as not there.
+#[cfg(windows)]
+pub fn remove_legacy_login_task(root: &Path) -> anyhow::Result<bool> {
+    use anyhow::Context;
+    let receipt_path = root.join(LEGACY_RECEIPT);
+    let receipt = match std::fs::read_to_string(&receipt_path) {
+        Ok(receipt) => receipt,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let name = legacy_task_name(root);
+    let query = std::process::Command::new("schtasks.exe")
+        .args(["/query", "/tn", &name, "/xml"])
+        .output()
+        .context("read the old icon login task")?;
+    if !query.status.success() {
+        return Ok(false);
+    }
+    anyhow::ensure!(
+        legacy_receipt_matches(&receipt, &query.stdout),
+        "the old {} login task was changed since Wenlan wrote it; leaving it alone",
+        icon_noun(false)
+    );
+    let deleted = std::process::Command::new("schtasks.exe")
+        .args(["/delete", "/tn", &name, "/f"])
+        .output()
+        .context("remove the old icon login task")?;
+    anyhow::ensure!(
+        deleted.status.success(),
+        "schtasks /delete failed for {name}"
+    );
+    remove_if_there(&receipt_path)?;
+    remove_if_there(&root.join(LEGACY_PENDING_RECEIPT))?;
+    Ok(true)
+}
+
+/// The cleanup of the old login item for this machine, as the daemon runs it
+/// at start. True when a registration was removed.
+pub fn remove_legacy_login_item_here(root: &Path) -> anyhow::Result<bool> {
+    #[cfg(windows)]
+    {
+        remove_legacy_login_task(root)
+    }
+    #[cfg(unix)]
+    {
+        let (Some(home), Some(config)) = (dirs::home_dir(), dirs::config_dir()) else {
+            return Ok(false);
+        };
+        #[cfg(target_os = "macos")]
+        let unload = unload_legacy_launch_agent;
+        #[cfg(not(target_os = "macos"))]
+        let unload = |_: &str| Ok(());
+        remove_legacy_login_item(root, &home, &config, unload)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,5 +793,190 @@ mod tests {
                 "off"
             ]
         );
+    }
+
+    #[test]
+    fn an_old_icon_is_stopped_only_when_the_daemon_is_off_or_a_login_item_was_removed() {
+        assert!(should_stop_old_icon(false, false));
+        assert!(should_stop_old_icon(false, true));
+        assert!(should_stop_old_icon(true, true));
+        assert!(
+            !should_stop_old_icon(true, false),
+            "a running daemon's own icon is not stopped"
+        );
+    }
+
+    #[test]
+    fn stop_says_what_is_true_of_the_icon() {
+        // desktop, helper found, app lock, visible lock
+        assert_eq!(stop_icon(true, true, false, false), StopIcon::Removed);
+        assert_eq!(stop_icon(true, true, true, false), StopIcon::ShownByApp);
+        assert_eq!(stop_icon(true, true, false, true), StopIcon::Closing);
+        assert_eq!(stop_icon(true, false, false, false), StopIcon::NotInstalled);
+        assert_eq!(
+            stop_icon(false, true, false, false),
+            StopIcon::NoDesktopSession
+        );
+        // What is on screen outranks what this session could show.
+        assert_eq!(stop_icon(false, false, true, false), StopIcon::ShownByApp);
+        assert_eq!(stop_icon(true, true, true, true), StopIcon::Closing);
+    }
+
+    #[test]
+    fn the_old_login_item_is_named_from_a_hash_of_the_data_root() {
+        let a = legacy_login_item_name(Path::new("/data/a"));
+        let b = legacy_login_item_name(Path::new("/data/b"));
+        assert_ne!(a, b);
+        assert!(a.starts_with("wenlan-tray-") && a.len() == "wenlan-tray-".len() + 64);
+        assert_eq!(
+            legacy_launchd_label(Path::new("/data/a")),
+            format!("com.wenlan.{a}")
+        );
+        assert_eq!(
+            legacy_task_name(Path::new("/data/a")),
+            format!("WenlanTray-{}", a.trim_start_matches("wenlan-tray-"))
+        );
+    }
+
+    #[test]
+    fn the_old_login_item_file_follows_the_platform() {
+        let root = Path::new("/data/a");
+        let file = legacy_login_item_file(root, Path::new("/home/u"), Path::new("/cfg"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                file,
+                Some(PathBuf::from(format!(
+                    "/home/u/Library/LaunchAgents/{}.plist",
+                    legacy_launchd_label(root)
+                )))
+            );
+        } else if cfg!(windows) {
+            assert_eq!(file, None);
+        } else {
+            assert_eq!(
+                file,
+                Some(PathBuf::from(format!(
+                    "/cfg/autostart/{}.desktop",
+                    legacy_login_item_name(root)
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn a_receipt_matches_only_the_bytes_it_was_written_for() {
+        let receipt = format!("{}\nnote\n", registration_digest(b"original"));
+        assert!(legacy_receipt_matches(&receipt, b"original"));
+        assert!(!legacy_receipt_matches(&receipt, b"edited"));
+        assert!(!legacy_receipt_matches("", b"original"));
+    }
+
+    #[cfg(unix)]
+    mod legacy_removal {
+        use super::*;
+
+        struct Fixture {
+            root: tempfile::TempDir,
+            home: tempfile::TempDir,
+            config: tempfile::TempDir,
+        }
+
+        impl Fixture {
+            fn new() -> Self {
+                Self {
+                    root: tempfile::tempdir().unwrap(),
+                    home: tempfile::tempdir().unwrap(),
+                    config: tempfile::tempdir().unwrap(),
+                }
+            }
+
+            fn file(&self) -> PathBuf {
+                legacy_login_item_file(self.root.path(), self.home.path(), self.config.path())
+                    .unwrap()
+            }
+
+            fn register(&self, bytes: &[u8], receipt: Option<&str>) {
+                let file = self.file();
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, bytes).unwrap();
+                if let Some(receipt) = receipt {
+                    std::fs::write(self.root.path().join(LEGACY_RECEIPT), receipt).unwrap();
+                }
+            }
+
+            fn remove(&self, unloaded: &std::cell::RefCell<Vec<String>>) -> anyhow::Result<bool> {
+                remove_legacy_login_item(
+                    self.root.path(),
+                    self.home.path(),
+                    self.config.path(),
+                    |label| {
+                        unloaded.borrow_mut().push(label.to_owned());
+                        Ok(())
+                    },
+                )
+            }
+        }
+
+        #[test]
+        fn a_login_item_that_is_still_what_was_written_is_removed_and_unloaded() {
+            let fixture = Fixture::new();
+            let receipt = format!("{}\nreceipt\n", registration_digest(b"plist"));
+            fixture.register(b"plist", Some(&receipt));
+            std::fs::write(fixture.root.path().join("tray-registration.pending"), b"x").unwrap();
+            let unloaded = Default::default();
+
+            assert!(fixture.remove(&unloaded).unwrap());
+
+            assert!(!fixture.file().exists());
+            assert!(!fixture.root.path().join(LEGACY_RECEIPT).exists());
+            assert!(!fixture
+                .root
+                .path()
+                .join("tray-registration.pending")
+                .exists());
+            assert_eq!(
+                *unloaded.borrow(),
+                [legacy_launchd_label(fixture.root.path())]
+            );
+        }
+
+        #[test]
+        fn a_login_item_without_a_receipt_is_not_ours_and_stays() {
+            let fixture = Fixture::new();
+            fixture.register(b"plist", None);
+            let unloaded = Default::default();
+
+            assert!(!fixture.remove(&unloaded).unwrap());
+
+            assert!(fixture.file().exists());
+            assert!(unloaded.borrow().is_empty());
+        }
+
+        #[test]
+        fn a_login_item_changed_by_hand_stays_and_is_reported() {
+            let fixture = Fixture::new();
+            let receipt = format!("{}\n", registration_digest(b"original"));
+            fixture.register(b"edited", Some(&receipt));
+            let unloaded = Default::default();
+
+            let error = fixture.remove(&unloaded).unwrap_err().to_string();
+
+            assert!(error.contains("leaving it alone"), "{error}");
+            assert!(fixture.file().exists());
+            assert!(fixture.root.path().join(LEGACY_RECEIPT).exists());
+            assert!(unloaded.borrow().is_empty());
+        }
+
+        #[test]
+        fn a_receipt_whose_login_item_is_gone_is_cleared() {
+            let fixture = Fixture::new();
+            std::fs::write(fixture.root.path().join(LEGACY_RECEIPT), b"digest\n").unwrap();
+            let unloaded = Default::default();
+
+            assert!(!fixture.remove(&unloaded).unwrap());
+
+            assert!(!fixture.root.path().join(LEGACY_RECEIPT).exists());
+            assert!(unloaded.borrow().is_empty());
+        }
     }
 }

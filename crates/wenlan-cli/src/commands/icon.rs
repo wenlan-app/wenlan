@@ -5,8 +5,6 @@
 //! data root, and the cleanup of the login registration 0.23.x versions made.
 
 use anyhow::{Context, Result};
-#[cfg(target_os = "macos")]
-use service_manager::ServiceLabel;
 use std::path::{Path, PathBuf};
 use wenlan_core::menubar::{
     self, IconState, APP_LOCK, HELPER_LOCK, ICON_OFF_MARKER, TRAY_STOP_FILE, VISIBLE_LOCK,
@@ -81,16 +79,32 @@ pub(super) fn set_icon_enabled(root: &Path, enabled: bool) -> Result<()> {
     }
 }
 
+/// Remove the login registration 0.23.x made for the icon (only while it still
+/// matches the receipt it wrote). True when one was removed. A registration
+/// that cannot be removed is reported, and the caller goes on.
+fn clear_old_login_item() -> bool {
+    match unregister_icon() {
+        Ok(removed) => removed,
+        Err(error) => {
+            eprintln!(
+                "Wenlan could not remove the old {} login item: {error:#}",
+                menubar::icon_noun(false)
+            );
+            false
+        }
+    }
+}
+
 /// Before a start: take down what 0.23.x left behind, its login registration
-/// (removed only when it still matches the receipt it wrote) and a helper
-/// still running. From here on the daemon runs the icon itself. A leftover
-/// that cannot be removed is reported, and the start goes on.
-pub(super) fn clear_leftover_icon(root: &Path) {
-    if let Err(error) = unregister_icon() {
-        eprintln!(
-            "Wenlan could not remove the old {} login item: {error:#}",
-            menubar::icon_noun(false)
-        );
+/// and a helper still running. From here on the daemon runs the icon itself,
+/// so a running helper is only asked to quit when the daemon is off or an old
+/// registration was just removed; while the daemon answers, the helper on
+/// screen is its own and stays. A leftover that cannot be removed is
+/// reported, and the start goes on.
+pub(super) fn clear_leftover_icon(root: &Path, daemon_up: bool) {
+    let removed = clear_old_login_item();
+    if !menubar::should_stop_old_icon(daemon_up, removed) {
+        return;
     }
     let stopped = request_tray_stop(root)
         .and_then(|()| wait_for_icon_exit(root, std::time::Duration::from_secs(15)));
@@ -168,6 +182,45 @@ pub(super) fn hidden_line(root: &Path) -> String {
     hidden_sentence(menubar::icon_noun(true), app_shows_one)
 }
 
+/// What `wenlan stop` says about the icon, from what is true once the daemon
+/// is down. An icon still on screen gets a moment to go before it is called
+/// closing.
+pub(super) fn stop_line(root: &Path) -> String {
+    let held = |name| menubar::lock_is_held(root, name).unwrap_or(false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while held(VISIBLE_LOCK) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    stop_sentence(
+        menubar::icon_noun(true),
+        menubar::stop_icon(
+            menubar::has_desktop_session(),
+            menubar::find_helper_executable().is_some(),
+            held(APP_LOCK),
+            held(VISIBLE_LOCK),
+        ),
+    )
+}
+
+fn stop_sentence(noun: &str, state: menubar::StopIcon) -> String {
+    match state {
+        menubar::StopIcon::Removed => format!("{noun} is off."),
+        menubar::StopIcon::Closing => format!("{noun} is closing."),
+        menubar::StopIcon::ShownByApp => {
+            format!(
+                "The Wenlan app still shows its own {} while it is open.",
+                noun.to_lowercase()
+            )
+        }
+        menubar::StopIcon::NoDesktopSession => {
+            format!("There is no {} in this session.", noun.to_lowercase())
+        }
+        menubar::StopIcon::NotInstalled => {
+            format!("This copy of Wenlan has no {}.", noun.to_lowercase())
+        }
+    }
+}
+
 fn hidden_sentence(noun: &str, app_shows_one: bool) -> String {
     if app_shows_one {
         format!("{noun} is hidden. The Wenlan app still shows its own while it is open.")
@@ -176,23 +229,8 @@ fn hidden_sentence(noun: &str, app_shows_one: bool) -> String {
     }
 }
 
-// A root-specific name prevents separate Wenlan stores from replacing each
-// other's login registration. Existing registrations are never overwritten.
-fn icon_registration_name(root: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    format!(
-        "wenlan-tray-{:x}",
-        Sha256::digest(root.to_string_lossy().as_bytes())
-    )
-}
-
 fn icon_receipt(root: &Path) -> PathBuf {
     root.join("tray-registration.sha256")
-}
-
-fn registration_digest(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 fn lock_contended(error: &std::io::Error) -> bool {
@@ -202,7 +240,7 @@ fn lock_contended(error: &std::io::Error) -> bool {
 
 fn verify_icon_registration(receipt: &str, actual: &[u8]) -> Result<()> {
     anyhow::ensure!(
-        receipt.lines().next() == Some(registration_digest(actual).as_str()),
+        menubar::legacy_receipt_matches(receipt, actual),
         "icon login registration changed; refusing to remove it"
     );
     Ok(())
@@ -235,33 +273,23 @@ fn pending_icon_registration_matches(root: &Path, actual: &[u8]) -> bool {
         std::fs::read_to_string(root.join("tray-registration.pending"))
             .ok()
             .and_then(|pending| pending.lines().next().map(str::to_owned))
-            .is_some_and(|pending| pending == registration_digest(actual))
+            .is_some_and(|pending| pending == menubar::registration_digest(actual))
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn icon_registration_file(root: &Path) -> Result<PathBuf> {
-    let label: ServiceLabel = format!("com.wenlan.{}", icon_registration_name(root)).parse()?;
-    Ok(dirs::home_dir()
-        .context("home unavailable")?
-        .join("Library/LaunchAgents")
-        .join(format!("{label}.plist")))
-}
-
-#[cfg(target_os = "linux")]
-fn icon_registration_file(root: &Path) -> Result<PathBuf> {
-    Ok(dirs::config_dir()
-        .context("config directory unavailable")?
-        .join("autostart")
-        .join(format!("{}.desktop", icon_registration_name(root))))
+    menubar::legacy_login_item_file(
+        root,
+        &dirs::home_dir().context("home unavailable")?,
+        &dirs::config_dir().context("config directory unavailable")?,
+    )
+    .context("this platform keeps the icon registration in a scheduled task")
 }
 
 #[cfg(windows)]
 fn icon_task_name(root: &Path) -> String {
-    format!(
-        "WenlanTray-{}",
-        icon_registration_name(root).trim_start_matches("wenlan-tray-")
-    )
+    menubar::legacy_task_name(root)
 }
 
 #[cfg(windows)]
@@ -323,7 +351,7 @@ fn recover_pending_icon_receipt(root: &Path) -> Result<()> {
         icon_receipt(root),
         format!(
             "{}\nrecovered pending registration\n",
-            registration_digest(&actual)
+            menubar::registration_digest(&actual)
         ),
     )?;
     remove_pending_icon_receipt(root)
@@ -343,7 +371,8 @@ fn icon_registration_bytes(root: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(icon_registration_file(root)?)?)
 }
 
-pub(super) fn unregister_icon() -> Result<()> {
+/// True when a registration was removed.
+fn unregister_icon() -> Result<bool> {
     let root = std::path::absolute(wenlan_core::config::data_root())?;
     recover_pending_icon_receipt(&root)?;
     let receipt_path = icon_receipt(&root);
@@ -354,20 +383,20 @@ pub(super) fn unregister_icon() -> Result<()> {
                 !icon_registration_exists(&root)?,
                 "icon registration has no ownership receipt; refusing to remove it"
             );
-            return Ok(());
+            return Ok(false);
         }
         Err(error) => return Err(error.into()),
     };
     if !icon_registration_exists(&root)? {
         clear_stale_icon_receipts(&root)?;
-        return Ok(());
+        return Ok(false);
     }
     let actual =
         icon_registration_bytes(&root).context("read icon login registration before removal")?;
     verify_owned_icon(&root, &receipt, &actual)?;
     #[cfg(target_os = "macos")]
     let launchd_target = {
-        let label = format!("com.wenlan.{}", icon_registration_name(&root));
+        let label = menubar::legacy_launchd_label(&root);
         let uid = std::process::Command::new("id")
             .arg("-u")
             .output()
@@ -408,7 +437,7 @@ pub(super) fn unregister_icon() -> Result<()> {
             .context("unload icon helper after durable registration cleanup")?;
         anyhow::ensure!(status.success(), "launchctl bootout failed for {target}");
     }
-    Ok(())
+    Ok(true)
 }
 
 fn cleanup_icon_executable(executable: &Path) -> Result<()> {
@@ -457,7 +486,6 @@ pub fn run_icon(command: IconCommand) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[cfg(not(windows))]
     struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
@@ -571,17 +599,7 @@ mod tests {
             .collect();
         let _restore = set_test_env(&values);
 
-        // The registration and receipt exactly as 0.23.x left them.
         std::fs::create_dir_all(&root).unwrap();
-        let registration = icon_registration_file(&root).unwrap();
-        std::fs::create_dir_all(registration.parent().unwrap()).unwrap();
-        let bytes = b"legacy login item";
-        std::fs::write(&registration, bytes).unwrap();
-        std::fs::write(
-            icon_receipt(&root),
-            format!("{}\nlegacy\n", registration_digest(bytes)),
-        )
-        .unwrap();
         let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -602,7 +620,25 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        clear_leftover_icon(&root);
+        // The daemon answers and no old login item is there: the helper on
+        // screen is the daemon's own, so nothing asks it to quit.
+        clear_leftover_icon(&root, true);
+        assert!(menubar::lock_is_held(&root, VISIBLE_LOCK).unwrap());
+        assert!(!root.join(TRAY_STOP_FILE).exists());
+
+        // The registration and receipt exactly as 0.23.x left them.
+        let registration = icon_registration_file(&root).unwrap();
+        std::fs::create_dir_all(registration.parent().unwrap()).unwrap();
+        let bytes = b"legacy login item";
+        std::fs::write(&registration, bytes).unwrap();
+        std::fs::write(
+            icon_receipt(&root),
+            format!("{}\nlegacy\n", menubar::registration_digest(bytes)),
+        )
+        .unwrap();
+
+        // Removing it means the helper is an old one, daemon up or not.
+        clear_leftover_icon(&root, true);
 
         assert!(!registration.exists(), "the login registration is removed");
         assert!(!icon_receipt(&root).exists(), "and so is its receipt");
@@ -616,7 +652,7 @@ mod tests {
 
         // A receipt whose registration is gone is a stale one.
         std::fs::write(icon_receipt(&root), b"stale receipt").unwrap();
-        clear_leftover_icon(&root);
+        clear_leftover_icon(&root, false);
         assert!(!icon_receipt(&root).exists());
     }
 
@@ -700,8 +736,28 @@ mod tests {
     }
 
     #[test]
+    fn stopping_says_what_is_true_of_the_icon() {
+        use menubar::StopIcon::*;
+        let noun = "Menu bar icon";
+        assert_eq!(stop_sentence(noun, Removed), "Menu bar icon is off.");
+        assert_eq!(stop_sentence(noun, Closing), "Menu bar icon is closing.");
+        assert_eq!(
+            stop_sentence(noun, ShownByApp),
+            "The Wenlan app still shows its own menu bar icon while it is open."
+        );
+        assert_eq!(
+            stop_sentence(noun, NoDesktopSession),
+            "There is no menu bar icon in this session."
+        );
+        assert_eq!(
+            stop_sentence(noun, NotInstalled),
+            "This copy of Wenlan has no menu bar icon."
+        );
+    }
+
+    #[test]
     fn icon_registration_receipt_rejects_modified_registration() {
-        let receipt = registration_digest(b"owned registration");
+        let receipt = menubar::registration_digest(b"owned registration");
         assert!(verify_icon_registration(&receipt, b"owned registration").is_ok());
         assert!(verify_icon_registration(&receipt, b"modified registration").is_err());
     }
@@ -710,7 +766,7 @@ mod tests {
     fn receipt_match_clears_leftover_transition_marker() {
         let root = tempfile::tempdir().unwrap();
         let actual = b"registered bytes";
-        let receipt = registration_digest(actual);
+        let receipt = menubar::registration_digest(actual);
         let pending = root.path().join("tray-registration.pending");
         std::fs::write(&pending, b"leftover marker").unwrap();
 
@@ -737,14 +793,6 @@ mod tests {
         assert_eq!(
             std::fs::read(root.path().join("unrelated")).unwrap(),
             b"keep"
-        );
-    }
-
-    #[test]
-    fn icon_registration_names_separate_data_roots() {
-        assert_ne!(
-            icon_registration_name(Path::new("/one")),
-            icon_registration_name(Path::new("/two"))
         );
     }
 }

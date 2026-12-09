@@ -60,9 +60,9 @@ These flags control ignored, target-Mac profiling tests; they are not daemon run
 
 ## Menu bar icon supervisor (`icon_supervisor.rs`)
 
-The daemon owns the icon: a task started with the other workers runs the separate `wenlan-tray` binary as its child and stops it at shutdown (and from `exit_daemon`, which ends in `_exit`). The child gets `--data-dir <absolute data root> --host <this daemon's loopback URL>`, `WENLAN_DATA_DIR`, null stdio and its own process group (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`). The task checks every two seconds and starts the helper only when all of these hold; the pure rules are in `wenlan_core::menubar`.
+The daemon owns the icon: a task started with the other workers runs the separate `wenlan-tray` binary as its child and stops it at shutdown (and from `exit_daemon`, which ends in `_exit`). The child gets `--data-dir <absolute data root> --host <this daemon's loopback URL>`, `WENLAN_DATA_DIR`, `WENLAN_TRAY_OWNED_BY_DAEMON=1`, `DBUS_SESSION_BUS_ADDRESS` when the daemon has one, null stdio and its own process group (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`). The task checks every two seconds and starts the helper only when all of these hold; the pure rules are in `wenlan_core::menubar`.
 
-- A desktop session: macOS `launchctl managername` prints `Aqua`; Linux `DISPLAY` or `WAYLAND_DISPLAY` is non-empty; Windows is assumed (untested).
+- A desktop session: macOS `launchctl managername` prints `Aqua`; Linux `DISPLAY` or `WAYLAND_DISPLAY` is non-empty; Windows is assumed (untested). This is asked once, when the supervisor starts (on a blocking thread, never at each check), so a daemon started before the session was ready needs a restart.
 - No `icon.off` marker and no `tray.stop` file in the data root. The daemon deletes a stale `tray.stop` at start.
 - `tray-helper.lock` is not held by another process.
 - A `wenlan-tray` binary sits next to the daemon executable or in `~/.wenlan/bin`.
@@ -70,9 +70,16 @@ The daemon owns the icon: a task started with the other workers runs the separat
 
 A helper that exits within 30 seconds counts as a failure; after three in a row the supervisor stops trying until `icon.off` changes or the daemon restarts, and a longer run resets the count. The `tray-app.lock` and `tray-visible.lock` handoff with the desktop app is the helper's own and is unchanged.
 
+When the supervisor starts (never when `WENLAN_NO_AUTOSTART` is set) it first removes the login item 0.23.x made for the helper: the LaunchAgent `com.wenlan.wenlan-tray-<sha256 of the data root>` on macOS, `~/.config/autostart/wenlan-tray-<sha256>.desktop` on Linux, the `WenlanTray-<sha256>` scheduled task on Windows. It does so only while the registration still matches the receipt (`tray-registration.sha256`) that version wrote; anything else is left and logged. When one was removed and a helper still holds `tray-helper.lock`, it writes `tray.stop`, waits up to 10 seconds for the lock, and clears the file, so the daemon's own helper can take over. `wenlan start` and `wenlan setup` run the same cleanup. The path and label rules live in `wenlan_core::menubar`; the Windows removal is unchecked.
+
+A helper started this way exits by itself after 15 failed health checks in a row (about 30 seconds), so a daemon that crashed leaves no stale icon; the supervisor of the next daemon starts a new one. A helper started by hand, without `WENLAN_TRAY_OWNED_BY_DAEMON`, never exits this way.
+
+On Linux the daemon usually runs as a `systemd --user` service, and that service does not see `DISPLAY` or `WAYLAND_DISPLAY` unless the user manager has them. Without either, the supervisor finds no desktop session and starts no icon. From the desktop session, run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY` (and `DBUS_SESSION_BUS_ADDRESS` when `systemctl --user show-environment` lacks it), then restart Wenlan (`wenlan restart`). The helper gets the daemon's environment, with `DBUS_SESSION_BUS_ADDRESS` passed on when the daemon has it.
+
 | Flag | Contract |
 |---|---|
 | `WENLAN_NO_AUTOSTART` | Any non-empty value keeps the daemon from starting the icon helper (the CLI reads it to skip starting the daemon). Every test harness that starts a real daemon must set it so a run never starts an installed helper. |
+| `WENLAN_TRAY_OWNED_BY_DAEMON` | Set to `1` by the supervisor on the helper it starts (`wenlan_core::menubar::OWNED_BY_DAEMON_ENV`, read by `wenlan-tray`). Any non-empty value makes the helper exit after 15 failed health checks in a row. Not meant to be set by hand. |
 | `WENLAN_TEST_TRAY_EXECUTABLE` | Test-only path of a stand-in for the `wenlan-tray` binary (`wenlan_core::menubar::find_helper_executable`). Unset in normal use. |
 
 ## Remote-link and relay environment

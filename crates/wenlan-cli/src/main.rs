@@ -293,13 +293,13 @@ enum Commands {
 /// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
 /// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
-    ("Start", &["setup", "init", "status"]),
     (
         "Daily",
         &[
             "open", "capture", "recall", "brief", "handoff", "rules", "pages",
         ],
     ),
+    ("Start", &["setup", "init", "status"]),
     ("Team", &["team", "login"]),
     ("Running", &["connect", "doctor"]),
     ("Background", &["start", "stop", "restart"]),
@@ -318,9 +318,6 @@ const FIRST_PAGE_GROUPS: usize = 3;
 /// One short line per command on the short help, so the first page reads at a
 /// glance. `wenlan help all` and `wenlan <command> --help` keep the full text.
 const FIRST_PAGE_LINES: &[(&str, &str)] = &[
-    ("setup", "Set Wenlan up (once per computer)"),
-    ("init", "Set this repository up (once per repo)"),
-    ("status", "Is Wenlan running, and which Space is this"),
     ("open", "Start Wenlan if it is off, then open it"),
     ("capture", "Save something"),
     ("recall", "Find memories and pages"),
@@ -328,6 +325,9 @@ const FIRST_PAGE_LINES: &[(&str, &str)] = &[
     ("handoff", "Hand off work to the next session"),
     ("rules", "Read the working rules"),
     ("pages", "List, read or write pages"),
+    ("setup", "Set Wenlan up (once per computer)"),
+    ("init", "Set this repository up (once per repo)"),
+    ("status", "Is Wenlan running, and which Space is this"),
     ("team", "Start, invite, or join a team"),
 ];
 

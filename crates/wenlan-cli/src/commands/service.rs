@@ -151,9 +151,20 @@ pub async fn start(no_menubar: bool) -> Result<()> {
 
 /// The start every caller shares (`start`, `background on`, `open`), which
 /// only report. The daemon runs the icon itself, so beyond the daemon this
-/// only takes down what older versions left behind.
+/// only takes down what older versions left behind. A registered daemon that
+/// already answers for this data root is left as it is: nothing is restarted,
+/// and the icon the daemon shows is not touched.
 pub(crate) async fn start_background() -> Result<Started> {
-    icon::clear_leftover_icon(&wenlan_core::config::data_root());
+    let answering = if is_installed() {
+        answering_daemon().await?
+    } else {
+        None
+    };
+    icon::clear_leftover_icon(&wenlan_core::config::data_root(), answering.is_some());
+    if let Some(base_url) = answering {
+        remove_autostart_off_marker()?;
+        return Ok(Started::Running { base_url });
+    }
     // `stop` leaves the macOS job loaded and not running, and `install` refuses
     // to replace a loaded job. That registration is started as it is.
     #[cfg(target_os = "macos")]
@@ -161,6 +172,25 @@ pub(crate) async fn start_background() -> Result<Started> {
         return start_loaded_job().await;
     }
     install().await
+}
+
+/// The address of the daemon this machine's service runs, when it answers
+/// for this data root. One that does not say which root it serves is not
+/// taken for this one; one that answers for another root is refused here, the
+/// same refusal installing would give. No answer at all is not an error.
+async fn answering_daemon() -> Result<Option<String>> {
+    let Ok(base_url) = local_daemon_base_url() else {
+        return Ok(None);
+    };
+    let Ok(client) = lifecycle_http_client(std::time::Duration::from_secs(2)) else {
+        return Ok(None);
+    };
+    match daemon_data_root_identity(&client, &base_url, &wenlan_core::config::data_root()).await {
+        Ok(Some(_)) => Ok(Some(base_url.trim_end_matches('/').to_owned())),
+        Ok(None) => Ok(None),
+        Err(error) if error.downcast_ref::<OwnershipRefusal>().is_some() => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Start a registered macOS job that is loaded but not running, the way
@@ -1483,7 +1513,7 @@ async fn stop() -> Result<()> {
     } else {
         println!("Wenlan was already stopped. It stays off until `wenlan start`.");
     }
-    println!("{} is off.", wenlan_core::menubar::icon_noun(true));
+    println!("{}", icon::stop_line(&wenlan_core::config::data_root()));
     Ok(())
 }
 

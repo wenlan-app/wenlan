@@ -141,10 +141,12 @@ fn stop_leaves_an_old_icon_registration_alone_and_asks_its_helper_to_quit() {
     cli_with_isolated_runtime(&runtime)
         .env("WENLAN_HOST", format!("http://{address}"))
         .env("WENLAN_BIND_ADDR", address.to_string())
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
         .args(["stop"])
         .assert()
         .success()
-        .stdout("Wenlan is stopped. It stays off until `wenlan start`.\nTray icon is off.\n");
+        .stdout("Wenlan is stopped. It stays off until `wenlan start`.\nThere is no tray icon in this session.\n");
     server.join().unwrap();
     assert_eq!(
         fs::read(&registration).unwrap(),
@@ -434,10 +436,45 @@ fn legacy_or_foreign_registration_refuses_control_even_without_a_listener() {
 /// test runs. Returns its base URL.
 #[cfg(target_os = "macos")]
 fn spawn_health_daemon(root: &Path) -> String {
-    use std::io::{BufRead, BufReader, Write};
-    let body = lifecycle_health_body(root);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind health daemon");
     let address = listener.local_addr().expect("health daemon address");
+    serve_health(root, listener);
+    format!("http://{address}")
+}
+
+/// A daemon that is not there until `launchctl kickstart` shows in `log`: a
+/// start that finds it already answering would be wrong to kickstart anything.
+#[cfg(target_os = "macos")]
+fn spawn_health_daemon_after_kickstart(root: &Path, log: &Path) -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("reserve a port")
+        .local_addr()
+        .expect("reserved address")
+        .port();
+    let (root, log) = (root.to_path_buf(), log.to_path_buf());
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.starts_with("kickstart gui/"))
+        {
+            if std::time::Instant::now() > deadline {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+            serve_health(&root, listener);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[cfg(target_os = "macos")]
+fn serve_health(root: &Path, listener: std::net::TcpListener) {
+    use std::io::{BufRead, BufReader, Write};
+    let body = lifecycle_health_body(root);
     std::thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
             let mut reader = BufReader::new(stream);
@@ -452,7 +489,6 @@ fn spawn_health_daemon(root: &Path) -> String {
             );
         }
     });
-    format!("http://{address}")
 }
 
 /// `stop` leaves the macOS job loaded and not running, and installing refuses
@@ -465,7 +501,7 @@ fn start_after_stop_kickstarts_the_loaded_job_instead_of_replacing_it() {
     write_owned_launch_agent(&runtime, runtime.data.path());
     fs::write(runtime.data.path().join("autostart.off"), b"").unwrap();
     let log = runtime.data.path().join("start_launchctl.log");
-    let base_url = spawn_health_daemon(runtime.data.path());
+    let base_url = spawn_health_daemon_after_kickstart(runtime.data.path(), &log);
 
     cli_with_isolated_runtime(&runtime)
         .env("WENLAN_HOST", &base_url)
@@ -494,6 +530,49 @@ fn start_after_stop_kickstarts_the_loaded_job_instead_of_replacing_it() {
         !runtime.data.path().join("autostart.off").exists(),
         "an explicit start clears the stop marker"
     );
+}
+
+/// `wenlan start` while Wenlan already runs: the registered daemon answers, so
+/// it is reported as running at once. Nothing is kickstarted or replaced (a
+/// loaded job that runs would fail the wait for it to stop), and the icon the
+/// daemon shows is not asked to quit: the test holds the helper lock the way
+/// the daemon's own helper does, and a stop request would wait on it.
+#[cfg(target_os = "macos")]
+#[test]
+fn start_while_wenlan_runs_reports_it_at_once_and_leaves_the_icon_alone() {
+    let runtime = IsolatedRuntime::new();
+    write_owned_launch_agent(&runtime, runtime.data.path());
+    let log = runtime.data.path().join("running_launchctl.log");
+    let base_url = spawn_health_daemon(runtime.data.path());
+    let _helper = hold_icon_lock(&runtime, "tray-helper.lock");
+
+    let output = cli_with_isolated_runtime(&runtime)
+        .timeout(std::time::Duration::from_secs(12))
+        .env("WENLAN_HOST", &base_url)
+        .env("WENLAN_BIND_ADDR", bind_addr_from_stub_host(&base_url))
+        .env("WENLAN_TEST_LAUNCHCTL_LOG", &log)
+        .env("WENLAN_TEST_LAUNCHCTL_LOADED_ROOT", runtime.data.path())
+        .env("WENLAN_TEST_LAUNCHCTL_STATE", "running")
+        .env("WENLAN_TEST_LAUNCHCTL_PID", "12345")
+        .arg("start")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "Wenlan is running at {base_url}"
+        )))
+        .get_output()
+        .stderr
+        .clone();
+    assert_eq!(String::from_utf8(output).unwrap(), "");
+
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    for changed in ["kickstart ", "bootstrap ", "bootout ", "unload ", "load "] {
+        assert!(
+            !calls.lines().any(|line| line.starts_with(changed)),
+            "a running daemon is left as it is ({changed}); launchctl calls were:\n{calls}"
+        );
+    }
+    assert!(!runtime.data.path().join("tray.stop").exists());
 }
 
 /// `wenlan open` starts the service, not whatever `WENLAN_HOST` points at: an
@@ -543,6 +622,7 @@ case "$1" in
     printf '%s\n' 'service = {' "state = ${WENLAN_TEST_LAUNCHCTL_STATE:-not running}" 'arguments = {' '/test/wenlan-server' '}' 'environment = {' "WENLAN_DATA_DIR => $WENLAN_TEST_LAUNCHCTL_LOADED_ROOT" '}' '}'
     if [ -n "$WENLAN_TEST_LAUNCHCTL_PID" ]; then printf 'pid = %s\n' "$WENLAN_TEST_LAUNCHCTL_PID"; fi
     ;;
+  managername) printf '%s\n' "${WENLAN_TEST_LAUNCHCTL_MANAGER:-Background}" ;;
   *) exit 0 ;;
 esac
 "#).expect("write fake launchctl");
@@ -1059,6 +1139,24 @@ fn top_level_help() {
         .stdout(predicate::str::contains("\n  search ").not())
         .stdout(predicate::str::contains("\n  sweep ").not())
         .stdout(predicate::str::contains("\n  agents ").not());
+}
+
+/// UX-CLI-14: `open` is the first command `wenlan --help` lists.
+#[test]
+fn ux_cli_14_open_is_the_first_command_in_the_short_help() {
+    let out = cli()
+        .arg("--help")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8(out).unwrap();
+    let first = help
+        .lines()
+        .find(|line| line.starts_with("  ") && !line.trim().is_empty())
+        .expect("the short help lists commands");
+    assert_eq!(first.split_whitespace().next(), Some("open"), "{help}");
 }
 
 #[test]
@@ -2497,7 +2595,7 @@ fn setup_background_status_roundtrip_isolated() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout("Wenlan is stopped. It stays off until `wenlan start`.\nMenu bar icon is off.\n");
+        .stdout("Wenlan is stopped. It stays off until `wenlan start`.\nThere is no menu bar icon in this session.\n");
 
     assert!(runtime.data.path().join("autostart.off").is_file());
     assert!(
@@ -2622,10 +2720,41 @@ fn background_off_without_registration_is_a_successful_noop() {
         .assert()
         .success()
         .stdout(
-            "Wenlan was already stopped. It stays off until `wenlan start`.\nMenu bar icon is off.\n",
+            "Wenlan was already stopped. It stays off until `wenlan start`.\nThere is no menu bar icon in this session.\n",
         );
 
     assert!(!runtime.service_unit_path().exists());
+}
+
+/// The icon line of `wenlan stop` comes from what is true, not a fixed
+/// sentence: a desktop session with the icon gone, and the app still showing
+/// its own.
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_says_what_is_true_of_the_icon() {
+    let runtime = IsolatedRuntime::new();
+    let stop = |runtime: &IsolatedRuntime| {
+        let output = cli_with_isolated_runtime(runtime)
+            .env("WENLAN_TEST_LAUNCHCTL_MANAGER", "Aqua")
+            .args(["background", "off"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(output).unwrap()
+    };
+
+    assert_eq!(
+        stop(&runtime),
+        "Wenlan was already stopped. It stays off until `wenlan start`.\nMenu bar icon is off.\n"
+    );
+
+    let _app = hold_icon_lock(&runtime, "tray-app.lock");
+    assert_eq!(
+        stop(&runtime),
+        "Wenlan was already stopped. It stays off until `wenlan start`.\nThe Wenlan app still shows its own menu bar icon while it is open.\n"
+    );
 }
 
 #[cfg(target_os = "macos")]

@@ -348,42 +348,6 @@ This section is generated from the same definitions that produce `wenlan --help`
 - `--space <SPACE>`: Use one registered Space for scope-aware reads and writes.
 - `--all-spaces`: Read across every Space. Invalid for writes and strict WENLAN_SPACE pins.
 
-**Start**
-
-### `wenlan setup`
-
-Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
-
-```text
-wenlan setup [OPTIONS]
-```
-
-Options:
-
-- `--basic`: Set up without a model or API key.
-- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
-- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
-- `-y, --yes`: Skip confirmation prompts where possible.
-- `--details`: Show the full Codex hooks preview and share details.
-- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
-- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
-
-### `wenlan init`
-
-Set this repository up: a Space named after it, tied to it, and your AI tools connected.
-
-```text
-wenlan init [OPTIONS]
-```
-
-### `wenlan status`
-
-Check whether Wenlan is running, and which Space this folder uses.
-
-```text
-wenlan status [OPTIONS]
-```
-
 **Daily**
 
 ### `wenlan open`
@@ -993,6 +957,42 @@ wenlan pages links [OPTIONS] <PAGE>
 Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
+
+**Start**
+
+### `wenlan setup`
+
+Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
+
+```text
+wenlan setup [OPTIONS]
+```
+
+Options:
+
+- `--basic`: Set up without a model or API key.
+- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
+- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
+- `-y, --yes`: Skip confirmation prompts where possible.
+- `--details`: Show the full Codex hooks preview and share details.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
+- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
+
+### `wenlan init`
+
+Set this repository up: a Space named after it, tied to it, and your AI tools connected.
+
+```text
+wenlan init [OPTIONS]
+```
+
+### `wenlan status`
+
+Check whether Wenlan is running, and which Space this folder uses.
+
+```text
+wenlan status [OPTIONS]
+```
 
 **Team**
 
