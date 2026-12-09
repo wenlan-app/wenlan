@@ -353,23 +353,15 @@ pub fn own_of_brought_in(live: &str, part: Option<&str>, earlier: Option<&str>) 
             .then_some(own);
     }
     if let Some(Some(own)) = earlier_own {
-        // A section with the current heading and date but other rules is
-        // the person's edit: checked before any team section is left out.
-        let placed = part
-            .filter(|part| has_trace(&own, part))
-            .and_then(|part| place_last(&own, part).own().map(str::to_owned));
-        if edited_current_section(placed.as_deref().unwrap_or(&own), part) {
-            return None;
-        }
-        // Any other team section left (the current part, or an older one)
-        // is still the team's.
-        let own = match part {
-            Some(part) if has_trace(&own, part) => place_last(&own, part)
-                .own()
-                .map_or_else(|| without_wenlan_sections(&own), without_wenlan_sections),
-            _ => own,
+        // The earlier part is found whole and left out; the current part,
+        // when the file holds it, is found whole too. Any team section
+        // still left (an edited or older one) cannot be told apart from
+        // the person's lines after it, so the file is refused.
+        let own = match part.filter(|part| has_trace(&own, part)) {
+            Some(part) => place_last(&own, part).own()?.to_owned(),
+            None => own,
         };
-        return Some(own);
+        return (without_wenlan_sections(&own) == own).then_some(own);
     }
     let Some(part) = part else {
         return Some(without_wenlan_sections(live));
@@ -654,6 +646,23 @@ mod tests {
         let stale = team_section("A", "2026-11-01", "- Old rule.\n");
         let live = format!("{own}\n{stale}- my line\n");
         assert_eq!(own_of_brought_in(&live, Some(&part), Some(&earlier)), None);
+        // An older section just above the current part: the line after the
+        // part could be read as that section's, so the file is refused.
+        let gone = team_section("B", "2026-11-20", "- Gone rule.\n");
+        for live in [
+            format!("{own}\n{stale}\n{part}- my line\n\n{earlier}"),
+            format!("{own}\n{earlier}\n{gone}\n{part}- my line\n"),
+        ] {
+            assert_eq!(
+                own_of_brought_in(&live, Some(&part), Some(&earlier)),
+                None,
+                "{live}"
+            );
+        }
+        // The team stopped sharing: a team section left beside the earlier
+        // part is never taken as the person's.
+        let live = format!("{own}\n{part}\n{earlier}");
+        assert_eq!(own_of_brought_in(&live, None, Some(&earlier)), None);
         // Both parts exact, with the person's line after the current one:
         // that line is theirs, not an edit of the team's section.
         for live in [
