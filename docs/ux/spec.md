@@ -2039,11 +2039,24 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   used in every Space. The setting and a No do not silence them;
   `#not-for-ai-tools` on the page does.
   A hand edit to a tool-only line, or a new line inside that tool's overlay,
-  updates that overlay without asking and appears in rule history. A hand
-  edit to a shared personal line asks once whether to use it in all tools or
-  only that tool. When Wenlan cannot tell where lines came from, new text
-  and competing edits wait for `wenlan rules review`. A deletion or
-  replacement stays with its tool while waiting for the same scope answer.
+  updates that overlay without asking and appears in rule history. A plain
+  list line (`- Use pnpm, not npm.`) added by hand to one tool's own rules file
+  goes to every tool by itself, with no card: it appears in rule history as
+  that tool's hand edit, and the Rules page and `wenlan rules review` say so
+  afterwards with a one-step Undo (no typed yes) that takes the line out of
+  every tool. Only a list line that adds to the file counts, and only when it
+  is plain words (no hidden comment, no code block), no other tool changed the
+  same lines, and the file holds no key; a line of prose is a fact, not a
+  rule, and is not spread. A deletion, or an edit to a shared line, still asks
+  once whether to use it in all tools or only that tool. When Wenlan cannot
+  tell where lines came from, competing edits wait for `wenlan rules review`;
+  a replacement stays with its tool while waiting for the same scope answer.
+  Qi-Xuan, 2026-12-09 18:07Z "yes" and 19:32Z "But more like the goal isn't
+  complex": one copy of a rule in every tool, no cards for a plain added line.
+  Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,
+  `ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card`,
+  `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`, and the
+  Rules page notice test in `RuleLinesShared.test.tsx`.
   Sharing a matched overlay edit in that review keeps the rest of the
   overlay local. If one save changes a known overlay and other rules, the
   tool file keeps the edits and asks the person to sync each layer separately.
@@ -2711,7 +2724,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   naming every affected tool when edits compete. The terminal calls that
   answer `revert`. The app previews the selected choice and asks for
   confirmation.
-  Tool-only edits with a known overlay skip this card (UX-SKILL-10).
+  Tool-only edits with a known overlay skip this card, and so does a plain
+  list line added to a tool's own rules file: it goes to every tool with Undo
+  (UX-SKILL-10). Only a deletion, an edit to a shared line, a line of prose
+  and a conflict still raise the card.
   An open scope card does not stop a personal rule change: the plan keeps
   that tool's edit, every tool gets the change, and the card stays open with
   both choices. A change to the same lines is refused and names the card; a

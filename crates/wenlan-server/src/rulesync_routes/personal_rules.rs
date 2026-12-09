@@ -2930,6 +2930,7 @@ pub(super) fn stage_master_history(
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum MasterChangeOrigin<'a> {
     Person,
     ToolEdit(&'a str),

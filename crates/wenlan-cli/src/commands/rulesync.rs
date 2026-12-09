@@ -1309,6 +1309,18 @@ async fn run_inner(
                     )
                 });
             }
+            if let Some(line) = shared_line(&review, id).filter(|_| answer.is_none()) {
+                // One step: the line was added without a question, so taking
+                // it back asks none either.
+                let undone = client.undo_rules_skill_update(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "Took \u{201c}{}\u{201d} out of the rules of every tool, {} included. Add it again in a tool to share it again.\n",
+                        one_line(&undone.name),
+                        one_line(&undone.to)
+                    )
+                });
+            }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
                 let tools = tool_names(&line.tools);
                 if line.from_ai_tool {
@@ -1768,6 +1780,23 @@ fn removed_line<'a>(
         return None;
     }
     let mut found = review.removed.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// The rule lines Wenlan shared that a person named, as [`sent_line`] finds
+/// a sent edit.
+fn shared_line<'a>(
+    review: &'a RulesReviewList,
+    id: &str,
+) -> Option<&'a wenlan_types::rulesync::RuleLinesSharedLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review
+        .shared_lines
+        .iter()
+        .filter(|line| line.id.starts_with(id));
     let line = found.next()?;
     (line.id == id || found.next().is_none()).then_some(line)
 }
@@ -3250,6 +3279,36 @@ fn removed_skills_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+/// The rule lines a tool added that Wenlan shared by itself: nothing to
+/// answer, each can be undone.
+fn shared_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    if review.shared_lines.is_empty() {
+        return out;
+    }
+    out.push_str("\nShared with all your tools\n");
+    for line in &review.shared_lines {
+        let lines = line
+            .lines
+            .iter()
+            .map(|line| {
+                let text = line.trim().trim_start_matches(['-', '*', '+']).trim();
+                format!("\u{201c}{}\u{201d}", one_line(text))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            out,
+            "  {lines}, added in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            one_line(&line.tool),
+            tool_names(&line.tools),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
 /// The tools a removal took a copy from; a skill with no tool copy left
 /// only Wenlan.
 fn removed_from(tools: &[String]) -> String {
@@ -3270,6 +3329,7 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     out.push_str(&sent_for_a_person(review));
     out.push_str(&applied_section(&review.applied));
     out.push_str(&removed_skills_for_a_person(review));
+    out.push_str(&shared_for_a_person(review));
     out
 }
 
@@ -5759,6 +5819,32 @@ mod tests {
                 .to_string(),
             format!("Run `{TO_REVIEW_COMMAND} p1` and type yes or no when asked.")
         );
+    }
+
+    /// UX-SKILL-10: a rule line a tool added is shared with every tool by
+    /// itself; the list names it with one-step Undo, and its ID finds it.
+    #[test]
+    fn ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo() {
+        let review = RulesReviewList {
+            shared_lines: vec![wenlan_types::rulesync::RuleLinesSharedLine {
+                id: "sent:rule:abc".into(),
+                tool: "Claude Code".into(),
+                tools: vec!["Codex".into(), "Cursor".into()],
+                lines: vec!["- Use pnpm, not npm.".into()],
+                at: 0,
+            }],
+            ..RulesReviewList::default()
+        };
+        assert_eq!(
+            review_for_a_person(&review),
+            "Nothing to review.\n\nShared with all your tools\n  \u{201c}Use pnpm, not npm.\u{201d}, added in Claude Code, now also in Codex and Cursor.  Undo: wenlan rules review sent:rule:abc\n"
+        );
+        assert_eq!(
+            shared_line(&review, "sent:rule:a").unwrap().tool,
+            "Claude Code"
+        );
+        assert!(shared_line(&review, "").is_none());
+        assert!(sent_line(&review, "sent:rule:a").is_none());
     }
 
     /// UX-SKILL-43: an update Wenlan took is a line with its undo, not an

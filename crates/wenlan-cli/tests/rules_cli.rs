@@ -1993,7 +1993,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
         "blocked_tools": [],
         "skipped_tools": [{
             "tool": "codexcli",
-            "reason": "These changes do not have a verified author. Answer it with `wenlan rules review`.",
+            "reason": "This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.",
             "reason_code": null,
         }],
         "unmanaged_tools": [],
@@ -2019,7 +2019,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
     assert!(
         shown.contains(
             "Codex is not changed by this: it has something to review. Your other tools get the change.\n  \
-             Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.\n"
+             Codex: This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.\n"
         ),
         "{shown}"
     );
@@ -2032,7 +2032,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
 #[test]
 fn ux_skill_39_rules_add_and_remove_say_why_a_tool_was_left_out() {
     let skipped = "Codex is not changed by this: it has something to review. Your other tools get the change. \
-                   Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.";
+                   Codex: This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.";
     let sent_to = json!([
         {"tool": "Codex", "needs_review": true},
         {"tool": "Cursor", "needs_review": false},

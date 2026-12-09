@@ -711,6 +711,10 @@ pub struct RulesReviewList {
     /// Skills the person removed lately. Each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<SkillRemovedLine>,
+    /// Rule lines added in one tool that Wenlan shared with every tool by
+    /// itself. They need nothing from the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_lines: Vec<RuleLinesSharedLine>,
 }
 
 /// `<name> removed from <tools>`, with Undo.
@@ -831,6 +835,21 @@ pub struct AppliedChangeUndone {
 
 fn is_zero(count: &usize) -> bool {
     *count == 0
+}
+
+/// `Claude Code added a rule, now also in Codex and Cursor`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleLinesSharedLine {
+    /// Names this line for Undo.
+    pub id: String,
+    /// The tool the line was added in, by display name.
+    pub tool: String,
+    /// The other tools that got it, by display name.
+    pub tools: Vec<String>,
+    /// The rule lines as written, each a list item.
+    pub lines: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.

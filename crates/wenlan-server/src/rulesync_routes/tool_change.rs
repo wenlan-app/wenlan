@@ -43,7 +43,7 @@ pub(super) struct Sent<Content = Vec<u8>> {
 
 const ID: &str = "sent:";
 /// How long a sent edit stays listed.
-const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+pub(super) const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
 

@@ -1461,6 +1461,8 @@ export interface RulesReviewList {
   applied?: AppliedChangeLine[];
   /** Skills the person removed lately: each can be undone. */
   removed?: SkillRemovedLine[];
+  /** Rule lines added in one tool that Wenlan shared with every tool by itself: nothing to answer, each can be undone. */
+  shared_lines?: RuleLinesSharedLine[];
 }
 /** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
 export interface SkillRemovedLine {
@@ -1487,6 +1489,17 @@ export interface AppliedChangeLine {
   waiting?: boolean;
   /** The rules the change touched, in the person's words. */
   texts?: string[];
+}
+export interface RuleLinesSharedLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The tool the line was added in, by display name. */
+  tool: string;
+  /** The other tools that got it, by display name. */
+  tools: string[];
+  /** The rule lines as written, each a list item. */
+  lines: string[];
+  at: number;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
