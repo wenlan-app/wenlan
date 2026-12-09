@@ -44,6 +44,7 @@ describe("browser tray host", () => {
     ["tray_panel_set_height", { height: 240 }, { cmd: "height", height: 240 }],
     ["tray_panel_hide", undefined, { cmd: "hide" }],
     ["tray_panel_quit", undefined, { cmd: "quit" }],
+    ["restart_daemon", undefined, { cmd: "restart" }],
     ["open_quick_capture", { placement: "bottom-right" }, { cmd: "capture", placement: "bottom-right" }],
   ] as const)("maps %s to its host JSON command", async (command, args, expected) => {
     const postMessage = vi.fn();

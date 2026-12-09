@@ -13,6 +13,7 @@ type TrayHostCommand =
   | { cmd: "height"; height: number }
   | { cmd: "hide" }
   | { cmd: "quit" }
+  | { cmd: "restart" }
   | { cmd: "capture"; placement?: string };
 
 declare global {
@@ -67,6 +68,9 @@ export const TRAY_HOST_HANDLERS: Record<string, (args?: Record<string, unknown>)
   },
   tray_panel_quit: async () => {
     postHostCommand({ cmd: "quit" });
+  },
+  restart_daemon: async () => {
+    postHostCommand({ cmd: "restart" });
   },
   open_quick_capture: async (args) => {
     postHostCommand({ cmd: "capture", placement: args?.placement as string | undefined });
