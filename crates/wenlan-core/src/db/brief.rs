@@ -375,7 +375,7 @@ async fn read_brief(
 
     let mut rows = conn
         .query(
-            "SELECT id, text, details, state, added_at, gate, version, confirmed, filled_by_wenlan
+            "SELECT id, text, details, state, added_at, gate, version, confirmed, filled_by_wenlan, updated_at
                FROM brief_items
               WHERE space_id=?1
               ORDER BY CASE state WHEN 'active' THEN 0 ELSE 1 END,
@@ -407,6 +407,7 @@ async fn read_brief(
             details: row.get::<Option<String>>(2).unwrap_or(None),
             state,
             added_at: row.get::<i64>(4).unwrap_or_default(),
+            updated_at: row.get::<i64>(9).unwrap_or_default(),
             gate: row.get::<Option<String>>(5).unwrap_or(None),
             version: row.get::<i64>(6).unwrap_or(1),
             confirmed: row.get::<i64>(7).unwrap_or(1) != 0,

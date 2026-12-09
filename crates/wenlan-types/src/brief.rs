@@ -28,6 +28,9 @@ pub struct BriefItem {
     pub details: Option<String>,
     pub state: BriefItemState,
     pub added_at: i64,
+    /// When the line last changed (0 from a daemon that does not send it).
+    #[serde(default)]
+    pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<String>,
     pub version: i64,
