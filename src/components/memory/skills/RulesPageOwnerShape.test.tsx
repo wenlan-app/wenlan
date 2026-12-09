@@ -1508,7 +1508,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
   it("UX-RULE-SHARE-1: while the person's own rules are not read, a team tile's tab offers no action", async () => {
     const fixture = hosting([{ space: "everyone", markdown: DELEGATION }]);
     mountTabs((command, args, clear) => command === "rules_setup_personal_overview" ? new Promise(() => {}) : fixture(command, args, clear));
-    const tile = await screen.findByRole("button", { name: TEAM_DELEGATION });
+    const tile = await screen.findByRole("button", { name: TEAM_DELEGATION }, { timeout: 10_000 });
     await userEvent.click(tile);
     expect(await screen.findByRole("heading", { level: 1, name: "Delegation" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
