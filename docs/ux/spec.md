@@ -4108,6 +4108,22 @@ and wait for evidence that people need them.
   still kept under its own number; only the list is shorter.
   原文：把短時間內連續的存檔合成一個版本？「都可以」（2026-11-09 20:46）
 
+## Review
+
+- **UX-REVIEW-1** `planned` Review asks only about real conflicts: two
+  sources that disagree, merges that are not exact, and anything else that needs
+  the person's own yes. Wenlan does the housekeeping itself (source repair, new
+  vocabulary terms, exact-duplicate merges), records each in Activity with
+  Undo, and never asks about it. A kind with no safe Undo is not done on its
+  own. Until it has one, it stays in Review.
+  原文：maintainer 2026-12-09: Wenlan does housekeeping itself with Undo, asks only real conflicts（「fix the second」）。
+- **UX-REVIEW-2** `planned` Every count on Review (the header "N to decide", the
+  "All" chip, the sidebar and entry points) is the same number: the items the
+  person has to decide, notes with a changed source or code included. The terminal
+  and AI-tool listings of the queue show the same items. (The header and the
+  "All" chip agree today; the terminal and AI-tool lists are not checked yet.)
+  原文：maintainer 2026-12-09：同一個畫面上的數字要一致。
+
 ## Working in the background
 
 - **UX-QUIET-1** `shipped` Wenlan does its own work only when the computer
