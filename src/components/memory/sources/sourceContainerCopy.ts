@@ -83,6 +83,9 @@ export const enSourceContainer = {
   "fileType": "File",
   "rowFiles_one": "{{n}} file",
   "rowFiles_other": "{{n}} files",
+  "rowMemories_one": "{{n}} memory",
+  "rowMemories_other": "{{n}} memories",
+  "rowSyncing": "Syncing…",
 } as const;
 
 type SourceContainerMessages = Record<keyof typeof enSourceContainer, string>;
@@ -171,6 +174,9 @@ export const hantSourceContainer: SourceContainerMessages = {
   "fileType": "檔案",
   "rowFiles_one": "{{n}} 個檔案",
   "rowFiles_other": "{{n}} 個檔案",
+  "rowMemories_one": "{{n}} 則記憶",
+  "rowMemories_other": "{{n}} 則記憶",
+  "rowSyncing": "同步中…",
 };
 
 export const hansSourceContainer: SourceContainerMessages = {
@@ -257,4 +263,7 @@ export const hansSourceContainer: SourceContainerMessages = {
   "fileType": "文件",
   "rowFiles_one": "{{n}} 个文件",
   "rowFiles_other": "{{n}} 个文件",
+  "rowMemories_one": "{{n}} 条记忆",
+  "rowMemories_other": "{{n}} 条记忆",
+  "rowSyncing": "同步中…",
 };

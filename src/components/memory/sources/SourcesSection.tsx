@@ -149,8 +149,8 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
                       }}
                     >
                       {disconnectPending ? t("zoteroDisconnect.pendingRow") : isSyncing
-                        ? "Syncing…"
-                        : `${source.source_type === "obsidian" ? "Obsidian vault" : source.source_type === "logseq" ? "Logseq graph" : source.source_type === "zotero" ? "Zotero collection" : isFileSource(source, indexedFiles) ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${source.memory_count.toLocaleString()} memories · ${relativeTime(source.last_sync)}`}
+                        ? t("sourceContainer.rowSyncing")
+                        : `${source.source_type === "obsidian" ? t("sourceAccess.obsidian") : source.source_type === "logseq" ? t("sourceAccess.logseq") : source.source_type === "zotero" ? `Zotero ${t("zoteroSource.collection")}` : isFileSource(source, indexedFiles) ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${t("sourceContainer.rowFiles", { count: source.file_count, n: source.file_count.toLocaleString() })} · ${t("sourceContainer.rowMemories", { count: source.memory_count, n: source.memory_count.toLocaleString() })} · ${relativeTime(source.last_sync)}`}
                     </p>
                   </div>
 
@@ -410,7 +410,7 @@ function SourceErrorCallout({
             disabled={isSyncing}
             onClick={onRetry}
           >
-            {isSyncing ? "Syncing…" : "Retry sync"}
+            {isSyncing ? t("sourceContainer.rowSyncing") : "Retry sync"}
           </Button>
           {canReveal && <Button variant="ghost" size="sm" onClick={onReveal}>
             {t("settings.sources.openInFinder")}

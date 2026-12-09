@@ -181,11 +181,15 @@ describe("Sources containers", () => {
     vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "C:\\docs\\Plan.md" }]);
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
     vi.mocked(listIndexedFiles).mockResolvedValue([{ source: "file", source_agent: "directory", source_id: "file-1::C:\\docs\\Plan.md", title: "Plan", chunk_count: 1, last_modified: 10 }]);
+    // Web build: the native "reads as text" probe is off, so only the indexed-key match can say "file".
+    vi.mocked(isWebBuild).mockReturnValue(true);
     vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
     renderLibrary();
     fireEvent.click((await screen.findAllByRole("button", { name: /Plan/ }))[0]);
     expect(await screen.findByText("Body.")).toBeInTheDocument();
     expect(screen.queryByText(/Could not read this folder|folderReadError/)).not.toBeInTheDocument();
+    expect(screen.getByText("Indexed as")).toBeInTheDocument();
+    vi.mocked(isWebBuild).mockReturnValue(false);
   });
 
   it("in the app, treats a not-yet-indexed source that reads as text as a file", async () => {
