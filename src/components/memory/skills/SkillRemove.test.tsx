@@ -554,6 +554,24 @@ describe("UX-SKILL-42: after Remove the list says what went, with Undo", () => {
     expect(removedLine("last30days")).toBeNull();
   });
 
+  it("UX-SKILL-42: any Undo the daemon says can no longer happen offers Clear instead of a dead Undo", async () => {
+    const { answer } = world();
+    const client = newClient();
+    const { onBackToList } = mountTab("last30days", answer, client);
+    await userEvent.click(within(await tabOf("last30days")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(onBackToList).toHaveBeenCalledOnce());
+    cleanup();
+    mountList((command, args, clear) => {
+      if (command === "rules_setup_undo_update") throw new Error("This removal can no longer be undone. Reinstall or import the skill again.");
+      return answer(command, args, clear);
+    }, client);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo removing last30days" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing left to restore for last30days.");
+    expect(screen.queryByRole("button", { name: "Undo removing last30days" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Clear the removed last30days line" }));
+    expect(removedLine("last30days")).toBeNull();
+  });
+
   it("UX-SKILL-42: a folder collision explains how to retry and keeps Undo available", async () => {
     const { answer } = world();
     let collision = true;

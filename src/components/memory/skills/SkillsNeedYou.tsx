@@ -388,7 +388,7 @@ export function TileRemoved({ name, undoId, kept = [], folders = [], recoveryPen
         onNote({ failed: true, message: t("rulesSetup.skillList.undoPartialRestoreMany", { path: partialCopies[1], count: Number(partialCopies[2]) }) });
         void refreshRulesSetup(client, true, true).catch(() => undefined);
         void client.invalidateQueries({ queryKey: INSTALLED_SKILLS_KEY }).catch(() => undefined);
-      } else if (message.includes("can no longer be undone because its tool folder and recovery copy are missing at")) {
+      } else if (/can no longer be undone/u.test(message)) {
         client.setQueryData<RemovedNote[]>(REMOVED_NOTE_KEY, (old) => [
           ...(old ?? []).filter((note) => note.undoId !== undoId),
           { name, undoId, kept, folders, undoUnavailable: true },
