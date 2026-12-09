@@ -15,7 +15,7 @@ use wenlan_types::rulesync::{
     PullbackCard, PullbackDecision, PullbackKind, RulesReviewContent, RulesReviewItem,
     RulesReviewList, RulesSetupCode, RulesSetupStatus, RulesSetupTool, RulesSyncReport,
     RulesToolState, SharePreviewRequest, ShareRequest, SharingPlan, SkillUpdateStatus,
-    SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
+    AppliedChangeKind, AppliedChangeLine, SkillUpstream, UseSharedAgainPreviewRequest, UseSharedAgainRequest, TO_REVIEW_COMMAND,
 };
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
@@ -941,18 +941,31 @@ pub enum ReviewAction {
     /// file, or to put the shared rules back in a file).
     #[value(alias = "put-back")]
     Revert,
+    /// Take back a change Wenlan made by itself (UX-SKILL-51).
+    Undo,
+    /// `spaces` only: say yes to the new rules of one Space.
+    Accept,
+    /// `spaces` only: say yes for the whole library.
+    AcceptAll,
+    /// `spaces` only: leave the new rules out.
+    No,
 }
 
-impl From<ReviewAction> for PullbackAction {
-    fn from(action: ReviewAction) -> Self {
-        match action {
-            ReviewAction::ToolOnly => Self::ToolOnly,
-            ReviewAction::AllTools => Self::AllTools,
-            ReviewAction::Dismiss => Self::Dismiss,
-            ReviewAction::Revert => Self::Revert,
+impl ReviewAction {
+    /// The answer for an item that waits for one, when this word is one.
+    fn pullback(self) -> Option<PullbackAction> {
+        match self {
+            Self::ToolOnly => Some(PullbackAction::ToolOnly),
+            Self::AllTools => Some(PullbackAction::AllTools),
+            Self::Dismiss => Some(PullbackAction::Dismiss),
+            Self::Revert => Some(PullbackAction::Revert),
+            Self::Undo | Self::Accept | Self::AcceptAll | Self::No => None,
         }
     }
 }
+
+/// The word `spaces` stands for in `wenlan rules review spaces <answer>`.
+const SPACES_ID: &str = "spaces";
 
 pub async fn run(
     command: &RulesSetupCmd,
@@ -1267,6 +1280,41 @@ async fn run_inner(
                     )
                 });
             }
+            if id == SPACES_ID && review.items.iter().all(|item| !item.id.starts_with(id)) {
+                return answer_spaces(&client, format, quiet, *answer).await;
+            }
+            if let Some(line) = applied_line(&review, id) {
+                ensure!(
+                    matches!(answer, None | Some(ReviewAction::Undo)),
+                    "That change is already done. Take it back with `{TO_REVIEW_COMMAND} {} undo`.",
+                    one_line(&line.id)
+                );
+                if answer.is_none() {
+                    return show(format, quiet, &review.applied, |_| {
+                        format!(
+                            "{}\nTake it back with `{TO_REVIEW_COMMAND} {} undo`.\n",
+                            applied_result_line(line),
+                            one_line(&line.id)
+                        )
+                    });
+                }
+                let undone = client.undo_rules_applied(&line.id).await?;
+                return show(format, quiet, &undone, |undone| {
+                    format!(
+                        "{}. They are back, and Wenlan will not do it again.\n",
+                        match undone.kind {
+                            AppliedChangeKind::Added => format!(
+                                "Took {} out of your tools",
+                                plural(undone.count, "rule")
+                            ),
+                            AppliedChangeKind::TakenOut => format!(
+                                "Put {} back in your tools",
+                                plural(undone.count, "rule")
+                            ),
+                        }
+                    )
+                });
+            }
             let tools = review.review_tools;
             let item = review_item(review.items, id)?;
             if shows_item_without_answer(
@@ -1283,7 +1331,17 @@ async fn run_inner(
                     review_items_with_limit(list, None)
                 });
             }
-            return match review_step(item, (*answer).map(Into::into), file.as_deref())? {
+            let answer = match answer {
+                None => None,
+                Some(word) => Some(word.pullback().with_context(|| {
+                    format!(
+                        "That answer is not for this item. Answer it with `{TO_REVIEW_COMMAND} {} <answer>`: {}.",
+                        one_line(&item.id),
+                        item_answers(&item)
+                    )
+                })?),
+            };
+            return match review_step(item, answer, file.as_deref())? {
                 ReviewStep::Plan(plan) => {
                     print!("{}", personal_rule_plan(&plan));
                     confirm_and_apply_personal_plan(&client, &plan).await
@@ -1441,6 +1499,95 @@ fn updated_line<'a>(
     let mut found = review.updated.iter().filter(|line| line.id.starts_with(id));
     let line = found.next()?;
     (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// The change Wenlan made by itself that a person named, as [`updated_line`]
+/// finds an update. A change shown in the list is found by the start of its ID.
+fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a AppliedChangeLine> {
+    if id.is_empty() || review.items.iter().any(|item| item.id.starts_with(id)) {
+        return None;
+    }
+    let mut found = review.applied.iter().filter(|line| line.id.starts_with(id));
+    let line = found.next()?;
+    (line.id == id || found.next().is_none()).then_some(line)
+}
+
+/// `3 rules added from your pages`, `2 rules taken out of your tools: no evidence`.
+fn applied_result_line(line: &AppliedChangeLine) -> String {
+    let rules = plural(line.count, "rule");
+    match (line.kind, line.waiting) {
+        (_, true) => format!("{rules} wait until a tool's rule file is reviewed"),
+        (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
+        (AppliedChangeKind::TakenOut, _) => {
+            format!("{rules} taken out of your tools: no evidence")
+        }
+    }
+}
+
+fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
+    let mut out = String::new();
+    for line in applied {
+        writeln!(
+            out,
+            "{}.  Undo: {TO_REVIEW_COMMAND} {} undo",
+            applied_result_line(line),
+            one_line(&line.id)
+        )
+        .unwrap();
+    }
+    out
+}
+
+/// `wenlan rules review spaces [accept-all|no]`: the new rules of each Space
+/// that waits, answered for the person at their own terminal.
+async fn answer_spaces(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    answer: Option<ReviewAction>,
+) -> Result<()> {
+    let spaces = client.space_rules_suggestions().await?;
+    let Some(answer) = answer else {
+        return show(format, quiet, &spaces, |spaces| {
+            if spaces.is_empty() {
+                return "No new rules from your pages wait for you.\n".to_string();
+            }
+            let mut out = String::new();
+            for space in spaces {
+                writeln!(
+                    out,
+                    "{}: {}",
+                    one_line(&space.space_name),
+                    plural(space.lines.len(), "new rule")
+                )
+                .unwrap();
+            }
+            out.push_str(&format!(
+                "Answer with `{TO_REVIEW_COMMAND} {SPACES_ID} accept-all` (all Spaces, now and later), `accept` (these, each Space on its own) or `no`.\n"
+            ));
+            out
+        });
+    };
+    let (accept, library) = match answer {
+        ReviewAction::AcceptAll => (true, true),
+        ReviewAction::Accept => (true, false),
+        ReviewAction::No => (false, false),
+        _ => bail!("Answer `{SPACES_ID}` with accept-all, accept or no."),
+    };
+    let mut done = 0;
+    for space in &spaces {
+        client
+            .answer_space_rules(&space.space_id, accept, library)
+            .await?;
+        done += 1;
+    }
+    show(format, quiet, &done, |done| {
+        format!(
+            "{} answered{}.\n",
+            plural(*done, "Space"),
+            if library { " for the whole library" } else { "" }
+        )
+    })
 }
 
 /// The tool edit Wenlan sent on by itself that a person named, as
@@ -2804,7 +2951,16 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     let mut out = review_items_with_limit(review, size);
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
+    out.push_str(&applied_section(&review.applied));
     out
+}
+
+fn applied_section(applied: &[AppliedChangeLine]) -> String {
+    if applied.is_empty() {
+        String::new()
+    } else {
+        format!("\nDone by Wenlan\n{}", applied_for_a_person(applied))
+    }
 }
 
 // Keep review lists readable while the individual view remains complete.
@@ -3181,6 +3337,7 @@ fn status_for_a_person(status: &RulesSetupStatus, on_request: &[ToolRulesDeliver
     for note in &status.notes {
         writeln!(out, "{}", one_line(note)).unwrap();
     }
+    out.push_str(&applied_for_a_person(&status.applied));
     for plan in &status.waiting_plans {
         writeln!(
             out,
@@ -3406,6 +3563,58 @@ mod tests {
             }],
             ..RulesReviewList::default()
         }
+    }
+
+    /// UX-SKILL-51: `wenlan rules review <id> undo` takes back what Wenlan did
+    /// by itself, `accept-all` records the library's yes, and neither word
+    /// answers an item that waits for a tool-edit answer.
+    #[test]
+    fn ux_skill_51_review_answers_undo_and_accept_all_parse() {
+        use super::*;
+        use clap::ValueEnum;
+        assert!(matches!(
+            ReviewAction::from_str("undo", true),
+            Ok(ReviewAction::Undo)
+        ));
+        assert!(matches!(
+            ReviewAction::from_str("accept-all", true),
+            Ok(ReviewAction::AcceptAll)
+        ));
+        assert!(ReviewAction::Undo.pullback().is_none());
+        assert!(ReviewAction::AcceptAll.pullback().is_none());
+        assert_eq!(
+            ReviewAction::Revert.pullback(),
+            Some(PullbackAction::Revert)
+        );
+    }
+
+    /// UX-SKILL-51: the status and the review list print the result line with
+    /// the way to undo it, in the same words as the app.
+    #[test]
+    fn ux_skill_51_result_lines_name_the_count_and_the_undo() {
+        use super::*;
+        let line = |kind, count, waiting| AppliedChangeLine {
+            id: "abc123".into(),
+            kind,
+            count,
+            at: 1,
+            waiting,
+            texts: vec![],
+        };
+        let out = applied_for_a_person(&[
+            line(AppliedChangeKind::Added, 3, false),
+            line(AppliedChangeKind::TakenOut, 1, false),
+        ]);
+        assert!(out.contains("3 rules added from your pages.  Undo:"), "{out}");
+        assert!(out.contains("1 rule taken out of your tools: no evidence."), "{out}");
+        assert!(out.contains("rules review abc123 undo"), "{out}");
+        let review = RulesReviewList {
+            applied: vec![line(AppliedChangeKind::Added, 2, false)],
+            ..RulesReviewList::default()
+        };
+        assert!(applied_line(&review, "abc").is_some());
+        assert!(applied_line(&review, "zzz").is_none());
+        assert!(review_for_a_person(&review).contains("Done by Wenlan"));
     }
 
     #[test]
