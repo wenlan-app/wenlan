@@ -934,6 +934,8 @@ describe("Main search", () => {
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     expect(screen.getByRole("button", { name: "Back to home" })).toBeVisible();
     first.unmount();
+    // A new window, not a refresh: it does not reopen the Settings this one showed.
+    sessionStorage.removeItem("wenlan:current-view:v1");
 
     // When the library has no home any more, the same arrow leads to Docs and says so
     homeRetiredState.retired = true;

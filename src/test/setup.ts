@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { vi } from 'vitest';
+import { beforeEach, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { initializeI18n } from '../i18n';
 import { setConfirmPresenter } from '../lib/confirmAction';
@@ -48,3 +48,9 @@ vi.mock('@tauri-apps/plugin-shell', () => ({
 }));
 
 await initializeI18n();
+
+// The open screen is kept per browser tab so a refresh reopens it; each test
+// starts as a fresh tab, not on the screen the test before it left.
+beforeEach(() => {
+  try { globalThis.sessionStorage?.removeItem('wenlan:current-view:v1'); } catch { /* no storage */ }
+});

@@ -234,7 +234,10 @@ and wait for evidence that people need them.
 - **UX-HOME-8** `shipped` Your own library has no home once it is past
   getting started: the app opens on the page you read last, beside the Docs
   folder tree, or on Docs when there is none; afterwards (Back, the last tab
-  closed) it goes to Docs, never reopening a page you just left. The sidebar
+  closed) it goes to Docs, never reopening a page you just left. A refresh
+  keeps the screen the browser tab showed (a list, a page, a skill or rule
+  tab, a Space, Settings), not Docs ("refresh, taking me back to docs page,
+  which is wrong", 2026-12-09). The sidebar
   has no Home row and the tab strip no home button. Home stays where it still
   has a job: a library with fewer than ten pages or its getting-started card
   open, a team's side, the example wiki, the "What you're working on"
