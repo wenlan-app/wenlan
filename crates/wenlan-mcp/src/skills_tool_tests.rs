@@ -852,25 +852,42 @@ async fn opened_instructions(server: &WenlanMcpServer) -> String {
 
 const POINTER: &str = "Use read_personal_rules to read the person's own working rules.";
 
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
 /// The owner's web AI app gets the shared rules in its instructions when the
-/// connection opens, so they outlast a summary of the conversation.
+/// connection opens, first, so they outlast a summary of the conversation and
+/// reach tools that pass on only the first line.
 #[tokio::test]
 async fn ux_skill_47_the_owners_web_ai_app_gets_the_shared_rules_when_it_connects() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
-    let mock = shared_rules_daemon(shared_rules_reply("Keep answers short.\nNo emoji.")).await;
+    let mock = shared_rules_daemon(shared_rules_reply(
+        "Keep answers short.\nNo emoji.\nUse pnpm.",
+    ))
+    .await;
     let web = web_owner(mock.uri());
     let instructions = opened_instructions(&web).await;
-    assert!(
-        instructions.ends_with("Keep answers short.\nNo emoji."),
-        "{instructions}"
-    );
-    assert!(instructions.contains(
-        "follow them for this whole session, including after your context is summarized"
-    ));
-    assert!(instructions.contains("read_personal_rules returns the latest"));
+    assert_eq!(first_line(&instructions), OWNER_RULES_FOLLOW_LINE);
+    assert!(instructions.starts_with(&format!(
+        "{OWNER_RULES_FOLLOW_LINE}\n\nKeep answers short.\nNo emoji.\nUse pnpm.\n\n{OWNER_RULES_PROVENANCE}\n\nWenlan gives this app the user"
+    )));
     assert!(instructions.contains("call read_skill with no name"));
     assert!(!instructions.contains(POINTER), "{instructions}");
     assert!(!instructions.contains("Claude"), "{instructions}");
+    assert_eq!(instructions.matches("Keep answers short.").count(), 1);
+}
+
+/// The first lines are one line each, short enough for the tool that passes
+/// on the least (Codex CLI 0.172.0: about 170 characters, 2026-12-09).
+#[test]
+fn ux_skill_47_the_first_line_is_one_short_line() {
+    for line in [OWNER_RULES_FOLLOW_LINE, OWNER_RULES_READ_LINE] {
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.chars().count() <= OWNER_FIRST_LINE_MAX_CHARS, "{line}");
+        assert!(line.contains("read_personal_rules"));
+        assert!(line.contains("summarized"));
+    }
 }
 
 /// Nobody but the owner's whole-library web app, and no other profile, gets
@@ -911,27 +928,35 @@ async fn ux_skill_47_other_connections_never_get_the_rules_in_their_instructions
     assert!(sent(&mock).await.is_empty());
 }
 
-/// A daemon that fails, never answers, or has no rules leaves today's
-/// instructions as they were, with nothing the daemon said in them.
+/// A daemon that fails or never answers leaves the AI told to read the rules
+/// first; one with no shared rules leaves the instructions as they were. No
+/// daemon words reach the instructions.
 #[tokio::test]
-async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_leaves_the_instructions_as_before() {
+async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_sends_the_ai_to_read_them() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let failing = shared_rules_daemon(
         ResponseTemplate::new(500).set_body_string("boom: /Users/x/secret-path token=abc"),
     )
     .await;
-    let empty = shared_rules_daemon(shared_rules_reply("  \n")).await;
     let slow = shared_rules_daemon(
         shared_rules_reply("Late rule.").set_delay(std::time::Duration::from_secs(10)),
     )
     .await;
-    for (label, mock) in [("failing", &failing), ("empty", &empty), ("slow", &slow)] {
+    for (label, mock) in [("failing", &failing), ("slow", &slow)] {
         let web = web_owner(mock.uri());
         let before = web.get_info().instructions.unwrap();
         let started = std::time::Instant::now();
         let after = opened_instructions(&web).await;
-        assert_eq!(before, after, "{label}");
-        assert!(after.contains(POINTER), "{label}");
+        assert_eq!(first_line(&after), OWNER_RULES_READ_LINE, "{label}");
+        assert_eq!(
+            after,
+            format!(
+                "{OWNER_RULES_READ_LINE}\n\n{}",
+                before.replacen(&format!(" {POINTER}"), "", 1)
+            ),
+            "{label}"
+        );
+        assert!(!after.contains(POINTER), "{label}");
         assert!(
             !after.contains("secret-path") && !after.contains("Late rule"),
             "{label}"
@@ -941,56 +966,73 @@ async fn ux_skill_47_a_daemon_that_cannot_give_the_rules_leaves_the_instructions
             "{label}"
         );
     }
+    // Nothing to follow: today's wording, unchanged.
+    let empty = shared_rules_daemon(shared_rules_reply("  \n")).await;
+    let web = web_owner(empty.uri());
+    let before = web.get_info().instructions.unwrap();
+    assert_eq!(opened_instructions(&web).await, before);
+    assert!(before.contains(POINTER));
 }
 
-/// Rules over the cap are never cut: the app is told to read them now.
+/// The rules ride only when the whole instructions fit what Claude Code keeps
+/// (4,096 characters); they are never cut, and one more character sends the
+/// AI to read them instead.
 #[tokio::test]
-async fn ux_skill_47_rules_over_the_cap_are_read_by_tool_instead_of_cut() {
+async fn ux_skill_47_rules_ride_only_when_the_whole_instructions_fit() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
-    let at_cap = "a".repeat(OWNER_RULES_MAX_CHARS);
-    let mock = shared_rules_daemon(shared_rules_reply(&at_cap)).await;
+    let base = web_owner("http://127.0.0.1:9".into())
+        .get_info()
+        .instructions
+        .unwrap();
+    let fixed = owner_instructions_with_rules(&base, "").chars().count();
+    let room = OWNER_INSTRUCTIONS_MAX_CHARS - fixed;
+    let fits = "a".repeat(room);
+    let mock = shared_rules_daemon(shared_rules_reply(&fits)).await;
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
-    assert!(instructions.ends_with(&at_cap));
-    let long = "b".repeat(OWNER_RULES_MAX_CHARS + 1);
+    assert_eq!(instructions.chars().count(), OWNER_INSTRUCTIONS_MAX_CHARS);
+    assert_eq!(first_line(&instructions), OWNER_RULES_FOLLOW_LINE);
+    assert!(instructions.contains(&fits));
+
+    let long = "b".repeat(room + 1);
     let mock = shared_rules_daemon(shared_rules_reply(&long)).await;
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
     assert!(!instructions.contains("bbbb"), "rules must not be cut");
-    assert!(instructions.contains(OWNER_RULES_LONG_SENTENCE));
-    assert_eq!(instructions.matches("read_personal_rules").count(), 1);
+    assert_eq!(first_line(&instructions), OWNER_RULES_READ_LINE);
     assert!(instructions.contains("call read_skill with no name"));
+    assert!(instructions.chars().count() <= OWNER_INSTRUCTIONS_MAX_CHARS);
 }
 
-/// The relay cuts its stored copy at these two strings, so the Rust text and
-/// the TypeScript text must be the same characters.
-#[test]
-fn ux_skill_47_relay_cuts_at_the_same_marker_the_server_writes() {
-    let relay = include_str!("../../../relay/src/offline-sessions.ts");
-    for (name, value) in [
-        ("OWNER_RULES_MARKER", OWNER_RULES_MARKER),
-        ("OWNER_RULES_AT_END_SENTENCE", OWNER_RULES_AT_END_SENTENCE),
-    ] {
-        let line = format!(
-            "export const {name} = {};",
-            serde_json::to_string(value).unwrap()
-        );
-        assert!(
-            relay.contains(&line),
-            "relay/src/offline-sessions.ts must hold: {line}"
-        );
-    }
-}
-
-/// Rules text appears only after the marker, and the marker only once, so the
-/// relay's cut removes all of it.
+/// The maintainer's own shared rules were about 2,600 characters on
+/// 2026-12-09. A rules text of 2,700 must still ride along, which keeps the
+/// general text short enough for a normal rule set.
 #[tokio::test]
-async fn ux_skill_47_rules_text_appears_only_after_the_one_marker() {
+async fn ux_skill_47_a_normal_sized_rule_set_rides_along() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let rules = format!("{}\n", "Rule line, kept plain.\n".repeat(117));
+    let rules = rules.trim().to_owned();
+    let rules: String = rules
+        .chars()
+        .chain("x".chars().cycle())
+        .take(2_700)
+        .collect();
+    assert_eq!(rules.chars().count(), 2_700);
+    let mock = shared_rules_daemon(shared_rules_reply(&rules)).await;
+    let instructions = opened_instructions(&web_owner(mock.uri())).await;
+    assert_eq!(first_line(&instructions), OWNER_RULES_FOLLOW_LINE);
+    assert!(instructions.contains(&rules));
+    assert!(instructions.chars().count() <= OWNER_INSTRUCTIONS_MAX_CHARS);
+}
+
+/// The rules text appears once, right after the first line and before the
+/// general text.
+#[tokio::test]
+async fn ux_skill_47_rules_text_sits_between_the_first_line_and_the_general_text() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = shared_rules_daemon(shared_rules_reply("Zebra-rule: keep answers short.")).await;
     let instructions = opened_instructions(&web_owner(mock.uri())).await;
-    assert_eq!(instructions.matches(OWNER_RULES_MARKER).count(), 1);
-    let (head, tail) = instructions.split_once(OWNER_RULES_MARKER).unwrap();
-    assert!(!head.contains("Zebra-rule"));
-    assert!(tail.contains("Zebra-rule"));
-    assert!(head.contains(OWNER_RULES_AT_END_SENTENCE));
-    assert!(!head.contains(POINTER));
+    assert_eq!(instructions.matches(OWNER_RULES_PROVENANCE).count(), 1);
+    let (head, tail) = instructions.split_once(OWNER_RULES_PROVENANCE).unwrap();
+    assert!(head.contains("Zebra-rule"));
+    assert!(!tail.contains("Zebra-rule"));
+    assert!(tail.contains("Wenlan gives this app the user"));
 }

@@ -1016,11 +1016,18 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             "{profile}: {instructions}"
         );
         assert_eq!(
-            instructions.contains("The person's own working rules follow."),
+            instructions.contains("wrote or approved every line"),
             rules_ride
         );
         if rules_ride {
-            assert!(instructions.contains("follow them for this whole session"));
+            let first = instructions.lines().next().unwrap_or_default();
+            assert!(
+                first.contains("Follow the person's own working rules"),
+                "{first}"
+            );
+            assert!(first.contains("read_personal_rules"), "{first}");
+            assert!(first.chars().count() <= 170, "{first}");
+            assert!(instructions.contains("wrote or approved every line"));
         }
         let notified = client
             .post(format!("{base}/mcp"))
