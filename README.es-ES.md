@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=ba86c4f9c40ccaa7e8db3b9fe7bf1d2f6b9b1411d4a92380425eac2d3f476fa3 -->
+<!-- README_SYNC: source=README.md sha256=4e7d293bb40bec109afb0cb2d4db32d383abe053cdc706b1344a1fef333eac95 -->
 
 <p align="center">
   <picture>
@@ -191,6 +191,8 @@ Tu IA convierte lo que traes en páginas Markdown enlazadas y con citas, y las m
 https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
 
 https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
 
 ¿Ya usas Claude Code con una carpeta de notas? Sigue. Wenlan añade comprobación de citas.
 
