@@ -28,6 +28,7 @@ import { PageMergeStripOff, usePageMergeEvidence } from "./ReviewPageMerge";
 import { MemoryRevisionChain, PageRevisionChain } from "./ReviewHistory";
 import SourceRepairReview from "./SourceRepairReview";
 import MarkdownDiff from "./MarkdownDiff";
+import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
 import { useAskAiCommand } from "./askAi/AskAiHint";
@@ -303,7 +304,7 @@ async function fetchReviewName(
 ): Promise<{ name: string | null; text: string | null }> {
   if (lookup === "page") {
     const page = await getPage(id);
-    return { name: page?.title ?? null, text: page?.content ?? null };
+    return { name: displayTitle(page?.title), text: page?.content ?? null };
   }
   if (lookup === "entity") {
     const detail = await getEntityDetail(id);
@@ -453,7 +454,7 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         break;
     }
   }
-  return { title: title ?? reviewKindLabel(t, item), reason, delta };
+  return { title: displayTitle(title) ?? reviewKindLabel(t, item), reason, delta };
 }
 
 // A clear green and red, the same strength in both themes: the sage accent

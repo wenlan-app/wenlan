@@ -11,6 +11,7 @@ import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
+import { displayTitle } from "../../../lib/displayTitle";
 import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/howIWorkModel";
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
@@ -456,7 +457,7 @@ export function SectionListPage({
         <>
           {section === "rules" && <RulesStoreList showStore={showStore} onOpen={(key, title) => onOpenRule?.(key, title)}
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space, space }; })}
-            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t) }))}
+            pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
           {ownSkills && heldRows.length + localLeft.length + extraUpdates.size > 0 && <SkillsList onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup} />}
@@ -482,7 +483,7 @@ export function SectionListPage({
               <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
                 {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
-                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : howIWorkPageTitle(page, t);
+                  const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
                   const at = changedAt(page);
                   return (
                     <li key={page.id} data-page-id={page.id} data-page-status={page.status} data-folder-path={pageFolderPath(page) ?? ""}>

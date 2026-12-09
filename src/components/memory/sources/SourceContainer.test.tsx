@@ -135,7 +135,7 @@ describe("Sources containers", () => {
   });
 
   it("opens a single file added as a source as a file, with Remove and no folder error", async () => {
-    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "folder", path: "/docs/Plan.md" }]);
+    vi.mocked(listRegisteredSources).mockResolvedValue([{ ...source, id: "file-1", source_type: "directory", path: "/docs/Plan.md" }]);
     vi.mocked(readSourceDir).mockRejectedValue(new Error("not a directory"));
     vi.mocked(readSourceText).mockResolvedValue("# Plan\n\nBody.");
     vi.mocked(removeSource).mockResolvedValue(undefined);
