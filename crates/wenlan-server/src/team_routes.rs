@@ -127,6 +127,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/team/library/sent", get(library::sent))
         .route("/api/team/library/terminal", post(library::terminal))
         .route("/api/team/rules/shared", get(rules::shared))
+        .route("/api/team/rules/received", get(rules::received))
         .route("/api/team/rules/share", post(rules::share))
         .route("/api/team/rules/unshare", post(rules::unshare))
         .route("/api/team/rules/proposals", post(rules::proposals))

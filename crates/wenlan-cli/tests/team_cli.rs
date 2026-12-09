@@ -295,6 +295,48 @@ fn team_rules_shared_reads_the_host_route() {
         .any(|(line, _)| line == "GET /api/team/rules/shared"));
 }
 
+/// `received` reads what this computer received as the person, without a
+/// terminal, and says where each page applies.
+#[test]
+fn team_rules_received_reads_the_local_route() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "GET /api/team/rules/received",
+            json!({"teams":[{"team":"Fixture team","url":"http://team.test:7879",
+                "fetched_at":"2026-12-09T10:00:00Z","reachable":true,"scopes":[
+                {"place":{"kind":"everywhere"},"markdown":"- Write the test first.\n"},
+                {"place":{"kind":"project","space":"Roadmap","repository":"not_here"},
+                 "markdown":"- Ship behind a flag.\n"}
+            ]}]})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) =
+        run_with_data_root(&host, &["team", "rules", "received"], data_root.path());
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Team: Fixture team"), "{stdout}");
+    assert!(
+        stdout.contains("Everywhere\n      - Write the test first."),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("In the project \"Roadmap\" (its repository is not on this computer yet)"),
+        "{stdout}"
+    );
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "GET /api/team/rules/received"));
+}
+
 #[test]
 fn team_add_accepts_repeated_spaces_with_read_suffix() {
     // Parsing succeeds; the run then fails only because no daemon answers.

@@ -2034,6 +2034,12 @@ impl WenlanClient {
         self.get_local_as_person("/api/team/rules/shared").await
     }
 
+    pub(crate) async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived> {
+        self.get_local_as_person("/api/team/rules/received").await
+    }
+
     pub(crate) async fn team_rules_share(
         &self,
         heading: &str,

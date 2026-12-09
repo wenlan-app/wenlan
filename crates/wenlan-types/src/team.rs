@@ -808,6 +808,127 @@ pub struct TeamRulesSharedScope {
     pub unreadable: bool,
 }
 
+/// Answer to `GET /team/v1/library/rules` on a team server: the team's
+/// approved Rules pages this member may read. Changes waiting for a
+/// decision are never sent, nor a page that is still its empty first
+/// version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMemberRules {
+    /// The team's name; empty until the owner names it.
+    pub team: String,
+    /// The same value as the response's `ETag`: a digest of the pages and
+    /// versions below. A member sends it back in `If-None-Match`.
+    pub etag: String,
+    /// The team-wide page (`space` is `everyone`) first, then each team
+    /// Space's page by name.
+    pub scopes: Vec<TeamMemberRulesScope>,
+}
+
+/// One approved Rules page in [`TeamMemberRules`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMemberRulesScope {
+    /// `everyone` for the team-wide page, else the team Space's name.
+    pub space: String,
+    /// The team Space's id on the server; `None` for the team-wide page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    /// A digest of the repository the team server linked this Space to, when
+    /// it did. Checkout paths and remote addresses stay on the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    pub markdown: String,
+    /// The approved version.
+    pub revision: String,
+    /// When this version was approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+}
+
+/// Answer to `GET /api/team/rules/received` on a member's computer: the
+/// team Rules this computer last received from each team it is on. Nothing
+/// here is written into AI tools' files yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesReceived {
+    pub teams: Vec<TeamRulesReceivedTeam>,
+    /// This computer is a team's server (or set up to be one). It receives
+    /// nothing from its own team; its Rules are the host's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosts_team: bool,
+}
+
+/// One team's Rules as this computer last received them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesReceivedTeam {
+    /// The team's name, as the server last said. `None` until it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// The team server's address.
+    pub url: String,
+    /// When the server last answered with the team's Rules; `None` when it
+    /// never has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    /// Whether the server could be reached the last time this computer
+    /// asked. When it could not, `scopes` are the ones received before.
+    pub reachable: bool,
+    pub scopes: Vec<TeamRulesReceivedScope>,
+    /// Pages this computer did not take, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<TeamRulesRefusedScope>,
+}
+
+/// One received Rules page and where its rules apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesReceivedScope {
+    pub place: TeamRulesPlace,
+    pub markdown: String,
+    /// When this version was approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_at: Option<String>,
+}
+
+/// Where a team's Rules page applies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TeamRulesPlace {
+    /// The team-wide page: in every project.
+    Everywhere,
+    /// One team Space's page: in the repository the team linked to it.
+    Project {
+        space: String,
+        repository: TeamRulesRepository,
+    },
+}
+
+/// Whether this computer has the repository a team Space's Rules go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamRulesRepository {
+    /// The team server linked no repository to this Space yet.
+    NotLinked,
+    /// A copy of the repository is on this computer.
+    Here,
+    /// No copy of the repository is on this computer that Wenlan knows of.
+    NotHere,
+}
+
+/// A received Rules page this computer kept out, without its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamRulesRefusedScope {
+    pub place: TeamRulesPlace,
+    pub reason: TeamRulesRefusal,
+}
+
+/// Why a received Rules page was kept out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamRulesRefusal {
+    /// A line (or the Space's name) looks like a password or key.
+    KeyLike,
+    /// The page is larger than a stored page version may be.
+    TooLarge,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TeamRulesShareRequest {
     pub space: String,

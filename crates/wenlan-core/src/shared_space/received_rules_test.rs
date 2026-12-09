@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a teammate's computer keeps of the team Rules it received.
+
+use super::*;
+use wenlan_types::team::{TeamInfo, TeamMe, TeamMemberRules, TeamRole};
+
+const URL: &str = "http://team.test:7879";
+const KEY: &str = "fixture-key";
+const REMOTE: &str = "https://example.com/fixture/app.git";
+const KEY_LIKE: &str = "- API_KEY=sk-abcdefghijklmnopqrstuvwxyz1234567890\n";
+
+fn me(member_id: &str) -> TeamMe {
+    TeamMe {
+        member_id: member_id.into(),
+        name: "Reader".into(),
+        spaces: Vec::new(),
+        library_spaces: Vec::new(),
+        library_access: None,
+        app_read_only: None,
+        has_write_grant: None,
+        team: Some(TeamInfo {
+            id: "team-1".into(),
+            name: Some("Fixture team".into()),
+        }),
+        role: TeamRole::Member,
+        signed_in_with: None,
+        accounts: Vec::new(),
+    }
+}
+
+fn scope(space: &str, markdown: &str, repo: Option<&str>) -> TeamMemberRulesScope {
+    TeamMemberRulesScope {
+        space: space.into(),
+        space_id: (space != rulesync_team::SPACE).then(|| format!("id-{space}")),
+        repo_id: repo.and_then(rulesync_team::repo_identity),
+        markdown: markdown.into(),
+        revision: "a".repeat(64),
+        approved_at: Some("2026-12-09T00:00:00Z".into()),
+    }
+}
+
+fn rules(scopes: Vec<TeamMemberRulesScope>) -> RulesAnswer {
+    RulesAnswer::Rules(TeamMemberRules {
+        team: "Fixture team".into(),
+        etag: "b".repeat(64),
+        scopes,
+    })
+}
+
+struct Member {
+    _dir: tempfile::TempDir,
+    settings: std::path::PathBuf,
+}
+
+fn member() -> Member {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join(super::super::SETTINGS_FILE);
+    super::super::remember_membership(&settings, URL, KEY, &me("m1")).unwrap();
+    Member {
+        _dir: dir,
+        settings,
+    }
+}
+
+impl Member {
+    fn answer(&self, answer: Result<RulesAnswer, SyncError>, at: &str) {
+        keep(&self.settings, URL, KEY, "m1", answer, at.into()).unwrap();
+    }
+
+    fn team(&self) -> TeamRulesReceivedTeam {
+        let mut teams = received_rules_at(&self.settings, &BTreeSet::new())
+            .unwrap()
+            .teams;
+        assert_eq!(teams.len(), 1, "{teams:?}");
+        teams.remove(0)
+    }
+
+    fn etag(&self) -> Option<String> {
+        load(&self.settings, URL).unwrap().unwrap().etag
+    }
+}
+
+/// Received pages stay while the server cannot be reached, and say so; a
+/// 304 keeps them and says when the server last answered.
+#[test]
+fn received_rules_stay_while_the_server_is_away() {
+    let m = member();
+    let empty = m.team();
+    assert_eq!(empty.team.as_deref(), Some("Fixture team"));
+    assert!(empty.scopes.is_empty() && empty.fetched_at.is_none() && !empty.reachable);
+
+    m.answer(
+        Ok(rules(vec![
+            scope("Roadmap", "- Ship behind a flag.\n", None),
+            scope(rulesync_team::SPACE, "- Write the test first.\n", None),
+        ])),
+        "t1",
+    );
+    let team = m.team();
+    assert!(team.reachable);
+    assert_eq!(team.fetched_at.as_deref(), Some("t1"));
+    assert_eq!(team.scopes.len(), 2);
+    assert_eq!(team.scopes[0].place, TeamRulesPlace::Everywhere);
+    assert_eq!(m.etag(), Some("b".repeat(64)));
+
+    m.answer(Err(SyncError::Unavailable("away".into())), "t2");
+    let away = m.team();
+    assert!(!away.reachable);
+    assert_eq!(away.fetched_at.as_deref(), Some("t1"));
+    assert_eq!(away.scopes, team.scopes);
+    mark_unreachable(&m.settings, URL);
+    assert_eq!(m.team(), away);
+
+    m.answer(Ok(RulesAnswer::Unchanged), "t3");
+    let back = m.team();
+    assert!(back.reachable);
+    assert_eq!(back.fetched_at.as_deref(), Some("t3"));
+    assert_eq!(back.scopes, team.scopes);
+}
+
+/// A refused or removed key, and leaving the team, take the received pages
+/// away.
+#[test]
+fn received_rules_are_cleared_on_revoke_and_leave() {
+    for error in [
+        SyncError::Revoked("removed".into()),
+        SyncError::Refused("refused".into()),
+    ] {
+        let m = member();
+        m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+        m.answer(Err(error), "t2");
+        let team = m.team();
+        assert!(
+            team.scopes.is_empty() && team.fetched_at.is_none(),
+            "{team:?}"
+        );
+    }
+
+    // The follow round's refusal of the key on `/me`.
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    super::super::clear_team_rule_layer(&m.settings, URL, KEY, None).unwrap();
+    assert!(m.team().scopes.is_empty());
+
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    super::super::forget_membership(&m.settings, URL).unwrap();
+    assert!(received_rules_at(&m.settings, &BTreeSet::new())
+        .unwrap()
+        .teams
+        .is_empty());
+    assert_eq!(load(&m.settings, URL).unwrap(), None);
+
+    // Another member's key on the same server does not see them.
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    super::super::remember_membership(&m.settings, URL, "other-key", &me("m2")).unwrap();
+    assert!(m.team().scopes.is_empty());
+}
+
+/// A page with a key-like line, or larger than a stored page version may
+/// be, is kept out without its text; the other pages are kept.
+#[test]
+fn key_like_and_oversized_pages_are_kept_out() {
+    let m = member();
+    let big = format!("- {}\n", "x".repeat(remote::MAX_VERSION_BYTES));
+    m.answer(
+        Ok(rules(vec![
+            scope("Zeta", "- Small enough.\n", None),
+            scope("Deploy", KEY_LIKE, None),
+            scope("Alpha", &big, None),
+            scope(rulesync_team::SPACE, "- Everywhere.\n", None),
+        ])),
+        "t1",
+    );
+    let team = m.team();
+    let kept: Vec<_> = team.scopes.iter().map(|s| s.markdown.as_str()).collect();
+    assert_eq!(kept, ["- Everywhere.\n", "- Small enough.\n"], "{team:?}");
+    let refused: Vec<_> = team
+        .refused
+        .iter()
+        .map(|scope| match &scope.place {
+            TeamRulesPlace::Project { space, .. } => (space.as_str(), scope.reason),
+            TeamRulesPlace::Everywhere => ("everywhere", scope.reason),
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            ("Alpha", TeamRulesRefusal::TooLarge),
+            ("Deploy", TeamRulesRefusal::KeyLike),
+        ]
+    );
+    let stored = std::fs::read_to_string(file_for(&m.settings, URL)).unwrap();
+    assert!(
+        !stored.contains("sk-abcdef") && !stored.contains("xxxx"),
+        "a refused page's text is not kept"
+    );
+}
+
+/// A project page says whether this computer has its repository: by a Space
+/// bound to it here, or a repository the caller names.
+#[test]
+fn a_project_page_says_whether_its_repository_is_here() {
+    let m = member();
+    m.answer(
+        Ok(rules(vec![
+            scope("Linked", "- a\n", Some(REMOTE)),
+            scope(
+                "Elsewhere",
+                "- b\n",
+                Some("https://example.com/fixture/other.git"),
+            ),
+            scope("Unlinked", "- c\n", None),
+        ])),
+        "t1",
+    );
+    let repository = |team: &TeamRulesReceivedTeam, name: &str| {
+        team.scopes
+            .iter()
+            .find_map(|scope| match &scope.place {
+                TeamRulesPlace::Project { space, repository } if space == name => Some(*repository),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let team = m.team();
+    assert_eq!(repository(&team, "Linked"), TeamRulesRepository::NotHere);
+    assert_eq!(
+        repository(&team, "Unlinked"),
+        TeamRulesRepository::NotLinked
+    );
+
+    std::fs::write(
+        m.settings.with_file_name("repo-wiki.json"),
+        serde_json::to_vec(&serde_json::json!({"bindings": [{
+            "space": "Mine", "repo_root": "/tmp/fixture", "folder": "wiki", "remote_url": REMOTE
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let team = m.team();
+    assert_eq!(repository(&team, "Linked"), TeamRulesRepository::Here);
+    assert_eq!(repository(&team, "Elsewhere"), TeamRulesRepository::NotHere);
+
+    let here =
+        BTreeSet::from([
+            rulesync_team::repo_identity("https://example.com/fixture/other.git").unwrap(),
+        ]);
+    let team = received_rules_at(&m.settings, &here)
+        .unwrap()
+        .teams
+        .remove(0);
+    assert_eq!(repository(&team, "Elsewhere"), TeamRulesRepository::Here);
+}
+
+/// The person leaves the team while a fetch is on its way: its answer is
+/// not kept, and nothing is shown for a team this computer is no longer on.
+#[test]
+fn an_answer_after_leaving_the_team_is_not_kept() {
+    let m = member();
+    super::super::forget_membership(&m.settings, URL).unwrap();
+    keep(
+        &m.settings,
+        URL,
+        KEY,
+        "m1",
+        Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])),
+        "t1".into(),
+    )
+    .unwrap();
+    assert!(received_rules_at(&m.settings, &BTreeSet::new())
+        .unwrap()
+        .teams
+        .is_empty());
+    assert!(!std::fs::read_to_string(&m.settings)
+        .unwrap()
+        .contains("A rule."));
+    assert!(!m.settings.with_file_name("team-rules-received").exists());
+}
+
+/// An answer to an older key, or to another member than the one this
+/// computer is now, does not replace what the current membership received.
+#[test]
+fn an_answer_to_an_older_key_or_member_is_not_kept() {
+    let m = member();
+    let kept = |key: &str, member_id: &str, text: &str| {
+        keep(
+            &m.settings,
+            URL,
+            key,
+            member_id,
+            Ok(rules(vec![scope("Roadmap", text, None)])),
+            "t1".into(),
+        )
+        .unwrap();
+    };
+    kept(KEY, "m1", "- Current.\n");
+    // Another member id behind the same key: an answer from before the
+    // membership changed.
+    kept(KEY, "m2", "- Stale member.\n");
+    // Joined again with a newer key while the old fetch was out.
+    super::super::remember_membership(&m.settings, URL, "newer-key", &me("m1")).unwrap();
+    kept(KEY, "m1", "- Stale key.\n");
+    let team = m.team();
+    let texts: Vec<_> = team.scopes.iter().map(|s| s.markdown.as_str()).collect();
+    assert_eq!(texts, ["- Current.\n"], "{team:?}");
+}
+
+/// Pages together past what one page may be are all kept: only the stored
+/// version limit applies, to each page.
+#[test]
+fn pages_are_not_capped_together() {
+    let m = member();
+    let page = format!("- {}\n", "x".repeat(200 * 1024));
+    m.answer(
+        Ok(rules(vec![
+            scope(rulesync_team::SPACE, &page, None),
+            scope("Alpha", &page, None),
+            scope("Beta", &page, None),
+        ])),
+        "t1",
+    );
+    let team = m.team();
+    assert_eq!(team.scopes.len(), 3, "{:?}", team.refused);
+    assert!(team.refused.is_empty());
+}
+
+/// Each team's received Rules are in a file of their own under the data
+/// root, named from the team's address, not in the sharing settings; the
+/// file goes when the team's key is refused or the person leaves.
+#[test]
+fn received_rules_have_their_own_file() {
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    let dir = m.settings.with_file_name("team-rules-received");
+    let files = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let names = files();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let stem = names[0].strip_suffix(".json").unwrap();
+    assert!(
+        stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{stem}"
+    );
+    assert!(std::fs::read_to_string(dir.join(&names[0]))
+        .unwrap()
+        .contains("A rule."));
+    let settings = std::fs::read_to_string(&m.settings).unwrap();
+    assert!(
+        !settings.contains("A rule.") && !settings.contains("received_rules"),
+        "{settings}"
+    );
+
+    m.answer(Err(SyncError::Revoked("removed".into())), "t2");
+    assert!(files().is_empty());
+
+    let m = member();
+    m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");
+    super::super::forget_membership(&m.settings, URL).unwrap();
+    assert!(
+        std::fs::read_dir(m.settings.with_file_name("team-rules-received"))
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true)
+    );
+}

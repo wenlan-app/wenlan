@@ -30,6 +30,14 @@ async fn host() -> Host {
 
 impl Host {
     async fn create(&self, name: &str) -> Result<TeamTerminalReply, LibraryError> {
+        self.create_with(name, false).await
+    }
+
+    async fn create_with(
+        &self,
+        name: &str,
+        restricted: bool,
+    ) -> Result<TeamTerminalReply, LibraryError> {
         let host = self.f.state.library.as_ref().unwrap().clone();
         library::terminal_action(
             &host,
@@ -37,7 +45,7 @@ impl Host {
             &self.db,
             TeamTerminalAction::CreateSpace {
                 name: name.into(),
-                restricted: false,
+                restricted,
             },
         )
         .await
@@ -1531,4 +1539,153 @@ async fn team_rules_share_routes_refuse_a_computer_that_is_not_the_host() {
         assert_eq!(body["code"], "on_the_host", "{path}: {body}");
         assert_eq!(body["error"], rules::ON_THE_HOST, "{path}: {body}");
     }
+}
+
+// ── The team's Rules as a teammate's computer fetches them ─────────────
+
+/// `GET /team/v1/library/rules` with `key` and an optional `If-None-Match`.
+async fn member_rules(h: &Host, key: Option<&str>, etag: Option<&str>) -> Response {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/team/v1/library/rules");
+    if let Some(key) = key {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {key}"));
+    }
+    if let Some(etag) = etag {
+        request = request.header(header::IF_NONE_MATCH, etag);
+    }
+    team_router(h.f.state.clone())
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// A member who may only read gets the team-wide page and the Space's page,
+/// with an ETag; asking again with it is a 304. A Space-only member gets
+/// only their Space's page; no key, or a removed one, gets nothing.
+#[tokio::test]
+async fn team_rules_reach_a_read_only_member_with_an_etag() {
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    for (space, text) in [("Roadmap", SPACE_TEXT), (rulesync_team::SPACE, TEAM_TEXT)] {
+        let change = h.propose(space, text);
+        rules::decide_at(h.settings(), &change, true).unwrap();
+    }
+    let (reader, key) = team::add_member(&h.f.state.team_path, "Reader", &[]).unwrap();
+
+    let response = member_rules(&h, Some(&key), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(no_store(&response));
+    let etag = response
+        .headers()
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .unwrap()
+        .to_string();
+    let body: wenlan_types::team::TeamMemberRules =
+        serde_json::from_str(&response_text(response).await).unwrap();
+    assert_eq!(etag, format!("\"{}\"", body.etag));
+    let scopes: Vec<_> = body
+        .scopes
+        .iter()
+        .map(|scope| (scope.space.as_str(), scope.markdown.as_str()))
+        .collect();
+    assert_eq!(
+        scopes,
+        [(rulesync_team::SPACE, TEAM_TEXT), ("Roadmap", SPACE_TEXT)]
+    );
+
+    let unchanged = member_rules(&h, Some(&key), Some(&etag)).await;
+    assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        unchanged
+            .headers()
+            .get(header::ETAG)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        etag
+    );
+    assert!(response_text(unchanged).await.is_empty());
+    let other = member_rules(&h, Some(&key), Some("\"other\"")).await;
+    assert_eq!(other.status(), StatusCode::OK);
+
+    let (_, guest) = team::invite_with_key(
+        &h.f.state.team_path,
+        "Guest",
+        &[wenlan_types::team::TeamSpaceAccess {
+            space: "Roadmap".into(),
+            access: TeamAccess::Read,
+            id: None,
+        }],
+    )
+    .unwrap();
+    let response = member_rules(&h, Some(&guest), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: wenlan_types::team::TeamMemberRules =
+        serde_json::from_str(&response_text(response).await).unwrap();
+    let spaces: Vec<_> = body
+        .scopes
+        .iter()
+        .map(|scope| scope.space.as_str())
+        .collect();
+    assert_eq!(
+        spaces,
+        ["Roadmap"],
+        "a Space-only member gets no team-wide page"
+    );
+
+    assert_eq!(
+        member_rules(&h, None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    team::remove_member(&h.f.state.team_path, &reader.id).unwrap();
+    assert_eq!(
+        member_rules(&h, Some(&key), Some(&etag)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+/// Over HTTP, a restricted Space's Rules do not reach a member who cannot
+/// read it, and a member's tool key is refused on the route: the Rules go
+/// to the member's own Wenlan, never to an AI tool's key.
+#[tokio::test]
+async fn team_rules_skip_a_restricted_space_and_refuse_a_tool_key() {
+    const HIDDEN_TEXT: &str = "- Only the inner circle reads this.";
+    let h = host().await;
+    h.create_space("Roadmap").await;
+    h.create_with("Hidden", true).await.unwrap();
+    for (space, text) in [
+        ("Roadmap", SPACE_TEXT),
+        ("Hidden", HIDDEN_TEXT),
+        (rulesync_team::SPACE, TEAM_TEXT),
+    ] {
+        let change = h.propose(space, text);
+        rules::decide_at(h.settings(), &change, true).unwrap();
+    }
+    let (reader, key) = team::add_member(&h.f.state.team_path, "Reader", &[]).unwrap();
+
+    let response = member_rules(&h, Some(&key), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = response_text(response).await;
+    let body: wenlan_types::team::TeamMemberRules = serde_json::from_str(&text).unwrap();
+    let spaces: Vec<_> = body
+        .scopes
+        .iter()
+        .map(|scope| scope.space.as_str())
+        .collect();
+    assert_eq!(spaces, [rulesync_team::SPACE, "Roadmap"]);
+    assert!(
+        !text.contains(HIDDEN_TEXT) && !text.contains("Hidden"),
+        "{text}"
+    );
+
+    let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &reader.id, "Cursor").unwrap();
+    let refused = member_rules(&h, Some(&tool), None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let text = response_text(refused).await;
+    assert!(
+        !text.contains(SPACE_TEXT) && !text.contains(TEAM_TEXT),
+        "{text}"
+    );
 }

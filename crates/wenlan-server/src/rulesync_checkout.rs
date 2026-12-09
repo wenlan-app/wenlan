@@ -561,6 +561,33 @@ fn receipt_path(entry: &std::fs::DirEntry) -> Result<Option<(String, PathBuf)>> 
     Ok(Some((key.to_string(), Path::new("checkouts").join(&leaf))))
 }
 
+/// The repositories (by [`rulesync_team::repo_identity`] of their origin)
+/// of the checkouts this computer keeps a receipt for. Empty when rule sync
+/// was never set up here; a receipt that cannot be read is skipped.
+pub(crate) fn repos_here() -> BTreeSet<String> {
+    let Ok(setup) = Setup::system() else {
+        return BTreeSet::new();
+    };
+    let Ok(entries) = std::fs::read_dir(setup.data.join("checkouts")) else {
+        return BTreeSet::new();
+    };
+    let Ok(root) = setup.data_files() else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(|entry| receipt_path(&entry.ok()?).ok().flatten())
+        .filter_map(|(_, state_path)| match root.read(&state_path, false) {
+            Ok(Snapshot::File { bytes, .. }) => read_checkout(&bytes).ok(),
+            _ => None,
+        })
+        .filter_map(|checkout| {
+            repo_wiki::origin_url(&checkout.repo)
+                .as_deref()
+                .and_then(rulesync_team::repo_identity)
+        })
+        .collect()
+}
+
 /// Whether the approved Rules of the team Space `space` (the team-wide page
 /// for [`rulesync_team::SPACE`]) go into a checkout this computer keeps a
 /// receipt for. It reads the receipts the way [`refresh`] does.
