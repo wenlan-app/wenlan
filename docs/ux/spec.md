@@ -1168,11 +1168,16 @@ and wait for evidence that people need them.
   from pages; a rule the person wrote themselves needs none of them
   (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
   Space covered by that one yes, or a line new on a night in a Space that
-  already said yes) goes only when what it quotes traces to the person: a
-  sentence they wrote, edited or accepted, one citing a memory that keeps
-  their own words, or one on a page that follows only their pages. A line
-  quoting only what an AI wrote from its own reading is left out; one the
-  person saw on the ask counts by their yes.
+  already said yes) goes only when it passes the evidence bar of UX-SKILL-51:
+  what it quotes is the person's own words (a sentence they wrote, edited or
+  accepted, one citing a memory that keeps their own words, or one on a page
+  that follows only their pages), or it shows up in two or more separate
+  conversations. A sentence nobody can name the writer of no longer counts as
+  theirs. A line quoting only what an AI wrote from its own reading, with
+  less than that, is left out; being on the ask no longer exempts a line, and
+  an old line is judged once by the cleanup of UX-SKILL-52. Accept on the Rules
+  page answers for the whole library, like the ticked box above: it records the
+  one yes, and so does `wenlan rules review spaces accept-all`.
   Moving rules keeps the lines already eligible, apart from lines that may
   contain a credential. After the move, a new rule proposed by an AI tool
   needs the person's confirmation of that exact change.
@@ -1228,8 +1233,8 @@ and wait for evidence that people need them.
   The move brings the page rules used in every Space into shared rules,
   and the confirmed preferences with them, under "What you told your
   tools" in the same order. A preference that says the same as a page rule
-  is kept once, and each one records the memory it came from. One preview
-  and one confirm cover both, and the move never changes or deletes a
+  is kept once, and each one records the memory it came from. Wenlan makes
+  the move itself (UX-SKILL-52) and the move never changes or deletes a
   memory. Rules for one Space stay on their pages. After the move, shared
   rules are the one place tools follow: each line reaches each tool once,
   and Wenlan no longer adds the preference section on top. A memory can
@@ -1249,8 +1254,8 @@ and wait for evidence that people need them.
   With `WENLAN_RULESYNC=1` (pending acceptance), an adopted personal setup
   has one local master for shared and tool-specific rules and each skill's
   target list. Wenlan keeps the rule pages and their provenance available.
-  Wenlan offers to move these rules once, with a diff and one confirm.
-  Saying no keeps the current delivery. After the move, tool files get
+  Wenlan moves these rules once, by itself, by the evidence bar of
+  UX-SKILL-51, and tells the person after, with Undo (UX-SKILL-52). After the move, tool files get
   these lines, preferences included, from shared rules alone. Following referenced files is planned for a later PR.
   原文：「現在只想要把這層整合好再 .wenlan」（2026-11-15 22:20Z）；「AGENTS 檔案可以分層 不論是個人還是空間/專案/repo」（2026-11-15 22:39Z）。
 - **UX-SKILL-7** `shipped` For a Space connected to a repository, the wiki
@@ -1781,7 +1786,7 @@ and wait for evidence that people need them.
   same holds for a preference the person confirms after the move
   (UX-CHAT-5): it is added to shared rules at once, with the tool that saved
   it as proposer and the person as confirmer.
-  原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
+  原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」（2026-12-09 05:29Z 起改為：由證據門檻加還原取代，見 UX-SKILL-51。）Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
   Tests `rulesync_tagged_overlay_edits_and_insertions_use_history_without_review`,
   `rulesync_untagged_delivery_keeps_the_legacy_scope_review`, and
   `rulesync_leaves_a_mixed_overlay_and_shared_save_in_place`.
@@ -1940,8 +1945,8 @@ and wait for evidence that people need them.
   words, and the page's history lists it as a rule they removed. Only a save
   counts this way: a line an AI tool adds to that page by an ordinary edit gives no
   rule, a saved line that anyone but the person later changes, a comma
-  included, stops being a rule, and rules Wenlan takes from pages still need
-  the person's accept (UX-SKILL-1). The setting and a No do not silence a
+  included, stops being a rule, and rules Wenlan takes from pages go by the
+  evidence bar and are told after, with Undo (UX-SKILL-51). The setting and a No do not silence a
   saved rule; `#not-for-ai-tools` on the page does. On a locked page the
   save waits as a card: only accepting that very card makes it count, and
   dismissing it drops the save. A teammate's connection cannot save or
@@ -2345,7 +2350,9 @@ and wait for evidence that people need them.
   waiting for an answer can take the write. A held file (a linked file can
   stay so for good) or a review waiting for the person (a tool's card, a
   scope or shared-rule proposal, a skill review, a settings change) alone
-  never shows it; its own row says what to do. Under the list, one tile grid
+  never shows it; its own row says what to do. The line Wenlan leaves after it
+  added or took out rules by itself (UX-SKILL-51) sits above the list as one
+  quiet line with Undo: it is not a row and is not counted in the pill. Under the list, one tile grid
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a chip saying where the
@@ -2541,10 +2548,9 @@ and wait for evidence that people need them.
   all its rules shown under it, and Accept all after them, which only runs
   that Space's Accept for each listed Space. A plan's parts say what each
   part changes in counts ("Shared rules: 3 updated", "Claude Code and Codex
-  only: 2 updated", "Read when needed: 4 added"). "Move 2 rules from pages to
-  every tool" names up to three rules on its row, and opens more behind
-  "See the N rules" (or a line kept back for a key); "Move them" answers. Like
-  a plan's Apply, Move them takes its "Also does" steps, so the row lists them
+  only: 2 updated", "Read when needed: 4 added"). There is no "Move N rules" row:
+  Wenlan moves them (UX-SKILL-52), and the Spaces row's Accept records the
+  library yes (UX-SKILL-1). Where a plan has "Also does" steps, the row lists them
   ("Puts back Codex’s missing rules file") and the card of a removed file a
   step puts back folds into it, listed once. It
   is listed unless a tool blocks it outright: a tool that needs review first
@@ -3503,6 +3509,62 @@ and wait for evidence that people need them.
   Space, the query-only connection and local AI tools get none this way.
   Tests named `ux_skill_49_*`.
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
+- **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
+  tools by evidence, and Wenlan tells the person after, with Undo; it does not
+  ask first. A line passes when it quotes the person's own words (every
+  sentence it quotes is theirs: written, edited or accepted; or cites a memory
+  that keeps their words; or sits on a page that follows only their pages), or
+  it shows up in two or more separate conversations (the memories it cites,
+  with the conversations they were seen again in; one chat imported twice is
+  one). A sentence nobody can name the writer of does not count as theirs. A
+  confirmed preference, a line the person wrote, saved or edited passes at
+  once. Wenlan adds a passing line and takes out one that fails, and records
+  it as done by Wenlan, never as the person's. One quiet line above the Rules
+  list says what happened in plain words: "3 rules added from your pages · Undo"
+  or "2 rules taken out of your tools: no evidence · Undo". It is not a row, is
+  not counted in the pill, and goes away after Undo or 7 days. Only the person
+  can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
+  refused). Undo puts everything back at once and sticks: the words and the
+  memories of what was undone are remembered, so no later pass adds that line
+  back or proposes that preference again; it changes no memory. Wenlan never
+  takes out or rewords a line the person wrote, confirmed or edited, and a line
+  already said by one of theirs adds nothing. While a tool's rule file waits
+  for the person's review, Wenlan writes nothing past it: the change waits and
+  is tried again, and a tool skipped one by one gets the lines once it is
+  answered. `wenlan rules status` prints the same line, `wenlan rules review`
+  lists it with its way to undo, and `read_personal_rules` lists the changes
+  Wenlan made, with the next step ("The person can undo this in Wenlan or with
+  `wenlan rules review`"), without an Undo for the AI tool. A shared AI skill
+  proposal no longer marks every tool as needing review; each tool that does
+  needs review says why, by a reason of its own.
+  Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
+  `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `repeat_covered_by_persons_line_adds_nothing`,
+  `apply_waits_while_every_tool_needs_review_then_retries`,
+  `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,
+  `undo_refused_for_ai_caller`,
+  `thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line`,
+  `a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_why`,
+  `ux_skill_51_review_answers_undo_and_accept_all_parse`,
+  `ux_skill_51_result_lines_name_the_count_and_the_undo`,
+  `ux_skill_51_read_personal_rules_lists_changes_wenlan_made`, and
+  `RulesAppliedLine.test.tsx`.
+  原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
+- **UX-SKILL-52** `shipped` Once per library, Wenlan moves the rules of the
+  person's pages into shared rules by the evidence bar of UX-SKILL-51, with no
+  preview and no ask, while the page rules are still unanswered. It runs even
+  while an older move plan or its 24-hour offer is held; the offer is dropped.
+  Lines that pass go into shared rules quietly (the tools already had them, so
+  no line says so). Lines that fail stay out: one line, "N rules taken out of
+  your tools: no evidence · Undo", covers all of them, and one Undo puts them
+  all back. A Space the person accepted one at a time, with no library yes,
+  gets the library yes recorded with the cleanup, and the old lines are judged
+  once, not exempt for having been there. Lines for one Space only are not
+  yet held back by this bar (pending, PR 2b); they keep their own pages.
+  Tests `nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes`,
+  `cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer` and
+  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`.
+  原文：2026-12-09 05:29Z，同 UX-SKILL-51。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
