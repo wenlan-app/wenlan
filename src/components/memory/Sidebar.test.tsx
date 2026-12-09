@@ -11,7 +11,7 @@ import { pinPage } from "./navigation/pinnedPages";
 import { invoke } from "@tauri-apps/api/core";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
-import { RECENT_PLACES_STORAGE_KEY, takeRequestedPlace } from "../../lib/recentPlaces";
+import { RECENT_PLACES_STORAGE_KEY } from "../../lib/recentPlaces";
 import type { Page, Space } from "../../lib/tauri";
 
 const { activePages } = vi.hoisted(() => ({ activePages: vi.fn() }));
@@ -85,15 +85,18 @@ describe("Sidebar workspace", () => {
       { kind: "rule", id: "shared-h:Git", title: "Git (old name)", visitedAt: now - 6 },
       { kind: "rule", id: "shared-h:Removed", title: "Removed", visitedAt: now },
     ] }));
-    const onNavigateSkills = vi.fn();
+    const onOpenSkill = vi.fn();
+    const onOpenRule = vi.fn();
     const onOpenSpace = vi.fn();
-    renderSidebar({ onOpenPinnedPage: vi.fn(), onNavigateSkills, onOpenSpace });
+    renderSidebar({ onOpenPinnedPage: vi.fn(), onOpenSkill, onOpenRule, onOpenSpace });
     const group = await screen.findByRole("group", { name: "Recent" });
     await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
       .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
     await user.click(screen.getByRole("button", { name: "release" }));
-    expect(onNavigateSkills).toHaveBeenCalledOnce();
-    expect(takeRequestedPlace("skill")).toBe("release");
+    // A skill in Recent opens as a tab, as a page does.
+    expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("release");
+    await user.click(screen.getByRole("button", { name: "Git" }));
+    expect(onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Git", "Git");
     await user.click(screen.getByRole("button", { name: "Wenlan renamed" }));
     expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
   });

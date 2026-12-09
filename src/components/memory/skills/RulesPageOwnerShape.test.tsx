@@ -13,6 +13,10 @@ import Sidebar from "../Sidebar";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
+import { RulesStoreList } from "./RulesStoreList";
+import { RuleTabView } from "./TileTabView";
+import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import type { Page } from "../../../lib/tauri";
 import { BUSY_RETRY, readHealth } from "./useRulesSetup";
 import { createOwnerRulesFixture, OWNER_PLAN, OWNER_SKILLS } from "../../../../preview/rulesOwnerFixture";
 
@@ -32,13 +36,22 @@ function mount(clear = false, fixture: Fixture = createOwnerRulesFixture(), with
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The sidebar always loads the held skills; Rules must not list them from that cache.
   client.setQueryData(HELD_SKILLS_KEY, OWNER_SKILLS);
-  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn() };
+  const handlers = { onBrowseFolder: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onOpenPageId: vi.fn(), onOpenRule: vi.fn() };
   render(<QueryClientProvider client={client}>
     {withSidebar && <Sidebar hidden={false} mode="labels" onEntityClick={() => {}} onNavigateGraph={() => {}} onNavigatePages={() => {}}
       onNavigateSkills={() => {}} onNavigateRules={() => {}} onNavigateSpaces={() => {}} />}
     <SectionListPage section={section} {...handlers} />
   </QueryClientProvider>);
   return { ...handlers, client };
+}
+
+/** A Rules tile opened as a tab, on the same setup. */
+function mountRuleTab(key: string, title: string, fixture: Fixture = createOwnerRulesFixture(), onTitle?: (title: string) => void) {
+  mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, false));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onBackToList = vi.fn();
+  render(<QueryClientProvider client={client}><RuleTabView tileKey={key} title={title} onBackToList={onBackToList} onTitle={onTitle} /></QueryClientProvider>);
+  return { onBackToList };
 }
 
 const BUSY = 'HTTP POST /api/rules/personal/apply returned 409 Conflict: {"error":"Wenlan is busy and could not prepare this in time. Try again in a minute; nothing changed."}';
@@ -79,6 +92,26 @@ beforeEach(async () => {
 });
 
 describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () => {
+  it("UX-SKILL-19: a Space's rules tile names the Space the page is for, also when the page stores none", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = { id: "p1", title: "How I work — research", content: "- Cite the source.", space: null } as unknown as Page;
+    render(<QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} spacePages={[{ page, label: "research", space: "research" }]} pages={[]} openPage={() => {}} openMenu={() => {}} /></QueryClientProvider>);
+    const chip = document.querySelector('[data-page-id="p1"] .skills-tile-where');
+    expect(chip).toHaveTextContent(/^research$/);
+    expect(chip).toHaveAttribute("data-where", "space");
+  });
+  it("UX-SKILL-19: a chosen Space that no longer has a rules page falls back to All", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (id: string, title: string) => ({ id, title, content: "- Cite the source.", space: null }) as unknown as Page;
+    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
+      spacePages={spaces.map((space) => ({ page: page(space, `How I work — ${space}`), label: space, space }))} /></QueryClientProvider>;
+    const view = render(list(["research", "writing"]));
+    await userEvent.click(screen.getByRole("button", { name: "research · 1" }));
+    expect(document.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(1);
+    view.rerender(list(["writing"]));
+    expect(screen.getByRole("button", { name: "All · 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector('[data-page-id="writing"]')).not.toBeNull();
+  });
   it("UX-SKILL-19: the search narrows the rule tiles by title and by the rules inside, and says when nothing matches", async () => {
     mount();
     const section = await rulesTileSection();
@@ -301,6 +334,44 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(mock).toHaveBeenCalledWith("accept_space_rules", { spaceId: "space-writing", thisSpaceOnly: true });
   });
 
+  it("UX-SKILL-19: a shared rules tile opened as a tab shows its name, where it applies and its rules read as Markdown, laid out as a doc page", async () => {
+    mountRuleTab("shared-h:Working together", "Working together");
+    const title = await screen.findByRole("heading", { level: 1, name: "Working together" });
+    const tab = title.closest(".tile-tab") as HTMLElement;
+    expect(title).toHaveClass("page-detail-title");
+    expect(tab.querySelector(".reading-document-frame")).not.toBeNull();
+    expect(tab).toHaveTextContent("Shared");
+    expect(tab).toHaveTextContent("Working together: rule 2.");
+    expect(within(tab).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(tab).not.toHaveTextContent(/\*\*/u);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("UX-SKILL-19: a rules tile opened as a tab that is no longer there says so once and offers the way back to the list", async () => {
+    const { onBackToList } = mountRuleTab("shared-h:Removed long ago", "Removed long ago");
+    expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+    expect(onBackToList).toHaveBeenCalledOnce();
+  });
+
+  it("UX-SKILL-42: a rules tab tells its tab strip the live title once the rules have loaded", async () => {
+    const onTitle = vi.fn();
+    mountRuleTab("shared-h:Working together", "stale title", createOwnerRulesFixture(), onTitle);
+    await screen.findByRole("heading", { level: 1, name: "Working together" });
+    expect(onTitle).toHaveBeenLastCalledWith("Working together");
+  });
+
+  it("UX-SKILL-42: a rules tab whose rules cannot load here (the example wiki) says it is no longer here, not Loading rules", async () => {
+    setExampleWikiActive(true);
+    try {
+      const { onBackToList } = mountRuleTab("shared-h:Working together", "Working together");
+      expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
+      expect(screen.queryByText(/Loading rules/u)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+      expect(onBackToList).toHaveBeenCalledOnce();
+    } finally { setExampleWikiActive(false); }
+  });
+
   it("UX-SKILL-1: Accept all that stops partway says how many Spaces were accepted", async () => {
     const owner = createOwnerRulesFixture();
     let accepted = 0;
@@ -326,27 +397,59 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // a short excerpt and where the rules go; pressing it opens and closes them.
     const working = within(store).getByRole("button", { name: /^Working together/ });
     expect(working).toHaveTextContent("6 rules");
-    expect(working).toHaveTextContent("Every tool");
+    // Shared is the normal case: no chip on the tile.
+    expect(working.querySelector(".skills-tile-where")).toBeNull();
+    expect(working.closest("li")).toHaveAttribute("data-reach", "shared");
+    expect(working.querySelector(".skills-tile-tag")).toBeNull();
     expect(working).toHaveTextContent("Working together: rule 1.");
+    // Pressing it asks to open it as a tab; nothing opens beside or inside the list.
     await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "true");
-    expect(within(store).getByRole("region", { name: "Working together" })).toHaveTextContent("Working together: rule 2.");
-    await userEvent.click(working);
-    expect(working).toHaveAttribute("aria-expanded", "false");
+    expect(handlers.onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Working together", "Working together");
+    expect(working).not.toHaveAttribute("aria-expanded");
+    expect(working.closest("li")).not.toHaveAttribute("data-open");
+    expect(store.querySelector(".skills-list-expanded, .tile-panel")).toBeNull();
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
 
+    await userEvent.click(within(store).getByRole("button", { name: "Tools" }));
     const claude = within(store).getByRole("button", { name: /^Claude Code · \d+$/ });
     const claudeCount = Number(/(\d+)$/.exec(claude.textContent ?? "")![1]);
     await userEvent.click(claude);
     expect(claude).toHaveAttribute("aria-pressed", "true");
     expect(tileRuleSum(store)).toBe(claudeCount);
-    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toHaveTextContent("Only in Claude Code");
+    expect(within(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).getByRole("img", { name: "Only in Claude Code" })).toBeInTheDocument();
     expect(within(store).queryByRole("button", { name: /^Codex\d+ rules/ })).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: "All tools" }));
+    expect(tileRuleSum(store)).toBe(allCount);
+    // The first row filters by where the rules apply: Shared, only some tools, or one Space.
+    const shared = within(store).getByRole("button", { name: /^Shared · \d+$/ });
+    const some = within(store).getByRole("button", { name: /^Only some tools · \d+$/ });
+    const count = (chip: HTMLElement) => Number(/(\d+)$/.exec(chip.textContent ?? "")![1]);
+    const spaceChips = within(store).getAllByRole("button", { name: /^research · \d+$/ });
+    expect(count(shared) + count(some) + spaceChips.reduce((sum, chip) => sum + count(chip), 0)).toBeLessThanOrEqual(allCount);
+    await userEvent.click(some);
+    const limited = [...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")];
+    expect(limited.length).toBeGreaterThan(0);
+    expect(limited.every((tile) => tile.getAttribute("data-reach") === "some" && !tile.querySelector(".skills-tile-where"))).toBe(true);
+    expect(within(store).getByRole("button", { name: /^Claude Code\d+ rules/ })).toBeVisible();
+    await userEvent.click(shared);
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).not.toHaveLength(0);
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
+    expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
+    await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));
+    expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].map((tile) => tile.getAttribute("data-page-id"))).toEqual(["owner-how-research"]);
+    // A Space and a tool that share nothing say so, and the chip naming the tool clears it.
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code · \d+$/ }));
+    expect(store.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(0);
+    expect(within(store).getByRole("status")).toHaveTextContent("Nothing matches these filters.");
+    await userEvent.click(within(store).getByRole("button", { name: /^Claude Code$/ }));
+    expect(within(store).queryByRole("button", { name: "All tools" })).toBeNull();
+    expect(store.querySelector('[data-page-id="owner-how-research"]')).not.toBeNull();
     await userEvent.click(all);
     expect(tileRuleSum(store)).toBe(allCount);
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
-    expect(research).toHaveTextContent("Space");
+    expect(research.querySelector(".skills-tile-where")).toHaveTextContent(/^research$/);
     await userEvent.click(within(research).getByRole("button", { name: /How I work — research/ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
@@ -360,15 +463,15 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(tiles.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(15);
     expect(within(tiles).getByRole("button", { name: `All · ${tileRuleSum(tiles)}`, pressed: true })).toBeInTheDocument();
     const shared = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Every tool"));
+      .filter((tile) => tile.dataset.reach === "shared" && !tile.dataset.pageId);
     const sharedRules = shared.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(sharedRules).toBe(55);
     const toolTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile")]
-      .filter((tile) => tile.textContent?.includes("Only in "));
+      .filter((tile) => tile.dataset.reach === "some");
     const toolRules = toolTiles.reduce((sum, tile) => sum + Number(/^(\d+)/.exec(tile.querySelector(".rules-tile-count")?.textContent ?? "")?.[1] ?? 0), 0);
     expect(toolRules).toBe(32);
     const pageTiles = [...tiles.querySelectorAll<HTMLElement>(".skills-list-tile[data-page-id]")];
-    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-tag")?.textContent === "Space").length;
+    const spacePageCount = pageTiles.filter((tile) => tile.querySelector(".skills-tile-where")?.getAttribute("data-where") === "space").length;
     const pageTileCount = pageTiles.length;
     const tileRuleTotal = sharedRules + toolRules + pageTileCount;
     const sidebarRules = screen.getByRole("button", { name: /^Rules/ });
