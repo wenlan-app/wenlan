@@ -190,9 +190,17 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(orchestration).toContainText("Only in Codex");
   await orchestration.click();
   await expect(orchestration).toHaveAttribute("aria-expanded", "true");
-  await expect(tiles.getByRole("region", { name: "orchestration" })).toContainText("Use when the work calls for orchestration.");
+  const panel = tiles.getByRole("region", { name: "orchestration" });
+  await expect(panel).toContainText("Use when the work calls for orchestration.");
+  await expect(panel.getByRole("heading", { level: 2, name: "orchestration" })).toBeFocused();
+  await expect(panel).toContainText("Only in Codex");
+  await expect(tiles.locator(".skills-list-expanded")).toHaveCount(0);
   await orchestration.click();
-  await expect(tiles.getByRole("region", { name: "orchestration" })).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await orchestration.click();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(orchestration).toBeFocused();
 
   await tiles.getByRole("button", { name: "Tools", exact: true }).click();
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });
@@ -214,7 +222,11 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(tiles.getByRole("button", { name: "Open orca-cli" })).toContainText("Claude Code and Codex");
 
   await directory.getByRole("button", { name: "Open acpx" }).click();
-  await expect(directory.getByRole("region", { name: "acpx" })).toContainText("1. Read what the person asked.");
+  const acpx = directory.getByRole("region", { name: "acpx" });
+  await expect(acpx.getByRole("heading", { level: 1, name: "acpx" })).toBeVisible();
+  await expect(acpx.getByRole("listitem").first()).toContainText("Read what the person asked.");
+  await acpx.getByRole("button", { name: "Close" }).click();
+  await expect(acpx).toHaveCount(0);
   expect(errors.pageErrors).toEqual([]);
 });
 

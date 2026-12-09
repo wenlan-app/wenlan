@@ -2196,8 +2196,13 @@ and wait for evidence that people need them.
   nothing fits the page says "No rule matches “<words>”." Shared and unrestricted
   read-when-needed tiles appear for every tool; restricted items appear only
   for their tools, and Space and page tiles appear only under All. A store
-  tile opens its rules in place and closes on a second press; a Space or page
-  tile opens its page. The header stays as before; the sidebar retains its
+  tile opens its rules in a side panel on the right of the grid, which stays
+  beside it, narrower (the panel's name as its heading, the same where chip and
+  tag as the tile, the rules read as Markdown); another tile swaps the panel's
+  content, and Escape, its × button or a second press of the tile closes it,
+  with the focus back on the tile. In a narrow window the panel is a sheet over
+  the list. A Space or page
+  tile opens its page. The panel's source: "I want not just a dropdown when click in..." (2026-12-09). The header stays as before; the sidebar retains its
   rule count (rules plus rules pages), not the number of tiles. A rule is a list item:
   "-", "*" or "+" bullets or numbered lines. Only a group with no text at
   all (an empty General) is left out, so prose with no list item still shows.
@@ -3116,9 +3121,16 @@ and wait for evidence that people need them.
   meant to go. An AI tool reading skills is not told where they sit on disk.
   A skill that also has a page is listed and counted once. The
   list is sorted by name and never reorders after it loads. Pressing a skill
-  opens it in place: what it says it does, where it came from, its text, and
-  for a skill Wenlan installed or took in, the person's additions and
-  Remove, which asks first. At 400px no line is cut or scrolls sideways, also
+  opens it in a side panel on the right of the grid (the grid stays beside it,
+  narrower, and the open tile stays marked): its name as the heading, where it
+  applies (the same chip and tool tag as the tile), what it says it does,
+  where it came from, Use in all tools when the tile offers it, and for a skill
+  Wenlan installed or took in, the person's additions and Remove, which asks
+  first; then its text read as Markdown (headings, lists, code), never as
+  source. Another tile swaps the panel's content; Escape, the panel's × button
+  or a second press of the tile closes it, with the focus back on the tile; a
+  search or filter that hides the open tile closes it. In a narrow window the
+  panel is a sheet over the list. "I want not just a dropdown when click in..." (2026-12-09). At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.

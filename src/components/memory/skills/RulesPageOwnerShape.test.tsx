@@ -353,7 +353,27 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(working).toHaveTextContent("Working together: rule 1.");
     await userEvent.click(working);
     expect(working).toHaveAttribute("aria-expanded", "true");
-    expect(within(store).getByRole("region", { name: "Working together" })).toHaveTextContent("Working together: rule 2.");
+    const panel = within(store).getByRole("region", { name: "Working together" });
+    expect(panel).toHaveTextContent("Working together: rule 2.");
+    // The rules open in a side panel: the name as its heading, where they apply, the text read as Markdown.
+    expect(within(panel).getByRole("heading", { level: 2, name: "Working together" })).toHaveFocus();
+    expect(panel).toHaveTextContent("Shared");
+    expect(within(panel).getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(panel).not.toHaveTextContent(/\*\*/u);
+    expect(working.closest("li")).toHaveAttribute("data-open");
+    expect(store.querySelector(".skills-list-expanded")).toBeNull();
+    // Another tile swaps the panel; Escape and Close shut it and the tile gets the focus back.
+    const other = within(store).getAllByRole("button").find((button) => button.classList.contains("skills-tile-button") && button !== working && button.hasAttribute("aria-expanded"))!;
+    await userEvent.click(other);
+    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
+    expect(within(store).getAllByRole("region")).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    expect(within(store).queryByRole("region")).toBeNull();
+    expect(other).toHaveFocus();
+    await userEvent.click(working);
+    await userEvent.click(within(within(store).getByRole("region", { name: "Working together" })).getByRole("button", { name: "Close" }));
+    expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();
+    await userEvent.click(working);
     await userEvent.click(working);
     expect(working).toHaveAttribute("aria-expanded", "false");
     expect(within(store).queryByRole("region", { name: "Working together" })).toBeNull();

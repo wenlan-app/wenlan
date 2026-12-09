@@ -675,7 +675,7 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await within(row).findByRole("alert")).toHaveTextContent("Couldn’t add it: Only you, at this computer, can install, take in or remove skills.");
   });
 
-  it("UX-SKILL-42: pressing a skill opens it in place with what it does, where it came from and its text", async () => {
+  it("UX-SKILL-42: pressing a skill opens it in a side panel with what it does, where it applies and its text read as Markdown", async () => {
     mount();
     await needList();
     const toggle = await screen.findByRole("button", { name: "Open orca-cli", expanded: false });
@@ -683,15 +683,37 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     const detail = await screen.findByRole("region", { name: "orca-cli" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveAttribute("aria-controls", detail.id);
+    expect(toggle.closest("li")).toHaveAttribute("data-open");
+    expect(within(detail).getByRole("heading", { level: 2, name: "orca-cli" })).toHaveFocus();
+    expect(detail).toHaveTextContent("Claude Code and Codex");
     expect(detail).toHaveTextContent("Use when the work calls for orca cli.");
     expect(detail).toHaveTextContent("Taken in from your AI tools.");
-    expect(await within(detail).findByText(/1\. Read what the person asked\./)).toBeInTheDocument();
-    expect(detail).not.toHaveTextContent(/^---|name: orca-cli/m);
+    // The text is Markdown read as elements, not a block of source.
+    expect(await within(detail).findByRole("heading", { level: 1, name: "orca-cli" })).toBeInTheDocument();
+    expect(within(detail).getAllByRole("listitem")[0]).toHaveTextContent("Read what the person asked.");
+    expect(detail.querySelector("pre")).toBeNull();
+    expect(detail).not.toHaveTextContent(/^---|name: orca-cli|# orca-cli|\*\*/m);
     expect(detail).toHaveTextContent("It has 1 more file.");
     // A skill from the tools has no Remove here; nothing was downloaded to show it.
     expect(within(detail).queryByRole("button", { name: "Remove" })).toBeNull();
     expect(calls("rules_setup_read_held_skill")).toEqual([["rules_setup_read_held_skill", { name: "orca-cli" }]]);
-    // Pressing it again closes it.
+    // The grid keeps its tiles and has no row opened inside it.
+    expect(document.querySelector(".skills-list-tiles .skills-list-expanded")).toBeNull();
+    // Choosing another tile swaps the panel's content.
+    await userEvent.click(screen.getByRole("button", { name: "Open frontend-design" }));
+    expect(await screen.findByRole("region", { name: "frontend-design" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "orca-cli" })).toBeNull();
+    // Escape closes it and the tile gets the focus back.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: "frontend-design" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Open frontend-design" })).toHaveFocus();
+    // The close button closes it.
+    await userEvent.click(screen.getByRole("button", { name: "Open orca-cli" }));
+    await userEvent.click(within(await screen.findByRole("region", { name: "orca-cli" })).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "orca-cli" })).toBeNull();
+    // Pressing the open tile again closes it.
+    await userEvent.click(screen.getByRole("button", { name: "Open orca-cli" }));
+    await screen.findByRole("region", { name: "orca-cli" });
     await userEvent.click(screen.getByRole("button", { name: "Open orca-cli" }));
     expect(screen.queryByRole("region", { name: "orca-cli" })).toBeNull();
   });

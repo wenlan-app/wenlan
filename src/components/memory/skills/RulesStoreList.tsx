@@ -2,8 +2,6 @@
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { OPEN_RECENT_PLACE_EVENT, recordRecentPlace, takeRequestedPlace } from "../../../lib/recentPlaces";
 import { getPersonalRulesOverview, type PersonalRulesOverview, type Page } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
@@ -15,6 +13,7 @@ import { BUSY_RETRY, RULES_OVERVIEW_QUERY_KEY, readHealth } from "./useRulesSetu
 import { ALL_PLACES, inPlace, ToolFilterChips, type WhereFilter } from "./ToolFilterChips";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip, type Where } from "./WhereChip";
+import { focusTile, PanelMarkdown, TileDetailPanel } from "./TileDetailPanel";
 import "./findSkills.css";
 import { RulesReadState } from "./RulesReadState";
 import "./rulesSetup.css";
@@ -175,6 +174,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const [place, setPlace] = useState<WhereFilter>(ALL_PLACES);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const panelId = useId();
   const health = readHealth(overview);
   const [scrollTo, setScrollTo] = useState<string | null>(null);
   // Once the tile is drawn (the rules may still be loading when Recent asks),
@@ -241,6 +241,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const visible = (shownFilter ? entries.filter((entry) => matches(entry, shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, entry.where, isSome(entry)))
     .filter((entry) => matchesQuery(query, entry.title, entry.where === null ? t("rulesSetup.where.everywhere") : entry.where, entry.tag, entry.body));
+  const openEntry = visible.find((entry) => !entry.page && entry.key === open);
   const status = showStore && health === "ok" && overview.data === undefined && !overview.isError
     ? <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>
     : showStore && (health !== "ok" || overview.data === undefined)
@@ -253,32 +254,37 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
         everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} place={shownPlace} onPlace={(value) => { setPlace(value); setOpen(null); }}
         spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />
+      <div className="skills-list-split"><div className="skills-list-main">
       <ul className="skills-list-tiles">
         {visible.map((entry) => {
           const expanded = open === entry.key;
           const preview = entry.page ? pageRulePreview(entry.page) : rulePreview(entry.body);
           const title = rulePreview(entry.title);
-          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded}
+          return <FragmentTile key={entry.key} entry={entry} title={title} preview={preview} expanded={expanded} panelId={panelId}
             toggle={() => {
               if (!expanded) recordRecentPlace({ kind: "rule", id: entry.key, title });
               setOpen(expanded ? null : entry.key);
             }} openPage={openPage} openMenu={openMenu} />;
         })}
-      </ul>
+      </ul></div>
+      {openEntry && <TileDetailPanel id={panelId} name={rulePreview(openEntry.title)} onClose={() => { setOpen(null); focusTile(`.skills-list-tile[data-rule-key="${CSS.escape(openEntry.key)}"]`); }}
+        chips={<>{openEntry.where !== undefined && <WhereChip where={openEntry.where} />}{openEntry.tag && <span className="skills-tile-tag">{openEntry.tag}</span>}</>}>
+        <PanelMarkdown text={openEntry.body} />
+      </TileDetailPanel>}
+      </div>
       {visible.length === 0 && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.store.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}</p>}
     </section>}
   </>;
 }
 
-function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openMenu }: {
-  entry: RuleTile; title: string; preview: string; expanded: boolean; toggle: () => void;
+function FragmentTile({ entry, title, preview, expanded, panelId, toggle, openPage, openMenu }: {
+  entry: RuleTile; title: string; preview: string; expanded: boolean; panelId: string; toggle: () => void;
   openPage: (page: Page) => void; openMenu: (page: Page, invoker: HTMLElement, x: number, y: number) => void;
 }) {
   const { t } = useTranslation();
-  const detailId = useId();
   return <>
     <li className="skills-list-tile" data-open={expanded || undefined} data-page-id={entry.page?.id} data-rule-key={entry.page ? undefined : entry.key}>
-      <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page ? detailId : undefined}
+      <button type="button" className="skills-tile-button" aria-expanded={entry.page ? undefined : expanded} aria-controls={!entry.page && expanded ? panelId : undefined}
         onClick={() => entry.page ? openPage(entry.page) : toggle()}
         onContextMenu={(event) => { if (!entry.page) return; event.preventDefault(); openMenu(entry.page, event.currentTarget, event.clientX, event.clientY); }}
         onKeyDown={(event) => { if (!entry.page || (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))) return; event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); openMenu(entry.page, event.currentTarget, bounds.left, bounds.bottom); }}>
@@ -290,9 +296,5 @@ function FragmentTile({ entry, title, preview, expanded, toggle, openPage, openM
       {(entry.waitingReviewKey || entry.waitingSpaceId) && <button type="button" className="skills-tile-state skills-tile-attention" aria-label={t("rulesSetup.skillList.needsAnswerNamed", { name: title })}
         onClick={() => window.dispatchEvent(new CustomEvent("wenlan:open-review-row", { detail: entry.waitingSpaceId ? "spaces" : entry.waitingReviewKey }))}>{t("rulesSetup.skillList.needsAnswer")}</button>}
     </li>
-    {!entry.page && <li role="none" className="skills-list-expanded" hidden={!expanded}><div id={detailId} className="skills-detail" role="region" aria-label={title}>
-      <strong className="skills-detail-title">{title}</strong>
-      <div className="rules-store-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ children, href }) => <span className="rules-store-link" title={href}>{children}</span> }}>{entry.body}</ReactMarkdown></div>
-    </div></li>}
   </>;
 }

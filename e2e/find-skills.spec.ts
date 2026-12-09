@@ -56,7 +56,7 @@ for (const locale of ["zh-Hant", "en"] as const) {
     await expect(tile.locator(".skills-tile-where")).toHaveText("Wenlan");
     await tile.click();
     await expect(skills.getByRole("region", { name: "meeting-notes" })).toContainText("Follow the house style.");
-    await tile.click();
+    await page.keyboard.press("Escape");
     await expect(skills.getByRole("region", { name: "meeting-notes" })).toHaveCount(0);
     await shot(page, `4-your-skills-${locale}`);
     expect(errors.pageErrors).toEqual([]);
