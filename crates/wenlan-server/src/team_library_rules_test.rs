@@ -987,7 +987,7 @@ async fn team_rules_share_refuses_a_heading_already_there() {
     assert_eq!(code, "already_shared");
     assert_eq!(
         message,
-        "The team's Rules everywhere already have a rule called \"Writing\"."
+        "The team's Rules everywhere already have a rule called \"Writing\". Give your rule another heading, or share it in another place."
     );
     // A request made from a read before that share is refused as changed.
     let (status, code, message) = coded(

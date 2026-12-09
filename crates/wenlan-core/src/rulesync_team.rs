@@ -1949,14 +1949,14 @@ impl ShareRefusal {
                 "Your rule {name} has a code block that is not closed, so it is not shared. Close the code block in your rules, then share it."
             ),
             Self::UncleanInYourRules => format!(
-                "Wenlan cannot tell for sure where your rule {name} ends, so it is not shared. Check it for a heading underlined with = or -, or a code block or comment that is not closed."
+                "Wenlan cannot tell for sure where your rule {name} ends, so it is not shared. Check it for a line that Markdown reads as a heading (such as one underlined with = or -), or a code block or comment that is not closed."
             ),
             Self::RuleChanged => format!(
                 "Your rule {name} changed since you looked at it, so nothing was shared. Look at it again, then share it once more."
             ),
             // The heading is taken there, by this rule or another one.
             Self::AlreadyShared => {
-                format!("The team's Rules {place} already have a rule called {name}.")
+                format!("The team's Rules {place} already have a rule called {name}. Give your rule another heading, or share it in another place.")
             }
             Self::NotShared => format!("{name} is not shared with the team {place}."),
             Self::RepeatedThere => format!(
@@ -2636,6 +2636,10 @@ mod share_group_tests {
             message.starts_with("Wenlan cannot tell for sure where your rule \"A\" ends"),
             "{message}"
         );
+        assert!(
+            message.contains("a line that Markdown reads as a heading"),
+            "{message}"
+        );
         assert!(!message.contains("team"), "{message}");
     }
 
@@ -2643,7 +2647,7 @@ mod share_group_tests {
     fn refusals_say_where() {
         assert_eq!(
             ShareRefusal::AlreadyShared.sentence("Writing", SPACE),
-            "The team's Rules everywhere already have a rule called \"Writing\"."
+            "The team's Rules everywhere already have a rule called \"Writing\". Give your rule another heading, or share it in another place."
         );
         assert_eq!(
             ShareRefusal::NotShared.sentence("Writing", "Roadmap"),

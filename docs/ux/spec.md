@@ -1575,14 +1575,21 @@ and wait for evidence that people need them.
   shares one `##` group of their own rules with the team from its tile on the
   Rules page ("Share with team"), and takes it back from the team's tile
   ("Stop sharing"; "Remove from team" on a team tile whose heading and text
-  match none of the owner's own rules, with the same one yes). The dialog asks where: Everywhere (the team-wide Rules
+  match none of the owner's own rules, with the same one yes) or from their
+  own tile ("Stop sharing" with the place, beside its one "Shared with the
+  team" line). Until the owner's own rules are read, a team tile offers
+  neither. After each, the page (not the tile, which may move or go) says
+  what happened and offers Undo where it is safe: Undo of a share takes it
+  back at the version the share made, Undo of Stop sharing shares the same
+  text there again; a removed rule that is not the owner's gets the message
+  only. The dialog asks where: Everywhere (the team-wide Rules
   page) or One project (one team Space). It goes into the team's Rules right
   away, with no review step: the owner's one yes proposes and accepts the change under the same locks
   and delivers it as an accepted proposal is delivered. What is shared is
   exactly the group the tile shows, and the yes covers that text: the share
   sends it, and a rule that reads otherwise by then is refused. The terminal
   prints the text before it asks. The team's own rules appear as tiles with
-  a team chip (the team's name, or team and Space). A computer that does not
+  a team chip ("Team: " and the team's name, or team and Space). A computer that does not
   host a team, or manages one on a server elsewhere, shows the page as
   before. From the terminal: `wenlan team rules shared|share|unshare`, which
   ask once at a terminal. Nothing goes to teammates' computers by itself, and
@@ -1613,8 +1620,12 @@ and wait for evidence that people need them.
   the tools is off, a change there is waiting ("decide the
   waiting change first"), the project is not a team Space or has no Rules page
   yet, the Rules are kept on the team host, or only the person can do it. The
-  screen says each in the app's language, inside the dialog or by the tile;
-  an unknown case shows the daemon's own sentence. A personal tile whose
+  screen says each in the app's language, inside the dialog or on the page;
+  an unknown case shows the daemon's own sentence. After a rule or a team
+  page changed since the dialog opened, the dialog keeps the reason and
+  turns Share off, and the page reads both again, so the old text is never
+  sent twice. A heading already taken there says to rename the rule's
+  heading or share it in another place. A personal tile whose
   heading is already shared says where, and the dialog offers that place as
   "Already shared" (only where the same heading has the same text); a place
   with a version not on this computer yet is offered as "Not on this

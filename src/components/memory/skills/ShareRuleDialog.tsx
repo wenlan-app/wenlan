@@ -25,6 +25,12 @@ export function teamShareRefusal(t: TFunction, error: unknown, name: string, spa
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Refusals that say the read the dialog opened on is out of date: sending
+ *  the same text and versions again would only be refused again. */
+export function staleShareRefusal(error: unknown): boolean {
+  return error instanceof TeamRulesShareError && (error.code === "rule_changed" || error.code === "changed");
+}
+
 /**
  * Asks where on the team's Rules one of the person's own rule groups goes:
  * the team-wide page or one team project. It goes into the team's Rules at
@@ -61,8 +67,11 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
   const [space, setSpace] = useState(freeSpaces[0] ?? "");
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // Once the rule or the team's page changed since the dialog opened, Share
+  // stays off: the person closes and opens it again on the new text.
+  const [stale, setStale] = useState(false);
   const destination = mode === "everyone" ? TEAM_RULES_EVERYONE : space;
-  const canShare = !busy && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
+  const canShare = !busy && !stale && (mode === "everyone" ? everywhereFree : freeSpaces.includes(space));
   const projectReason = spaces.length === 0
     ? t("rulesSetup.store.teamShare.noProject")
     : freeSpaces.length === 0 ? t(spaces.every((name) => sharedIn.has(name)) ? "rulesSetup.store.teamShare.noFreeProject" : "rulesSetup.store.teamShare.notHereYet") : null;
@@ -91,6 +100,7 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
       await onShare(destination);
     } catch (error) {
       setRefusal(teamShareRefusal(t, error, heading, destination));
+      if (staleShareRefusal(error)) setStale(true);
       setBusy(false);
     }
   };
@@ -113,28 +123,28 @@ export function ShareRuleDialog({ heading, team, spaces, sharedIn, notHere = new
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}>
         <p id={titleId} className="confirm-dialog-message">
-          {t("rulesSetup.store.teamShare.title", { name: heading, team: team || t("rulesSetup.store.teamShare.teamFallback") })}
+          {team ? t("rulesSetup.store.teamShare.title", { name: heading, team }) : t("rulesSetup.store.teamShare.titleNoName", { name: heading })}
         </p>
         <div className="confirm-dialog-details share-rule-choices">
           <p id={explainId} className="find-skills-muted">{t("rulesSetup.store.teamShare.explain")}</p>
-          <fieldset className="share-rule-fieldset" disabled={busy}>
+          <fieldset className="share-rule-fieldset" disabled={busy || stale}>
             <legend className="find-skills-muted">{t("rulesSetup.store.teamShare.where")}</legend>
             <label className="share-rule-choice">
               <input type="radio" name={`${titleId}-where`} checked={mode === "everyone"} disabled={!everywhereFree}
-                onChange={() => { setMode("everyone"); setRefusal(null); }} />
+                onChange={() => { setMode("everyone"); if (!stale) setRefusal(null); }} />
               <span>{t("rulesSetup.store.teamShare.everywhere")}</span>
               {!everywhereFree && <span className="find-skills-muted">{t(sharedIn.has(TEAM_RULES_EVERYONE) ? "rulesSetup.store.teamShare.alreadyShared" : "rulesSetup.store.teamShare.notHereYet")}</span>}
             </label>
             <label className="share-rule-choice">
               <input type="radio" name={`${titleId}-where`} checked={mode === "space"} disabled={projectReason !== null}
-                onChange={() => { setMode("space"); setRefusal(null); }} />
+                onChange={() => { setMode("space"); if (!stale) setRefusal(null); }} />
               <span>{t("rulesSetup.store.teamShare.oneProject")}</span>
               {projectReason && <span className="find-skills-muted">{projectReason}</span>}
             </label>
             {mode === "space" && (
               <label className="share-rule-project" htmlFor={selectId}>
                 <span className="find-skills-muted">{t("rulesSetup.store.teamShare.chooseProject")}</span>
-                <Select id={selectId} size="sm" value={space} onChange={(event) => { setSpace(event.target.value); setRefusal(null); }}>
+                <Select id={selectId} size="sm" value={space} onChange={(event) => { setSpace(event.target.value); if (!stale) setRefusal(null); }}>
                   {spaces.map((name) => (
                     <option key={name} value={name} disabled={taken(name)}>
                       {sharedIn.has(name) ? t("rulesSetup.store.teamShare.alreadyIn", { space: name })

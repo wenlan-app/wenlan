@@ -132,4 +132,10 @@ button.skills-tile-state { cursor: pointer; }
 .share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
 .share-rule-choice .find-skills-muted { margin-left: auto; }
 .share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
-.rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.rules-tile-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rules-tile-share .find-skills-link-button { margin-left: 0; }
+/* What the page says after a share or a take-back; it stays in view while the tiles scroll. */
+.rules-share-notice { position: sticky; top: 8px; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-10); background: var(--mem-card-surface); color: var(--mem-text); font-size: 14px; }
+.rules-share-notice p { margin: 0; flex: 1 1 240px; }
+.rules-share-notice .find-skills-link-button { margin-left: 0; }
