@@ -1804,6 +1804,7 @@ export default function Main({
                 onOpenRule={openRuleTile}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
+                onAddSource={() => navigateTo({ kind: "sources" })}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
                   setWikiDirectoryOpenRequest(request => request + 1);
