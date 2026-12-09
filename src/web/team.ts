@@ -6,6 +6,7 @@
 // a request, the way a desktop-only command is.
 
 import { isWebBuild } from "./runtime";
+import { forgetCurrentView } from "../lib/currentView";
 
 export const TEAM_KEY_STORAGE = "wenlan.team.key";
 export const TEAM_GATE_PREFIX = "/team/v1/app";
@@ -33,6 +34,8 @@ export function forgetTeamKey(): void {
   } catch {
     // Nothing stored, or storage blocked: either way nothing is kept.
   }
+  // The next person in this tab does not open on this one's screen.
+  forgetCurrentView();
   window.location.assign("/app");
 }
 
@@ -196,6 +199,7 @@ async function endSessions(path: string): Promise<void> {
     // Offline: the cookie stays, and the reload below shows the truth.
   }
   resetTeamMe();
+  forgetCurrentView();
   window.location.assign("/app");
 }
 

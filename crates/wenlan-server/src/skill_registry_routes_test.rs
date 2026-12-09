@@ -189,6 +189,9 @@ async fn rulesync_registry_keeps_checked_sources_without_the_legacy_writer() {
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
+            shared: false,
+            expected_folders: None,
         },
     )
     .await
@@ -196,6 +199,74 @@ async fn rulesync_registry_keeps_checked_sources_without_the_legacy_writer() {
     assert_eq!(gone.removed, "meeting-notes");
     assert!(registry::personal_sources(&world.root).unwrap().is_empty());
     assert_eq!(std::fs::read(own.join("SKILL.md")).unwrap(), original);
+}
+
+#[test]
+fn managed_registry_removal_over_http_needs_no_folder_list() {
+    const CHILD: &str = "WENLAN_TEST_MANAGED_SKILL_REMOVE_HTTP_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "skill_registry_routes::tests::managed_registry_removal_over_http_needs_no_folder_list",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("WENLAN_DATA_DIR", &data)
+            .env_remove("WENLAN_DEV_STATE_DIR")
+            .env("WENLAN_RULESYNC", "1")
+            .env("WENLAN_BIND_ADDR", "127.0.0.1:7878")
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(0),
+            "managed registry HTTP removal failed"
+        );
+        return;
+    }
+
+    let data = PathBuf::from(std::env::var_os("WENLAN_DATA_DIR").unwrap());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let world = World {
+        root: data.clone(),
+        delivery: Delivery::Rulesync(None),
+        http: repo(),
+        endpoints: Endpoints {
+            skills_sh: "https://s".into(),
+            wenlan_site: "https://w".into(),
+            github_api: "https://api".into(),
+            github_raw: "https://raw".into(),
+        },
+        local_only: true,
+    };
+    runtime.block_on(async {
+        install_in(&world, &person(), install_request())
+            .await
+            .unwrap();
+    });
+    assert!(registry::personal_sources(&data)
+        .unwrap()
+        .contains_key("meeting-notes"));
+
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let app = crate::router::build_router(state);
+    let person_key = crate::person_key::test_key();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/skills/registry/remove")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key)
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .body(Body::from(r#"{"name":"meeting-notes"}"#))
+        .unwrap();
+    let response = runtime.block_on(app.oneshot(request)).unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(registry::personal_sources(&data).unwrap().is_empty());
 }
 
 fn person() -> HeaderMap {
@@ -324,11 +395,25 @@ async fn install_then_list_then_remove() {
     assert_eq!(json["skills"][0]["scope"]["kind"], "all");
     assert_eq!(json["skills"][0]["skillId"], "meeting-notes");
 
+    let expected_folders = preview_remove_in(
+        &scratch.world,
+        &person(),
+        SkillRemovePreviewRequest {
+            name: "meeting-notes".into(),
+            tool: None,
+        },
+    )
+    .await
+    .unwrap()
+    .folders;
     let gone = remove_in(
         &scratch.world,
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
+            shared: false,
+            expected_folders: Some(expected_folders),
         },
     )
     .await
@@ -346,12 +431,229 @@ async fn install_then_list_then_remove() {
             &scratch.world,
             &person(),
             SkillRemoveRequest {
-                name: "meeting-notes".into()
+                name: "meeting-notes".into(),
+                tool: None,
+                shared: false,
+                expected_folders: Some(Vec::new()),
             },
         )
         .await,
         Err(ServerError::NotFound(_))
     ));
+}
+
+#[test]
+fn ux_skill_42_invalid_http_names_are_not_found_without_touching_fake_trees() {
+    const CHILD: &str = "WENLAN_TEST_SKILL_REMOVE_HTTP_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let dev_state = temp.path().join("dev-state");
+        let home = dev_state.join("ai-tools/home");
+        std::fs::create_dir_all(home.join(".agents/skills/existing")).unwrap();
+        std::fs::write(home.join(".agents/skills/existing/SKILL.md"), "existing\n").unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("sentinel"), "untouched\n").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "skill_registry_routes::tests::ux_skill_42_invalid_http_names_are_not_found_without_touching_fake_trees",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("WENLAN_DATA_DIR", &data)
+            .env("WENLAN_DEV_STATE_DIR", &dev_state)
+            .env("WENLAN_RULESYNC", "1")
+            .env("WENLAN_BIND_ADDR", "127.0.0.1:7878")
+            .env("WENLAN_NO_AUTOSTART", "1")
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0), "fake-home HTTP route check failed");
+        return;
+    }
+
+    fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(root: &Path, at: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+            let mut entries: Vec<_> = std::fs::read_dir(at)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    out.insert(relative, b"directory".to_vec());
+                    walk(root, &path, out);
+                } else if kind.is_file() {
+                    out.insert(relative, std::fs::read(path).unwrap());
+                } else if kind.is_symlink() {
+                    out.insert(
+                        relative,
+                        std::fs::read_link(path)
+                            .unwrap()
+                            .display()
+                            .to_string()
+                            .into_bytes(),
+                    );
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        if root.exists() {
+            walk(root, root, &mut out);
+        }
+        out
+    }
+
+    let data = PathBuf::from(std::env::var_os("WENLAN_DATA_DIR").unwrap());
+    let dev_state = PathBuf::from(std::env::var_os("WENLAN_DEV_STATE_DIR").unwrap());
+    let home = dev_state.join("ai-tools/home");
+    let before_home = snapshot(&home);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let person_key = crate::person_key::test_key();
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let app = crate::router::build_router(state);
+    let preview_body = r#"{"name":"existing"}"#;
+    let unmarked = Request::builder()
+        .method("POST")
+        .uri("/api/skills/registry/remove/preview")
+        .header("host", "127.0.0.1:7878")
+        .header("content-type", "application/json")
+        .body(Body::from(preview_body))
+        .unwrap();
+    let response = runtime.block_on(app.clone().oneshot(unmarked)).unwrap();
+    let status = response.status();
+    let body = runtime
+        .block_on(axum::body::to_bytes(response.into_body(), 8192))
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/skills/registry/remove/preview")
+        .header("host", "127.0.0.1:7878")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key)
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .body(Body::from(preview_body))
+        .unwrap();
+    let response = runtime.block_on(app.clone().oneshot(request)).unwrap();
+    let status = response.status();
+    let body = runtime
+        .block_on(axum::body::to_bytes(response.into_body(), 8192))
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let preview: SkillRemovePreview = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        preview.folders,
+        vec![home.join(".agents/skills/existing").display().to_string()]
+    );
+    assert!(preview.shared);
+
+    // A saved skill appears after a personal-folder preview. A remove carrying
+    // that preflight must not redirect the request into managed-skill removal.
+    let setup = crate::rulesync_routes::Setup::system().unwrap();
+    crate::rulesync_registry::keep_for_test(
+        &setup,
+        "existing",
+        wenlan_types::rulesync_skill::SavedSkillScope::Shared,
+        wenlan_core::rulesync_skill::SkillFiles::from([(
+            PathBuf::from("SKILL.md"),
+            b"---\nname: existing\n---\nSaved.\n".to_vec(),
+        )]),
+    )
+    .unwrap();
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/skills/registry/remove")
+        .header("host", "127.0.0.1:7878")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key)
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .body(Body::from(
+            serde_json::json!({
+                "name": "existing",
+                "tool": null,
+                "shared": true,
+                "expectedFolders": [home.join(".agents/skills/existing").display().to_string()],
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let response = runtime.block_on(app.clone().oneshot(request)).unwrap();
+    let status = response.status();
+    let body = runtime
+        .block_on(axum::body::to_bytes(response.into_body(), 8192))
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(
+        String::from_utf8_lossy(&body).contains("managed in Wenlan"),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(setup.data.join("skills.json").is_file());
+    assert!(home.join(".agents/skills/existing/SKILL.md").is_file());
+
+    let before_data = snapshot(&data);
+    std::env::set_var("WENLAN_BIND_ADDR", "0.0.0.0:7878");
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/skills/registry/remove/preview")
+        .header("host", "127.0.0.1:7878")
+        .header("content-type", "application/json")
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key)
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .body(Body::from(preview_body))
+        .unwrap();
+    let response = runtime.block_on(app.clone().oneshot(request)).unwrap();
+    let status = response.status();
+    let body = runtime
+        .block_on(axum::body::to_bytes(response.into_body(), 8192))
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    std::env::set_var("WENLAN_BIND_ADDR", "127.0.0.1:7878");
+
+    for name in ["", ".", "..", "../x", "a/b", "/abs", "a\\b", ".hidden"] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/skills/registry/remove")
+            .header("host", "127.0.0.1:7878")
+            .header("content-type", "application/json")
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, person_key)
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .body(Body::from(
+                serde_json::json!({
+                    "name": name,
+                    "tool": null,
+                    "shared": false,
+                    "expectedFolders": []
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = runtime.block_on(app.clone().oneshot(request)).unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{name:?}");
+    }
+    assert_eq!(snapshot(&home), before_home);
+    assert_eq!(snapshot(&data), before_data);
 }
 
 #[tokio::test]
@@ -461,6 +763,9 @@ async fn ux_skill_13_an_ai_tool_cannot_install_take_in_or_remove_a_skill() {
             &headers,
             SkillRemoveRequest {
                 name: "meeting-notes".into(),
+                tool: None,
+                shared: false,
+                expected_folders: None,
             },
         )
         .await;
@@ -631,6 +936,9 @@ async fn ux_skill_13_no_change_is_accepted_while_wenlan_listens_beyond_this_comp
         &person(),
         SkillRemoveRequest {
             name: "meeting-notes".into(),
+            tool: None,
+            shared: false,
+            expected_folders: None,
         },
     )
     .await;
@@ -765,4 +1073,38 @@ fn registry_refusals_keep_their_meaning_over_http() {
         }),
         ServerError::Internal(_)
     ));
+}
+
+/// Removing a skill from one tool, or from Wenlan, is the person's: an AI
+/// tool is refused before anything is read or taken away (UX-SKILL-42).
+#[tokio::test]
+async fn ux_skill_42_an_ai_tool_cannot_remove_a_skill_from_a_tool() {
+    let scratch = Scratch::new();
+    let home = scratch.temp.path().join("home");
+    let folder = home.join(".config/muse/skills/forget");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: forget\n---\nBody.\n").unwrap();
+    let mut world = scratch.world.clone();
+    world.delivery = Delivery::Rulesync(Some(home));
+    let before = scratch.files();
+    for headers in ai_tools() {
+        for tool in [Some("musecode".to_owned()), None] {
+            let remove = remove_in(
+                &world,
+                &headers,
+                SkillRemoveRequest {
+                    name: "forget".into(),
+                    tool,
+                    shared: false,
+                    expected_folders: None,
+                },
+            )
+            .await;
+            assert!(
+                refused(remove.unwrap_err()).starts_with("skills_need_the_person"),
+                "{headers:?}"
+            );
+        }
+    }
+    assert_eq!(scratch.files(), before, "a refusal changes no file");
 }

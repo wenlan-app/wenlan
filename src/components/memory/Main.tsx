@@ -67,6 +67,7 @@ import { SectionListPage } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
+import { readCurrentView, rememberCurrentView } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
@@ -333,9 +334,14 @@ export default function Main({
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
-    // The example wiki is a wiki to browse, so it opens on its pages.
-    : initialView ?? (exampleWikiActive() ? { kind: "pages" } : { kind: "home" }),
+    : initialView
+    // The example wiki is a wiki to browse, so it opens on its pages; a refresh
+    // elsewhere opens the screen this browser tab showed.
+    ?? (exampleWikiActive() ? { kind: "pages" } : readCurrentView() ?? { kind: "home" }),
   );
+  useEffect(() => {
+    if (!exampleWikiActive()) rememberCurrentView(view);
+  }, [view]);
   const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isTabView(view) ? upsertNoteTab([], view) : []);
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
@@ -1148,7 +1154,8 @@ export default function Main({
   // There is no home here (UX-HOME-8). The first time this run arrives at
   // it, the app opens the page read last; later (Back, the last tab closed)
   // it goes to Docs, never reopening a page the person just left.
-  const openedWhereLeftOffRef = useRef(false);
+  // A start that already opened a screen (a refresh) counts as having arrived.
+  const openedWhereLeftOffRef = useRef(view.kind !== "home");
   const leaveHome = (pages: readonly Page[]) => {
     if (viewRef.current.kind !== "home") return;
     const first = !openedWhereLeftOffRef.current;

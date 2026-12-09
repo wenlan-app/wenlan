@@ -1434,6 +1434,20 @@ export interface RulesReviewList {
   updated?: SkillUpdatedLine[];
   /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
   sent?: ToolChangeSentLine[];
+  /** Skills the person removed lately: each can be undone. */
+  removed?: SkillRemovedLine[];
+}
+/** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
+export interface SkillRemovedLine {
+  id: string;
+  name: string;
+  /** The tools whose copy was taken away, by display name. */
+  tools: string[];
+  /** Exact source folders taken away, for the row and Undo. */
+  folders?: string[];
+  at: number;
+  /** The removal stopped before Wenlan could prove recovery is complete. */
+  recovery_pending?: boolean;
 }
 export interface ToolChangeSentLine {
   /** Names this line for Undo. */
@@ -7045,8 +7059,32 @@ export async function setSkillScope(name: string, scope: SkillScope): Promise<Sk
   return invoke("skills_set_scope", { name, scope });
 }
 
-export async function removeSkill(name: string): Promise<void> {
-  return invoke("skills_remove", { name });
+/** What removing a skill did (UX-SKILL-42). */
+export interface SkillRemoveResult {
+  removed: string;
+  /** Names the Undo; a skill Wenlan keeps no copy of has none. */
+  undoId?: string;
+  /** The tools whose changed copy stayed, by display name. */
+  kept?: string[];
+  /** Exact source folders set aside for Undo. */
+  folders?: string[];
+}
+
+export interface SkillRemovePreview {
+  /** Every exact source folder the matching removal will take. */
+  folders: string[];
+  /** At least one folder is the shared `.agents/skills` source. */
+  shared: boolean;
+}
+
+/** Read the exact folders before asking someone to remove a skill. */
+export async function previewSkillRemoval(name: string, tool?: string): Promise<SkillRemovePreview> {
+  return invoke("skills_remove_preview", tool ? { name, tool } : { name });
+}
+
+/** Remove only the exact folders shown by `previewSkillRemoval`. */
+export async function removeSkill(name: string, tool: string | undefined, shared: boolean, expectedFolders?: string[]): Promise<SkillRemoveResult> {
+  return invoke("skills_remove", { name, ...(tool ? { tool } : {}), shared, ...(expectedFolders !== undefined ? { expectedFolders } : {}) });
 }
 
 export async function refreshInstalledSkills(): Promise<SkillUpdateOutcome[]> {

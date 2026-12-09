@@ -686,6 +686,27 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<ToolChangeSentLine>,
+    /// Skills the person removed lately. Each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<SkillRemovedLine>,
+}
+
+/// `<name> removed from <tools>`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillRemovedLine {
+    /// Names this removal for Undo.
+    pub id: String,
+    pub name: String,
+    /// The tools whose copy was taken away, by display name.
+    pub tools: Vec<String>,
+    /// Exact folders taken away, for explaining every affected copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
+    /// The removal stopped before Wenlan could prove every folder is safe to expire.
+    #[serde(default)]
+    pub recovery_pending: bool,
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.

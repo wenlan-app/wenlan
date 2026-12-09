@@ -328,6 +328,12 @@ pub(super) async fn list(
             .sent
             .extend(rulesync_registry::sent_edit_lines(&setup.data)?);
         queue.sent.sort_by_key(|line| std::cmp::Reverse(line.at));
+        // A skill the person removed, with Undo (UX-SKILL-42). A record
+        // Wenlan cannot read hides the lines, not the list.
+        queue.removed = setup.removed_lines().unwrap_or_else(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "Removed skills not listed");
+            Vec::new()
+        });
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;
@@ -379,6 +385,7 @@ pub(super) async fn list(
 pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.updated.clear();
     queue.sent.clear();
+    queue.removed.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -464,6 +471,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         review_tools: tools,
         updated: Vec::new(),
         sent: Vec::new(),
+        removed: Vec::new(),
     })
 }
 

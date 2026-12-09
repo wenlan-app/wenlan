@@ -62,9 +62,9 @@ description: Turn a meeting transcript into decisions, action items and owners.
 `;
 
 const LOCAL = [
-  { name: "code-review", path: "~/.claude/skills/code-review", description: "How this team reviews a pull request." },
-  { name: "release-notes", path: "~/.claude/skills/release-notes", description: "Write release notes from merged changes." },
-  { name: "sql-style", path: "~/.agents/skills/sql-style", description: "House style for SQL queries." },
+  { name: "code-review", path: "~/.claude/skills/code-review", tool: "claudecode", description: "How this team reviews a pull request." },
+  { name: "release-notes", path: "~/.claude/skills/release-notes", tool: "claudecode", description: "Write release notes from merged changes." },
+  { name: "sql-style", path: "~/.agents/skills/sql-style", tool: "codexcli", description: "House style for SQL queries." },
 ];
 
 export class SkillsFixture {
@@ -110,6 +110,11 @@ export class SkillsFixture {
         return { skill, tools: ["~/.claude/skills/meeting-notes", "~/.agents/skills/meeting-notes"], skipped: [] };
       }
       case "skills_installed": return this.installed;
+      case "skills_remove_preview": {
+        const local = this.local.find((s) => s.name === args?.name && (!args?.tool || s.tool === args.tool));
+        const folders = local ? [local.path] : [];
+        return { folders, shared: folders.some((path) => path === `~/.agents/skills/${String(args?.name)}`) };
+      }
       // The daemon's held list: the fixture keeps no adopted or saved skills,
       // and the page adds what was installed from skills_installed.
       case "rules_setup_held_skills": return { skills: [] };
@@ -139,7 +144,12 @@ export class SkillsFixture {
         this.installed = this.installed.map((s) => s.name === args?.name ? { ...s, additions: args?.text } : s);
         return { skill: this.installed.find((s) => s.name === args?.name), tools: [], skipped: [] };
       }
-      case "skills_remove": this.installed = this.installed.filter((s) => s.name !== args?.name); return null;
+      case "skills_remove": {
+        const preview = this.invoke("skills_remove_preview", args as Record<string, unknown> | undefined) as { folders: string[] };
+        this.installed = this.installed.filter((s) => s.name !== args?.name);
+        this.local = this.local.filter((s) => s.name !== args?.name || (!!args?.tool && s.tool !== args.tool));
+        return { removed: args?.name, folders: preview.folders };
+      }
       default: return null;
     }
   }

@@ -50,6 +50,14 @@ describe("owner web settings mappings", () => {
     };
   }
 
+  it("previews and removes only the folders the person confirmed", async () => {
+    const last = stubDaemon({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
+    await expect(liveInvoke("skills_remove_preview", { name: "a", tool: "codexcli" })).resolves.toEqual({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
+    expect(last()).toEqual({ url: "/api/skills/registry/remove/preview", method: "POST", body: { name: "a", tool: "codexcli" } });
+    await liveInvoke("skills_remove", { name: "a", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/a", "~/.codex/skills/a"] });
+    expect(last()).toEqual({ url: "/api/skills/registry/remove", method: "POST", body: { name: "a", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/a", "~/.codex/skills/a"] } });
+  });
+
   it("updates the profile with the Tauri command's fields, not its id", async () => {
     const last = stubDaemon({ id: "p1" });
     await expect(liveInvoke("update_profile", {
